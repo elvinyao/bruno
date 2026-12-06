@@ -22,9 +22,11 @@ import {
   IconBook,
   IconServer,
   IconFileArrowRight,
-  IconAppWindow
+  IconAppWindow,
+  IconGitBranch
 } from '@tabler/icons';
 import OpenAPISyncIcon from 'components/Icons/OpenAPISync';
+import { getGitPanelTab } from 'components/GitPanel/utils';
 import { toggleCollection, collapseFullCollection, clearSidebarSelection } from 'providers/ReduxStore/slices/collections';
 import { mountCollection, moveCollectionAndPersist, handleMultipleCollectionItemsDrop, pasteItem, showInFolder, saveCollectionSecurityConfig } from 'providers/ReduxStore/slices/collections/actions';
 import { useDispatch, useSelector, useStore } from 'react-redux';
@@ -113,6 +115,11 @@ const CollectionRow = ({ collection, searchText, isSearchCollapsed, toggleSearch
         type: 'openapi-sync'
       })
     );
+  };
+
+  const openGitPanelTab = () => {
+    ensureCollectionIsMounted();
+    dispatch(addTab(getGitPanelTab(collection.uid)));
   };
 
   const openMockServerDashboard = () => {
@@ -442,6 +449,12 @@ const CollectionRow = ({ collection, searchText, isSearchCollapsed, toggleSearch
       leftSection: OpenAPISyncIcon,
       label: 'OpenAPI',
       onClick: openOpenAPISyncTab
+    },
+    {
+      id: 'git',
+      leftSection: IconGitBranch,
+      label: 'Git',
+      onClick: openGitPanelTab
     },
     ...(hasCopiedItems
       ? [

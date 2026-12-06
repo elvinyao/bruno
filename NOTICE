@@ -1,0 +1,13 @@
+This repository is a fork of Bruno (https://github.com/usebruno/bruno),
+Copyright (c) 2022 Anoop M D, Anusree P S and Contributors,
+licensed under the MIT License. The license text is kept in license.md.
+
+Portions of this fork are taken from Hanuman (https://github.com/toomanyitem/hanuman),
+Copyright (c) 2026 toomanyitem, licensed under the MIT License (same text as license.md).
+Ported from Hanuman commit 3f2c5f4:
+  - the Git panel: packages/bruno-electron/src/utils/git-panel/, src/ipc/git-panel.js,
+    src/ipc/git-panel.spec.js, src/store/git-credentials.js, tests/git-panel/;
+    packages/bruno-app/src/components/GitPanel/; e2e/tests/git-panel/, e2e/pages/git/git-panel.ts
+
+"Bruno" and the Bruno logo are trademarks of their respective owners.
+This fork is not affiliated with or endorsed by Bruno Software Inc. or by Hanuman.

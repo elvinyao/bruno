@@ -38,3 +38,9 @@ npm test --workspace=packages/bruno-electron
 | `packages/bruno-electron/src/index.js` | 可切换 .env | require 并调用 `registerDotEnvOverlayIpc(mainWindow)`，紧跟 `registerGitIpc` |
 | `packages/bruno-app/src/components/RequestTabs/CollectionHeader/index.js` | 可切换 .env | import `DotEnvOverlaySelector`，放在集合分支的 `EnvironmentSelector` 前面 |
 | `packages/bruno-cli/src/commands/run.js` | 可切换 .env | `--dotenv` 选项和示例；读完集合 `.env` 后调用 `readDotEnvOverlay` |
+| `packages/bruno-electron/src/index.js` | Git 面板 | require 并调用 `registerGitPanelIpc()`，紧跟 `registerGitIpc` |
+| `packages/bruno-app/src/components/RequestTabPanel/index.js` | Git 面板 | import `GitPanel`；`focusedTab.type === 'git'` 分支，放在 `openapi-sync` 之后 |
+| `packages/bruno-app/src/components/RequestTabs/RequestTab/index.js` | Git 面板 | 特殊 tab 列表加 `'git'` |
+| `packages/bruno-app/src/components/RequestTabs/RequestTab/SpecialTab.js` | Git 面板 | import `IconGitBranch`；`case 'git'` |
+| `packages/bruno-app/src/components/Sidebar/Collections/Collection/CollectionRow/index.jsx` | Git 面板 | import `IconGitBranch`、`getGitPanelTab`；`openGitPanelTab`；菜单项 **Git**（id `git`） |
+| `packages/bruno-app/src/components/Sidebar/Sections/CollectionsSection/index.js` | Git 面板 | import `IconGitBranch`、`addTab`、`getGitPanelTab`；非默认 workspace 的菜单项 **Git (workspace)**（id `workspace-git`） |

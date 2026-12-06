@@ -12,7 +12,8 @@ import {
   IconSquareX,
   IconBox,
   IconChecks,
-  IconTerminal2
+  IconTerminal2,
+  IconGitBranch
 } from '@tabler/icons';
 
 import { newHttpRequest, saveAllWorkspaceDrafts } from 'providers/ReduxStore/slices/collections/actions';
@@ -26,6 +27,8 @@ import { OPEN_COLLECTION_PAGE } from 'utils/common/constants';
 import filter from 'lodash/filter';
 
 import MenuDropdown from 'ui/MenuDropdown';
+import { addTab } from 'providers/ReduxStore/slices/tabs';
+import { getGitPanelTab } from 'components/GitPanel/utils';
 import ActionIcon from 'ui/ActionIcon';
 import IconFolderDown from 'components/Icons/IconFolderDown';
 import ToolHint from 'components/ToolHint';
@@ -241,7 +244,19 @@ const CollectionsSection = () => {
       onClick: () => {
         dispatch(saveAllWorkspaceDrafts());
       }
-    }
+    },
+    ...(activeWorkspace?.type !== 'default' && activeWorkspace?.pathname && activeWorkspace?.scratchCollectionUid
+      ? [
+          {
+            id: 'workspace-git',
+            leftSection: IconGitBranch,
+            label: 'Git (workspace)',
+            onClick: () => {
+              dispatch(addTab(getGitPanelTab(activeWorkspace.scratchCollectionUid)));
+            }
+          }
+        ]
+      : [])
   ];
 
   const sectionActions = (

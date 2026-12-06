@@ -64,7 +64,7 @@ Hanuman 基于 upstream `dd0281d`（2026-10-19），比本仓库基线落后约 
 - 报错信息里的 token 要脱敏
 - 仓库本地 git config 里出现 proxy、sslverify、CA、resolve 这类设置时，拒绝带 token 访问
 
-待决定：Hanuman 没有复用上游 `utils/git.js`，而是自己写了一套模块。移植时要定下来，是保留两套，还是让面板改用上游函数。
+已决定：保留 Hanuman 自己的模块，不改用上游 `utils/git.js`，理由见 `docs/fork/specs/git-panel.md` 的设计决策。
 
 ### 4.2 数据驱动运行（CSV/JSON 每行一轮）
 
