@@ -4,6 +4,18 @@ Bruno — open-source API client (Electron + React + Redux).
 
 Bruno is an API **client**, not a server: it sends requests and handles responses (auth, params, headers, bodies, environments, cookies). Judge every behavior and edge case by "what should a *client* do here?" — surface malformed or hostile responses clearly and stay robust; don't enforce server-side correctness.
 
+## This repository is a fork
+
+A long-lived fork of `usebruno/bruno` (MIT) that adds features Bruno ships only in paid builds.
+Research, license findings and the porting map: `docs/fork/RESEARCH.md`. Per-feature specs:
+`docs/fork/specs/`. Upstream merges: `docs/fork/UPSTREAM-SYNC.md`.
+
+- Put fork features in new files and directories; change upstream files only at hook points, and
+  list every hook point in the table in `docs/fork/UPSTREAM-SYNC.md`.
+- Code ported from Hanuman (`toomanyitem/hanuman`, MIT) needs its attribution in the root `NOTICE`.
+- Never copy code from narado (AGPL-3.0) or from Bruno's paid builds — ideas only.
+- Keep internal names (`@usebruno/*`, `.bru`, `bruno.json`, `bru.*` script API) so upstream merges stay clean.
+
 ## Quick Commands
 
 ```bash
