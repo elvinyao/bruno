@@ -13,10 +13,12 @@ automatically when you launch from the project root.
 | Path | What it is | Loads |
 |------|------------|-------|
 | `CLAUDE.md` | Project overview — commands, key architecture, coding standards, index of rules/references. | Every session (auto). |
-| `rules/*.md` | Path-scoped engineering guidance: `architecture` (`@usebruno/*` dependency boundaries + manifests), `bruno-app-layout` (component directories, `src/ui` vs `src/components`), `redux-store`, `electron-ipc`, `sqlite` (`@usebruno/sqlite` — migrations, statements, per-statement IPC), `dsl-changes` (on-disk `.bru`/`.yml` format), `cross-platform`, `testing`, `conventions` (readability, reuse, replacement hygiene, comment/diff hygiene). | When Claude touches files matching each rule's `paths:`. |
+| `rules/*.md` | Path-scoped engineering guidance: `architecture` (`@usebruno/*` dependency boundaries + manifests), `bruno-app-layout` (component directories, `src/ui` vs `src/components`), `redux-store`, `electron-ipc`, `sqlite` (`@usebruno/sqlite` — migrations, statements, per-statement IPC), `dsl-changes` (on-disk `.bru`/`.yml` format), `cross-platform`, `testing`, `conventions` (readability, reuse, replacement hygiene, comment/diff hygiene), `software-design` (deep modules, information hiding, errors defined out of existence, design it twice), `ui-design` (UI copy, discriminated view state). | When Claude touches files matching each rule's `paths:`. |
 | `reference/architecture.md` | The monorepo map — request pipeline, sandbox, file formats, core types, dependency versions. Too big to auto-load. | On demand only (Claude reads it when a task needs it). |
 | `skills/code-review/` | `/code-review` — reviews the current branch/PR via focused lenses in parallel; takes base pointers from `.coderabbit.yaml`. | On invocation / when relevant. |
 | `skills/write-e2e-test/` | `/write-e2e-test` — writes a Playwright E2E test following Bruno's fixtures and conventions. | On invocation / when relevant. |
+| `skills/adr/` | `/adr` — drafts a `Proposed` fork Architecture Decision Record in `docs/fork/adr/` (two designs compared, verification rule). | On invocation only. |
+| `skills/state-machine-audit/` | `/state-machine-audit` — finds implicit state machines (flag clusters, partial-failure IPC flows) in a module and proposes tests. Read-only. | On invocation / when relevant. |
 | `settings.json` | Shared project settings, checked in for the team. Denies `Read` on `**/dist/**` so Claude works from `src/`, not generated bundles. | At startup, from the launch directory. |
 | `settings.local.json` | Your machine-specific overrides. Gitignored — never committed. | At startup, if present. |
 
@@ -43,6 +45,8 @@ Start Claude Code (`claude`) from the Bruno root and everything loads on its own
 ```bash
 /code-review            # review the current branch against main before pushing
 /write-e2e-test         # scaffold a Playwright spec under tests/
+/adr <slug>             # draft a design decision record under docs/fork/adr/
+/state-machine-audit <path>  # map implicit lifecycles and their failure paths
 ```
 
 Otherwise just work normally — Claude consults the rules on demand. Machine-specific overrides go

@@ -25,4 +25,11 @@ npm test --workspace=packages/bruno-electron
 
 | 文件 | 功能 | 改了什么 |
 |---|---|---|
-| — | — | — |
+| `.claude/CLAUDE.md` | Claude 配置 | "This repository is a fork" 一节；Quick Commands 和 Key Architecture 里的 e2e 路径改成 `e2e/`；"Detailed rules & references" 里列出 `software-design.md`、`ui-design.md`、`/adr`、`/state-machine-audit` |
+| `.claude/README.md` | Claude 配置 | "What's inside" 表和 "Everyday use" 里加上 fork 的 rules 和 skills |
+| `.claude/reference/architecture.md` | Claude 配置 | e2e 路径从 `tests/` 改成 `e2e/` |
+| `.claude/rules/conventions.md` | Claude 配置 | `paths:` 里的 e2e 目录改成 `e2e/**/*` |
+| `.claude/rules/testing.md` | Claude 配置 | `paths:` 和正文里的 e2e 路径改成 `e2e/` |
+| `.claude/skills/code-review/SKILL.md` | Claude 配置 | e2e 路径改成 `e2e/` |
+| `.claude/skills/code-review/reviewers/correctness.md`、`e2e-tests.md`、`security.md` | Claude 配置 | 同上 |
+| `.claude/skills/write-e2e-test/SKILL.md` | Claude 配置 | 同上 |

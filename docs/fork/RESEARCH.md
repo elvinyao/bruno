@@ -119,7 +119,7 @@ Secret Manager、Socket.IO/MQTT、压测、完整 Mock Server、Monitor、离线
 - 编辑在 `EnvironmentSettings` 和 `WorkspaceHome/WorkspaceEnvironments`，一次只能编辑一个环境
 - 环境可以设颜色；4.4.0 版加了多选和批量操作
 
-**痛点假设**（还没和用户确认，必须先采访）：
+**痛点假设**（采访前的猜测）：采访结论是认证类型不能随环境切换、只能整个集合一起切。先实现过一版“租户 + 凭据两级切换”（含 tab 级覆盖），代码保留在分支 `claude/pensive-pascal-dkkotm`，**没有合并**：用户确认不需要 tab 级覆盖后，改为更小的“可切换 .env 叠加”，规格见 `docs/fork/specs/switchable-dotenv.md`。
 1. 只有一个维度，"阶段 × 身份/租户"只能建 N×M 个环境
 2. 切换环境是整个集合一起切，没法按 tab 或按文件夹单独指定
 3. 看不出 `{{x}}` 的最终值来自哪一层
@@ -143,7 +143,7 @@ Secret Manager、Socket.IO/MQTT、压测、完整 Mock Server、Monitor、离线
 |---|---|---|---|
 | 1 | 数据驱动运行 | 移植 Hanuman | 第 4.2 节的 jest 测试；e2e：3 行 CSV 跑出 3 轮，app 和 CLI 结果一致 |
 | 2 | Git 面板 | 移植 Hanuman | `bruno-electron/tests/git-panel/*`（真实 bare repo）；e2e |
-| 3 | 环境改进 | 自己实现（**先采访**） | 解析逻辑写成 `bruno-common` 里的纯函数并做单元测试；e2e：切换后请求 URL 跟着变 |
+| 3 | 可切换 .env 叠加 | 自己实现，规格见 `docs/fork/specs/switchable-dotenv.md` | 见规格的验收标准 |
 | 4 | Secret Manager | 参考 narado 思路，自己实现 | 用假的 HTTP 层做单元测试；检查值不会落盘、不会出现在日志里 |
 
 明确不做：SSO/SCIM、许可证管理、私有集合仓库。这些都需要中心服务端。

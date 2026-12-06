@@ -85,7 +85,11 @@ module layout), `electron-ipc.md` (IPC handlers + startup), `redux-store.md` (sl
 patterns & gotchas), `cross-platform.md` (Windows file/process/path pitfalls), `dsl-changes.md`
 (on-disk `.bru`/`.yml` format & backward compat), `feature-parity.md` (co-related features —
 app↔CLI twins, converter/shim/level/protocol pairs), `conventions.md` (readability, reuse,
-replacement & pre-submit hygiene).
+replacement & pre-submit hygiene), `software-design.md` (deep modules, information hiding,
+errors defined out of existence), `ui-design.md` (UI copy & view-state modelling).
+
+Design decisions: draft with `/adr` into `docs/fork/adr/`; map hidden lifecycles and partial-failure
+paths with `/state-machine-audit`.
 
 Read on demand (not auto-loaded): `.claude/reference/architecture.md` — the monorepo map, request
 pipeline, sandbox, core types, and dependency versions. Consult it before cross-package or
