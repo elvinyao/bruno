@@ -55,7 +55,7 @@ headers {
   });
 
   afterEach(() => {
-    fs.rmSync(collectionDir, { recursive: true, force: true });
+    fs.rmSync(collectionDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
   });
 
   it('uses only .env without the flag', async () => {

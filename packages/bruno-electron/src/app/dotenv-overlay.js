@@ -19,10 +19,15 @@ const activeFiles = new ActiveDotEnvFiles();
 // collectionUid -> { collectionPath, files: Map<filename, vars> }, `.env` included
 const collections = new Map();
 
+// Windows paths are case-insensitive; elsewhere the watcher and the renderer use the same spelling.
+const samePath = (a, b) => {
+  const [left, right] = [path.resolve(a), path.resolve(b)];
+  return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
+};
+
 const findCollectionUid = (collectionPath) => {
-  const resolved = path.resolve(collectionPath);
   for (const [uid, state] of collections) {
-    if (path.resolve(state.collectionPath) === resolved) {
+    if (samePath(state.collectionPath, collectionPath)) {
       return uid;
     }
   }
@@ -40,19 +45,17 @@ const sendProcessEnv = (win, collectionUid, state, overlay) => {
 };
 
 /**
- * Recompute the overlay of one collection and hand it to the process-env store. When `notify` is
- * set, the renderer receives the merged collection variables as well, so the variables view and
- * code generation show the values requests will use.
+ * Recompute the overlay of one collection, hand it to the process-env store and send the renderer
+ * the merged collection variables, so the variables view and code generation show the values
+ * requests will use.
  */
-const applyOverlay = (win, collectionUid, { notify }) => {
+const applyOverlay = (win, collectionUid) => {
   const state = collections.get(collectionUid);
   const active = activeFiles.get(state.collectionPath);
   const overlay = (active && state.files.get(active)) || {};
 
   setDotEnvOverlayVars(collectionUid, overlay);
-  if (notify) {
-    sendProcessEnv(win, collectionUid, state, overlay);
-  }
+  sendProcessEnv(win, collectionUid, state, overlay);
 };
 
 const resetCollection = (collectionUid, collectionPath) => {
@@ -81,13 +84,17 @@ const onCollectionDotEnvFile = (win, collectionUid, collectionPath, filename, va
     state.files.delete(filename);
   }
 
-  const active = activeFiles.get(collectionPath);
+  const active = activeFiles.get(state.collectionPath);
   if (active && (filename === '.env' || filename === active)) {
-    applyOverlay(win, collectionUid, { notify: true });
+    applyOverlay(win, collectionUid);
   }
 };
 
-const getActiveDotEnvFile = (collectionPath) => activeFiles.get(collectionPath);
+// The choice is stored under the watcher's spelling of the collection path.
+const getActiveDotEnvFile = (collectionPath) => {
+  const collectionUid = findCollectionUid(collectionPath);
+  return activeFiles.get(collectionUid ? collections.get(collectionUid).collectionPath : collectionPath);
+};
 
 /**
  * Pick `.env.<name>` for an open collection, or clear the choice with `null`. The file must be one
@@ -106,8 +113,8 @@ const setActiveDotEnvFile = (win, collectionPath, filename) => {
     }
   }
 
-  activeFiles.set(collectionPath, filename);
-  applyOverlay(win, collectionUid, { notify: true });
+  activeFiles.set(collections.get(collectionUid).collectionPath, filename);
+  applyOverlay(win, collectionUid);
 };
 
 module.exports = {

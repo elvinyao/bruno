@@ -735,7 +735,7 @@ const handler = async function (argv) {
         Object.assign(processEnvVars, readDotEnvOverlay(collectionPath, dotenv));
       } catch (err) {
         console.error(chalk.red(err.message));
-        process.exit(err.exitCode);
+        process.exit(err.exitCode ?? constants.EXIT_STATUS.ERROR_INVALID_FILE);
       }
     }
 
