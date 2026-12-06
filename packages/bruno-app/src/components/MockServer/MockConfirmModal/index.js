@@ -12,6 +12,7 @@ const MockConfirmModal = ({
   confirmButtonColor,
   dataTestId,
   size = 'sm',
+  footerLeft,
   children
 }) => (
   <Portal>
@@ -29,6 +30,7 @@ const MockConfirmModal = ({
       disableCloseOnOutsideClick={closeDisabled}
       confirmButtonColor={confirmButtonColor}
       dataTestId={dataTestId}
+      footerLeft={footerLeft}
     >
       {children}
     </Modal>

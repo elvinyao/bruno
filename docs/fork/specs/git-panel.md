@@ -68,6 +68,11 @@ RESEARCH 第 4.1 节把这个问题留到了移植时决定。
 - 面板里的数据读取（diff、冲突、分支、token 列表）和集合挂载放进 `useGitQuery`、`useCollectionMount` 两个 hook；挂载失败时显示错误，不再循环重试
 - 修了丢弃改动时第二个确认框（有未保存的请求）不弹出的问题
 - 测试仓库在 clone 时设 `core.autocrlf=false`，Windows 上按字节比较的断言不受影响
+- 写操作共用 `repo.js` 的 `runLocked`（找仓库、检查路径、加锁、转换错误），远程列表的打码共用 `auth.js` 的 `redactRemotes`；去掉了没人调用的 `createBranch` 起点参数
+- 判断集合是否在仓库内时，Windows 路径（盘符或 UNC）不分大小写
+- 确认框复用上游的 `components/MockServer/MockConfirmModal`（加了 `footerLeft`），不再自带一份；没有把它挪到共享目录，因为改名会让三处上游 import 在合并时冲突
+- stash 输入框用 `ui/TextInput`
+- e2e 页面模块里的动作只用 `waitFor` 同步，断言都在 spec 里；套件自带工作区数据（`e2e/tests/git-panel/fixtures`、`init-user-data`）和 git 辅助函数，不再借用 `collection/git` 的
 - 没有带过来：Hanuman 的 CI job、`.gitignore` 的 `.omc/` 行、Hanuman 品牌
 
 ## 接线点

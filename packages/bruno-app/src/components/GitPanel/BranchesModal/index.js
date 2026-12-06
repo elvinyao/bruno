@@ -7,7 +7,7 @@ import ActionIcon from 'ui/ActionIcon';
 import Button from 'ui/Button';
 import TextInput from 'ui/TextInput';
 import useGitQuery from '../useGitQuery';
-import ConfirmModal from '../ConfirmModal';
+import ConfirmModal from 'components/MockServer/MockConfirmModal';
 
 const BranchesModal = ({ targetPath, status, busyAction, run, confirmDrafts, onClose }) => {
   const { data: branches, error: loadError, reload: loadBranches } = useGitQuery('branches', { targetPath }, 'Could not list branches');
@@ -115,8 +115,8 @@ const BranchesModal = ({ targetPath, status, busyAction, run, confirmDrafts, onC
           title="You have uncommitted changes"
           confirmText="Stash and switch"
           confirmButtonColor="primary"
-          testId="git-stash-and-switch"
-          onCancel={() => setPendingSwitch(null)}
+          dataTestId="git-stash-and-switch"
+          onClose={() => setPendingSwitch(null)}
           onConfirm={() => {
             const next = pendingSwitch;
             setPendingSwitch(null);
@@ -146,8 +146,9 @@ const BranchesModal = ({ targetPath, status, busyAction, run, confirmDrafts, onC
         <ConfirmModal
           title={branchToDelete.needsForce ? `${branchToDelete.name} is not merged` : `Delete ${branchToDelete.name}?`}
           confirmText={branchToDelete.needsForce ? 'Delete anyway' : 'Delete'}
-          testId="git-branch-delete-confirm"
-          onCancel={() => setBranchToDelete(null)}
+          confirmButtonColor="danger"
+          dataTestId="git-branch-delete-confirm"
+          onClose={() => setBranchToDelete(null)}
           onConfirm={() => {
             const { name, needsForce } = branchToDelete;
             setBranchToDelete(null);

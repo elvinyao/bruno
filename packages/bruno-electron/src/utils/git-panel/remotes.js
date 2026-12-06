@@ -1,5 +1,5 @@
-const { redactUrl, restoreRedactedUserinfo } = require('./auth');
-const { localGit, resolveRepo, requireRepo, withRepoLock, toGitError, assertSafeArg } = require('./repo');
+const { redactRemotes, restoreRedactedUserinfo } = require('./auth');
+const { localGit, resolveRepo, requireRepo, runLocked, toGitError, assertSafeArg } = require('./repo');
 
 const REMOTE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
@@ -13,23 +13,16 @@ const assertRemote = ({ name, url }, { requireUrl = true } = {}) => {
 const listRemotes = async (targetPath) => {
   const { repoRoot } = await requireRepo(targetPath);
   try {
-    const remotes = await localGit(repoRoot).getRemotes(true);
-    return remotes.map(({ name, refs }) => ({ name, url: redactUrl(refs.fetch || refs.push) }));
+    return redactRemotes(await localGit(repoRoot).getRemotes(true));
   } catch (error) {
     throw toGitError(error);
   }
 };
 
-const runRemoteCommand = async (targetPath, args) => {
-  const { repoRoot } = await requireRepo(targetPath);
-  return withRepoLock(repoRoot, async () => {
-    try {
-      await localGit(repoRoot).raw(args);
-    } catch (error) {
-      throw toGitError(error);
-    }
+const runRemoteCommand = (targetPath, args) =>
+  runLocked(targetPath, async ({ git }) => {
+    await git.raw(args);
   });
-};
 
 const addRemote = async (targetPath, remote = {}) => {
   assertRemote(remote);

@@ -46,3 +46,4 @@ npm test --workspace=packages/bruno-electron
 | `packages/bruno-app/src/components/Sidebar/Sections/CollectionsSection/index.js` | Git 面板 | import `IconGitBranch`、`addTab`、`getGitPanelTab`；非默认 workspace 的菜单项 **Git (workspace)**（id `workspace-git`） |
 | `packages/bruno-app/src/utils/snapshot/index.js` | Git 面板 | import `getGitPanelTab`；`SINGLETON_TAB_TYPES` 加 `'git'`；按类型恢复 uid 时 `git` 用 `getGitPanelTab(collection.uid).uid` |
 | `packages/bruno-electron/src/utils/filesystem.js` | 可切换 .env | `isValidDotEnvFilename` 上方一行注释，指向 CLI 的同一规则 |
+| `packages/bruno-app/src/components/MockServer/MockConfirmModal/index.js` | Git 面板 | 新增 `footerLeft` 参数并传给 `Modal`（Git 面板的确认框复用它） |

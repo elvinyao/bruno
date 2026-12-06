@@ -7,22 +7,29 @@ export const groupFiles = (files = []) => ({
   changes: files.filter((file) => !file.conflicted && file.unstaged)
 });
 
+// Windows paths (drive letter or UNC) ignore case, and git's realpath may spell a folder differently from the
+// path a collection was opened with. Paths are compared in this form, never displayed in it.
+const toComparablePath = (p) => {
+  const normalized = normalizePath(p);
+  return /^[a-z]:\//i.test(normalized) || normalized.startsWith('//') ? normalized.toLowerCase() : normalized;
+};
+
 // The main process reports the repo root as a real path (macOS: /private/var/...), while collections keep the
 // path they were opened with. Deriving the root from the panel's own path keeps both on the same spelling.
 export const getRepoRootInAppPaths = (targetPath, scope) => {
   const target = normalizePath(targetPath);
   if (!scope || scope === '.') return target;
-  return target.endsWith(`/${scope}`) ? target.slice(0, -(scope.length + 1)) : target;
+  return toComparablePath(target).endsWith(toComparablePath(`/${scope}`)) ? target.slice(0, -(scope.length + 1)) : target;
 };
 
 const isInsideFolder = (candidate, folder) => {
-  const candidatePath = normalizePath(candidate);
+  const candidatePath = toComparablePath(candidate);
   return candidatePath === folder || candidatePath.startsWith(`${folder}/`);
 };
 
 export const countUnsavedDraftsInRepo = (collections = [], repoRoot) => {
   if (!repoRoot) return 0;
-  const root = normalizePath(repoRoot);
+  const root = toComparablePath(repoRoot);
   return collections
     .filter((collection) => collection.pathname && isInsideFolder(collection.pathname, root))
     .reduce((count, collection) => {

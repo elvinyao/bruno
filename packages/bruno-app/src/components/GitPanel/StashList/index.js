@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { IconArchive, IconArrowUpRight, IconCheck, IconTrash } from '@tabler/icons';
 import ActionIcon from 'ui/ActionIcon';
 import Button from 'ui/Button';
-import ConfirmModal from '../ConfirmModal';
+import TextInput from 'ui/TextInput';
+import ConfirmModal from 'components/MockServer/MockConfirmModal';
 import StyledWrapper from './StyledWrapper';
 
 const StashList = ({ stashes, hasChanges, busyAction, onStash, run }) => {
@@ -18,8 +19,9 @@ const StashList = ({ stashes, hasChanges, busyAction, onStash, run }) => {
     <StyledWrapper className="p-3 flex flex-col gap-2" data-testid="git-stashes">
       <div className="text-xs font-semibold uppercase opacity-70">Stashes</div>
       <div className="flex gap-2">
-        <input
-          className="stash-message flex-1"
+        <TextInput
+          className="flex-1"
+          size="sm"
           placeholder="Stash message (optional)"
           value={message}
           onChange={(event) => setMessage(event.target.value)}
@@ -47,8 +49,9 @@ const StashList = ({ stashes, hasChanges, busyAction, onStash, run }) => {
         <ConfirmModal
           title="Drop stash?"
           confirmText="Drop"
-          testId="git-stash-drop-confirm"
-          onCancel={() => setStashToDrop(null)}
+          confirmButtonColor="danger"
+          dataTestId="git-stash-drop-confirm"
+          onClose={() => setStashToDrop(null)}
           onConfirm={() => {
             const { index, hash } = stashToDrop;
             setStashToDrop(null);

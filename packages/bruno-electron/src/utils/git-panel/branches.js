@@ -1,4 +1,4 @@
-const { localGit, requireRepo, withRepoLock, toGitError, assertSafeArg, assertBranchName } = require('./repo');
+const { localGit, requireRepo, runLocked, toGitError, assertSafeArg, assertBranchName } = require('./repo');
 
 const parseTrack = (track) => ({
   ahead: Number((track.match(/ahead (\d+)/) || [])[1] || 0),
@@ -40,22 +40,10 @@ const listBranches = async (targetPath) => {
   }
 };
 
-const withBranchLock = async (targetPath, fn) => {
-  const { repoRoot } = await requireRepo(targetPath);
-  return withRepoLock(repoRoot, async () => {
-    try {
-      return await fn(localGit(repoRoot), repoRoot);
-    } catch (error) {
-      throw toGitError(error);
-    }
-  });
-};
-
-const createBranch = async (targetPath, { name, startPoint } = {}) =>
-  withBranchLock(targetPath, async (git, repoRoot) => {
+const createBranch = (targetPath, { name } = {}) =>
+  runLocked(targetPath, async ({ git, repoRoot }) => {
     await assertBranchName(repoRoot, name);
-    if (startPoint) assertSafeArg(startPoint, 'Start point');
-    return git.raw(['checkout', '-b', name, ...(startPoint ? [startPoint] : []), '--']);
+    return git.raw(['checkout', '-b', name, '--']);
   });
 
 const refExists = async (git, ref) => {
@@ -68,8 +56,8 @@ const refExists = async (git, ref) => {
 };
 
 // A remote branch with no local twin is checked out as a new local branch that tracks it.
-const checkoutBranch = async (targetPath, { name } = {}) =>
-  withBranchLock(targetPath, async (git) => {
+const checkoutBranch = (targetPath, { name } = {}) =>
+  runLocked(targetPath, async ({ git }) => {
     assertSafeArg(name, 'Branch name');
     if (await refExists(git, `refs/heads/${name}`)) {
       return git.raw(['checkout', name, '--']);
@@ -84,8 +72,8 @@ const checkoutBranch = async (targetPath, { name } = {}) =>
     throw new Error(`Branch not found: ${name}`);
   });
 
-const deleteBranch = async (targetPath, { name, force = false } = {}) =>
-  withBranchLock(targetPath, async (git) => {
+const deleteBranch = (targetPath, { name, force = false } = {}) =>
+  runLocked(targetPath, async ({ git }) => {
     assertSafeArg(name, 'Branch name');
     if ((await getCurrentBranch(git)) === name) {
       throw new Error('Switch to another branch before deleting this one');

@@ -151,6 +151,20 @@ const assertPathsInScope = (scope, paths) => {
   }
 };
 
+// A write under the repository lock. `paths` are checked against the collection's folder before waiting for the
+// lock, and whatever fails inside comes back as git's own message.
+const runLocked = async (targetPath, fn, { paths } = {}) => {
+  const { repoRoot, scope } = await requireRepo(targetPath);
+  if (paths) assertPathsInScope(scope, paths);
+  return withRepoLock(repoRoot, async () => {
+    try {
+      return await fn({ git: localGit(repoRoot), repoRoot, scope });
+    } catch (error) {
+      throw toGitError(error);
+    }
+  });
+};
+
 module.exports = {
   localGit,
   networkGit,
@@ -158,6 +172,7 @@ module.exports = {
   resolveRepo,
   requireRepo,
   withRepoLock,
+  runLocked,
   getOperation,
   assertSafeArg,
   assertBranchName,

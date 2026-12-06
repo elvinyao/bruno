@@ -49,6 +49,9 @@ const redactUrl = (url) => {
   });
 };
 
+// simple-git's getRemotes(true) entries, as the renderer may see them
+const redactRemotes = (remotes) => remotes.map(({ name, refs }) => ({ name, url: redactUrl(refs.fetch || refs.push) }));
+
 const URL_PARTS = /^([a-z][a-z0-9+.-]*:\/\/)(?:([^/@\s]+)@)?([^/\s]*)/i;
 
 // A URL edited in the app starts from its redacted form; put the stored credentials back instead of saving "***",
@@ -81,6 +84,7 @@ module.exports = {
   credentialConfig,
   credentialEnv,
   redactUrl,
+  redactRemotes,
   restoreRedactedUserinfo,
   scrubSecrets
 };

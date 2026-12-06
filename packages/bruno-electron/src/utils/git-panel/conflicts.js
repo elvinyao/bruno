@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { localGit, requireRepo, withRepoLock, toGitError, getOperation, assertPathsInScope } = require('./repo');
+const { localGit, runLocked, getOperation } = require('./repo');
 
 // Index stage 2 is the side checked out when the operation stopped ("ours"), stage 3 the side being applied
 // ("theirs"). During a rebase that means upstream and your commit, so the UI names them Current and Incoming.
@@ -60,19 +60,11 @@ const writeWithoutFollowingLinks = (fullPath, content) => {
 const matchLineEndings = (content, original) =>
   original && original.includes('\r\n') ? content.replace(/\r?\n/g, '\r\n') : content;
 
-const withConflictFile = async (targetPath, filePath, fn) => {
-  const { repoRoot, scope } = await requireRepo(targetPath);
-  assertPathsInScope(scope, [filePath]);
-  return withRepoLock(repoRoot, async () => {
-    try {
-      const git = localGit(repoRoot);
-      const fullPath = await resolveConflictFilePath(git, repoRoot, filePath);
-      return await fn(git, repoRoot, fullPath);
-    } catch (error) {
-      throw toGitError(error);
-    }
-  });
-};
+const withConflictFile = (targetPath, filePath, fn) =>
+  runLocked(targetPath, async ({ git, repoRoot }) => {
+    const fullPath = await resolveConflictFilePath(git, repoRoot, filePath);
+    return fn(git, repoRoot, fullPath);
+  }, { paths: [filePath] });
 
 const getConflict = (targetPath, { path: filePath } = {}) =>
   withConflictFile(targetPath, filePath, async (git, repoRoot, fullPath) => {
@@ -112,20 +104,14 @@ const resolveConflict = (targetPath, { path: filePath, choice, content } = {}) =
     return git.raw(['add', '--', filePath]);
   });
 
-const withOperation = async (targetPath, fn) => {
-  const { repoRoot } = await requireRepo(targetPath);
-  return withRepoLock(repoRoot, async () => {
+const withOperation = (targetPath, fn) =>
+  runLocked(targetPath, async ({ repoRoot }) => {
     const operation = await getOperation(repoRoot);
     if (!operation) {
       throw new Error('No merge or rebase in progress');
     }
-    try {
-      return await fn(operation, repoRoot);
-    } catch (error) {
-      throw toGitError(error);
-    }
+    return fn(operation, repoRoot);
   });
-};
 
 const continueOperation = (targetPath) =>
   withOperation(targetPath, async (operation, repoRoot) => {

@@ -20,6 +20,20 @@ describe('GitPanel utils', () => {
     expect(getRepoRootInAppPaths('/var/x/repo', '.')).toBe('/var/x/repo');
   });
 
+  test('Windows paths match whatever their case, POSIX paths do not', () => {
+    expect(getRepoRootInAppPaths('C:\\Work\\Repo\\API\\col', 'api/col')).toBe('C:/Work/Repo');
+    expect(getRepoRootInAppPaths('/var/x/Repo/API', 'api')).toBe('/var/x/Repo/API');
+
+    const collections = [
+      { pathname: 'c:\\work\\repo\\api', items: [{ draft: {} }] },
+      { pathname: '\\\\server\\share\\Repo\\api', items: [{ draft: {} }] },
+      { pathname: '/Repo/api', items: [{ draft: {} }] }
+    ];
+    expect(countUnsavedDraftsInRepo(collections, 'C:\\Work\\Repo')).toBe(1);
+    expect(countUnsavedDraftsInRepo(collections, '\\\\SERVER\\Share\\repo')).toBe(1);
+    expect(countUnsavedDraftsInRepo(collections, '/repo')).toBe(0);
+  });
+
   test('countUnsavedDraftsInRepo counts drafts of collections inside the repo only', () => {
     const collections = [
       { pathname: '/repo/api', draft: { root: {} }, items: [{ draft: {} }, { items: [{ draft: {} }, {}] }] },

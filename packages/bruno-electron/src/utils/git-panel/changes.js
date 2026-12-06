@@ -1,27 +1,15 @@
 const { getWorkingFileContentForVisualDiff } = require('../git');
-const { localGit, requireRepo, withRepoLock, toGitError, assertPathsInScope } = require('./repo');
-
-const runInScope = async (targetPath, paths, fn) => {
-  const { repoRoot, scope } = await requireRepo(targetPath);
-  assertPathsInScope(scope, paths);
-  return withRepoLock(repoRoot, async () => {
-    try {
-      return await fn(localGit(repoRoot), repoRoot);
-    } catch (error) {
-      throw toGitError(error);
-    }
-  });
-};
+const { requireRepo, runLocked, toGitError, assertPathsInScope } = require('./repo');
 
 const stageFiles = (targetPath, paths) =>
-  runInScope(targetPath, paths, (git) => git.raw(['add', '-A', '--', ...paths]));
+  runLocked(targetPath, ({ git }) => git.raw(['add', '-A', '--', ...paths]), { paths });
 
 // `reset -- <paths>` without a commit argument also works on an unborn branch, before the first commit.
 const unstageFiles = (targetPath, paths) =>
-  runInScope(targetPath, paths, (git) => git.raw(['reset', '-q', '--', ...paths]));
+  runLocked(targetPath, ({ git }) => git.raw(['reset', '-q', '--', ...paths]), { paths });
 
 const discardFiles = (targetPath, paths) =>
-  runInScope(targetPath, paths, async (git) => {
+  runLocked(targetPath, async ({ git }) => {
     const status = await git.status(['--', ...paths]);
     const untracked = status.files.filter((file) => file.index === '?').map((file) => file.path);
     const conflicted = status.conflicted;
@@ -35,21 +23,15 @@ const discardFiles = (targetPath, paths) =>
     if (untracked.length) {
       await git.raw(['clean', '-f', '-q', '--', ...untracked]);
     }
-  });
+  }, { paths });
 
 const commit = async (targetPath, message) => {
   if (typeof message !== 'string' || !message.trim()) {
     throw new Error('Commit message is required');
   }
-  const { repoRoot } = await requireRepo(targetPath);
-  return withRepoLock(repoRoot, async () => {
-    const git = localGit(repoRoot);
-    try {
-      await git.raw(['commit', '-m', message.trim()]);
-      return { commit: (await git.revparse(['HEAD'])).trim() };
-    } catch (error) {
-      throw toGitError(error);
-    }
+  return runLocked(targetPath, async ({ git }) => {
+    await git.raw(['commit', '-m', message.trim()]);
+    return { commit: (await git.revparse(['HEAD'])).trim() };
   });
 };
 

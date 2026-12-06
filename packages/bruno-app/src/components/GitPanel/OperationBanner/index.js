@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import Button from 'ui/Button';
-import ConfirmModal from '../ConfirmModal';
+import ConfirmModal from 'components/MockServer/MockConfirmModal';
 import StyledWrapper from './StyledWrapper';
 
 const OperationBanner = ({ operation, conflictCount, busyAction, run }) => {
@@ -31,8 +31,9 @@ const OperationBanner = ({ operation, conflictCount, busyAction, run }) => {
         <ConfirmModal
           title={`Abort the ${operation}?`}
           confirmText="Abort"
-          testId="git-abort-confirm"
-          onCancel={() => setConfirmAbort(false)}
+          confirmButtonColor="danger"
+          dataTestId="git-abort-confirm"
+          onClose={() => setConfirmAbort(false)}
           onConfirm={() => {
             setConfirmAbort(false);
             run('abort');

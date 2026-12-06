@@ -1,5 +1,5 @@
 const { listStashes: listUpstreamStashes } = require('../git');
-const { localGit, requireRepo, withRepoLock, toGitError } = require('./repo');
+const { requireRepo, runLocked, toGitError } = require('./repo');
 
 const assertStashIndex = (index) => {
   if (!Number.isInteger(index) || index < 0) {
@@ -7,20 +7,9 @@ const assertStashIndex = (index) => {
   }
 };
 
-const runStash = async (targetPath, fn) => {
-  const { repoRoot, scope } = await requireRepo(targetPath);
-  return withRepoLock(repoRoot, async () => {
-    try {
-      return await fn(localGit(repoRoot), scope);
-    } catch (error) {
-      throw toGitError(error);
-    }
-  });
-};
-
 // Scoped to the collection by default; the branch-switch prompt stashes the whole repo because checkout needs a clean tree.
 const stashPush = (targetPath, { message, repoWide = false } = {}) =>
-  runStash(targetPath, async (git, scope) => {
+  runLocked(targetPath, async ({ git, scope }) => {
     const pathspec = repoWide ? [] : ['--', scope];
     const status = await git.status(pathspec);
     if (status.files.length === 0) {
@@ -45,7 +34,7 @@ const stashCommand = (command) => async (targetPath, { index, hash } = {}) => {
   if (typeof hash !== 'string' || !/^[0-9a-f]{7,64}$/i.test(hash)) {
     throw new Error('Stash hash is not valid');
   }
-  return runStash(targetPath, async (git) => {
+  return runLocked(targetPath, async ({ git }) => {
     const ref = `stash@{${index}}`;
     const current = (await git.raw(['rev-parse', ref])).trim();
     if (!current.startsWith(hash) && !hash.startsWith(current)) {

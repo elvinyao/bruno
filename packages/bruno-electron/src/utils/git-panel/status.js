@@ -1,4 +1,4 @@
-const { redactUrl } = require('./auth');
+const { redactRemotes } = require('./auth');
 const { localGit, resolveRepo, getOperation, toGitError } = require('./repo');
 
 const CONFLICT_PAIRS = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU']);
@@ -66,11 +66,11 @@ const getPanelStatus = async (targetPath) => {
       // a commit takes the whole index, so files staged elsewhere in the repo go in too
       stagedOutsideScope: whole.files.filter((file) => toStagedCode(file.index) && !scoped.files.some((f) => f.path === file.path)).length,
       files: scoped.files.map(toPanelFile),
-      remotes: remotes.map(({ name, refs }) => ({ name, url: redactUrl(refs.fetch || refs.push) }))
+      remotes: redactRemotes(remotes)
     };
   } catch (error) {
     throw toGitError(error);
   }
 };
 
-module.exports = { getPanelStatus, hasHeadCommit };
+module.exports = { getPanelStatus };

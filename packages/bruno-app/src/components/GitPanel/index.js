@@ -17,7 +17,7 @@ import ConflictResolver from './ConflictResolver';
 import BranchesModal from './BranchesModal';
 import RemotesModal from './RemotesModal';
 import CredentialsModal from './CredentialsModal';
-import ConfirmModal from './ConfirmModal';
+import ConfirmModal from 'components/MockServer/MockConfirmModal';
 import StyledWrapper from './StyledWrapper';
 
 const GitPanelContent = ({ targetPath }) => {
@@ -160,7 +160,9 @@ const GitPanelContent = ({ targetPath }) => {
         <ConfirmModal
           title={pendingConfirm.title}
           confirmText={pendingConfirm.confirmText}
-          onCancel={() => {
+          confirmButtonColor="danger"
+          dataTestId="git-confirm"
+          onClose={() => {
             setPendingConfirm(null);
             pendingConfirm.onCancel();
           }}
