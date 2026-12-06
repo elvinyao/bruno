@@ -1,7 +1,21 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from '../../playwright';
-import { hasGitInstalled, runGit } from '../collection/git/helpers';
+
+const hasGitInstalled = () => {
+  try {
+    execFileSync('git', ['--version'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+export const runGit = (cwd: string, args: string[]) =>
+  execFileSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
+
+export const currentGitBranch = (repoPath: string) => runGit(repoPath, ['rev-parse', '--abbrev-ref', 'HEAD']);
 
 export const pingBru = (url: string) => `meta {
   name: ping

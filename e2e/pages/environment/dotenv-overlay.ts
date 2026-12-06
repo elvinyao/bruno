@@ -1,6 +1,6 @@
-import { test, expect, Page } from '../../playwright';
+import { test, Page } from '../../playwright';
 
-const buildLocators = (page: Page) => ({
+export const buildDotEnvOverlayLocators = (page: Page) => ({
   trigger: () => page.getByTestId('dotenv-overlay-trigger'),
   option: (id: string) => page.getByTestId(`dotenv-overlay-menu-${id.toLowerCase()}`)
 });
@@ -12,18 +12,10 @@ const buildLocators = (page: Page) => ({
  */
 export const selectDotEnvOverlay = async (page: Page, filename: string | null) => {
   await test.step(`Select .env overlay ${filename ?? 'None'}`, async () => {
-    const locators = buildLocators(page);
+    const locators = buildDotEnvOverlayLocators(page);
+    const option = locators.option(filename ?? 'none');
     await locators.trigger().click();
-    await locators.option(filename ?? 'none').click();
-    await expect(locators.trigger()).toHaveText(filename ?? '.env');
+    await option.click();
+    await option.waitFor({ state: 'hidden' });
   });
-};
-
-/**
- * Assert the `.env` overlay shown in the collection header.
- * @param page - The page object
- * @param label - The picked file name, or `.env` when none is picked
- */
-export const expectDotEnvOverlay = async (page: Page, label: string) => {
-  await expect(buildLocators(page).trigger()).toHaveText(label);
 };

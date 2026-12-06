@@ -12,11 +12,15 @@ import {
   openGitPanel,
   openWorkspaceGitPanel
 } from '../../pages/git/git-panel';
-import { runGit } from '../collection/git/helpers';
-import { requireGit, setupRepos } from './helpers';
+import { readSnapshot } from '../../utils';
+import { requireGit, runGit, setupRepos } from './helpers';
 
-const workspaceFixture = path.join(__dirname, '../collection/git/fixtures/clone-workspace');
-const workspaceUserData = path.join(__dirname, '../collection/git/init-user-data');
+const workspaceFixture = path.join(__dirname, 'fixtures/workspace');
+const workspaceUserData = path.join(__dirname, 'init-user-data');
+
+const snapshotHasGitTab = (userDataPath: string) =>
+  (readSnapshot(userDataPath)?.collections ?? []).some((collection: any) =>
+    (collection?.tabs ?? []).some((tab: any) => tab?.type === 'git'));
 
 test.describe('Git panel: workspace and restart', () => {
   test('the workspace Git tab shows the workspace repository', async ({ launchElectronApp, createTmpDir }) => {
@@ -30,11 +34,17 @@ test.describe('Git panel: workspace and restart', () => {
     try {
       const page = await waitForReadyPage(app);
       const gitPanel = buildGitPanelLocators(page);
-      await switchWorkspace(page, 'Clone WS');
-      await openWorkspaceGitPanel(page);
-      await expect(gitPanel.currentBranch()).toHaveText('main');
-      await expect(gitPanel.fileRow('changes', 'workspace.yml')).toBeVisible();
-      await expect(gitPanel.error()).toHaveCount(0);
+
+      await test.step('open the Git tab of the workspace', async () => {
+        await switchWorkspace(page, 'Git Panel WS');
+        await openWorkspaceGitPanel(page);
+      });
+
+      await test.step('it lists the uncommitted workspace file', async () => {
+        await expect(gitPanel.currentBranch()).toHaveText('main');
+        await expect(gitPanel.fileRow('changes', 'workspace.yml')).toBeVisible();
+        await expect(gitPanel.error()).toHaveCount(0);
+      });
     } finally {
       await closeElectronApp(app);
     }
@@ -48,13 +58,14 @@ test.describe('Git panel: workspace and restart', () => {
 
     const first = await launchElectronApp({ userDataPath });
     try {
-      const page = await waitForReadyPage(first);
-      await openCollectionFromDialog(page, first, repos.collectionA);
-      await expect(buildCommonLocators(page).sidebar.collection(collection)).toBeVisible({ timeout: 30000 });
-      await openGitPanel(page, collection);
-      await expect(buildGitPanelLocators(page).currentBranch()).toHaveText('main');
-      // let the debounced snapshot persist the open tabs before quitting
-      await page.waitForTimeout(2500);
+      await test.step('open the Git tab and let the snapshot save it', async () => {
+        const page = await waitForReadyPage(first);
+        await openCollectionFromDialog(page, first, repos.collectionA);
+        await expect(buildCommonLocators(page).sidebar.collection(collection)).toBeVisible({ timeout: 30000 });
+        await openGitPanel(page, collection);
+        await expect(buildGitPanelLocators(page).currentBranch()).toHaveText('main');
+        await expect.poll(() => snapshotHasGitTab(userDataPath), { timeout: 15000 }).toBe(true);
+      });
     } finally {
       await closeElectronApp(first);
     }
@@ -63,13 +74,18 @@ test.describe('Git panel: workspace and restart', () => {
     try {
       const page = await waitForReadyPage(second);
       const gitPanel = buildGitPanelLocators(page);
-      await openCollection(page, collection);
-      await gitPanel.tab().click();
-      await expect(gitPanel.currentBranch()).toHaveText('main');
-      await expect(gitPanel.error()).toHaveCount(0);
 
-      await openGitPanel(page, collection);
-      await expect(gitPanel.tab()).toHaveCount(1);
+      await test.step('the restored tab reads the repository', async () => {
+        await openCollection(page, collection);
+        await gitPanel.tab().click();
+        await expect(gitPanel.currentBranch()).toHaveText('main');
+        await expect(gitPanel.error()).toHaveCount(0);
+      });
+
+      await test.step('opening Git again reuses the restored tab', async () => {
+        await openGitPanel(page, collection);
+        await expect(gitPanel.tab()).toHaveCount(1);
+      });
     } finally {
       await closeElectronApp(second);
     }

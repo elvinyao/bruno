@@ -20,8 +20,7 @@ import {
   pushBranch,
   stageFile
 } from '../../pages/git/git-panel';
-import { runGit } from '../collection/git/helpers';
-import { requireGit, setupRepos } from './helpers';
+import { requireGit, runGit, setupRepos } from './helpers';
 
 const COLLECTION = 'Git Panel Push Pull';
 
@@ -49,6 +48,7 @@ test.describe('Git panel: commit, push and pull', () => {
       await commitStaged(page, 'change url from A');
       await expect(gitPanel.ahead()).toHaveAttribute('data-count', '1');
       await pushBranch(page);
+      await expect(gitPanel.ahead()).toHaveAttribute('data-count', '0');
 
       // the commit really reached the bare remote, not only the panel's counters
       expect(runGit(repos.remote, ['log', '-1', '--format=%s', 'main'])).toBe('change url from A');
