@@ -1,10 +1,10 @@
-import React, { useEffect, useState } from 'react';
-import { useDispatch, useSelector } from 'react-redux';
-import { mountCollection } from 'providers/ReduxStore/slices/collections/actions';
+import React, { useState } from 'react';
+import { useSelector } from 'react-redux';
 import ErrorBanner from 'ui/ErrorBanner';
 import Button from 'ui/Button';
 import GitNotFoundModal from 'components/Git/GitNotFoundModal';
 import useGitPanel from './useGitPanel';
+import useCollectionMount from './useCollectionMount';
 import { groupFiles, countUnsavedDraftsInRepo, getRepoRootInAppPaths } from './utils';
 import Toolbar from './Toolbar';
 import NotARepo from './NotARepo';
@@ -161,12 +161,13 @@ const GitPanelContent = ({ targetPath }) => {
           title={pendingConfirm.title}
           confirmText={pendingConfirm.confirmText}
           onCancel={() => {
-            pendingConfirm.onCancel();
             setPendingConfirm(null);
+            pendingConfirm.onCancel();
           }}
           onConfirm={() => {
-            pendingConfirm.onConfirm();
+            // Cleared first: the confirmed action may open the next prompt (discard, then unsaved drafts).
             setPendingConfirm(null);
+            pendingConfirm.onConfirm();
           }}
         >
           {pendingConfirm.message}
@@ -177,7 +178,6 @@ const GitPanelContent = ({ targetPath }) => {
 };
 
 const GitPanel = ({ collection }) => {
-  const dispatch = useDispatch();
   const gitVersion = useSelector((state) => state.app.gitVersion);
   const workspaces = useSelector((state) => state.workspaces.workspaces);
   const [showGitHelp, setShowGitHelp] = useState(false);
@@ -186,22 +186,17 @@ const GitPanel = ({ collection }) => {
   const workspace = workspaces.find((w) => w.scratchCollectionUid === collection.uid);
   const targetPath = workspace ? workspace.pathname : collection.pathname;
 
-  // The main process accepts Git calls only for collections it is watching, which starts when the collection
-  // mounts. A tab restored after a restart can be shown before that, so mount it and wait.
-  const waitingForMount = !workspace && collection.mountStatus !== 'mounted';
-  useEffect(() => {
-    if (!workspace && collection.mountStatus !== 'mounted' && collection.mountStatus !== 'mounting') {
-      dispatch(mountCollection({
-        collectionUid: collection.uid,
-        collectionPathname: collection.pathname,
-        brunoConfig: collection.brunoConfig
-      }));
-    }
-  }, [workspace, collection.mountStatus, collection.uid, collection.pathname, collection.brunoConfig, dispatch]);
+  const mount = useCollectionMount(collection, !workspace);
+  const waitingForMount = mount.state !== 'ready';
 
   return (
     <StyledWrapper className="flex flex-col h-full" data-testid="git-panel" data-target={targetPath}>
-      {waitingForMount && <div className="p-4 text-sm opacity-70">Loading the collection…</div>}
+      {mount.state === 'mounting' && <div className="p-4 text-sm opacity-70">Loading the collection…</div>}
+      {mount.state === 'failed' && (
+        <div data-testid="git-error">
+          <ErrorBanner errors={[{ title: 'Git', message: mount.error }]} />
+        </div>
+      )}
       {!waitingForMount && gitVersion && <GitPanelContent key={targetPath} targetPath={targetPath} />}
       {!waitingForMount && !gitVersion && (
         <div className="flex flex-col items-center gap-3 p-8 text-sm" data-testid="git-missing">

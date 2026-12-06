@@ -28,7 +28,7 @@ import filter from 'lodash/filter';
 
 import MenuDropdown from 'ui/MenuDropdown';
 import { addTab } from 'providers/ReduxStore/slices/tabs';
-import { getGitPanelTab } from 'components/GitPanel/utils';
+import { getGitPanelTab } from 'utils/tabs/git-panel';
 import ActionIcon from 'ui/ActionIcon';
 import IconFolderDown from 'components/Icons/IconFolderDown';
 import ToolHint from 'components/ToolHint';

@@ -67,6 +67,9 @@ test.describe('Git panel: workspace and restart', () => {
       await gitPanel.tab().click();
       await expect(gitPanel.currentBranch()).toHaveText('main');
       await expect(gitPanel.error()).toHaveCount(0);
+
+      await openGitPanel(page, collection);
+      await expect(gitPanel.tab()).toHaveCount(1);
     } finally {
       await closeElectronApp(second);
     }

@@ -44,3 +44,5 @@ npm test --workspace=packages/bruno-electron
 | `packages/bruno-app/src/components/RequestTabs/RequestTab/SpecialTab.js` | Git 面板 | import `IconGitBranch`；`case 'git'` |
 | `packages/bruno-app/src/components/Sidebar/Collections/Collection/CollectionRow/index.jsx` | Git 面板 | import `IconGitBranch`、`getGitPanelTab`；`openGitPanelTab`；菜单项 **Git**（id `git`） |
 | `packages/bruno-app/src/components/Sidebar/Sections/CollectionsSection/index.js` | Git 面板 | import `IconGitBranch`、`addTab`、`getGitPanelTab`；非默认 workspace 的菜单项 **Git (workspace)**（id `workspace-git`） |
+| `packages/bruno-app/src/utils/snapshot/index.js` | Git 面板 | import `getGitPanelTab`；`SINGLETON_TAB_TYPES` 加 `'git'`；按类型恢复 uid 时 `git` 用 `getGitPanelTab(collection.uid).uid` |
+| `packages/bruno-electron/src/utils/filesystem.js` | 可切换 .env | `isValidDotEnvFilename` 上方一行注释，指向 CLI 的同一规则 |

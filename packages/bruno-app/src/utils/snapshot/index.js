@@ -1,6 +1,7 @@
 import { findItemInCollection, findItemInCollectionByPathname } from 'utils/collections';
 import path, { normalizePath } from 'utils/common/path';
 import { uuid } from 'utils/common';
+import { getGitPanelTab } from 'utils/tabs/git-panel';
 
 const normalizeTabType = (type) => {
   if (type === 'mock-server-dashboard' || type === 'mocker') {
@@ -24,7 +25,8 @@ const SINGLETON_TAB_TYPES = new Set([
   'workspaceEnvironments',
   'openapi-sync',
   'openapi-spec',
-  'mock-server'
+  'mock-server',
+  'git'
 ]);
 
 const NON_REPLACEABLE_SINGLETON_TAB_TYPES = new Set([
@@ -765,6 +767,8 @@ export const deserializeTab = (snapshotTab, collection) => {
       tab.uid = `${collection.uid}-environment-settings`;
     } else if (type === 'global-environment-settings') {
       tab.uid = `${collection.uid}-global-environment-settings`;
+    } else if (type === 'git') {
+      tab.uid = getGitPanelTab(collection.uid).uid;
     } else if (NON_REPLACEABLE_SINGLETON_TAB_TYPES.has(type)) {
       tab.uid = uuid();
     } else {

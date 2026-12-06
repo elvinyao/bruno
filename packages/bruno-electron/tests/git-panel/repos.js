@@ -48,7 +48,8 @@ const createRemoteAndClones = (names = ['a', 'b']) => {
   const clones = {};
   names.forEach((name, index) => {
     const clone = path.join(root, name);
-    git(root, ['clone', remote, clone]);
+    // Git for Windows defaults to autocrlf=true; set it off before checkout, the tests compare bytes
+    git(root, ['clone', '-c', 'core.autocrlf=false', remote, clone]);
     configureIdentity(clone);
     if (index === 0) {
       git(clone, ['symbolic-ref', 'HEAD', 'refs/heads/main']);

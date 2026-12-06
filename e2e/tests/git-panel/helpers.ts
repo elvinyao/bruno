@@ -52,7 +52,8 @@ export const setupRepos = (tmpDir: string, collectionName: string) => {
     runGit(clone, ['config', 'commit.gpgsign', 'false']);
   };
 
-  runGit(tmpDir, ['clone', remote, a]);
+  // Git for Windows defaults to autocrlf=true; set it off before checkout, the specs compare bytes
+  runGit(tmpDir, ['clone', '-c', 'core.autocrlf=false', remote, a]);
   configure(a);
   runGit(a, ['symbolic-ref', 'HEAD', 'refs/heads/main']);
   writeFile(a, 'collection/bruno.json', JSON.stringify({ version: '1', name: collectionName, type: 'collection' }, null, 2));
@@ -60,7 +61,7 @@ export const setupRepos = (tmpDir: string, collectionName: string) => {
   commitAll(a, 'initial collection');
   runGit(a, ['push', '-u', 'origin', 'main']);
 
-  runGit(tmpDir, ['clone', remote, b]);
+  runGit(tmpDir, ['clone', '-c', 'core.autocrlf=false', remote, b]);
   configure(b);
 
   return { remote, a, b, collectionA: path.join(a, 'collection'), collectionB: path.join(b, 'collection') };

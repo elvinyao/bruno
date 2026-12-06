@@ -635,6 +635,18 @@ describe('deserializeTab', () => {
     expect(tab.uid).toBe('collection-uid-global-environment-settings');
   });
 
+  it('restores the Git tab with the uid the sidebar opens it under', () => {
+    const snapshotTab = {
+      type: 'git',
+      accessor: 'type',
+      permanent: true
+    };
+
+    const tab = deserializeTab(snapshotTab, collection);
+    expect(tab.uid).toBe('collection-uid-git');
+    expect(tab.type).toBe('git');
+  });
+
   it('falls back to type-based uid restore for collection-scoped singleton tabs missing pathname', () => {
     const snapshotTab = {
       type: 'preferences',

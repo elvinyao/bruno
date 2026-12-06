@@ -1,13 +1,6 @@
 import { flattenItems } from 'utils/collections';
 import { normalizePath } from 'utils/common/path';
 
-export const getGitPanelTab = (collectionUid) => ({
-  uid: `${collectionUid}-git`,
-  collectionUid,
-  type: 'git',
-  preview: false
-});
-
 export const groupFiles = (files = []) => ({
   conflicts: files.filter((file) => file.conflicted),
   staged: files.filter((file) => !file.conflicted && file.staged),

@@ -1,10 +1,6 @@
-import { getGitPanelTab, groupFiles, getRepoRootInAppPaths, countUnsavedDraftsInRepo, conflictLabels } from './index';
+import { groupFiles, getRepoRootInAppPaths, countUnsavedDraftsInRepo, conflictLabels } from './index';
 
 describe('GitPanel utils', () => {
-  test('getGitPanelTab gives one non-preview tab per collection', () => {
-    expect(getGitPanelTab('c1')).toEqual({ uid: 'c1-git', collectionUid: 'c1', type: 'git', preview: false });
-  });
-
   test('groupFiles puts conflicts alone and partially staged files in both lists', () => {
     const files = [
       { path: 'c/a.bru', staged: 'M', unstaged: 'M', conflicted: false },

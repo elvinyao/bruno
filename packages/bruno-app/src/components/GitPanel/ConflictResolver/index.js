@@ -1,11 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import get from 'lodash/get';
 import { useSelector } from 'react-redux';
 import Button from 'ui/Button';
 import CodeEditor from 'components/CodeEditor';
 import { useTheme } from 'providers/Theme';
-import { formatIpcError } from 'utils/common/error';
-import { invokeGit } from '../useGitPanel';
+import useGitQuery from '../useGitQuery';
 import { conflictLabels } from '../utils';
 
 const editorMode = (filePath) => (filePath.endsWith('.json') ? 'application/ld+json' : filePath.endsWith('.yml') || filePath.endsWith('.yaml') ? 'yaml' : 'text/plain');
@@ -13,29 +12,14 @@ const editorMode = (filePath) => (filePath.endsWith('.json') ? 'application/ld+j
 const ConflictResolver = ({ targetPath, filePath, busyAction, run }) => {
   const { displayedTheme } = useTheme();
   const preferences = useSelector((state) => state.app.preferences);
-  const [conflict, setConflict] = useState(null);
-  const [content, setContent] = useState('');
-  const [error, setError] = useState(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    setConflict(null);
-    setError(null);
-    invokeGit('conflict', { targetPath, path: filePath })
-      .then((result) => {
-        if (cancelled) return;
-        setConflict(result);
-        setContent(result.content || '');
-      })
-      .catch((err) => !cancelled && setError(formatIpcError(err) || 'Could not read the conflict'));
-    return () => {
-      cancelled = true;
-    };
-  }, [targetPath, filePath]);
+  const { data: conflict, error } = useGitQuery('conflict', { targetPath, path: filePath }, 'Could not read the conflict');
+  // null until the user edits; the parent remounts this component per file (key={path})
+  const [editedContent, setEditedContent] = useState(null);
 
   if (error) return <div className="p-4 text-sm" data-testid="git-conflict-error">{error}</div>;
   if (!conflict) return <div className="p-4 text-sm opacity-70">Loading conflict…</div>;
 
+  const content = editedContent ?? (conflict.content || '');
   const labels = conflictLabels(conflict.operation);
   const resolve = (choice) => run('resolve-conflict', { path: filePath, choice, ...(choice === 'content' ? { content } : {}) }, { successMessage: 'Marked as resolved' });
 
@@ -63,7 +47,7 @@ const ConflictResolver = ({ targetPath, filePath, busyAction, run }) => {
         <CodeEditor
           theme={displayedTheme}
           value={content}
-          onEdit={setContent}
+          onEdit={setEditedContent}
           mode={editorMode(filePath)}
           font={get(preferences, 'font.codeFont', 'default')}
         />

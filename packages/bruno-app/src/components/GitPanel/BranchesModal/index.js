@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { IconTrash, IconCheck } from '@tabler/icons';
 import toast from 'react-hot-toast';
 import Modal from 'components/Modal';
@@ -6,28 +6,14 @@ import Portal from 'components/Portal';
 import ActionIcon from 'ui/ActionIcon';
 import Button from 'ui/Button';
 import TextInput from 'ui/TextInput';
-import { formatIpcError } from 'utils/common/error';
-import { invokeGit } from '../useGitPanel';
+import useGitQuery from '../useGitQuery';
 import ConfirmModal from '../ConfirmModal';
 
 const BranchesModal = ({ targetPath, status, busyAction, run, confirmDrafts, onClose }) => {
-  const [branches, setBranches] = useState(null);
-  const [loadError, setLoadError] = useState(null);
+  const { data: branches, error: loadError, reload: loadBranches } = useGitQuery('branches', { targetPath }, 'Could not list branches');
   const [newBranchName, setNewBranchName] = useState('');
   const [pendingSwitch, setPendingSwitch] = useState(null);
   const [branchToDelete, setBranchToDelete] = useState(null);
-
-  const loadBranches = useCallback(
-    () =>
-      invokeGit('branches', { targetPath })
-        .then(setBranches)
-        .catch((err) => setLoadError(formatIpcError(err) || 'Could not list branches')),
-    [targetPath]
-  );
-
-  useEffect(() => {
-    loadBranches();
-  }, [loadBranches]);
 
   const switchBranch = async ({ action, name, stashFirst }) => {
     if (stashFirst) {

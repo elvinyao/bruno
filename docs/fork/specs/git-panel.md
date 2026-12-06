@@ -48,6 +48,10 @@
 | IPC 只对打开的集合和 workspace 生效 | `ipc/git-panel.js` | `src/ipc/git-panel.spec.js` "runs only for open collections or workspaces" |
 | token 加密保存、不回传 | `store/git-credentials.js` | `src/ipc/git-panel.spec.js` "credentials are stored encrypted and never returned" |
 
+### 已接受的风险
+
+带 token 的命令（fetch、pull、push）把 token 放在 git 进程的环境变量里，git 启动的子程序都能读到，包括仓库自己的 hook（`.git/hooks`、`core.hooksPath`）、`filter.*.smudge`、`core.fsmonitor`、`core.sshCommand`。这些设置不会随 clone 传播，只在别人直接拷贝过来的仓库目录里才可能存在；而这样的仓库在任何 git 命令下都能执行任意代码，token 只是其中一种损失。所以不额外禁用 hook，保留 git 的正常行为（用户自己的 pre-push hook 仍然生效）。
+
 ### 设计决策：保留 Hanuman 的模块，还是改用上游 `utils/git.js`
 
 RESEARCH 第 4.1 节把这个问题留到了移植时决定。
@@ -60,6 +64,10 @@ RESEARCH 第 4.1 节把这个问题留到了移植时决定。
 
 - e2e 从 `tests/` 移到 `e2e/`；页面模块 `e2e/pages/git/git-panel.ts` 由 spec 直接 import，不经过 `e2e/pages/index.ts`，`gitPanel` 定位器也不并入 `buildCommonLocators`
 - `ipc/git-panel.js` 通过 `collectionWatcher.getWatchedPaths()` 取打开的集合，不直接读 `watchers`
+- `getGitPanelTab` 放在共享的 `utils/tabs/git-panel.js`；`git` tab 加进快照的单例 tab 类型（`utils/snapshot/index.js`），重启后恢复的 tab 沿用同一个 uid，再从侧栏打开 Git 不会多出一个 tab（Hanuman 有这个问题）
+- 面板里的数据读取（diff、冲突、分支、token 列表）和集合挂载放进 `useGitQuery`、`useCollectionMount` 两个 hook；挂载失败时显示错误，不再循环重试
+- 修了丢弃改动时第二个确认框（有未保存的请求）不弹出的问题
+- 测试仓库在 clone 时设 `core.autocrlf=false`，Windows 上按字节比较的断言不受影响
 - 没有带过来：Hanuman 的 CI job、`.gitignore` 的 `.omc/` 行、Hanuman 品牌
 
 ## 接线点

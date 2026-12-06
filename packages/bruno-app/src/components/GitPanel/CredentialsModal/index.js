@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { IconTrash } from '@tabler/icons';
 import toast from 'react-hot-toast';
 import Modal from 'components/Modal';
@@ -8,28 +8,28 @@ import Button from 'ui/Button';
 import TextInput from 'ui/TextInput';
 import { formatIpcError } from 'utils/common/error';
 import { invokeGit } from '../useGitPanel';
+import useGitQuery from '../useGitQuery';
 
 const CredentialsModal = ({ onClose }) => {
-  const [credentials, setCredentials] = useState([]);
+  const { data, error: loadError, setData: setCredentials } = useGitQuery('credentials', {}, 'Could not read access tokens');
+  const credentials = data || [];
   const [host, setHost] = useState('');
   const [username, setUsername] = useState('');
   const [token, setToken] = useState('');
-  const [error, setError] = useState(null);
+  const [actionError, setActionError] = useState(null);
+  const error = actionError || loadError;
 
+  // set-credential and remove-credential reply with the updated list
   const call = async (action, args) => {
-    setError(null);
+    setActionError(null);
     try {
       setCredentials(await invokeGit(action, args));
       return true;
     } catch (err) {
-      setError(formatIpcError(err) || 'Could not update access tokens');
+      setActionError(formatIpcError(err) || 'Could not update access tokens');
       return false;
     }
   };
-
-  useEffect(() => {
-    call('credentials');
-  }, []);
 
   const save = async () => {
     if (await call('set-credential', { host, username, token })) {

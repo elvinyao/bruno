@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import get from 'lodash/get';
 import isEqual from 'lodash/isEqual';
 import SegmentedControl from 'ui/SegmentedControl';
@@ -8,8 +8,7 @@ import VisualDiffParams from 'components/Git/VisualDiffViewer/VisualDiffParams';
 import VisualDiffHeaders from 'components/Git/VisualDiffViewer/VisualDiffHeaders';
 import VisualDiffAuth from 'components/Git/VisualDiffViewer/VisualDiffAuth';
 import VisualDiffBody from 'components/Git/VisualDiffViewer/VisualDiffBody';
-import { formatIpcError } from 'utils/common/error';
-import { invokeGit } from '../useGitPanel';
+import useGitQuery from '../useGitQuery';
 import TextDiff from './TextDiff';
 
 const SECTION_PATHS = {
@@ -38,21 +37,12 @@ const LABELS = {
 };
 
 const FileDiff = ({ targetPath, file }) => {
-  const [diff, setDiff] = useState(null);
-  const [error, setError] = useState(null);
   const [view, setView] = useState('visual');
-
-  useEffect(() => {
-    let cancelled = false;
-    setDiff(null);
-    setError(null);
-    invokeGit('diff', { targetPath, path: file.path, area: file.area === 'staged' ? 'staged' : 'unstaged' })
-      .then((result) => !cancelled && setDiff(result))
-      .catch((err) => !cancelled && setError(formatIpcError(err) || 'Could not load the diff'));
-    return () => {
-      cancelled = true;
-    };
-  }, [targetPath, file.path, file.area]);
+  const { data: diff, error } = useGitQuery(
+    'diff',
+    { targetPath, path: file.path, area: file.area === 'staged' ? 'staged' : 'unstaged' },
+    'Could not load the diff'
+  );
 
   if (error) return <div className="p-4 text-sm" data-testid="git-diff-error">{error}</div>;
   if (!diff) return <div className="p-4 text-sm opacity-70">Loading diff…</div>;
@@ -68,6 +58,7 @@ const FileDiff = ({ targetPath, file }) => {
           <SegmentedControl
             ariaLabel="Diff view"
             name="git-diff-view"
+            data-testid="git-diff-view"
             size="sm"
             value={view}
             onChange={setView}
