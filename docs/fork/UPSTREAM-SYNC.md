@@ -33,3 +33,8 @@ npm test --workspace=packages/bruno-electron
 | `.claude/skills/code-review/SKILL.md` | Claude 配置 | e2e 路径改成 `e2e/` |
 | `.claude/skills/code-review/reviewers/correctness.md`、`e2e-tests.md`、`security.md` | Claude 配置 | 同上 |
 | `.claude/skills/write-e2e-test/SKILL.md` | Claude 配置 | 同上 |
+| `packages/bruno-electron/src/store/process-env.js` | 可切换 .env | 新增 `dotEnvOverlayVars` 和 `setDotEnvOverlayVars`；`getProcessEnvVars` 最后展开叠加层 |
+| `packages/bruno-electron/src/app/dotenv-watcher.js` | 可切换 .env | require `./dotenv-overlay`；集合文件的 add/change/unlink 发完 `main:dotenv-file-update` 后调用 `onCollectionDotEnvFile`；`addCollectionWatcher` 调用 `resetCollection`，`removeCollectionWatcher` 调用 `forgetCollection` |
+| `packages/bruno-electron/src/index.js` | 可切换 .env | require 并调用 `registerDotEnvOverlayIpc(mainWindow)`，紧跟 `registerGitIpc` |
+| `packages/bruno-app/src/components/RequestTabs/CollectionHeader/index.js` | 可切换 .env | import `DotEnvOverlaySelector`，放在集合分支的 `EnvironmentSelector` 前面 |
+| `packages/bruno-cli/src/commands/run.js` | 可切换 .env | `--dotenv` 选项和示例；读完集合 `.env` 后调用 `readDotEnvOverlay` |

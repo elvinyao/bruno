@@ -46,6 +46,7 @@ import RemoveWorkspace from 'components/ManageWorkspace/DeleteWorkspace';
 import DeleteWorkspaceFolder from './DeleteWorkspaceFolder';
 import CreateWorkspace from 'components/WorkspaceSidebar/CreateWorkspace';
 import EnvironmentSelector from 'components/Environments/EnvironmentSelector';
+import DotEnvOverlaySelector from 'components/DotEnvOverlaySelector';
 import ToolHint from 'components/ToolHint';
 import JsSandboxMode from 'components/SecuritySettings/JsSandboxMode';
 import ActionIcon from 'ui/ActionIcon';
@@ -789,6 +790,7 @@ const CollectionHeader = ({ collection, isScratchCollection }) => {
                   <IconDots size={16} strokeWidth={1.5} />
                 </ActionIcon>
               </MenuDropdown>
+              <DotEnvOverlaySelector collection={collection} />
               {/* Environment Selector - always visible */}
               <span>
                 <EnvironmentSelector collection={collection} />

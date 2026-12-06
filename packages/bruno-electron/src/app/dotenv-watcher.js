@@ -3,6 +3,7 @@ const path = require('path');
 const chokidar = require('chokidar');
 const { parseDotEnv } = require('@usebruno/filestore');
 const { setDotEnvVars, clearDotEnvVars, setWorkspaceDotEnvVars, clearWorkspaceDotEnvVars } = require('../store/process-env');
+const dotEnvOverlay = require('./dotenv-overlay');
 
 const isDotEnvFile = (filename) => {
   return filename === '.env' || filename.startsWith('.env.');
@@ -56,6 +57,9 @@ const createFileHandler = (win, options) => (pathname) => {
       }
       win.webContents.send('main:dotenv-file-update', payload);
     }
+    if (type === 'collection') {
+      dotEnvOverlay.onCollectionDotEnvFile(win, uid, basePath, filename, jsonData);
+    }
   } catch (err) {
     console.error(`Error processing dotenv file ${pathname}:`, err);
   }
@@ -87,6 +91,9 @@ const createUnlinkHandler = (win, options) => (pathname) => {
     }
     win.webContents.send('main:dotenv-file-update', payload);
   }
+  if (type === 'collection') {
+    dotEnvOverlay.onCollectionDotEnvFile(win, uid, basePath, filename, null);
+  }
 };
 
 class DotEnvWatcher {
@@ -99,6 +106,7 @@ class DotEnvWatcher {
     if (this.collectionWatchers.has(collectionPath)) {
       this.collectionWatchers.get(collectionPath).close();
     }
+    dotEnvOverlay.resetCollection(collectionUid, collectionPath);
 
     const watcher = chokidar.watch(collectionPath, {
       ...DEFAULT_WATCHER_OPTIONS,
@@ -138,6 +146,7 @@ class DotEnvWatcher {
     }
     if (collectionUid) {
       clearDotEnvVars(collectionUid);
+      dotEnvOverlay.forgetCollection(collectionUid);
     }
   }
 

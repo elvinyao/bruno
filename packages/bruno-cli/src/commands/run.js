@@ -20,6 +20,7 @@ const { createSkippedFileResults } = require('../utils/run');
 const { sanitizeResultsForReporter } = require('../utils/sanitize-results');
 const { getSystemProxy } = require('@usebruno/requests');
 const { loadEnvironmentFromFile } = require('../utils/environment');
+const { readDotEnvOverlay } = require('../utils/dotenv-overlay');
 const command = 'run [paths...]';
 const desc = 'Run one or more requests/folders';
 
@@ -135,6 +136,10 @@ const builder = async (yargs) => {
     })
     .option('env-file', {
       describe: 'Path to environment file (.bru or .json) - absolute or relative',
+      type: 'string'
+    })
+    .option('dotenv', {
+      describe: 'A .env.<name> file in the collection root, layered over .env',
       type: 'string'
     })
     .option('global-env', {
@@ -271,6 +276,7 @@ const builder = async (yargs) => {
     .example('$0 run request.bru', 'Run a request')
     .example('$0 run request.bru --env local', 'Run a request with the environment set to local')
     .example('$0 run request.bru --env-file env.bru', 'Run a request with the environment from env.bru file')
+    .example('$0 run request.bru --dotenv .env.alice', 'Run a request with .env.alice layered over .env')
     .example('$0 run folder', 'Run all requests in a folder')
     .example('$0 run folder -r', 'Run all requests in a folder recursively')
     .example('$0 run request.bru --http2', 'Run a request over HTTP/2 (forced)')
@@ -343,6 +349,7 @@ const handler = async function (argv) {
       disableCookies,
       env,
       envFile,
+      dotenv,
       globalEnv,
       workspacePath,
       envVar,
@@ -722,6 +729,14 @@ const handler = async function (argv) {
       forOwn(jsonData, (value, key) => {
         processEnvVars[key] = value;
       });
+    }
+    if (dotenv) {
+      try {
+        Object.assign(processEnvVars, readDotEnvOverlay(collectionPath, dotenv));
+      } catch (err) {
+        console.error(chalk.red(err.message));
+        process.exit(err.exitCode);
+      }
     }
 
     let requestItems = [];
