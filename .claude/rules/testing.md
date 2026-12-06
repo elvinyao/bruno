@@ -1,7 +1,6 @@
 ---
 paths:
-  - "tests/**/*"
-  - "playwright/**/*"
+  - "e2e/**/*"
   - "playwright.config.ts"
 ---
 
@@ -13,7 +12,7 @@ paths:
 
 ```bash
 npm run test:e2e                           # default + system-pac + mock-server (starts dev servers automatically)
-npx playwright test tests/request/         # Run specific directory
+npx playwright test e2e/tests/request/         # Run specific directory
 npx playwright test --project=default      # Run specific project
 npx playwright test --headed               # Watch mode
 ```
@@ -23,9 +22,9 @@ Projects: `default` (main), `system-pac` (depends on `default`), `mock-server`, 
 `test:e2e:*` scripts and CI jobs. Config: `playwright.config.ts` — `fullyParallel: true`, `workers` unset
 (Playwright default, not single-worker), retries 0 local / 2 CI.
 
-## Test Fixtures (playwright/index.ts)
+## Test Fixtures (e2e/playwright/index.ts)
 
-See `playwright/index.ts` for the current set; the table covers the common ones.
+See `e2e/playwright/index.ts` for the current set; the table covers the common ones.
 
 | Fixture | Scope | Purpose |
 |---------|-------|---------|
@@ -42,26 +41,26 @@ See `playwright/index.ts` for the current set; the table covers the common ones.
 
 ## Test Data Conventions
 
-- `tests/<suite>/init-user-data/` — Seed data for existing-user tests (`pageWithUserData`)
-- `tests/<suite>/init-user-data-fresh/` — Seed data for new-user tests (hasLaunchedBefore: false)
-- `tests/<suite>/fixtures/collection(s)/` — Collection fixtures auto-copied to temp dirs
+- `e2e/tests/<suite>/init-user-data/` — Seed data for existing-user tests (`pageWithUserData`)
+- `e2e/tests/<suite>/init-user-data-fresh/` — Seed data for new-user tests (hasLaunchedBefore: false)
+- `e2e/tests/<suite>/fixtures/collection(s)/` — Collection fixtures auto-copied to temp dirs
 - `initUserDataPath` files support `{{projectRoot}}` template variable
 - No `initUserDataPath` → default prefs with `hasLaunchedBefore: true` (skip onboarding)
 - `dotEnv` overrides defaults (e.g., `DISABLE_SAMPLE_COLLECTION_IMPORT: 'false'`)
-- Adding/changing a key in the app's `preferences.json` defaults? Mirror it in the `defaultPreferences` mock in `playwright/index.ts` — see [the guide](../../docs/playwright-testing-guide.md#3-keep-defaultpreferences-in-sync-with-app-preferences).
+- Adding/changing a key in the app's `preferences.json` defaults? Mirror it in the `defaultPreferences` mock in `e2e/playwright/index.ts` — see [the guide](../../docs/playwright-testing-guide.md#3-keep-defaultpreferences-in-sync-with-app-preferences).
 
-## Test Helpers (tests/utils/)
+## Test Helpers (e2e/pages/, e2e/utils/)
 
 Reuse existing helpers instead of hand-rolling clicks; read the module for its current exports
-(e.g. `grep "^export" tests/utils/page/actions.ts`). Modules by responsibility:
+(e.g. `grep "^export" e2e/pages/environment/selector.ts`). Modules by responsibility:
 
-- `page/actions.ts` — high-level user actions (create/open collections, requests, folders, environments; send/save requests; workspace + tab management; import)
-- `page/locators.ts` — locator builders (`buildCommonLocators(page)` + per-protocol/feature variants) and table helpers
-- `page/runner.ts` — collection/folder runner actions and result assertions
-- `tests/utils/cli.ts` — `runCLI(cwd, args)` for bruno-cli testing
-- `tests/utils/wait.ts` — polling helpers (e.g. `waitForPredicate(predicate, {tries, interval})`)
+- `e2e/pages/<section>/*.ts` — page modules, one per UI section (`collection/`, `request/`, `environment/`, `sidebar/`, `workspace/`, …), each exporting its locator builder and its actions
+- `e2e/pages/locators.ts` — `buildCommonLocators(page)` and table helpers
+- `e2e/pages/runner.ts` — collection/folder runner actions and result assertions
+- `e2e/utils/cli.ts` — `runCLI(cwd, args)` for bruno-cli testing
+- `e2e/utils/wait.ts` — polling helpers (e.g. `waitForPredicate(predicate, {tries, interval})`)
 
-**Convention:** a spec must never inline raw selectors. Each `page/*` module owns one UI section and exports both a locator builder and its actions; a new section gets a new file whose builder is mapped into `buildCommonLocators`. Full pattern + examples in [the guide](../../docs/playwright-testing-guide.md#1-centralize-locators-and-actions-in-page-modules).
+**Convention:** a spec must never inline raw selectors, and a page module inside `e2e/pages/` never imports `index.ts` or `locators.ts` (circular import). A new section gets a new file that specs import directly. Full pattern + examples in [the guide](../../docs/playwright-testing-guide.md#1-centralize-locators-and-actions-in-page-modules).
 
 ## Waiting for App Ready
 
@@ -93,6 +92,6 @@ Most specs load fixtures via `collectionFixturePath` (copies `fixtures/collectio
 
 ## Test Coverage Areas
 
-Test suites live under `tests/`, one directory per feature area — list that directory for the
+Test suites live under `e2e/tests/`, one directory per feature area — list that directory for the
 current set. Examples: `request/`, `collection/`, `environments/`, `runner/`,
 `scripting/`, `graphql/`, `grpc/`, `websockets/`, `auth/`, `ssl/`.

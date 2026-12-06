@@ -24,7 +24,7 @@ npm test --workspace=packages/bruno-app -- path/to/file.spec.js
 npm test --workspace=packages/bruno-requests -- -t "test name pattern"
 
 # Single e2e test (Playwright) — a project flag is REQUIRED (config has no default)
-npx playwright test tests/collection/create-collection.spec.ts --project=default
+npx playwright test e2e/tests/collection/create/create-collection.spec.ts --project=default
 npx playwright test --project=default -g "test name pattern"
 ```
 
@@ -46,7 +46,7 @@ npm run watch:common            # also watch:requests, watch:converters
 
 - **Main process entry**: `packages/bruno-electron/src/index.js`
 - **Renderer + Redux store**: `packages/bruno-app/src/providers/ReduxStore/`
-- Packages live under `packages/`, with top-level `tests/` and `playwright/`.
+- Packages live under `packages/`; Playwright e2e lives under `e2e/` (specs `e2e/tests/`, fixtures `e2e/playwright/`, page modules `e2e/pages/`).
 
 ## Testing
 
