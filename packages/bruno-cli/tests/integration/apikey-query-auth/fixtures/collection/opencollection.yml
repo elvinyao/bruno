@@ -1,0 +1,13 @@
+opencollection: "1.0.0"
+
+info:
+  name: apikey-query-auth
+
+request:
+  auth:
+    type: apikey
+    key: api_key
+    value: "{{apiKeyValue}}"
+    placement: query
+
+bundled: false

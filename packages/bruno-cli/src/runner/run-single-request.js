@@ -394,6 +394,13 @@ const runSingleRequest = async function (
       request.url = `http://${request.url}`;
     }
 
+    const apiKeyQueryParam = request.apiKeyAuthValueForQueryParams;
+    if (apiKeyQueryParam?.placement === 'queryparams') {
+      const urlObj = new URL(request.url);
+      urlObj.searchParams.set(apiKeyQueryParam.key, apiKeyQueryParam.value);
+      request.url = urlObj.toString();
+    }
+
     if (request.settings?.encodeUrl) {
       request.url = encodeUrl(request.url);
     }

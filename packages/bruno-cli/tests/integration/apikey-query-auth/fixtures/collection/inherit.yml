@@ -1,0 +1,9 @@
+info:
+  name: inherit
+  type: http
+  seq: 1
+
+http:
+  method: GET
+  url: "{{baseUrl}}/x"
+  auth: inherit

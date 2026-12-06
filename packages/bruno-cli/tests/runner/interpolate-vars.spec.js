@@ -187,6 +187,38 @@ describe('interpolate-vars: api key header name sidecar', () => {
     });
     expect(request.apiKeyHeaderName).toEqual('X-API-Key');
   });
+
+  it('interpolates the key and value of query-param api key auth', () => {
+    const request = {
+      url: '{{baseUrl}}/users',
+      mode: 'none',
+      headers: {},
+      apiKeyAuthValueForQueryParams: {
+        key: '{{api_key_name}}',
+        value: '{{api_key_value}}',
+        placement: 'queryparams'
+      },
+      pathParams: []
+    };
+
+    interpolateVars(
+      request,
+      {
+        baseUrl: 'https://example.com',
+        api_key_name: 'api_key',
+        api_key_value: 'secret-key-value'
+      },
+      {},
+      {}
+    );
+
+    expect(request.url).toEqual('https://example.com/users');
+    expect(request.apiKeyAuthValueForQueryParams).toEqual({
+      key: 'api_key',
+      value: 'secret-key-value',
+      placement: 'queryparams'
+    });
+  });
 });
 
 describe('interpolate-vars: digest auth', () => {

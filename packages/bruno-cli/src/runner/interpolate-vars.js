@@ -87,6 +87,13 @@ const interpolateVars = (request, envVariables = {}, runtimeVariables = {}, proc
   if (request.apiKeyHeaderName) {
     request.apiKeyHeaderName = _interpolate(request.apiKeyHeaderName);
   }
+  if (request.apiKeyAuthValueForQueryParams) {
+    request.apiKeyAuthValueForQueryParams = {
+      ...request.apiKeyAuthValueForQueryParams,
+      key: _interpolate(request.apiKeyAuthValueForQueryParams.key),
+      value: _interpolate(request.apiKeyAuthValueForQueryParams.value)
+    };
+  }
 
   const contentType = getContentType(request.headers);
   const mediaType = getMediaType(contentType);

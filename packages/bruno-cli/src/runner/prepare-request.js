@@ -67,16 +67,10 @@ const prepareRequest = async (item = {}, collection = {}) => {
         axiosRequest.apiKeyHeaderName = collectionAuth.apikey?.key;
       }
 
-      if (collectionAuth.apikey?.placement === 'queryparams') {
-        if (axiosRequest.url && collectionAuth.apikey?.key) {
-          try {
-            const urlObj = new URL(request.url);
-            urlObj.searchParams.set(collectionAuth.apikey?.key, collectionAuth.apikey?.value);
-            axiosRequest.url = urlObj.toString();
-          } catch (error) {
-            console.error('Invalid URL:', request.url, error);
-          }
-        }
+      // The URL may still hold {{variables}}, so the key is added to the query string in
+      // run-single-request.js once the URL has been interpolated.
+      if (collectionAuth.apikey?.placement === 'queryparams' && collectionAuth.apikey?.key) {
+        axiosRequest.apiKeyAuthValueForQueryParams = collectionAuth.apikey;
       }
     }
 
@@ -323,16 +317,10 @@ const prepareRequest = async (item = {}, collection = {}) => {
         axiosRequest.apiKeyHeaderName = request.auth.apikey?.key;
       }
 
-      if (request.auth.apikey?.placement === 'queryparams') {
-        if (axiosRequest.url && request.auth.apikey?.key) {
-          try {
-            const urlObj = new URL(request.url);
-            urlObj.searchParams.set(request.auth.apikey?.key, request.auth.apikey?.value);
-            axiosRequest.url = urlObj.toString();
-          } catch (error) {
-            console.error('Invalid URL:', request.url, error);
-          }
-        }
+      // The URL may still hold {{variables}}, so the key is added to the query string in
+      // run-single-request.js once the URL has been interpolated.
+      if (request.auth.apikey?.placement === 'queryparams' && request.auth.apikey?.key) {
+        axiosRequest.apiKeyAuthValueForQueryParams = request.auth.apikey;
       }
     }
 

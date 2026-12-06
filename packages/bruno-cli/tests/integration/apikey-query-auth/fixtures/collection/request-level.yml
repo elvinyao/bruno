@@ -1,0 +1,13 @@
+info:
+  name: request-level
+  type: http
+  seq: 2
+
+http:
+  method: GET
+  url: "{{baseUrl}}/y?page=1"
+  auth:
+    type: apikey
+    key: req_key
+    value: "{{apiKeyValue}}"
+    placement: query
