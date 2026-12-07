@@ -60,7 +60,15 @@ node scripts/fork/build-desktop.js x64
 
 ### 每个架构在自己的机器上构建
 
-`native-reg`（Windows 原生模块）要按目标架构编译，`@lydell/node-pty` 的预编译包由 npm 按当前平台挑选。在对应架构的机器上构建就不用交叉编译。
+`@lydell/node-pty` 的预编译包由 npm 按当前机器的系统和架构挑选，只装一个。在 x64 机器上打 arm64 包，会把 x64 的 node-pty 打进去，arm64 用户的终端就不能用。所以每个 job 只构建自己机器的架构。
+
+上游配置给每个目标都写了 `arch: ['x64', 'arm64']`，electron-builder 的 `--x64`/`--arm64` 参数不会缩小这个列表（第一次运行时每个 job 都把两个架构各打了一遍）。所以 `build-desktop.js` 通过环境变量 `BUILD_ARCH` 传架构，`electron-builder-config.fork.js` 把每个目标的 `arch` 改成只有这一个。
+
+### 不重新编译原生模块
+
+`npmRebuild: false`。打进应用的原生模块都有预编译文件：`native-reg` 自带 Windows 各架构的 N-API 预编译文件，在 macOS 和 Linux 上什么都不编译；`node-pty` 用按平台发布的预编译包。重新编译只会去 `www.electronjs.org` 下载 Electron 头文件，下载超时就让构建失败。
+
+以后新增依赖时要检查：如果有带 `binding.gyp`、又没有预编译文件的原生模块，就得把重新编译打开。
 
 ### 身份
 
@@ -85,6 +93,15 @@ node scripts/fork/build-desktop.js x64
 
 - macOS：Developer ID Application 证书（`CSC_LINK` 填 base64 的 `.p12`，`CSC_KEY_PASSWORD`），公证用的 `APPLE_ID`、`APPLE_APP_SPECIFIC_PASSWORD`、`APPLE_TEAM_ID`；配置里把 `identity` 换成证书名，`notarize` 打开
 - Windows：代码签名证书（`WIN_CSC_LINK`、`WIN_CSC_KEY_PASSWORD`），或者 Azure Trusted Signing
+
+## 首次运行记录
+
+用临时加在分支上的触发器跑的，只构建、不发布。
+
+| 运行 | 结果 | 原因和修复 |
+|---|---|---|
+| 1（`47782263930`） | 5 个通过，Linux arm64 失败 | 每个 job 都把两个架构各打了一遍；arm64 机器打 x64 时编译 `native-reg` 用了 x64 的编译参数 `-m64`。修复：`BUILD_ARCH` |
+| 2（`47785853722`） | Linux 两个、Windows 两个通过；macOS x64 失败；macOS arm64 没有开始 | macOS x64：重新编译时下载 Electron 头文件超时，修复：`npmRebuild: false`。macOS arm64：GitHub 提示 arm64 macOS 构建机容量不足，排队后没有分到机器 |
 
 ## 接线点
 
