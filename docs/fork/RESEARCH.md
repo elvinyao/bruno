@@ -145,6 +145,7 @@ Secret Manager、Socket.IO/MQTT、压测、完整 Mock Server、Monitor、离线
 | 2 | Git 面板 | 移植 Hanuman | `bruno-electron/tests/git-panel/*`（真实 bare repo）；e2e |
 | 3 | 可切换 .env 叠加 | 自己实现，规格见 `docs/fork/specs/switchable-dotenv.md` | 见规格的验收标准 |
 | 4 | Secret Manager | 参考 narado 思路，自己实现 | 用假的 HTTP 层做单元测试；检查值不会落盘、不会出现在日志里 |
+| 5 | 各平台安装包（未签名） | 自己实现，GitHub Actions，规格见 `docs/fork/specs/desktop-release.md` | 推一个 `v*` tag，6 个构建 job 都通过，release 里有 12 个安装包 |
 
 明确不做：SSO/SCIM、许可证管理、私有集合仓库。这些都需要中心服务端。
 

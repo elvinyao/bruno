@@ -1,0 +1,103 @@
+# 各平台安装包
+
+状态：已实现（分支 `claude/switchable-dotenv-git-panel`），等第一次真实运行验证
+
+## 问题
+
+上游的发布流程不在仓库里，仓库只有测试用的 workflow。fork 的功能要给别人用，得有能直接安装的包。
+
+上游打包配置 `packages/bruno-electron/electron-builder-config.js` 写死了官方身份：`appId com.usebruno.app`、产品名 Bruno、Apple 签名身份和团队、公证脚本、Windows 发布者名、`bruno://` 协议。照用的话，装上会覆盖官方 Bruno、共用它的设置目录，还会被当成官方版本。
+
+## 用法
+
+发布一个版本：
+
+```bash
+git tag v2.0.0-fork.1
+git push origin v2.0.0-fork.1
+```
+
+workflow `.github/workflows/release-desktop.yml` 会在 6 台机器上构建，全部通过后建一个 GitHub Release，附上安装包。版本号取 tag 去掉开头的 `v`。
+
+只想试构建、不发布：在 GitHub 的 Actions 页面手动运行 **Release Desktop**。安装包作为 workflow artifact 上传，版本号用 `packages/bruno-electron/package.json` 里的值。手动运行要求 workflow 文件已经在默认分支上。
+
+本地构建（当前平台）：
+
+```bash
+npm run build:web
+node scripts/fork/build-desktop.js x64
+```
+
+产物在 `packages/bruno-electron/out/`。
+
+### 产物
+
+| 平台 | 构建机 | 文件 |
+|---|---|---|
+| Linux x64 / arm64 | `ubuntu-24.04` / `ubuntu-24.04-arm` | `.AppImage`、`.deb`、`.rpm` |
+| Windows x64 / arm64 | `windows-latest` / `windows-11-arm` | `.exe`（NSIS 安装器，可选安装目录） |
+| macOS x64 / arm64 | `macos-15-intel` / `macos-15` | `.dmg`、`.zip` |
+
+文件名：`bruno-fork_<版本>_<架构>_<系统>.<扩展名>`。
+
+### 打开未签名的安装包
+
+- macOS：第一次打开时右键点应用，选"打开"；或者执行 `xattr -dr com.apple.quarantine "/Applications/Bruno Fork.app"`
+- Windows：SmartScreen 弹窗里点"更多信息"，再点"仍要运行"
+- Linux：AppImage 要先 `chmod +x`
+
+## 决策
+
+### 用 GitHub Actions，不用 GitLab CI
+
+仓库在 GitHub 上且是公开仓库。GitHub 的托管构建机有 Linux、Windows、macOS 的 x64 和 arm64，公开仓库免费。GitLab CI 需要先把仓库镜像过去，而 GitLab.com 的 macOS 构建机要付费档。
+
+### 只加新文件，不改上游配置
+
+`electron-builder-config.fork.js` `require` 上游配置，只覆盖身份和签名字段，上游以后改打包目标会自动带过来。另一种做法是直接改上游配置，每次合并上游都可能冲突，而且官方构建和 fork 构建不能共存。
+
+上游的 `scripts/build-electron.js` 出错只打日志、退出码还是 0，CI 发现不了失败，所以准备 `web` 目录的几步在 `scripts/fork/build-desktop.js` 里重写了一份。两处都有注释互相指向。
+
+### 每个架构在自己的机器上构建
+
+`native-reg`（Windows 原生模块）要按目标架构编译，`@lydell/node-pty` 的预编译包由 npm 按当前平台挑选。在对应架构的机器上构建就不用交叉编译。
+
+### 身份
+
+| 字段 | 值 | 原因 |
+|---|---|---|
+| `productName` | Bruno Fork | 应用名、安装目录 |
+| `appId` | `io.github.elvinyao.bruno-fork` | macOS bundle id、Windows 卸载项 |
+| `extraMetadata.name` / `productName` | `bruno-fork` / Bruno Fork | Electron 用它们命名设置目录（userData）；Linux 用 `name` 命名可执行文件和 deb/rpm 包。上游只在打包配置里写产品名，打进应用的 `package.json` 还是 `bruno`，不改就会和官方共用设置目录 |
+| 协议 | `bruno-fork://` | 源码里没有注册或处理 `bruno://`，只影响系统登记 |
+
+代码里的 `@usebruno/*`、`.bru`、`bruno.json` 等内部名字不变。
+
+### 签名
+
+现在不签名：
+
+- macOS：ad-hoc 签名（`identity: '-'`）。Apple 芯片的机器拒绝运行签名缺失或损坏的应用，ad-hoc 签名能让它运行，但仍然没有公证。关掉 hardened runtime，去掉写着上游团队的 `requirements`，不跑 `notarize.js`
+- Windows：不签名，去掉上游的 `publisherName`
+- 不出 macOS `.pkg`：未签名的 pkg 装不了
+
+以后要签名，需要在仓库的 Actions secrets 里加：
+
+- macOS：Developer ID Application 证书（`CSC_LINK` 填 base64 的 `.p12`，`CSC_KEY_PASSWORD`），公证用的 `APPLE_ID`、`APPLE_APP_SPECIFIC_PASSWORD`、`APPLE_TEAM_ID`；配置里把 `identity` 换成证书名，`notarize` 打开
+- Windows：代码签名证书（`WIN_CSC_LINK`、`WIN_CSC_KEY_PASSWORD`），或者 Azure Trusted Signing
+
+## 接线点
+
+上游只改了 `scripts/build-electron.js` 里一行注释。依赖上游配置的部分见 `docs/fork/UPSTREAM-SYNC.md` 的"安装包发布依赖的上游文件"。
+
+## 验收标准
+
+| # | 标准 | 检查 |
+|---|---|---|
+| R1 | 解析后的配置里没有上游身份 | `cd packages/bruno-electron && node -e "const s=JSON.stringify(require('./electron-builder-config.fork.js')); console.log(['usebruno','Anoop','W7LPPWA48L','pkg','Bruno Software'].filter((b)=>s.includes(b)))"` 输出 `[]` |
+| R2 | 打进应用的名字和版本是 fork 的 | 本地 `--dir` 构建后，`app.asar` 里 `package.json` 的 `name`、`productName`、`version` 是 `bruno-fork`、`Bruno Fork` 和 `RELEASE_VERSION` |
+| R3 | 6 个构建 job 都通过 | 推 tag 后看 Actions |
+| R4 | release 里有 12 个安装包 | 2 个 dmg、2 个 zip、2 个 exe、2 个 AppImage、2 个 deb、2 个 rpm |
+| R5 | macOS 应用的 ad-hoc 签名有效 | workflow 里的 `codesign --verify --deep --strict` 步骤 |
+
+R1、R2 已经在本地验证过（Linux x64，用已安装的 Electron 做 `--dir` 构建）。R3 到 R5 要等第一次真实运行。构建机标签没有联网核对过，如果某个标签不存在，job 会一直卡在等待构建机，换成可用的标签即可。

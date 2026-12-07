@@ -47,3 +47,12 @@ npm test --workspace=packages/bruno-electron
 | `packages/bruno-app/src/utils/snapshot/index.js` | Git 面板 | import `getGitPanelTab`；`SINGLETON_TAB_TYPES` 加 `'git'`；按类型恢复 uid 时 `git` 用 `getGitPanelTab(collection.uid).uid` |
 | `packages/bruno-electron/src/utils/filesystem.js` | 可切换 .env | `isValidDotEnvFilename` 上方一行注释，指向 CLI 的同一规则 |
 | `packages/bruno-app/src/components/MockServer/MockConfirmModal/index.js` | Git 面板 | 新增 `footerLeft` 参数并传给 `Modal`（Git 面板的确认框复用它） |
+| `scripts/build-electron.js` | 安装包发布 | `// Copy build` 注释加一句：到删 sourcemap 为止的步骤在 `scripts/fork/build-desktop.js` 里重复了一份，要一起改 |
+
+### 安装包发布依赖的上游文件
+
+`packages/bruno-electron/electron-builder-config.fork.js` 通过 `require('./electron-builder-config')` 继承上游的打包配置，只覆盖身份和签名字段（`appId`、`productName`、`extraMetadata.name`、协议、`artifactName`、签名、公证、`pkg` 目标）。合并上游后检查：
+
+- 上游有没有改名或新增身份、签名相关的字段（例如新的签名配置、新的 `protocols` 位置、新的发布 `publish` 配置）
+- `scripts/build-electron.js` 里准备 `web` 目录的步骤有没有变；变了就同步到 `scripts/fork/build-desktop.js`
+- 再跑一次 `docs/fork/specs/desktop-release.md` 里的配置检查
