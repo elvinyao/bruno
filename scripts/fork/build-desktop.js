@@ -44,9 +44,11 @@ const main = () => {
 
   prepareWebDir();
   const builder = path.join(root, 'node_modules/electron-builder/cli.js');
-  execFileSync(process.execPath, [builder, osFlag, `--${arch}`, '--config', 'electron-builder-config.fork.js', '--publish', 'never'], {
+  // The architecture goes through BUILD_ARCH, which electron-builder-config.fork.js applies to every target
+  execFileSync(process.execPath, [builder, osFlag, '--config', 'electron-builder-config.fork.js', '--publish', 'never'], {
     cwd: electronDir,
-    stdio: 'inherit'
+    stdio: 'inherit',
+    env: { ...process.env, BUILD_ARCH: arch }
   });
 };
 
