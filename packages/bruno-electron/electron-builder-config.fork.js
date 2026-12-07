@@ -1,0 +1,55 @@
+// The fork's installers: upstream's targets and packaging, under an identity of our own and without signing.
+// Only identity and signing fields are overridden here, so target changes upstream still apply.
+const omit = require('lodash/omit');
+const upstream = require('./electron-builder-config');
+
+const PRODUCT_NAME = 'Bruno Fork';
+const ARTIFACT_NAME = 'bruno-fork_${version}_${arch}_${os}.${ext}';
+const PROTOCOLS = [{ name: PRODUCT_NAME, schemes: ['bruno-fork'] }];
+
+// Upstream's signing identity, team requirement, notarization and publisher, and its pkg installer settings
+const upstreamRest = omit(upstream, ['pkg']);
+const upstreamMac = omit(upstream.mac, ['identity', 'requirements', 'notarize']);
+const upstreamWin = omit(upstream.win, ['signtoolOptions']);
+
+const config = {
+  ...upstreamRest,
+  appId: 'io.github.elvinyao.bruno-fork',
+  productName: PRODUCT_NAME,
+  // Electron names the userData folder after these, and Linux names the executable and the deb/rpm package after
+  // `name`; upstream leaves them as "bruno", which would share the official app's settings and package.
+  extraMetadata: {
+    ...upstream.extraMetadata,
+    name: 'bruno-fork',
+    productName: PRODUCT_NAME,
+    ...(process.env.RELEASE_VERSION ? { version: process.env.RELEASE_VERSION } : {})
+  },
+  // notarize.js notarizes with upstream's Apple team
+  afterSign: null,
+  mac: {
+    ...upstreamMac,
+    artifactName: ARTIFACT_NAME,
+    // An unsigned pkg can't be installed, so only the drag-to-install formats
+    target: upstreamMac.target.filter(({ target }) => target !== 'pkg'),
+    // Ad-hoc: Apple silicon refuses to launch an app whose signature is missing or broken
+    identity: '-',
+    notarize: false,
+    hardenedRuntime: false,
+    protocols: PROTOCOLS
+  },
+  linux: {
+    ...upstream.linux,
+    artifactName: ARTIFACT_NAME,
+    protocols: PROTOCOLS,
+    desktop: {
+      ...upstream.linux.desktop,
+      entry: { ...upstream.linux.desktop.entry, MimeType: 'x-scheme-handler/bruno-fork;' }
+    }
+  },
+  win: {
+    ...upstreamWin,
+    artifactName: ARTIFACT_NAME
+  }
+};
+
+module.exports = config;

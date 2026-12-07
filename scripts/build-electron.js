@@ -78,7 +78,7 @@ async function main() {
     await fs.ensureDir('packages/bruno-electron/web');
     console.log('The directory has been created successfully!');
 
-    // Copy build
+    // Copy build. The steps from here to the sourcemap removal are repeated in scripts/fork/build-desktop.js; change both.
     await copyFolderIfExists('packages/bruno-app/dist', 'packages/bruno-electron/web');
 
     // Update static paths
