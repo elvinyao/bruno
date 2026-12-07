@@ -60,9 +60,12 @@ jobs:
       - name: Check the ad-hoc signature
         if: matrix.os == 'mac'
         run: |
-          app="$(find packages/bruno-electron/out -maxdepth 2 -name 'Bruno Fork.app' -print -quit)"
-          test -n "$app"
-          codesign --verify --deep --strict --verbose=2 "$app"
+          found=0
+          while IFS= read -r app; do
+            codesign --verify --deep --strict --verbose=2 "$app"
+            found=$((found + 1))
+          done < <(find packages/bruno-electron/out -maxdepth 2 -name 'Bruno Fork.app')
+          test "$found" -gt 0
 
       - uses: actions/upload-artifact@v6
         with:
