@@ -31,6 +31,10 @@ const config = {
   },
   // notarize.js notarizes with upstream's Apple team
   afterSign: null,
+  // No native module needs building: native-reg ships N-API prebuilds for every Windows arch and compiles nothing
+  // elsewhere, and node-pty comes from per-platform prebuilt packages. Rebuilding only downloads Electron headers,
+  // which made the build fail whenever www.electronjs.org timed out.
+  npmRebuild: false,
   mac: {
     ...upstreamMac,
     artifactName: ARTIFACT_NAME,
