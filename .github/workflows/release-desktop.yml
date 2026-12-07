@@ -4,11 +4,14 @@ name: Release Desktop
 on:
   push:
     tags: ['v*']
+    # temporary: first runs before a tag; remove once green
+    branches: [claude/switchable-dotenv-git-panel]
   workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  # a newer push to a branch replaces its stale run; a tag's release run is never cancelled
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 permissions:
   contents: read
