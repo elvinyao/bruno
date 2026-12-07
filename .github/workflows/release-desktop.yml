@@ -4,8 +4,6 @@ name: Release Desktop
 on:
   push:
     tags: ['v*']
-    # temporary: first runs before a tag; remove once green
-    branches: [claude/switchable-dotenv-git-panel]
   workflow_dispatch:
 
 concurrency:

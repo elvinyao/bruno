@@ -1,6 +1,6 @@
 # 各平台安装包
 
-状态：已实现（分支 `claude/switchable-dotenv-git-panel`），等第一次真实运行验证
+状态：已实现（分支 `claude/switchable-dotenv-git-panel`），构建已在 GitHub Actions 上通过，还没有发布过 release
 
 ## 问题
 
@@ -102,6 +102,7 @@ node scripts/fork/build-desktop.js x64
 |---|---|---|
 | 1（`47782263930`） | 5 个通过，Linux arm64 失败 | 每个 job 都把两个架构各打了一遍；arm64 机器打 x64 时编译 `native-reg` 用了 x64 的编译参数 `-m64`。修复：`BUILD_ARCH` |
 | 2（`47785853722`） | Linux 两个、Windows 两个通过；macOS x64 失败；macOS arm64 没有开始 | macOS x64：重新编译时下载 Electron 头文件超时，修复：`npmRebuild: false`。macOS arm64：GitHub 提示 arm64 macOS 构建机容量不足，排队后没有分到机器 |
+| 3（`47801134831`） | 6 个都通过 | 共 12 个安装包，每个 job 只打自己的架构；两个 macOS 应用的 ad-hoc 签名检查都通过。之后去掉了临时触发器 |
 
 ## 接线点
 
@@ -113,8 +114,8 @@ node scripts/fork/build-desktop.js x64
 |---|---|---|
 | R1 | 解析后的配置里没有上游身份 | `cd packages/bruno-electron && node -e "const s=JSON.stringify(require('./electron-builder-config.fork.js')); console.log(['usebruno','Anoop','W7LPPWA48L','pkg','Bruno Software'].filter((b)=>s.includes(b)))"` 输出 `[]` |
 | R2 | 打进应用的名字和版本是 fork 的 | 本地 `--dir` 构建后，`app.asar` 里 `package.json` 的 `name`、`productName`、`version` 是 `bruno-fork`、`Bruno Fork` 和 `RELEASE_VERSION` |
-| R3 | 6 个构建 job 都通过 | 推 tag 后看 Actions |
+| R3 | 6 个构建 job 都通过 | 已验证：第 3 次运行（`47801134831`），见上面的首次运行记录 |
 | R4 | release 里有 12 个安装包 | 2 个 dmg、2 个 zip、2 个 exe、2 个 AppImage、2 个 deb、2 个 rpm |
-| R5 | macOS 应用的 ad-hoc 签名有效 | workflow 里的 `codesign --verify --deep --strict` 步骤 |
+| R5 | macOS 应用的 ad-hoc 签名有效 | 已验证：第 3 次运行里 x64 和 arm64 的应用都是 `valid on disk` |
 
-R1、R2 已经在本地验证过（Linux x64，用已安装的 Electron 做 `--dir` 构建）。R3 到 R5 要等第一次真实运行。构建机标签没有联网核对过，如果某个标签不存在，job 会一直卡在等待构建机，换成可用的标签即可。
+R1、R2 在本地验证过（Linux x64，用已安装的 Electron 做 `--dir` 构建）。R4 要等第一次推 tag。macOS arm64 构建机有时容量不足，job 会排队很久甚至分不到机器而被取消；遇到时重新运行即可。
