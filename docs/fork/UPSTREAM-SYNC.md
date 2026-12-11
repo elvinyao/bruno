@@ -45,6 +45,10 @@ npm test --workspace=packages/bruno-electron
 | `packages/bruno-electron/src/utils/filesystem.js` | 可切换 .env | `isValidDotEnvFilename` 上方一行注释，指向 CLI 的同一规则 |
 | `packages/bruno-app/src/components/MockServer/MockConfirmModal/index.js` | Git 面板 | 新增 `footerLeft` 参数并传给 `Modal`（Git 面板的确认框复用它） |
 | `scripts/build-electron.js` | 安装包发布 | `// Copy build` 注释加一句：到删 sourcemap 为止的步骤在 `scripts/fork/build-desktop.js` 里重复了一份，要一起改 |
+| `packages/bruno-cli/src/runner/prepare-request.js` | CLI query 参数 API key 修复 | 不再用 `new URL` 解析未插值的 URL 加 key，改成记下 `apiKeyAuthValueForQueryParams` |
+| `packages/bruno-cli/src/runner/interpolate-vars.js` | CLI query 参数 API key 修复 | 插值 `apiKeyAuthValueForQueryParams` 的 key 和 value |
+| `packages/bruno-cli/src/runner/run-single-request.js` | CLI query 参数 API key 修复 | URL 插值并补上协议后，把 API key 设进 query 参数 |
+| `packages/bruno-cli/tests/runner/prepare-request.spec.js`、`interpolate-vars.spec.js` | CLI query 参数 API key 修复 | 对应的用例调整和新增用例 |
 
 ### 安装包发布依赖的上游文件
 
