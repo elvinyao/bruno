@@ -43,6 +43,12 @@ npm test --workspace=packages/bruno-electron
 | `packages/bruno-cli/src/runner/interpolate-vars.js` | CLI query 参数 API key 修复 | 插值 `apiKeyAuthValueForQueryParams` 的 key 和 value |
 | `packages/bruno-cli/src/runner/run-single-request.js` | CLI query 参数 API key 修复 | URL 插值并补上协议后，把 API key 设进 query 参数 |
 | `packages/bruno-cli/tests/runner/prepare-request.spec.js`、`interpolate-vars.spec.js` | CLI query 参数 API key 修复 | 对应的用例调整和新增用例 |
+| `packages/bruno-electron/src/store/process-env.js` | 可切换 .env 文件 | 新增 `activeDotEnvVars` 和 `setActiveDotEnvVars`；`getProcessEnvVars` 里集合那一层优先用 `activeDotEnvVars[collectionUid]` |
+| `packages/bruno-electron/src/app/dotenv-watcher.js` | 可切换 .env 文件 | require `./active-dotenv`；集合 `.env*` 文件变化和删除后调用 `onCollectionDotEnvFile`；`addCollectionWatcher` 调用 `resetCollection`；`removeCollectionWatcher` 调用 `forgetCollection` |
+| `packages/bruno-electron/src/index.js` | 可切换 .env 文件 | require 并调用 `registerActiveDotEnvIpc(mainWindow)`，紧跟 `registerGitPanelIpc()` |
+| `packages/bruno-app/src/components/RequestTabs/CollectionHeader/index.js` | 可切换 .env 文件 | import `ActiveDotEnvSelector`；放在环境选择器左边（非 scratch 集合） |
+| `packages/bruno-app/src/components/Environments/EnvironmentSettings/EnvironmentList/index.js` | 可切换 .env 文件 | import `DotEnvFileInUse`；.env Files 列表每行文件名后面加 `<DotEnvFileInUse>` |
+| `packages/bruno-cli/src/commands/run.js` | 可切换 .env 文件 | `--dotenv` 选项和示例；`dotEnvPath` 改用 `resolveDotEnvPath(collectionPath, dotenv)`，出错时按它的退出码退出 |
 
 ### 安装包发布依赖的上游文件
 

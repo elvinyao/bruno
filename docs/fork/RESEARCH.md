@@ -119,7 +119,7 @@ Secret Manager、Socket.IO/MQTT、压测、完整 Mock Server、Monitor、离线
 - 编辑在 `EnvironmentSettings` 和 `WorkspaceHome/WorkspaceEnvironments`，一次只能编辑一个环境
 - 环境可以设颜色；4.4.0 版加了多选和批量操作
 
-**痛点假设**（采访前的猜测）：采访结论是认证类型不能随环境切换、只能整个集合一起切。先实现过一版“租户 + 凭据两级切换”（含 tab 级覆盖），**没有合并**，分支 `claude/pensive-pascal-dkkotm` 已于 2026-12-11 删除（最后提交 `f5dac0b1`）：用户确认不需要 tab 级覆盖后，改为更小的“可切换 .env 叠加”。那一版实现结果不对，2026-12-11 已整体撤回，原来的规格可在提交 `f713d1a8` 里找到。
+**痛点假设**（采访前的猜测）：采访结论是认证类型不能随环境切换、只能整个集合一起切。先实现过一版“租户 + 凭据两级切换”（含 tab 级覆盖），**没有合并**，分支 `claude/pensive-pascal-dkkotm` 已于 2026-12-11 删除（最后提交 `f5dac0b1`）：用户确认不需要 tab 级覆盖后，改为更小的“可切换 .env 叠加”。那一版实现结果不对，2026-12-11 已整体撤回，原来的规格可在提交 `f713d1a8` 里找到。2026-12-12 按用户的说法重新做成“每个集合一次用一个 .env 文件，可切换”，见 `docs/fork/specs/active-dotenv.md`。
 1. 只有一个维度，"阶段 × 身份/租户"只能建 N×M 个环境
 2. 切换环境是整个集合一起切，没法按 tab 或按文件夹单独指定
 3. 看不出 `{{x}}` 的最终值来自哪一层
@@ -143,7 +143,7 @@ Secret Manager、Socket.IO/MQTT、压测、完整 Mock Server、Monitor、离线
 |---|---|---|---|
 | 1 | 数据驱动运行 | 移植 Hanuman | 第 4.2 节的 jest 测试；e2e：3 行 CSV 跑出 3 轮，app 和 CLI 结果一致 |
 | 2 | Git 面板 | 移植 Hanuman | `bruno-electron/tests/git-panel/*`（真实 bare repo）；e2e |
-| 3 | 可切换 .env 叠加 | 自己实现。第一版 2026-12-11 已撤回（结果不对），待重新设计；旧规格见提交 `f713d1a8` | 重新写规格时定 |
+| 3 | 可切换 .env 文件（每个集合一次用一个，替换 `.env`） | 自己实现，2026-12-12 完成，规格见 `docs/fork/specs/active-dotenv.md`。取代 2026-12-11 撤回的叠加版（旧规格见提交 `f713d1a8`） | electron、app、CLI 的 jest 测试；e2e：Basic Auth 头随所选文件变化 |
 | 4 | Secret Manager | 参考 narado 思路，自己实现 | 用假的 HTTP 层做单元测试；检查值不会落盘、不会出现在日志里 |
 | 5 | 各平台安装包（未签名） | 自己实现，GitHub Actions，规格见 `docs/fork/specs/desktop-release.md` | 推一个 `v*` tag，6 个构建 job 都通过，release 里有 12 个安装包 |
 
