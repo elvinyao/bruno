@@ -12,7 +12,7 @@ paths:
 
 ```bash
 npm run test:e2e                           # default + system-pac + mock-server (starts dev servers automatically)
-npx playwright test e2e/tests/request/         # Run specific directory
+npx playwright test e2e/tests/request/       # Run specific directory
 npx playwright test --project=default      # Run specific project
 npx playwright test --headed               # Watch mode
 ```
@@ -49,18 +49,18 @@ See `e2e/playwright/index.ts` for the current set; the table covers the common o
 - `dotEnv` overrides defaults (e.g., `DISABLE_SAMPLE_COLLECTION_IMPORT: 'false'`)
 - Adding/changing a key in the app's `preferences.json` defaults? Mirror it in the `defaultPreferences` mock in `e2e/playwright/index.ts` — see [the guide](../../docs/playwright-testing-guide.md#3-keep-defaultpreferences-in-sync-with-app-preferences).
 
-## Test Helpers (e2e/pages/, e2e/utils/)
+## Shared E2E code (e2e/)
 
 Reuse existing helpers instead of hand-rolling clicks; read the module for its current exports
-(e.g. `grep "^export" e2e/pages/environment/selector.ts`). Modules by responsibility:
+(e.g. `grep "^export" e2e/pages/request/pane.ts`). Folders by responsibility:
 
-- `e2e/pages/<section>/*.ts` — page modules, one per UI section (`collection/`, `request/`, `environment/`, `sidebar/`, `workspace/`, …), each exporting its locator builder and its actions
-- `e2e/pages/locators.ts` — `buildCommonLocators(page)` and table helpers
-- `e2e/pages/runner.ts` — collection/folder runner actions and result assertions
-- `e2e/utils/cli.ts` — `runCLI(cwd, args)` for bruno-cli testing
-- `e2e/utils/wait.ts` — polling helpers (e.g. `waitForPredicate(predicate, {tries, interval})`)
+- `e2e/pages/` — page objects, one file per UI section (`collection/`, `request/`, `response/`, `sidebar/`, `environment/`, `workspace/`, `app-shell/`, `shared-ui/` …). Each file exports a locator builder and its actions. `pages/locators.ts` holds `buildCommonLocators(page)`.
+- `e2e/utils/` — infrastructure helpers: `cli.ts` (`runCLI(cwd, args)`), `wait.ts` (`waitForPredicate`), `snapshot.ts`, `stubs.ts`, `app.ts`; `utils/data/` holds test-data generators (collection builders).
+- `e2e/constants/` — shared constants; `e2e/servers/` — per-test servers.
 
-**Convention:** a spec must never inline raw selectors, and a page module inside `e2e/pages/` never imports `index.ts` or `locators.ts` (circular import). A new section gets a new file that specs import directly. Full pattern + examples in [the guide](../../docs/playwright-testing-guide.md#1-centralize-locators-and-actions-in-page-modules).
+**Imports:** relative paths, no aliases. Import a folder's `index.ts` (`../../pages`, `../../utils`); `pages/index.ts` only re-exports the page objects the old `tests/utils/page/index.ts` exported, so other and new page objects are imported from their file. Inside `e2e/pages/`, never import `index.ts` or `locators.ts` (lint-enforced).
+
+**Convention:** a spec must never inline raw selectors. Each `pages/*` module owns one UI section and exports both a locator builder and its actions; a new section gets a new file, imported directly by specs. Full pattern + examples in [the guide](../../docs/playwright-testing-guide.md#1-centralize-locators-and-actions-in-page-modules).
 
 ## Waiting for App Ready
 

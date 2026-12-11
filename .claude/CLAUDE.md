@@ -58,7 +58,7 @@ npm run watch:common            # also watch:requests, watch:converters
 
 - **Main process entry**: `packages/bruno-electron/src/index.js`
 - **Renderer + Redux store**: `packages/bruno-app/src/providers/ReduxStore/`
-- Packages live under `packages/`; Playwright e2e lives under `e2e/` (specs `e2e/tests/`, fixtures `e2e/playwright/`, page modules `e2e/pages/`).
+- Packages live under `packages/`, with Playwright e2e code under `e2e/` (`e2e/tests/` specs, `e2e/pages/` page objects, `e2e/playwright/` fixtures, `e2e/utils/` helpers).
 
 ## Testing
 

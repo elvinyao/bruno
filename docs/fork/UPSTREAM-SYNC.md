@@ -21,18 +21,14 @@ npm test --workspace=packages/bruno-electron
 
 ## 我们改过的上游文件（接线点）
 
+2026-12-11 同步上游 0bda5934 时，上游自己把 `.claude/` 里的 e2e 路径改成了 `e2e/`（#10103），fork 原来改这些路径的几行就不再是接线点，已从表里删掉。
+
 每个功能合并进来时，把它改过的上游文件补到这张表里。
 
 | 文件 | 功能 | 改了什么 |
 |---|---|---|
-| `.claude/CLAUDE.md` | Claude 配置 | "This repository is a fork" 一节；Quick Commands 和 Key Architecture 里的 e2e 路径改成 `e2e/`；"Detailed rules & references" 里列出 `software-design.md`、`ui-design.md`、`/adr`、`/state-machine-audit` |
+| `.claude/CLAUDE.md` | Claude 配置 | "This repository is a fork" 一节；"Detailed rules & references" 里列出 `software-design.md`、`ui-design.md`、`/adr`、`/state-machine-audit` |
 | `.claude/README.md` | Claude 配置 | "What's inside" 表和 "Everyday use" 里加上 fork 的 rules 和 skills |
-| `.claude/reference/architecture.md` | Claude 配置 | e2e 路径从 `tests/` 改成 `e2e/` |
-| `.claude/rules/conventions.md` | Claude 配置 | `paths:` 里的 e2e 目录改成 `e2e/**/*` |
-| `.claude/rules/testing.md` | Claude 配置 | `paths:` 和正文里的 e2e 路径改成 `e2e/` |
-| `.claude/skills/code-review/SKILL.md` | Claude 配置 | e2e 路径改成 `e2e/` |
-| `.claude/skills/code-review/reviewers/correctness.md`、`e2e-tests.md`、`security.md` | Claude 配置 | 同上 |
-| `.claude/skills/write-e2e-test/SKILL.md` | Claude 配置 | 同上 |
 | `packages/bruno-electron/src/store/process-env.js` | 可切换 .env | 新增 `dotEnvOverlayVars` 和 `setDotEnvOverlayVars`；`getProcessEnvVars` 最后展开叠加层 |
 | `packages/bruno-electron/src/app/dotenv-watcher.js` | 可切换 .env | require `./dotenv-overlay`；集合文件的 add/change/unlink 发完 `main:dotenv-file-update` 后调用 `onCollectionDotEnvFile`；`addCollectionWatcher` 调用 `resetCollection`，`removeCollectionWatcher` 调用 `forgetCollection` |
 | `packages/bruno-electron/src/index.js` | 可切换 .env | require 并调用 `registerDotEnvOverlayIpc(mainWindow)`，紧跟 `registerGitIpc` |
@@ -45,6 +41,7 @@ npm test --workspace=packages/bruno-electron
 | `packages/bruno-app/src/components/Sidebar/Collections/Collection/CollectionRow/index.jsx` | Git 面板 | import `IconGitBranch`、`getGitPanelTab`；`openGitPanelTab`；菜单项 **Git**（id `git`） |
 | `packages/bruno-app/src/components/Sidebar/Sections/CollectionsSection/index.js` | Git 面板 | import `IconGitBranch`、`addTab`、`getGitPanelTab`；非默认 workspace 的菜单项 **Git (workspace)**（id `workspace-git`） |
 | `packages/bruno-app/src/utils/snapshot/index.js` | Git 面板 | import `getGitPanelTab`；`SINGLETON_TAB_TYPES` 加 `'git'`；按类型恢复 uid 时 `git` 用 `getGitPanelTab(collection.uid).uid` |
+| `packages/bruno-app/src/utils/snapshot/index.spec.js` | Git 面板 | `deserializeTab` 里加一条用例：恢复 Git tab 的 uid |
 | `packages/bruno-electron/src/utils/filesystem.js` | 可切换 .env | `isValidDotEnvFilename` 上方一行注释，指向 CLI 的同一规则 |
 | `packages/bruno-app/src/components/MockServer/MockConfirmModal/index.js` | Git 面板 | 新增 `footerLeft` 参数并传给 `Modal`（Git 面板的确认框复用它） |
 | `scripts/build-electron.js` | 安装包发布 | `// Copy build` 注释加一句：到删 sourcemap 为止的步骤在 `scripts/fork/build-desktop.js` 里重复了一份，要一起改 |

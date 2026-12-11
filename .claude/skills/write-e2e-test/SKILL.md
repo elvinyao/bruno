@@ -20,7 +20,7 @@ and projects are `default`, `system-pac`, `auth`, and `ssl`
   records your clicks, and writes `e2e/tests/<name>.spec.ts`. Treat the output as a rough
   draft — move it into the right area folder, swap generated selectors for `data-testid`
   or helpers, wrap steps in `test.step`, and delete dead recorded actions.
-- **By hand**: `import { test, expect } from '../../playwright'` and follow the steps below.
+- **By hand**: `import { test, expect } from '../../playwright'` (from `e2e/tests/<area>/`; add a `../` per extra folder level) and follow the steps below.
 
 ## Steps
 
@@ -40,8 +40,10 @@ and projects are `default`, `system-pac`, `auth`, and `ssl`
      multi-window or app-restart scenarios.
    - `collectionFixturePath` / `workspaceFixturePath` — copy a committed fixture to a tmp
      dir and get its path.
-3. **Use helpers** from `e2e/pages/` instead of hand-rolling clicks — read the module
-   for the current set (e.g. `createCollection`, `sendRequest`, `runCollection`).
+3. **Use helpers** from `e2e/pages/` (page objects) and `e2e/utils/` instead of hand-rolling
+   clicks — read the module for the current set (e.g. `createCollection`, `sendRequest`,
+   `runCollection`). Import with relative paths: the folder `index.ts` (`../../pages`), or
+   the file directly for page objects the index does not export.
 4. **Structure each test** arrange → act → assert, and wrap the phases in `test.step` so
    the HTML report reads clearly. Prefer several focused assertions over one broad check.
 5. **When the user mentions a test case id**, put that one id at the start of the
