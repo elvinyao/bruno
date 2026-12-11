@@ -688,7 +688,6 @@ const isDotEnvFile = (pathname, collectionPath) => {
   return path.normalize(dirname) === path.normalize(collectionPath) && basename === '.env';
 };
 
-// Same file names as `bru run --dotenv` accepts (OVERLAY_NAME in bruno-cli/src/utils/dotenv-overlay.js).
 const isValidDotEnvFilename = (filename) => {
   if (!filename || typeof filename !== 'string') return false;
   const basename = path.basename(filename);

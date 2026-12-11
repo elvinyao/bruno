@@ -15,8 +15,6 @@
 const dotEnvVars = {};
 const workspaceDotEnvVars = {};
 const collectionWorkspaceMap = {};
-// Fork: the picked `.env.<name>` of a collection, layered over its `.env` (app/dotenv-overlay.js)
-const dotEnvOverlayVars = {};
 
 // collectionUid is a hash based on the collection path
 const getProcessEnvVars = (collectionUid) => {
@@ -26,8 +24,7 @@ const getProcessEnvVars = (collectionUid) => {
   return {
     ...process.env,
     ...workspaceEnvVars,
-    ...dotEnvVars[collectionUid],
-    ...dotEnvOverlayVars[collectionUid]
+    ...dotEnvVars[collectionUid]
   };
 };
 
@@ -37,14 +34,6 @@ const setDotEnvVars = (collectionUid, envVars) => {
 
 const clearDotEnvVars = (collectionUid) => {
   delete dotEnvVars[collectionUid];
-};
-
-const setDotEnvOverlayVars = (collectionUid, envVars) => {
-  if (envVars) {
-    dotEnvOverlayVars[collectionUid] = envVars;
-  } else {
-    delete dotEnvOverlayVars[collectionUid];
-  }
 };
 
 const setWorkspaceDotEnvVars = (workspacePath, envVars) => {
@@ -67,7 +56,6 @@ module.exports = {
   getProcessEnvVars,
   setDotEnvVars,
   clearDotEnvVars,
-  setDotEnvOverlayVars,
   setWorkspaceDotEnvVars,
   clearWorkspaceDotEnvVars,
   setCollectionWorkspace,

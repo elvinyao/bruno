@@ -29,11 +29,6 @@ npm test --workspace=packages/bruno-electron
 |---|---|---|
 | `.claude/CLAUDE.md` | Claude 配置 | "This repository is a fork" 一节；"Detailed rules & references" 里列出 `software-design.md`、`ui-design.md`、`/adr`、`/state-machine-audit` |
 | `.claude/README.md` | Claude 配置 | "What's inside" 表和 "Everyday use" 里加上 fork 的 rules 和 skills |
-| `packages/bruno-electron/src/store/process-env.js` | 可切换 .env | 新增 `dotEnvOverlayVars` 和 `setDotEnvOverlayVars`；`getProcessEnvVars` 最后展开叠加层 |
-| `packages/bruno-electron/src/app/dotenv-watcher.js` | 可切换 .env | require `./dotenv-overlay`；集合文件的 add/change/unlink 发完 `main:dotenv-file-update` 后调用 `onCollectionDotEnvFile`；`addCollectionWatcher` 调用 `resetCollection`，`removeCollectionWatcher` 调用 `forgetCollection` |
-| `packages/bruno-electron/src/index.js` | 可切换 .env | require 并调用 `registerDotEnvOverlayIpc(mainWindow)`，紧跟 `registerGitIpc` |
-| `packages/bruno-app/src/components/RequestTabs/CollectionHeader/index.js` | 可切换 .env | import `DotEnvOverlaySelector`，放在集合分支的 `EnvironmentSelector` 前面 |
-| `packages/bruno-cli/src/commands/run.js` | 可切换 .env | `--dotenv` 选项和示例；读完集合 `.env` 后调用 `readDotEnvOverlay` |
 | `packages/bruno-electron/src/index.js` | Git 面板 | require 并调用 `registerGitPanelIpc()`，紧跟 `registerGitIpc` |
 | `packages/bruno-app/src/components/RequestTabPanel/index.js` | Git 面板 | import `GitPanel`；`focusedTab.type === 'git'` 分支，放在 `openapi-sync` 之后 |
 | `packages/bruno-app/src/components/RequestTabs/RequestTab/index.js` | Git 面板 | 特殊 tab 列表加 `'git'` |
@@ -42,7 +37,6 @@ npm test --workspace=packages/bruno-electron
 | `packages/bruno-app/src/components/Sidebar/Sections/CollectionsSection/index.js` | Git 面板 | import `IconGitBranch`、`addTab`、`getGitPanelTab`；非默认 workspace 的菜单项 **Git (workspace)**（id `workspace-git`） |
 | `packages/bruno-app/src/utils/snapshot/index.js` | Git 面板 | import `getGitPanelTab`；`SINGLETON_TAB_TYPES` 加 `'git'`；按类型恢复 uid 时 `git` 用 `getGitPanelTab(collection.uid).uid` |
 | `packages/bruno-app/src/utils/snapshot/index.spec.js` | Git 面板 | `deserializeTab` 里加一条用例：恢复 Git tab 的 uid |
-| `packages/bruno-electron/src/utils/filesystem.js` | 可切换 .env | `isValidDotEnvFilename` 上方一行注释，指向 CLI 的同一规则 |
 | `packages/bruno-app/src/components/MockServer/MockConfirmModal/index.js` | Git 面板 | 新增 `footerLeft` 参数并传给 `Modal`（Git 面板的确认框复用它） |
 | `scripts/build-electron.js` | 安装包发布 | `// Copy build` 注释加一句：到删 sourcemap 为止的步骤在 `scripts/fork/build-desktop.js` 里重复了一份，要一起改 |
 | `packages/bruno-cli/src/runner/prepare-request.js` | CLI query 参数 API key 修复 | 不再用 `new URL` 解析未插值的 URL 加 key，改成记下 `apiKeyAuthValueForQueryParams` |
