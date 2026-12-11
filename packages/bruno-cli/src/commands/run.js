@@ -20,6 +20,7 @@ const { createSkippedFileResults } = require('../utils/run');
 const { sanitizeResultsForReporter } = require('../utils/sanitize-results');
 const { getSystemProxy } = require('@usebruno/requests');
 const { loadEnvironmentFromFile } = require('../utils/environment');
+const { resolveDotEnvPath } = require('../utils/active-dotenv');
 const command = 'run [paths...]';
 const desc = 'Run one or more requests/folders';
 
@@ -135,6 +136,10 @@ const builder = async (yargs) => {
     })
     .option('env-file', {
       describe: 'Path to environment file (.bru or .json) - absolute or relative',
+      type: 'string'
+    })
+    .option('dotenv', {
+      describe: 'The .env file in the collection root to use instead of .env (e.g. .env.alice)',
       type: 'string'
     })
     .option('global-env', {
@@ -271,6 +276,7 @@ const builder = async (yargs) => {
     .example('$0 run request.bru', 'Run a request')
     .example('$0 run request.bru --env local', 'Run a request with the environment set to local')
     .example('$0 run request.bru --env-file env.bru', 'Run a request with the environment from env.bru file')
+    .example('$0 run request.bru --dotenv .env.alice', 'Run a request with .env.alice in place of .env')
     .example('$0 run folder', 'Run all requests in a folder')
     .example('$0 run folder -r', 'Run all requests in a folder recursively')
     .example('$0 run request.bru --http2', 'Run a request over HTTP/2 (forced)')
@@ -343,6 +349,7 @@ const handler = async function (argv) {
       disableCookies,
       env,
       envFile,
+      dotenv,
       globalEnv,
       workspacePath,
       envVar,
@@ -710,7 +717,14 @@ const handler = async function (argv) {
     }
 
     // load .env file at root of collection if it exists
-    const dotEnvPath = path.join(collectionPath, '.env');
+    // Fork: `--dotenv` names the .env file to use instead (utils/active-dotenv.js)
+    let dotEnvPath;
+    try {
+      dotEnvPath = resolveDotEnvPath(collectionPath, dotenv);
+    } catch (err) {
+      console.error(chalk.red(err.message));
+      process.exit(err.exitCode ?? constants.EXIT_STATUS.ERROR_INVALID_FILE);
+    }
     const dotEnvExists = await exists(dotEnvPath);
     const processEnvVars = {
       ...process.env
