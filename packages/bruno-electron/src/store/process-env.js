@@ -15,6 +15,8 @@
 const dotEnvVars = {};
 const workspaceDotEnvVars = {};
 const collectionWorkspaceMap = {};
+// Fork: variables of the collection's `.env*` file in use when it is not `.env` (app/active-dotenv.js)
+const activeDotEnvVars = {};
 
 // collectionUid is a hash based on the collection path
 const getProcessEnvVars = (collectionUid) => {
@@ -24,7 +26,7 @@ const getProcessEnvVars = (collectionUid) => {
   return {
     ...process.env,
     ...workspaceEnvVars,
-    ...dotEnvVars[collectionUid]
+    ...(activeDotEnvVars[collectionUid] || dotEnvVars[collectionUid])
   };
 };
 
@@ -34,6 +36,15 @@ const setDotEnvVars = (collectionUid, envVars) => {
 
 const clearDotEnvVars = (collectionUid) => {
   delete dotEnvVars[collectionUid];
+};
+
+// Fork: null puts `.env` back in use
+const setActiveDotEnvVars = (collectionUid, envVars) => {
+  if (envVars) {
+    activeDotEnvVars[collectionUid] = envVars;
+  } else {
+    delete activeDotEnvVars[collectionUid];
+  }
 };
 
 const setWorkspaceDotEnvVars = (workspacePath, envVars) => {
@@ -56,6 +67,7 @@ module.exports = {
   getProcessEnvVars,
   setDotEnvVars,
   clearDotEnvVars,
+  setActiveDotEnvVars,
   setWorkspaceDotEnvVars,
   clearWorkspaceDotEnvVars,
   setCollectionWorkspace,
