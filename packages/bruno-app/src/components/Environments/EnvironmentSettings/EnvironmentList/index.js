@@ -12,6 +12,7 @@ import ImportEnvironmentModal from 'components/Environments/Common/ImportEnviron
 import CollapsibleSection from 'components/Environments/CollapsibleSection';
 import DotEnvFileEditor from 'components/Environments/DotEnvFileEditor';
 import DotEnvFileDetails from 'components/Environments/DotEnvFileDetails';
+import DotEnvFileInUse from 'components/DotEnvFileInUse';
 import ColorBadge from 'components/ColorBadge';
 import CopyEnvironment from '../CopyEnvironment';
 import DeleteCollectionEnvironments from '../DeleteCollectionEnvironments';
@@ -970,6 +971,7 @@ const EnvironmentList = ({
                     onClick={() => handleDotEnvClick(file.filename)}
                   >
                     <span className="environment-name">{file.filename}</span>
+                    <DotEnvFileInUse collection={collection} filename={file.filename} />
                   </div>
                 ))}
 
