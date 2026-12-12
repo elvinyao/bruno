@@ -59,7 +59,8 @@ const config = {
   win: {
     ...upstreamWin,
     artifactName: ARTIFACT_NAME,
-    target: forBuildArch(upstreamWin.target)
+    // Besides the installer, a zip of the unpacked app that runs without installing (bruno-fork_<version>_<arch>_win.zip)
+    target: forBuildArch([...upstreamWin.target, { target: 'zip', arch: ['x64', 'arm64'] }])
   }
 };
 

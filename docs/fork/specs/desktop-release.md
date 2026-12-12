@@ -35,7 +35,7 @@ node scripts/fork/build-desktop.js x64
 | 平台 | 构建机 | 文件 |
 |---|---|---|
 | Linux x64 / arm64 | `ubuntu-24.04` / `ubuntu-24.04-arm` | `.AppImage`、`.deb`、`.rpm` |
-| Windows x64 / arm64 | `windows-latest` / `windows-11-arm` | `.exe`（NSIS 安装器，可选安装目录） |
+| Windows x64 / arm64 | `windows-latest` / `windows-11-arm` | `.exe`（NSIS 安装器，可选安装目录）、`.zip`（免安装版，解压后运行 `Bruno Fork.exe`） |
 | macOS x64 / arm64 | `macos-15-intel` / `macos-15` | `.dmg`、`.zip` |
 
 文件名：`bruno-fork_<版本>_<架构>_<系统>.<扩展名>`。
@@ -115,7 +115,7 @@ node scripts/fork/build-desktop.js x64
 | R1 | 解析后的配置里没有上游身份 | `cd packages/bruno-electron && node -e "const s=JSON.stringify(require('./electron-builder-config.fork.js')); console.log(['usebruno','Anoop','W7LPPWA48L','pkg','Bruno Software'].filter((b)=>s.includes(b)))"` 输出 `[]` |
 | R2 | 打进应用的名字和版本是 fork 的 | 本地 `--dir` 构建后，`app.asar` 里 `package.json` 的 `name`、`productName`、`version` 是 `bruno-fork`、`Bruno Fork` 和 `RELEASE_VERSION` |
 | R3 | 6 个构建 job 都通过 | 已验证：第 3 次运行（`47801134831`），见上面的首次运行记录 |
-| R4 | release 里有 12 个安装包 | 2 个 dmg、2 个 zip、2 个 exe、2 个 AppImage、2 个 deb、2 个 rpm |
+| R4 | release 里有 14 个文件 | 2 个 dmg、2 个 macOS zip、2 个 exe、2 个 Windows zip、2 个 AppImage、2 个 deb、2 个 rpm |
 | R5 | macOS 应用的 ad-hoc 签名有效 | 已验证：第 3 次运行里 x64 和 arm64 的应用都是 `valid on disk` |
 
 R1、R2 在本地验证过（Linux x64，用已安装的 Electron 做 `--dir` 构建）。R4 要等第一次推 tag。macOS arm64 构建机有时容量不足，job 会排队很久甚至分不到机器而被取消；遇到时重新运行即可。
