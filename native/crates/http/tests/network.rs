@@ -295,3 +295,50 @@ async fn pkcs12_preserves_server_verification_and_requires_matching_domain() {
     }
     task.await.unwrap();
 }
+
+#[tokio::test]
+async fn socks5h_resolves_the_target_on_the_proxy() {
+    use tokio::io::AsyncReadExt;
+    let mock = listener().await;
+    let client = Client::with_network(Network {
+        proxy: Proxy::manual(
+            "socks5h",
+            "127.0.0.1",
+            Some(mock.local_addr().unwrap().port()),
+            None,
+            "",
+        )
+        .unwrap(),
+        ..Default::default()
+    })
+    .unwrap();
+    let peer = tokio::spawn(async move {
+        let (mut socket, _) = mock.accept().await.unwrap();
+        let mut greeting = [0; 3];
+        socket.read_exact(&mut greeting).await.unwrap();
+        assert_eq!(greeting, [5, 1, 0]);
+        socket.write_all(&[5, 0]).await.unwrap();
+        let mut connect = [0; 5];
+        socket.read_exact(&mut connect).await.unwrap();
+        assert_eq!(&connect[..4], &[5, 1, 0, 3]);
+        let mut domain = vec![0; connect[4] as usize];
+        socket.read_exact(&mut domain).await.unwrap();
+        assert_eq!(domain, b"service.invalid");
+        assert_eq!(socket.read_u16().await.unwrap(), 8081);
+        socket
+            .write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 0])
+            .await
+            .unwrap();
+        assert!(headers(&mut socket).await.starts_with("get /demo "));
+        socket
+            .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+    });
+    let reply = client
+        .execute(request("http://service.invalid:8081/demo".into()))
+        .await
+        .unwrap();
+    assert_eq!(reply.status, 204);
+    peer.await.unwrap();
+}
