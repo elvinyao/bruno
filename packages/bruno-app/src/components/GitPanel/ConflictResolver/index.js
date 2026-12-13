@@ -29,29 +29,33 @@ const ConflictResolver = ({ targetPath, filePath, busyAction, run }) => {
         <div className="text-sm font-medium truncate">{filePath}</div>
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="ghost" loading={busyAction === 'resolve-conflict'} onClick={() => resolve('current')} data-testid="git-use-current">
-            {conflict.current === null ? 'Keep deleted (current)' : 'Use current'}
+            {conflict.hasCurrent ? 'Use current' : 'Keep deleted (current)'}
           </Button>
           <Button size="sm" variant="ghost" loading={busyAction === 'resolve-conflict'} onClick={() => resolve('incoming')} data-testid="git-use-incoming">
-            {conflict.incoming === null ? 'Keep deleted (incoming)' : 'Use incoming'}
+            {conflict.hasIncoming ? 'Use incoming' : 'Keep deleted (incoming)'}
           </Button>
-          <Button size="sm" loading={busyAction === 'resolve-conflict'} onClick={() => resolve('content')} data-testid="git-mark-resolved">
-            Save edits and mark resolved
-          </Button>
+          {!conflict.binary && (
+            <Button size="sm" loading={busyAction === 'resolve-conflict'} onClick={() => resolve('content')} data-testid="git-mark-resolved">
+              Save edits and mark resolved
+            </Button>
+          )}
         </div>
         <div className="text-xs opacity-70">
-          Current is {labels.current}. Incoming is {labels.incoming}. Or edit the file below, remove every
-          {' '}<code>{'<<<<<<<'}</code>, <code>=======</code> and <code>{'>>>>>>>'}</code> line, then mark it resolved.
+          Current is {labels.current}. Incoming is {labels.incoming}.{' '}
+          {conflict.binary ? 'Choose a side for this binary file.' : 'Or edit the file below and remove all conflict markers before saving.'}
         </div>
       </div>
-      <div className="flex-1 overflow-hidden" data-testid="git-conflict-editor">
-        <CodeEditor
-          theme={displayedTheme}
-          value={content}
-          onEdit={setEditedContent}
-          mode={editorMode(filePath)}
-          font={get(preferences, 'font.codeFont', 'default')}
-        />
-      </div>
+      {!conflict.binary && (
+        <div className="flex-1 overflow-hidden" data-testid="git-conflict-editor">
+          <CodeEditor
+            theme={displayedTheme}
+            value={content}
+            onEdit={setEditedContent}
+            mode={editorMode(filePath)}
+            font={get(preferences, 'font.codeFont', 'default')}
+          />
+        </div>
+      )}
     </div>
   );
 };

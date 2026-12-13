@@ -1,4 +1,5 @@
 const fs = require('fs');
+const { isUtf8 } = require('node:buffer');
 const path = require('path');
 const { localGit, runLocked, getOperation } = require('./repo');
 
@@ -19,7 +20,24 @@ const listStages = async (git, filePath) => {
   return new Set(output.split('\0').filter(Boolean).map((entry) => Number(entry.split('\t')[0].split(' ')[2])));
 };
 
-const readStage = (git, stage, stages, filePath) => (stages.has(stage) ? git.raw(['show', `:${stage}:${filePath}`]) : null);
+// A deleted or text working copy may still have binary data on the other side.
+const readConflict = async (git, fullPath, filePath) => {
+  const stages = await listStages(git, filePath);
+  const readStage = (stage) => stages.has(stage) ? git.showBuffer([`:${stage}:${filePath}`]) : null;
+  const current = await readStage(STAGE_BY_CHOICE.current);
+  const incoming = await readStage(STAGE_BY_CHOICE.incoming);
+  const content = fs.existsSync(fullPath) ? fs.readFileSync(fullPath) : null;
+  const binary = [current, incoming, content].some((data) => data && (data.includes(0) || !isUtf8(data)));
+  const asText = (data) => binary || !data ? null : data.toString('utf8');
+  return {
+    binary,
+    hasCurrent: current !== null,
+    hasIncoming: incoming !== null,
+    content: asText(content),
+    current: asText(current),
+    incoming: asText(incoming)
+  };
+};
 
 const isSymbolicLink = (fullPath) => {
   try {
@@ -68,13 +86,10 @@ const withConflictFile = (targetPath, filePath, fn) =>
 
 const getConflict = (targetPath, { path: filePath } = {}) =>
   withConflictFile(targetPath, filePath, async (git, repoRoot, fullPath) => {
-    const stages = await listStages(git, filePath);
     return {
       path: filePath,
       operation: await getOperation(repoRoot),
-      content: fs.existsSync(fullPath) ? fs.readFileSync(fullPath, 'utf8') : null,
-      current: await readStage(git, STAGE_BY_CHOICE.current, stages, filePath),
-      incoming: await readStage(git, STAGE_BY_CHOICE.incoming, stages, filePath)
+      ...await readConflict(git, fullPath, filePath)
     };
   });
 
@@ -87,7 +102,10 @@ const resolveConflict = (targetPath, { path: filePath, choice, content } = {}) =
       if (UNRESOLVED_MARKER.test(content)) {
         throw new Error('The file still has conflict markers (<<<<<<< or >>>>>>>)');
       }
-      const original = fs.existsSync(fullPath) ? fs.readFileSync(fullPath, 'utf8') : null;
+      const { binary, content: original } = await readConflict(git, fullPath, filePath);
+      if (binary) {
+        throw new Error('Choose a side to resolve a binary conflict');
+      }
       writeWithoutFollowingLinks(fullPath, matchLineEndings(content, original));
       return git.raw(['add', '--', filePath]);
     }

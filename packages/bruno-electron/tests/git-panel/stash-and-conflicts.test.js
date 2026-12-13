@@ -83,6 +83,25 @@ describe('git-panel conflicts', () => {
     collectionB = path.join(b, 'collection');
   });
 
+  test('binary conflicts reject text edits and preserve the chosen bytes', async () => {
+    const file = 'collection/binary.dat';
+    const incoming = Buffer.from([0, 3, 255]);
+    const current = Buffer.from([0, 2, 254]);
+    writeFile(a, file, incoming);
+    commitAll(a, 'binary a');
+    git(a, ['push']);
+    writeFile(b, file, current);
+    commitAll(b, 'binary b');
+    await expect(pull(collectionB, { mode: 'merge' })).rejects.toThrow(/CONFLICT/);
+    expect(await getConflict(collectionB, { path: file })).toMatchObject({
+      binary: true, hasCurrent: true, hasIncoming: true, content: null
+    });
+    await expect(resolveConflict(collectionB, { path: file, choice: 'content', content: 'text' })).rejects.toThrow('binary');
+    expect(fs.readFileSync(path.join(b, file))).toEqual(current);
+    await resolveConflict(collectionB, { path: file, choice: 'incoming' });
+    expect(fs.readFileSync(path.join(b, file))).toEqual(incoming);
+  });
+
   test('merge conflict resolved with the incoming side', async () => {
     divergeOnPing();
     await expect(pull(collectionB, { mode: 'merge' })).rejects.toThrow(/CONFLICT/);

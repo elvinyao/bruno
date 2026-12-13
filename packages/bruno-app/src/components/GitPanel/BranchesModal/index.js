@@ -15,12 +15,14 @@ const BranchesModal = ({ targetPath, status, busyAction, run, confirmDrafts, onC
   const [pendingSwitch, setPendingSwitch] = useState(null);
   const [branchToDelete, setBranchToDelete] = useState(null);
 
-  const switchBranch = async ({ action, name, stashFirst }) => {
+  const [trackingBranch, setTrackingBranch] = useState(null);
+
+  const switchBranch = async ({ action, name, stashFirst, remote, localName }) => {
     if (stashFirst) {
       const stashed = await run('stash-push', { repoWide: true, message: `Before switching to ${name}` });
       if (!stashed.ok) return;
     }
-    const result = await run(action, { name }, { successMessage: `Switched to ${name}` });
+    const result = await run(action, { name, remote, localName }, { successMessage: `Switched to ${localName || name}` });
     if (result.ok) {
       onClose();
     } else if (stashFirst) {
@@ -29,14 +31,24 @@ const BranchesModal = ({ targetPath, status, busyAction, run, confirmDrafts, onC
   };
 
   // Checkout rewrites files across the whole repo, so uncommitted work anywhere in it is offered a stash first.
-  const requestSwitch = (action, name) =>
+  const requestSwitch = (action, name, remote = false, localName) =>
     confirmDrafts(action === 'create-branch' ? 'Creating a branch' : 'Switching branches', () => {
       if (status.repoHasTrackedChanges) {
-        setPendingSwitch({ action, name });
+        setPendingSwitch({ action, name, remote, localName });
       } else {
-        switchBranch({ action, name, stashFirst: false });
+        switchBranch({ action, name, remote, localName, stashFirst: false });
       }
     });
+
+  const checkoutRemote = (name) => {
+    const localName = name.slice(name.indexOf('/') + 1);
+    const existing = branches.local.find((branch) => branch.name === localName);
+    if (existing && existing.upstream !== name) {
+      setTrackingBranch({ name, localName: '' });
+      return;
+    }
+    requestSwitch('checkout', name, true, localName);
+  };
 
   const deleteBranch = async (name, force) => {
     const result = await run('delete-branch', { name, force }, { successMessage: `Deleted ${name}` });
@@ -100,7 +112,7 @@ const BranchesModal = ({ targetPath, status, busyAction, run, confirmDrafts, onC
                 <div key={name} className="flex items-center gap-2 text-sm" data-testid="git-remote-branch-item" data-branch={name}>
                   <span className="w-4" />
                   <span className="flex-1 truncate">{name}</span>
-                  <Button size="sm" variant="ghost" onClick={() => requestSwitch('checkout', name)} data-testid="git-branch-switch">
+                  <Button size="sm" variant="ghost" onClick={() => checkoutRemote(name)} data-testid="git-branch-switch">
                     Check out
                   </Button>
                 </div>
@@ -109,6 +121,27 @@ const BranchesModal = ({ targetPath, status, busyAction, run, confirmDrafts, onC
           )}
         </div>
       </Modal>
+
+      {trackingBranch && (
+        <ConfirmModal
+          title={`Track ${trackingBranch.name}`}
+          confirmText="Create and switch"
+          confirmDisabled={!trackingBranch.localName.trim() || branches.local.some((branch) => branch.name === trackingBranch.localName.trim())}
+          dataTestId="git-track-remote"
+          onClose={() => setTrackingBranch(null)}
+          onConfirm={() => {
+            setTrackingBranch(null);
+            requestSwitch('checkout', trackingBranch.name, true, trackingBranch.localName.trim());
+          }}
+        >
+          <TextInput
+            label="Local branch name already in use. Choose a new name."
+            value={trackingBranch.localName}
+            onChange={(event) => setTrackingBranch({ ...trackingBranch, localName: event.target.value })}
+            data-testid="git-tracking-branch-name"
+          />
+        </ConfirmModal>
+      )}
 
       {pendingSwitch && (
         <ConfirmModal

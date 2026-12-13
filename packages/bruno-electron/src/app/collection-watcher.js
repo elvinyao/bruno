@@ -996,7 +996,7 @@ class CollectionWatcher {
 
     fileIndexByCollection.delete(watchPath);
 
-    dotEnvWatcher.removeCollectionWatcher(watchPath);
+    dotEnvWatcher.removeCollectionWatcher(watchPath, collectionUid);
 
     const tempDirectoryPath = this.tempDirectoryMap[watchPath];
     if (tempDirectoryPath && this.watchers[tempDirectoryPath]) {

@@ -20,7 +20,7 @@ const repoHandlers = {
   'push': ({ targetPath }) => gitPanel.push(targetPath),
   'branches': ({ targetPath }) => gitPanel.listBranches(targetPath),
   'create-branch': ({ targetPath, name }) => gitPanel.createBranch(targetPath, { name }),
-  'checkout': ({ targetPath, name }) => gitPanel.checkoutBranch(targetPath, { name }),
+  'checkout': ({ targetPath, name, remote, localName }) => gitPanel.checkoutBranch(targetPath, { name, remote, localName }),
   'delete-branch': ({ targetPath, name, force }) => gitPanel.deleteBranch(targetPath, { name, force: force === true }),
   'remotes': ({ targetPath }) => gitPanel.listRemotes(targetPath),
   'add-remote': ({ targetPath, name, url }) => gitPanel.addRemote(targetPath, { name, url }),

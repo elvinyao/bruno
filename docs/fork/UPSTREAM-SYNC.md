@@ -41,7 +41,8 @@ npm test --workspace=packages/bruno-electron
 | `scripts/build-electron.js` | 安装包发布 | `// Copy build` 注释加一句：到删 sourcemap 为止的步骤在 `scripts/fork/build-desktop.js` 里重复了一份，要一起改 |
 | `packages/bruno-cli/src/runner/prepare-request.js` | CLI query 参数 API key 修复 | 不再用 `new URL` 解析未插值的 URL 加 key，改成记下 `apiKeyAuthValueForQueryParams` |
 | `packages/bruno-cli/src/runner/interpolate-vars.js` | CLI query 参数 API key 修复 | 插值 `apiKeyAuthValueForQueryParams` 的 key 和 value |
-| `packages/bruno-cli/src/runner/run-single-request.js` | CLI query 参数 API key 修复 | URL 插值并补上协议后，把 API key 设进 query 参数 |
+| `packages/bruno-cli/src/runner/run-single-request.js` | CLI query 参数 API key 修复 | URL 插值、补上协议并完成可选编码后，把 API key 设进 query 参数 |
+| `packages/bruno-electron/src/app/collection-watcher.js` | 可切换 .env 文件 | 关闭集合时把 UID 传给 dotenv watcher，回归测试在同目录的 collection-watcher.spec.js |
 | `packages/bruno-cli/tests/runner/prepare-request.spec.js`、`interpolate-vars.spec.js` | CLI query 参数 API key 修复 | 对应的用例调整和新增用例 |
 | `packages/bruno-electron/src/store/process-env.js` | 可切换 .env 文件 | 新增 `activeDotEnvVars` 和 `setActiveDotEnvVars`；`getProcessEnvVars` 里集合那一层优先用 `activeDotEnvVars[collectionUid]` |
 | `packages/bruno-electron/src/app/dotenv-watcher.js` | 可切换 .env 文件 | require `./active-dotenv`；集合 `.env*` 文件变化和删除后调用 `onCollectionDotEnvFile`；`addCollectionWatcher` 调用 `resetCollection`；`removeCollectionWatcher` 调用 `forgetCollection` |

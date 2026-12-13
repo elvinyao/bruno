@@ -106,7 +106,7 @@ class DotEnvWatcher {
     if (this.collectionWatchers.has(collectionPath)) {
       this.collectionWatchers.get(collectionPath).close();
     }
-    activeDotEnv.resetCollection(collectionUid, collectionPath);
+    activeDotEnv.resetCollection(collectionUid, collectionPath, win);
 
     const watcher = chokidar.watch(collectionPath, {
       ...DEFAULT_WATCHER_OPTIONS,
