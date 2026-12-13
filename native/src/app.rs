@@ -144,6 +144,7 @@ enum Event {
     SocketSaved(Result<Box<crate::ws::Document>>),
     GrpcSaved(Result<Box<crate::grpc::Document>>),
     Saved(u64, Result<Box<Document>>),
+    Runner(Runner),
     Response(u64, u64, Result<Reply>),
     Schema(u64, u64, String, Result<Schema>),
 }
@@ -314,6 +315,10 @@ impl App {
                         Err(error) => self.error = Some(format!("{} — {error:#}", path.display())),
                     }
                 }
+                Event::Runner(runner) => {
+                    self.file_pending = false;
+                    self.runner = Some(runner);
+                }
                 Event::SocketSaved(result) => {
                     let saved = result.map(|doc| self.ws.doc = *doc);
                     self.after_save(ctx, saved);
@@ -431,6 +436,14 @@ impl App {
     }
     fn open(&mut self, ctx: &egui::Context, path: &Path) {
         let path = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+        if self.ws.doc.path.as_ref() == Some(&path) {
+            self.page = Page::WebSocket;
+            return;
+        }
+        if self.grpc.doc.path.as_ref() == Some(&path) {
+            self.page = Page::Grpc;
+            return;
+        }
         if let Some(i) = self.tabs.iter().position(|t| t.path() == Some(&path)) {
             self.page = Page::Requests;
             self.active = i;
@@ -630,7 +643,15 @@ impl App {
             }
             if let Some(root) = &self.root {
                 if ui.button("Runner").clicked() {
-                    self.runner = Some(Runner::new(root, &self.sidebar.tree, &self.selection));
+                    self.file_pending = true;
+                    let mut runner = Runner::new(root, &self.sidebar.tree, &self.selection);
+                    let tx = self.tx.clone();
+                    let ctx = ui.ctx().clone();
+                    self.runtime.spawn_blocking(move || {
+                        runner.check_protocols();
+                        let _ = tx.send(Event::Runner(runner));
+                        ctx.request_repaint();
+                    });
                 }
                 if tab(ui, "Git", self.page == Page::Git).clicked() && self.page != Page::Git {
                     self.page = Page::Git;
@@ -675,9 +696,12 @@ impl App {
             return;
         };
         let previous = self.selection.clone();
-        let action =
-            self.sidebar
-                .draw(ui, root, &mut self.selection, self.tabs[self.active].path());
+        let current = match self.page {
+            Page::WebSocket => self.ws.doc.path.as_deref(),
+            Page::Grpc => self.grpc.doc.path.as_deref(),
+            _ => self.tabs[self.active].path(),
+        };
+        let action = self.sidebar.draw(ui, root, &mut self.selection, current);
         match action {
             Some(Action::Open(path)) => self.open(ui.ctx(), &path),
             Some(Action::Refresh) => self.scan(ui.ctx(), root.clone()),

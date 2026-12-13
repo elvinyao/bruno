@@ -16,6 +16,7 @@ use tokio::{runtime::Runtime, task::JoinHandle};
 struct Entry {
     path: PathBuf,
     enabled: bool,
+    interactive: Option<&'static str>,
     result: Option<Result<Summary>>,
 }
 
@@ -81,6 +82,7 @@ impl Runner {
             .map(|row| Entry {
                 path: row.path.clone(),
                 enabled: false,
+                interactive: None,
                 result: None,
             })
             .collect();
@@ -93,6 +95,18 @@ impl Runner {
         }
     }
 
+    // Run only when opening the runner, off the UI thread. The collection
+    // tree otherwise needs directory entries only, even for large projects.
+    pub fn check_protocols(&mut self) {
+        for entry in &mut self.entries {
+            entry.interactive = match Document::open(&entry.path) {
+                Err(bruno_files::Error::WebSocket) => Some("WebSocket"),
+                Err(bruno_files::Error::Grpc) => Some("gRPC"),
+                _ => None,
+            };
+        }
+    }
+
     fn start(&mut self, ctx: Context, runtime: &Runtime, session: &Engine) -> Result<()> {
         // Each run starts with a fresh cookie jar and runtime variables.
         let engine = session.for_run()?;
@@ -101,7 +115,7 @@ impl Runner {
         let mut queue = vec![];
         for (index, entry) in self.entries.iter_mut().enumerate() {
             entry.result = None;
-            if entry.enabled {
+            if entry.enabled && entry.interactive.is_none() {
                 queue.push((index, entry.path.clone()));
             }
         }
@@ -160,12 +174,18 @@ impl Runner {
                     ui.push_id(i, |ui| {
                         let short = entry.path.strip_prefix(&self.root).unwrap_or(&entry.path);
                         ui.horizontal(|ui| {
-                            ui.add_enabled(!running, Checkbox::without_text(&mut entry.enabled));
+                            ui.add_enabled(
+                                !running && entry.interactive.is_none(),
+                                Checkbox::without_text(&mut entry.enabled),
+                            );
                             ui.add_sized(
                                 [405., 24.],
                                 Label::new(short.to_string_lossy()).truncate(),
                             )
                             .on_hover_text(short.to_string_lossy());
+                            if let Some(protocol) = entry.interactive {
+                                ui.weak(format!("Open in {protocol}"));
+                            }
                             match &entry.result {
                                 Some(Ok(summary)) => {
                                     let color = if summary.failed { RED } else { GREEN };
@@ -277,17 +297,22 @@ mod tests {
             dotenv: Some(".env.bob".into()),
             ..Default::default()
         };
+        fs::write(root.join("0.bru"), "meta {\n  type: grpc\n}\n")?;
+        fs::write(root.join("0.yml"), "info:\n  type: websocket\n")?;
         let mut runner = Runner::new(root, &Tree::scan(root)?, &selection);
+        runner.check_protocols();
+        assert_eq!(runner.entries[0].interactive, Some("gRPC"));
+        assert_eq!(runner.entries[1].interactive, Some("WebSocket"));
         for entry in &mut runner.entries {
             entry.enabled = true;
         }
         runner.start(Context::default(), &runtime, &Engine::new()?)?;
         let run = runner.run.as_ref().unwrap();
         let (index, first) = run.results.recv_timeout(Duration::from_secs(4))?;
-        assert_eq!(index, 0);
+        assert_eq!(index, 2);
         assert!(!first?.failed);
         let (index, second) = run.results.recv_timeout(Duration::from_secs(4))?;
-        assert_eq!(index, 1);
+        assert_eq!(index, 3);
         assert!(second?.failed);
         assert!(matches!(
             run.results.recv_timeout(Duration::from_secs(4)),
