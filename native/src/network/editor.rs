@@ -159,15 +159,32 @@ fn proxy_form(ui: &mut Ui, proxy: &mut ProxySettings, global: bool) {
             proxy.disabled = true;
         }
         if ui
-            .selectable_label(!proxy.disabled && !inherit, "Manual")
+            .selectable_label(
+                !proxy.disabled && !inherit && proxy.source != "pac",
+                "Manual",
+            )
             .clicked()
         {
             proxy.disabled = false;
             proxy.inherit = false;
             proxy.source = "manual".into();
         }
+        if global
+            && ui
+                .selectable_label(!proxy.disabled && proxy.source == "pac", "PAC")
+                .clicked()
+        {
+            proxy.disabled = false;
+            proxy.inherit = false;
+            proxy.source = "pac".into();
+        }
     });
     if proxy.disabled || inherit {
+        return;
+    }
+    if global && proxy.source == "pac" {
+        path_field(ui, "PAC URL or file", &mut proxy.pac.source);
+        ui.weak("FindProxyForURL runs for each request and redirect. Supports host, domain and wildcard rules.");
         return;
     }
     let config = &mut proxy.config;

@@ -23,6 +23,7 @@ pub enum Proxy {
     System,
     Direct,
     Manual(ManualProxy),
+    Pac(Url),
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -174,7 +175,7 @@ impl Proxy {
         // decision for this hop too, including NO_PROXY and proxy authentication.
         let tls_proxy = Invalid("mTLS through an HTTPS proxy needs a separate proxy TLS context. Use HTTP CONNECT, SOCKS or a bypass rule");
         match self {
-            Self::Direct => Ok(builder.no_proxy()),
+            Self::Direct | Self::Pac(_) => Ok(builder.no_proxy()),
             Self::System => {
                 let Some(target) = mtls else {
                     return Ok(builder);
@@ -284,7 +285,7 @@ fn append_private_key(buf: &mut Vec<u8>, der: &[u8]) -> Result<(), Error> {
 }
 
 impl Network {
-    fn build(
+    pub(crate) fn build(
         &self,
         jar: Arc<Jar>,
         mtls: Option<(&Url, &ClientCertificate)>,
@@ -319,12 +320,13 @@ impl Client {
         Ok(Self {
             inner,
             network: Arc::new(network),
+            pac: Arc::default(),
             jar,
         })
     }
 
     /// Configured reqwest 0.12 session for other transports. Shares cookies,
-    /// proxy and trust roots. Redirects are disabled. Use for_url for mTLS.
+    /// proxy and trust roots. Redirects are disabled. Use for_url for mTLS and PAC routes.
     pub fn inner(&self) -> &reqwest::Client {
         &self.inner
     }
@@ -337,21 +339,35 @@ impl Client {
     /// bearing client must only be used for this destination. Re-select on each
     /// redirect, as execute does. External transports own timeout/cancellation.
     pub async fn for_url(&self, url: &Url) -> Result<reqwest::Client, Error> {
-        let Some(cert) = self
+        let cert = self
             .network
             .certificates
             .iter()
-            .find(|cert| url.scheme() == "https" && cert.target.matches(url))
-        else {
-            return Ok(self.inner.clone());
+            .find(|cert| url.scheme() == "https" && cert.target.matches(url));
+        let pac = if let Proxy::Pac(source) = &self.network.proxy {
+            Some(
+                self.pac
+                    .load(source, self.network.ca_bundle.as_deref())
+                    .await?,
+            )
+        } else {
+            None
         };
-        let cert = cert.clone();
-        let network = self.network.clone();
+        if cert.is_none() && pac.is_none() {
+            return Ok(self.inner.clone());
+        }
+        let cert = cert.cloned();
+        let mut network = self.network.clone();
         let url = url.clone();
         let jar = self.jar.clone();
-        tokio::task::spawn_blocking(move || network.build(jar, Some((&url, &cert))))
-            .await
-            .map_err(|_| Invalid("Could not load client identity"))?
+        tokio::task::spawn_blocking(move || {
+            if let Some(script) = pac {
+                Arc::make_mut(&mut network).proxy = crate::pac::route(&script, &url)?;
+            }
+            network.build(jar, cert.as_ref().map(|cert| (&url, cert)))
+        })
+        .await
+        .map_err(|_| Invalid("Could not prepare the network route"))?
     }
 }
 

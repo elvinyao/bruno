@@ -595,6 +595,7 @@ dependencies = [
  "rand 0.8.8",
  "rcgen",
  "reqwest",
+ "rquickjs",
  "rsa",
  "serde_json",
  "sha1 0.10.7",

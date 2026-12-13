@@ -9,7 +9,7 @@
 //! and ordered [ClientCertificate] rules. Supply resolved credentials in memory
 //! and absolute paths, then call [Client::with_network] on a blocking worker.
 //! [Client::inner] exposes the pooled reqwest 0.12 client with proxy, CA roots
-//! and cookies. For transports supporting mTLS call [Client::for_url] on the
+//! and cookies. For transports supporting PAC or mTLS call [Client::for_url] on the
 //! final HTTPS URL before every hop, including redirects. Use the returned
 //! reqwest client only for that origin. [Client::execute] performs this selection
 //! automatically inside its cancellation and timeout budget.
@@ -33,6 +33,7 @@
 mod interpolate;
 mod network;
 mod oauth1;
+mod pac;
 mod request;
 mod upload;
 
@@ -112,6 +113,7 @@ pub struct Client {
     inner: reqwest::Client,
     network: Arc<Network>,
     jar: Arc<reqwest::cookie::Jar>,
+    pac: Arc<pac::Cache>,
 }
 
 impl Default for Client {

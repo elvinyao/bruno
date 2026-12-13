@@ -177,3 +177,26 @@ async fn engine_uses_selected_dotenv_for_collection_proxy() -> Result<()> {
         .any(|line| line.eq_ignore_ascii_case("Proxy-Authorization: Basic c2FtcGxlOmFiYw==")));
     Ok(())
 }
+
+#[test]
+fn app_pac_setting_roundtrips_and_collection_can_override_it() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("network.json");
+    let mut settings: Settings = serde_json::from_str(
+        r#"{"proxy":{"source":"pac","pac":{"source":"https://example.org/proxy.pac"}}}"#,
+    )?;
+    settings.save(&path)?;
+    let read = Settings::read(&path)?;
+    assert!(
+        read.resolve(None, &Dotenv::default())?.proxy
+            == Proxy::pac("https://example.org/proxy.pac")?
+    );
+    fs::write(
+        temp.path().join("bruno.json"),
+        r#"{"proxy":{"disabled":true}}"#,
+    )?;
+    assert!(read.resolve(Some(temp.path()), &Dotenv::default())?.proxy == Proxy::Direct);
+    settings.proxy.pac.source.clear();
+    assert!(settings.save(&path).is_err());
+    Ok(())
+}

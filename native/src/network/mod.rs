@@ -73,7 +73,14 @@ struct ProxySettings {
     disabled: bool,
     inherit: bool,
     source: String,
+    pac: Pac,
     config: Endpoint,
+}
+
+#[derive(Default, Clone, Serialize, Deserialize)]
+#[serde(default)]
+struct Pac {
+    source: String,
 }
 
 impl Default for ProxySettings {
@@ -82,6 +89,7 @@ impl Default for ProxySettings {
             disabled: false,
             inherit: true,
             source: "inherit".into(),
+            pac: Pac::default(),
             config: Endpoint::default(),
         }
     }
@@ -330,6 +338,9 @@ impl Settings {
                 !proxy.config.hostname.contains('@'),
                 "Enter a hostname without credentials"
             );
+            if global && !proxy.disabled && proxy.source == "pac" {
+                Proxy::pac(&proxy.pac.source)?;
+            }
             let manual = if global {
                 proxy.source == "manual"
             } else {
@@ -397,6 +408,7 @@ impl Settings {
         } else {
             match self.proxy.source.as_str() {
                 "manual" => self.proxy.config.build(dotenv)?,
+                "pac" => Proxy::pac(&self.proxy.pac.source)?,
                 "inherit" => Proxy::System,
                 _ => bail!("Unsupported global proxy source"),
             }

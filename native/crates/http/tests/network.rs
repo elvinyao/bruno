@@ -342,3 +342,80 @@ async fn socks5h_resolves_the_target_on_the_proxy() {
     assert_eq!(reply.status, 204);
     peer.await.unwrap();
 }
+
+#[tokio::test]
+async fn pac_download_cached_but_route_reselected_on_redirect() {
+    let pac = listener().await;
+    let mock = listener().await;
+    let origin = listener().await;
+    let address = origin.local_addr().unwrap();
+    let client = Client::with_network(Network {
+        proxy: Proxy::pac(&format!("http://{}/proxy.pac", pac.local_addr().unwrap())).unwrap(),
+        ..Default::default()
+    })
+    .unwrap();
+    let task = tokio::spawn(async move {
+        let (mut conn, _) = pac.accept().await.unwrap();
+        assert!(headers(&mut conn).await.starts_with("get /proxy.pac "));
+        let js = format!(
+            r#"function FindProxyForURL(url, host) {{
+            if (dnsDomainIs(host, ".example") && shExpMatch(url, "http://*/start?")) return "PROXY {}; DIRECT";
+            if (isInNet(host,"127.0.0.0","255.0.0.0")) return "DIRECT";
+            throw new Error("unexpected host");
+        }}"#,
+            mock.local_addr().unwrap()
+        );
+        conn.write_all(
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{js}",
+                js.len()
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+        drop(pac);
+        let (mut proxied, _) = mock.accept().await.unwrap();
+        assert!(headers(&mut proxied)
+            .await
+            .starts_with("get http://api.example/start1 "));
+        proxied.write_all(format!("HTTP/1.1 302 Found\r\nLocation: http://{address}/end\r\nContent-Length: 0\r\n\r\n").as_bytes()).await.unwrap();
+        let (mut direct, _) = origin.accept().await.unwrap();
+        assert!(headers(&mut direct).await.starts_with("get /end "));
+        direct
+            .write_all(b"HTTP/1.1 204 No Content\r\n\r\n")
+            .await
+            .unwrap();
+    });
+    let response = client
+        .execute(request("http://api.example/start1".into()))
+        .await
+        .unwrap();
+    assert_eq!(response.status, 204);
+    assert_eq!(response.redirects, 1);
+    task.await.unwrap();
+}
+
+#[tokio::test]
+async fn local_pac_respects_limits_and_never_silently_goes_direct() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("local proxy.pac");
+    let url = "https://service.example".parse().unwrap();
+    for (body, success) in [
+        ("return 'SOCKS5 localhost:1090'", true),
+        ("return 'BROKEN'", false),
+        ("while (true) {}", false),
+    ] {
+        fs::write(
+            &path,
+            format!("function FindProxyForURL(url,host) {{ {body} }}"),
+        )
+        .unwrap();
+        let client = Client::with_network(Network {
+            proxy: Proxy::pac(path.to_str().unwrap()).unwrap(),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(client.for_url(&url).await.is_ok(), success);
+    }
+}
