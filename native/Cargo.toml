@@ -35,6 +35,8 @@ tree-sitter-yaml = "0.7.2"
 protox = "0.9"
 prost-reflect = { version = "0.16", features = ["serde"] }
 tonic = { version = "0.14", default-features = false, features = ["channel", "tls-ring", "tls-native-roots", "gzip"] }
+tonic-reflection = { version = "0.14", default-features = false }
+tonic-prost = "0.14"
 tokio-stream = "0.1"
 http = "1"
 

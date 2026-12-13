@@ -212,6 +212,33 @@ impl Workspace {
         self.error.clear();
     }
 
+    fn reflect(&mut self, rt: &Runtime, collection: Collection) {
+        let mut request = self.doc.request.clone();
+        let (tx, events) = mpsc::channel();
+        let task = rt.spawn(async move {
+            let lookup = async {
+                let request = tokio::task::spawn_blocking(move || {
+                    collection.resolve(&mut request)?;
+                    Ok::<_, anyhow::Error>(request)
+                })
+                .await??;
+                wire::reflection::discover(&request).await
+            };
+            let result = tokio::time::timeout(Duration::from_secs(30), lookup)
+                .await
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("Server reflection timed out")));
+            let _ = tx.send(Event::Methods(result));
+        });
+        self.job = Some(Job {
+            task,
+            events,
+            input: None,
+            started: Instant::now(),
+        });
+        self.methods.clear();
+        self.error.clear();
+    }
+
     fn method(&self) -> Option<&Method> {
         self.methods
             .iter()
@@ -346,7 +373,7 @@ impl Workspace {
                         self.auto_load = true;
                     }
                 }
-                let width = (ui.available_width() - 100.) * 0.5;
+                let width = (ui.available_width() - 185.).max(100.) * 0.5;
                 let proto = ui.add(
                     TextEdit::singleline(&mut self.doc.request.proto)
                         .desired_width(width)
@@ -363,6 +390,13 @@ impl Workspace {
                 if idle && (ui.button("Load").clicked() || self.auto_load) {
                     self.auto_load = false;
                     self.load(rt, collection.clone());
+                } else if idle
+                    && ui
+                        .button("Reflect")
+                        .on_hover_text("Load RPC methods from the server using request metadata")
+                        .clicked()
+                {
+                    self.reflect(rt, collection.clone());
                 }
             });
             ui.horizontal(|ui| {
@@ -440,7 +474,7 @@ impl Workspace {
                     method.descriptor.output().full_name()
                 ));
             } else {
-                ui.weak("Load a proto definition and choose a method.");
+                ui.weak("Load a proto file or use Reflect to choose a method.");
             }
             let request = &self.doc.request;
             if request.scripts || !matches!(request.auth.as_str(), "" | "none") {

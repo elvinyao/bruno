@@ -184,3 +184,85 @@ async fn preserves_error_status_and_trailers() -> Result<()> {
     let method = schema()?.into_iter().find(|m| m.kind() == "unary").unwrap();
     tokio::time::timeout(Duration::from_secs(5), exchange(method, true)).await?
 }
+
+#[tokio::test]
+async fn reflects_service_through_v1alpha_with_metadata() -> Result<()> {
+    use tonic_reflection::pb::v1::{
+        server_reflection_response::MessageResponse, FileDescriptorResponse, ListServiceResponse,
+        ServerReflectionResponse, ServiceResponse,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let req = Request {
+        url: format!("grpc://{}/api", listener.local_addr()?),
+        metadata: vec![Row {
+            name: "x-meta".into(),
+            value: "demo".into(),
+            ..Row::default()
+        }],
+        ..Default::default()
+    };
+    let descriptor = schema()?[0]
+        .descriptor
+        .parent_file()
+        .file_descriptor_proto()
+        .encode_to_vec();
+    let peer = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await?;
+        let mut conn = h2::server::handshake(socket).await?;
+        let (v1, mut response) = conn.accept().await.unwrap()?;
+        assert!(v1.uri().path().starts_with("/api/grpc.reflection.v1."));
+        response.send_response(
+            http::Response::builder()
+                .header("content-type", "application/grpc")
+                .header("grpc-status", "12")
+                .body(())?,
+            true,
+        )?;
+        let (v1alpha, mut response) = conn.accept().await.unwrap()?;
+        assert!(v1alpha
+            .uri()
+            .path()
+            .starts_with("/api/grpc.reflection.v1alpha."));
+        assert_eq!(v1alpha.headers()["x-meta"], "demo");
+        let driver = tokio::spawn(async move { while conn.accept().await.is_some() {} });
+        let mut input = v1alpha.into_body();
+        let mut output = response.send_response(
+            http::Response::builder()
+                .header("content-type", "application/grpc")
+                .body(())?,
+            false,
+        )?;
+        for reply in [
+            MessageResponse::ListServicesResponse(ListServiceResponse {
+                service: vec![ServiceResponse {
+                    name: "demo.Echo".into(),
+                }],
+            }),
+            MessageResponse::FileDescriptorResponse(FileDescriptorResponse {
+                file_descriptor_proto: vec![descriptor],
+            }),
+        ] {
+            input.data().await.context("Missing query")??;
+            let bytes = ServerReflectionResponse {
+                message_response: Some(reply),
+                ..Default::default()
+            }
+            .encode_to_vec();
+            let mut frame = vec![0];
+            frame.extend((bytes.len() as u32).to_be_bytes());
+            frame.extend(bytes);
+            output.send_data(Bytes::from(frame), false)?;
+        }
+        let mut trailers = HeaderMap::new();
+        trailers.insert("grpc-status", "0".parse()?);
+        output.send_trailers(trailers)?;
+        driver.await?;
+        Ok::<_, anyhow::Error>(())
+    });
+    let methods =
+        tokio::time::timeout(Duration::from_secs(5), reflection::discover(&req)).await??;
+    assert_eq!(methods.len(), 4);
+    assert_eq!(methods[0].path, "/demo.Echo/One");
+    tokio::time::timeout(Duration::from_secs(5), peer).await???;
+    Ok(())
+}
