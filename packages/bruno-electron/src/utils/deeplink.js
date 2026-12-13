@@ -1,13 +1,13 @@
 const { handleOauth2ProtocolUrl } = require('./oauth2-protocol-handler');
+const { APP_PROTOCOL } = require('./app-protocol');
 
 // Store appProtocolUrl - will be handled in the `did-finish-load` event handler
 const getAppProtocolUrlFromArgv = (argv) => {
-  return argv.find((arg) => arg.startsWith('bruno://'));
+  return argv.find((arg) => arg.startsWith(`${APP_PROTOCOL}://`));
 };
 
 // Handle app protocol URLs
 const handleAppProtocolUrl = (url) => {
-  // Handle OAuth2 callback URLs - `bruno://app/oauth2/callback`
   if (isOauth2Url(url)) {
     handleOauth2ProtocolUrl(url);
   }
@@ -18,7 +18,7 @@ const isOauth2Url = (url) => {
   try {
     const urlObj = new URL(url);
 
-    if (urlObj.pathname === '/oauth2/callback') {
+    if (urlObj.protocol === `${APP_PROTOCOL}:` && urlObj.pathname === '/oauth2/callback') {
       return true;
     }
   } catch (error) {

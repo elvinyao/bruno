@@ -38,6 +38,11 @@ npm test --workspace=packages/bruno-electron
 | `packages/bruno-app/src/utils/snapshot/index.js` | Git 面板 | import `getGitPanelTab`；`SINGLETON_TAB_TYPES` 加 `'git'`；按类型恢复 uid 时 `git` 用 `getGitPanelTab(collection.uid).uid` |
 | `packages/bruno-app/src/utils/snapshot/index.spec.js` | Git 面板 | `deserializeTab` 里加一条用例：恢复 Git tab 的 uid |
 | `packages/bruno-app/src/components/MockServer/MockConfirmModal/index.js` | Git 面板 | 新增 `footerLeft` 参数并传给 `Modal`（Git 面板的确认框复用它） |
+| `packages/bruno-electron/src/index.js` | 安装包发布 | 用 app-protocol 的 APP_PROTOCOL 注册应用协议和 Linux desktop 文件 |
+| `packages/bruno-electron/src/utils/deeplink.js` | 安装包发布 | 按应用协议识别启动参数和回调 |
+| `packages/bruno-electron/src/utils/oauth2.js` | 安装包发布 | 系统浏览器默认回调由 app-protocol 决定，授权和换取令牌共用回调地址 |
+| `packages/bruno-electron/src/preload.js` | 安装包发布 | 暴露 systemBrowserCallbackUrl 给渲染端 |
+| `packages/bruno-app/src/components/RequestPane/Auth/OAuth2/{AuthorizationCode,Implicit}/index.js` | 安装包发布 | 展示当前应用的系统浏览器回调地址 |
 | `scripts/build-electron.js` | 安装包发布 | `// Copy build` 注释加一句：到删 sourcemap 为止的步骤在 `scripts/fork/build-desktop.js` 里重复了一份，要一起改 |
 | `packages/bruno-cli/src/runner/prepare-request.js` | CLI query 参数 API key 修复 | 不再用 `new URL` 解析未插值的 URL 加 key，改成记下 `apiKeyAuthValueForQueryParams` |
 | `packages/bruno-cli/src/runner/interpolate-vars.js` | CLI query 参数 API key 修复 | 插值 `apiKeyAuthValueForQueryParams` 的 key 和 value |

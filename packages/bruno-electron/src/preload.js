@@ -1,5 +1,6 @@
 const { ipcRenderer, contextBridge, webUtils, shell } = require('electron');
 const { isBenchmarkEnabled } = require('./utils/benchmark');
+const { SYSTEM_BROWSER_CALLBACK_URL } = require('./utils/app-protocol');
 const {
   recordIpcInvokeStart,
   recordIpcInvokeEnd,
@@ -10,6 +11,7 @@ const benchmarkEnabled = isBenchmarkEnabled();
 
 contextBridge.exposeInMainWorld('isPlaywright', process.env.PLAYWRIGHT === 'true');
 contextBridge.exposeInMainWorld('isBenchmarkBuild', benchmarkEnabled);
+contextBridge.exposeInMainWorld('systemBrowserCallbackUrl', SYSTEM_BROWSER_CALLBACK_URL);
 
 if (benchmarkEnabled) {
   contextBridge.exposeInMainWorld('benchmarkDrainIpcEvents', drainIpcEvents);
