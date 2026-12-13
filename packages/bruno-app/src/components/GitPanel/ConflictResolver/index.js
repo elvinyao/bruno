@@ -9,17 +9,20 @@ import { conflictLabels } from '../utils';
 
 const editorMode = (filePath) => (filePath.endsWith('.json') ? 'application/ld+json' : filePath.endsWith('.yml') || filePath.endsWith('.yaml') ? 'yaml' : 'text/plain');
 
-const ConflictResolver = ({ targetPath, filePath, editedContent, onEdit, busyAction, run }) => {
+const ConflictResolver = ({ targetPath, filePath, version, editedContent, onEdit, busyAction, run }) => {
   const { displayedTheme } = useTheme();
   const preferences = useSelector((state) => state.app.preferences);
   const { data: conflict, error } = useGitQuery('conflict', { targetPath, path: filePath }, 'Could not read the conflict');
 
   if (error) return <div className="p-4 text-sm" data-testid="git-conflict-error">{error}</div>;
   if (!conflict) return <div className="p-4 text-sm opacity-70">Loading conflict…</div>;
+  if (conflict.version !== version) {
+    return <div className="p-4 text-sm" role="alert">The conflict changed. Refresh the Git panel to review it.</div>;
+  }
 
   const content = editedContent ?? (conflict.content || '');
   const labels = conflictLabels(conflict.operation);
-  const resolve = (choice) => run('resolve-conflict', { path: filePath, choice, ...(choice === 'content' ? { content } : {}) }, { successMessage: 'Marked as resolved' });
+  const resolve = (choice) => run('resolve-conflict', { path: filePath, version, choice, ...(choice === 'content' ? { content } : {}) }, { successMessage: 'Marked as resolved' });
 
   return (
     <div className="flex flex-col h-full" data-testid="git-conflict" data-path={filePath}>
@@ -48,7 +51,7 @@ const ConflictResolver = ({ targetPath, filePath, editedContent, onEdit, busyAct
           <CodeEditor
             theme={displayedTheme}
             value={content}
-            onEdit={(value) => onEdit(filePath, value)}
+            onEdit={(value) => onEdit(version, value)}
             mode={editorMode(filePath)}
             font={get(preferences, 'font.codeFont', 'default')}
           />

@@ -65,7 +65,8 @@ const GitPanelContent = ({ targetPath }) => {
   }
 
   const groups = groupFiles(status.files);
-  const selectedFile = selected && groups[selected.area].some((file) => file.path === selected.path) ? selected : null;
+  const file = selected && groups[selected.area].find((item) => item.path === selected.path);
+  const selectedFile = file && { ...file, area: selected.area };
   const unsavedDrafts = countUnsavedDraftsInRepo(collections, getRepoRootInAppPaths(targetPath, status.scope));
 
   // Resolves with the action's result, or { ok: false } when the user cancels.
@@ -155,10 +156,11 @@ const GitPanelContent = ({ targetPath }) => {
         <div className="git-detail flex-1 min-w-0">
           {selectedFile && selectedFile.area === 'conflicts' && (
             <ConflictResolver
-              key={selectedFile.path}
+              key={selectedFile.version}
+              version={selectedFile.version}
               targetPath={targetPath}
               filePath={selectedFile.path}
-              editedContent={conflictDrafts.get(selectedFile.path)}
+              editedContent={conflictDrafts.get(selectedFile.version)}
               onEdit={editConflict}
               busyAction={busyAction}
               run={run}

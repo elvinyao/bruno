@@ -21,19 +21,23 @@ describe('Git panel refresh', () => {
   });
 
   test('keeps independent edits until each conflict is resolved', async () => {
-    const files = ['a', 'b'].map((path) => ({ path, conflicted: true }));
+    const files = ['a', 'b'].map((path) => ({ path, version: path + '-1', conflicted: true }));
     window.ipcRenderer = { invoke: jest.fn().mockResolvedValue({ isRepo: true, files }) };
     const { result } = renderHook(() => useGitPanel('/repo'));
     await waitFor(() => expect(result.current.status).toBeTruthy());
     act(() => {
-      result.current.editConflict('a', 'edited a');
-      result.current.editConflict('b', '');
+      result.current.editConflict('a-1', 'edited a');
+      result.current.editConflict('b-1', '');
     });
     await act(() => result.current.refresh());
-    expect(result.current.conflictDrafts.get('a')).toBe('edited a');
-    expect(result.current.conflictDrafts.get('b')).toBe('');
-    window.ipcRenderer.invoke.mockResolvedValue({ isRepo: true, files: [files[1]] });
+    expect(result.current.conflictDrafts.get('a-1')).toBe('edited a');
+    expect(result.current.conflictDrafts.get('b-1')).toBe('');
+    // Another rebase step conflicted on a before the panel regained focus.
+    window.ipcRenderer.invoke.mockResolvedValue({ isRepo: true, files: [{ ...files[0], version: 'a-2' }, files[1]] });
     await act(() => result.current.refresh());
-    expect([...result.current.conflictDrafts]).toEqual([['b', '']]);
+    expect([...result.current.conflictDrafts]).toEqual([['b-1', '']]);
+    window.ipcRenderer.invoke.mockResolvedValue({ isRepo: true, files: [] });
+    await act(() => result.current.refresh());
+    expect(result.current.conflictDrafts.size).toBe(0);
   });
 });

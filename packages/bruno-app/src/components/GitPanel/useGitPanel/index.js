@@ -8,8 +8,8 @@ const useGitPanel = (targetPath) => {
   const [status, setStatus] = useState(null);
   const [stashes, setStashes] = useState([]);
   const [conflictDrafts, setConflictDrafts] = useState(() => new Map());
-  const editConflict = (path, content) => {
-    setConflictDrafts((drafts) => new Map(drafts).set(path, content));
+  const editConflict = (version, content) => {
+    setConflictDrafts((drafts) => new Map(drafts).set(version, content));
   };
   const [busyAction, setBusyAction] = useState(null);
   const [error, setError] = useState(null);
@@ -29,8 +29,8 @@ const useGitPanel = (targetPath) => {
       // Keep edits across file switches, but discard them once the conflict is gone.
       setConflictDrafts((drafts) => {
         if (!drafts.size) return drafts;
-        const unresolved = new Set((nextStatus.files || []).filter((file) => file.conflicted).map((file) => file.path));
-        return new Map([...drafts].filter(([path]) => unresolved.has(path)));
+        const unresolved = new Set((nextStatus.files || []).filter((file) => file.conflicted).map((file) => file.version));
+        return new Map([...drafts].filter(([version]) => unresolved.has(version)));
       });
     } catch (err) {
       if (requestId !== latestRefresh.current) return;

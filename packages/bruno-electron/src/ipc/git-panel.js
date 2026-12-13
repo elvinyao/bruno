@@ -33,7 +33,8 @@ const repoHandlers = {
   'stash-pop': ({ targetPath, index, hash }) => gitPanel.stashPop(targetPath, { index, hash }),
   'stash-drop': ({ targetPath, index, hash }) => gitPanel.stashDrop(targetPath, { index, hash }),
   'conflict': ({ targetPath, path: filePath }) => gitPanel.getConflict(targetPath, { path: filePath }),
-  'resolve-conflict': ({ targetPath, path: filePath, choice, content }) => gitPanel.resolveConflict(targetPath, { path: filePath, choice, content }),
+  'resolve-conflict': ({ targetPath, path: filePath, choice, content, version }) =>
+    gitPanel.resolveConflict(targetPath, { path: filePath, choice, content, version }),
   'continue': ({ targetPath }) => gitPanel.continueOperation(targetPath),
   'abort': ({ targetPath }) => gitPanel.abortOperation(targetPath)
 };
