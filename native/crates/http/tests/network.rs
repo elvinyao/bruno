@@ -1,0 +1,297 @@
+use bruno_http::{Client, ClientCertificate, Error, IdentityFiles, Network, Proxy, Request};
+use p12_keystore::{KeyStore, KeyStoreEntry, PrivateKey, PrivateKeyChain};
+use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, KeyPair};
+use std::{fs, sync::Arc, time::Duration};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
+use tokio::net::{TcpListener, TcpStream};
+use tokio_rustls::{
+    rustls::{server::WebPkiClientVerifier, RootCertStore, ServerConfig},
+    TlsAcceptor,
+};
+
+async fn listener() -> TcpListener {
+    TcpListener::bind("127.0.0.1:0").await.unwrap()
+}
+
+async fn headers(stream: &mut (impl AsyncRead + Unpin)) -> String {
+    let mut reader = BufReader::new(stream);
+    let mut text = String::new();
+    while !text.ends_with("\r\n\r\n") {
+        assert_ne!(reader.read_line(&mut text).await.unwrap(), 0);
+    }
+    text.to_lowercase()
+}
+
+fn request(url: String) -> Request {
+    Request {
+        url,
+        timeout: Duration::from_secs(5),
+        ..Default::default()
+    }
+}
+
+fn proxy(mock: &TcpListener, bypass: &str) -> Proxy {
+    Proxy::manual(
+        "http",
+        "127.0.0.1",
+        Some(mock.local_addr().unwrap().port()),
+        Some(("sample", "abc")),
+        bypass,
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn redirect_rechecks_proxy_and_never_forwards_proxy_auth_to_bypass() {
+    let mock = listener().await;
+    let origin = listener().await;
+    let address = origin.local_addr().unwrap();
+    let client = Client::with_network(Network {
+        proxy: proxy(&mock, &format!("localhost; {address}")),
+        ..Default::default()
+    })
+    .unwrap();
+    let task = tokio::spawn(async move {
+        let (mut conn, _) = mock.accept().await.unwrap();
+        let text = headers(&mut conn).await;
+        assert!(text.starts_with("get http://127.0.0.1:1/start "));
+        assert!(text.contains("proxy-authorization: basic c2ftcgxlomfiyw=="));
+        conn.write_all(format!("HTTP/1.1 302 Found\r\nLocation: http://{address}/end\r\nSet-Cookie: test=1; Path=/\r\nContent-Length: 0\r\n\r\n").as_bytes()).await.unwrap();
+        for expect_cookie in [true, true, false] {
+            let (mut conn, _) = origin.accept().await.unwrap();
+            let text = headers(&mut conn).await;
+            assert!(text.starts_with("get /end "));
+            assert!(!text.contains("proxy-authorization"));
+            assert_eq!(text.contains("cookie: test=1"), expect_cookie);
+            conn.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+                .await
+                .unwrap();
+        }
+    });
+    let response = client
+        .execute(request("http://127.0.0.1:1/start".into()))
+        .await
+        .unwrap();
+    assert_eq!(response.redirects, 1);
+    let url = format!("http://{address}/end");
+    client
+        .clone()
+        .inner()
+        .get(&url)
+        .timeout(Duration::from_secs(5))
+        .send()
+        .await
+        .unwrap();
+    Client::with_network(client.network().clone())
+        .unwrap()
+        .execute(request(url))
+        .await
+        .unwrap();
+    task.await.unwrap();
+}
+
+#[tokio::test]
+async fn cancel_while_proxy_is_waiting() {
+    let mock = listener().await;
+    let client = Client::with_network(Network {
+        proxy: proxy(&mock, ""),
+        ..Default::default()
+    })
+    .unwrap();
+    let request = request("https://127.0.0.1:1/".into());
+    let cancel = request.cancel.clone();
+    let task = tokio::spawn(async move { client.execute(request).await });
+    let (mut conn, _) = tokio::time::timeout(Duration::from_secs(3), mock.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(headers(&mut conn).await.starts_with("connect 127.0.0.1:1 "));
+    cancel.cancel();
+    assert!(matches!(task.await.unwrap(), Err(Error::Cancelled)));
+}
+
+struct Pki {
+    root: rcgen::Certificate,
+    server: rcgen::Certificate,
+    server_key: KeyPair,
+    client: rcgen::Certificate,
+    client_key: KeyPair,
+}
+
+impl Pki {
+    fn new() -> Self {
+        let mut ca = CertificateParams::default();
+        ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        let signing = KeyPair::generate().unwrap();
+        let root = ca.self_signed(&signing).unwrap();
+        let leaf = |name: &str| {
+            let mut params = CertificateParams::new(vec!["127.0.0.1".into()]).unwrap();
+            params.distinguished_name.push(DnType::CommonName, name);
+            let key = KeyPair::generate().unwrap();
+            (params.signed_by(&key, &root, &signing).unwrap(), key)
+        };
+        let (server, server_key) = leaf("server");
+        let (client, client_key) = leaf("client");
+        Self {
+            root,
+            server,
+            server_key,
+            client,
+            client_key,
+        }
+    }
+
+    fn acceptor(&self, require_cert: bool) -> TlsAcceptor {
+        let mut roots = RootCertStore::empty();
+        roots.add(self.root.der().clone()).unwrap();
+        // Use the same ring provider as reqwest for the loopback fixture.
+        #[allow(deprecated)]
+        let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
+        let verifier = WebPkiClientVerifier::builder_with_provider(roots.into(), provider.clone());
+        let verifier = if require_cert {
+            verifier
+        } else {
+            verifier.allow_unauthenticated()
+        };
+        let config = ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_client_cert_verifier(verifier.build().unwrap())
+            .with_single_cert(
+                vec![self.server.der().clone()],
+                self.server_key.serialize_der().try_into().unwrap(),
+            )
+            .unwrap();
+        TlsAcceptor::from(Arc::new(config))
+    }
+
+    fn pfx(&self) -> Vec<u8> {
+        let mut store = KeyStore::new();
+        let chain = PrivateKeyChain::new(
+            "id",
+            PrivateKey::from_der(&self.client_key.serialize_der()).unwrap(),
+            [p12_keystore::Certificate::from_der(self.client.der()).unwrap()],
+        );
+        store.add_entry("client", KeyStoreEntry::PrivateKeyChain(chain));
+        store.writer("temporary").write().unwrap()
+    }
+}
+
+#[tokio::test]
+async fn mtls_over_connect_then_redirect_to_port_without_identity() {
+    let files = tempfile::tempdir().unwrap();
+    let pki = Pki::new();
+    let ca = files.path().join("ca.pem");
+    let certificate = files.path().join("client.pem");
+    let key = files.path().join("key.pem");
+    fs::write(&ca, pki.root.pem()).unwrap();
+    fs::write(&certificate, pki.client.pem()).unwrap();
+    fs::write(&key, pki.client_key.serialize_pem()).unwrap();
+    let mock = listener().await;
+    let first = listener().await;
+    let next = listener().await;
+    let target = first.local_addr().unwrap();
+    let redirect = next.local_addr().unwrap();
+    let client = Client::with_network(Network {
+        proxy: proxy(&mock, &redirect.to_string()),
+        ca_bundle: Some(ca),
+        certificates: vec![ClientCertificate::new(
+            &target.to_string(),
+            IdentityFiles::Pem { certificate, key },
+            String::new(),
+        )
+        .unwrap()],
+    })
+    .unwrap();
+
+    let tunnel = tokio::spawn(async move {
+        let (mut conn, _) = mock.accept().await.unwrap();
+        let text = headers(&mut conn).await;
+        assert!(text.starts_with(&format!("connect {target} ")));
+        assert!(text.contains("proxy-authorization: basic "));
+        let mut upstream = TcpStream::connect(target).await.unwrap();
+        conn.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            .await
+            .unwrap();
+        let _ = tokio::io::copy_bidirectional(&mut conn, &mut upstream).await;
+    });
+    let origin = tokio::spawn(async move {
+        let (conn, _) = first.accept().await.unwrap();
+        let mut tls = pki.acceptor(true).accept(conn).await.unwrap();
+        assert_eq!(
+            &tls.get_ref().1.peer_certificates().unwrap()[0],
+            pki.client.der()
+        );
+        assert!(!headers(&mut tls).await.contains("proxy-authorization"));
+        tls.write_all(format!("HTTP/1.1 302 Found\r\nConnection: close\r\nLocation: https://{redirect}/\r\nSet-Cookie: secure=1; Secure\r\nContent-Length: 0\r\n\r\n").as_bytes()).await.unwrap();
+        tls.shutdown().await.unwrap();
+        drop(tls);
+        let (conn, _) = next.accept().await.unwrap();
+        let mut tls = pki.acceptor(false).accept(conn).await.unwrap();
+        assert!(tls.get_ref().1.peer_certificates().is_none());
+        assert!(headers(&mut tls).await.contains("cookie: secure=1"));
+        tls.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+            .await
+            .unwrap();
+    });
+    let response = client
+        .execute(request(format!("https://{target}/")))
+        .await
+        .unwrap();
+    assert_eq!(response.body, b"ok");
+    origin.await.unwrap();
+    tunnel.await.unwrap();
+}
+
+#[tokio::test]
+async fn pkcs12_preserves_server_verification_and_requires_matching_domain() {
+    let files = tempfile::tempdir().unwrap();
+    let pki = Pki::new();
+    let ca = files.path().join("ca.pem");
+    let pfx = files.path().join("client.p12");
+    fs::write(&ca, pki.root.pem()).unwrap();
+    fs::write(&pfx, pki.pfx()).unwrap();
+    let server = listener().await;
+    let url = format!("https://{}/", server.local_addr().unwrap());
+    let task = tokio::spawn(async move {
+        let acceptor = pki.acceptor(true);
+        for _ in 0..2 {
+            let (conn, _) = server.accept().await.unwrap();
+            assert!(acceptor.accept(conn).await.is_err());
+        }
+        let (conn, _) = server.accept().await.unwrap();
+        let mut tls = acceptor.accept(conn).await.unwrap();
+        assert_eq!(
+            &tls.get_ref().1.peer_certificates().unwrap()[0],
+            pki.client.der()
+        );
+        headers(&mut tls).await;
+        tls.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+            .await
+            .unwrap();
+    });
+    for (domain, trusted) in [
+        ("127.0.0.1", false),
+        ("127.0.0.10", true),
+        ("127.0.0.1", true),
+    ] {
+        let client = Client::with_network(Network {
+            proxy: Proxy::Direct,
+            ca_bundle: trusted.then(|| ca.clone()),
+            certificates: vec![ClientCertificate::new(
+                domain,
+                IdentityFiles::Pkcs12(pfx.clone()),
+                "temporary".into(),
+            )
+            .unwrap()],
+        })
+        .unwrap();
+        let result = client.execute(request(url.clone())).await;
+        if trusted && domain == "127.0.0.1" {
+            assert_eq!(result.unwrap().status, 200);
+        } else {
+            assert!(matches!(result, Err(Error::Http(_))), "{result:?}");
+        }
+    }
+    task.await.unwrap();
+}

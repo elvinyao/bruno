@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 #[derive(Clone)]
 pub struct Engine {
     pub uploads: crate::uploads::Uploads,
-    client: Client,
+    client: Arc<Mutex<Client>>,
     pub on_sse: Option<bruno_http::StreamObserver>,
     session: Arc<Mutex<Variables>>,
     tokens: crate::oauth2::Tokens,
@@ -154,7 +154,7 @@ fn pairs(fields: &[Field]) -> Vec<(String, String)> {
 impl Engine {
     pub fn new() -> Result<Self> {
         Ok(Self {
-            client: Client::try_new()?,
+            client: Arc::new(Mutex::new(Client::try_new()?)),
             on_sse: None,
             uploads: Default::default(),
             session: Default::default(),
@@ -173,13 +173,14 @@ impl Engine {
     ) -> Result<Schema> {
         let session = self.session.clone();
         let tokens = self.tokens.clone();
-        let wire = tokio::task::spawn_blocking(move || {
+        let cache = self.client.clone();
+        let (client, wire) = tokio::task::spawn_blocking(move || {
             let mut state = State {
                 url: req.url.clone(),
                 ..Default::default()
             };
             let mut wire = transport(&req);
-            let scopes = load_scopes(
+            let (scopes, dotenv) = load_scopes(
                 root.as_deref(),
                 path.as_deref(),
                 &selection,
@@ -201,10 +202,11 @@ impl Engine {
             wire.method = "POST".into();
             wire.body_kind = BodyKind::Json;
             wire.body = serde_json::json!({"query": graphql::INTROSPECTION}).to_string();
-            Ok::<_, anyhow::Error>(wire)
+            let client = crate::network::client(&cache, root.as_deref(), &dotenv)?;
+            Ok::<_, anyhow::Error>((client, wire))
         })
         .await??;
-        let response = self.client.execute(wire).await?;
+        let response = client.execute(wire).await?;
         if response.truncated {
             bail!("GraphQL schema exceeded the response size limit");
         }
@@ -220,14 +222,17 @@ impl Engine {
         selection: Selection,
     ) -> Result<crate::oauth2::Account> {
         let mut state = State::default();
-        let scopes = load_scopes(root, path, &selection, req, &mut state)?;
+        let (scopes, dotenv) = load_scopes(root, path, &selection, req, &mut state)?;
         let (kind, fields) = effective_auth(req, &scopes);
         if kind != "oauth2" {
             bail!("No OAuth 2.0 settings in this request or its parent scopes");
         }
         self.session.lock().unwrap().apply(&mut state);
-        self.tokens
-            .account(fields, &variables(&state), root, &selection)
+        let client = crate::network::client(&self.client, root, &dotenv)?;
+        let account = self
+            .tokens
+            .account(fields, &variables(&state), root, &selection)?;
+        Ok(account.with_network(client.network().clone()))
     }
 
     pub async fn send(
@@ -240,7 +245,8 @@ impl Engine {
         let session = self.session.clone();
         let uploads = self.uploads.clone();
         let tokens = self.tokens.clone();
-        let (wire, mut state, mut log, scripts) = tokio::task::spawn_blocking(move || {
+        let cache = self.client.clone();
+        let (client, wire, mut state, mut log, scripts) = tokio::task::spawn_blocking(move || {
             let mut state = State {
                 url: req.url.clone(),
                 method: req.method.clone(),
@@ -261,7 +267,7 @@ impl Engine {
                 ..Log::default()
             };
             let mut wire = transport(&req);
-            let scopes = load_scopes(
+            let (scopes, dotenv) = load_scopes(
                 root.as_deref(),
                 path.as_deref(),
                 &selection,
@@ -314,12 +320,13 @@ impl Engine {
                 other => bail!("Unsupported request body format: {other}"),
             };
             let scripts = response_scripts(req, scopes, root.as_deref())?;
-            Ok::<_, anyhow::Error>((wire, state, log, scripts))
+            let client = crate::network::client(&cache, root.as_deref(), &dotenv)?;
+            Ok::<_, anyhow::Error>((client, wire, state, log, scripts))
         })
         .await??;
         let mut wire = wire;
         wire.on_sse.clone_from(&self.on_sse);
-        let response = self.client.execute(wire).await?;
+        let response = client.execute(wire).await?;
         let (reply, log, state) = tokio::task::spawn_blocking(move || {
             if response.truncated {
                 log.fail("Response truncated at 16 MiB. Scripts and tests skipped.");
@@ -477,9 +484,10 @@ fn load_scopes(
     selection: &Selection,
     req: &Request,
     state: &mut State,
-) -> Result<Vec<bruno_files::Scope>> {
+) -> Result<(Vec<bruno_files::Scope>, BTreeMap<String, String>)> {
     let mut scopes = Vec::new();
     let mut collection_layer = false;
+    let mut local = BTreeMap::new();
     if let Some(root) = root {
         state.scopes.collection_name = root.file_name().map(|n| n.to_string_lossy().into_owned());
         collection_layer = [
@@ -509,7 +517,9 @@ fn load_scopes(
         if selection.dotenv.is_some() || root.join(dotenv).try_exists()? {
             let fields = bruno_files::read_active_dotenv(root, dotenv)?;
             for (key, value) in pairs(&fields) {
-                state.vars.insert(format!("process.env.{key}"), value);
+                let name = format!("process.env.{key}");
+                state.vars.insert(name.clone(), value.clone());
+                local.insert(name, value);
             }
         }
     }
@@ -534,7 +544,7 @@ fn load_scopes(
             .collect::<Vec<_>>();
         state.url = format!("{}{tail}", segments.join("/"));
     }
-    Ok(scopes)
+    Ok((scopes, local))
 }
 
 #[cfg(test)]

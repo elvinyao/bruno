@@ -3,6 +3,17 @@
 //! A Client is a session. Its clones share pooled connections and in-memory cookies.
 //! Create a new client for a separate session. HTTP error statuses are responses.
 //!
+//! # Transport integration
+//!
+//! Build a [Network] with [Proxy::manual], [Proxy::Direct] or [Proxy::System]
+//! and ordered [ClientCertificate] rules. Supply resolved credentials in memory
+//! and absolute paths, then call [Client::with_network] on a blocking worker.
+//! [Client::inner] exposes the pooled reqwest 0.12 client with proxy, CA roots
+//! and cookies. For transports supporting mTLS call [Client::for_url] on the
+//! final HTTPS URL before every hop, including redirects. Use the returned
+//! reqwest client only for that origin. [Client::execute] performs this selection
+//! automatically inside its cancellation and timeout budget.
+//!
 //! ```no_run
 //! # async fn send() -> Result<(), bruno_http::Error> {
 //! use bruno_http::{Client, Request};
@@ -20,10 +31,12 @@
 //! ```
 
 mod interpolate;
+mod network;
 mod request;
 mod upload;
 
 pub use interpolate::{interpolate, interpolate_json};
+pub use network::{ClientCertificate, IdentityFiles, Network, Proxy};
 pub use request::{ApiKeyLocation, Auth, BodyKind, Request};
 pub use tokio_util::sync::CancellationToken;
 pub use upload::{UploadPart, MAX_UPLOAD_BYTES, MAX_UPLOAD_PARTS};
@@ -33,12 +46,15 @@ use reqwest::header::{
     LOCATION, TRANSFER_ENCODING, USER_AGENT,
 };
 use reqwest::{Method, StatusCode, Url};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub type StreamObserver = std::sync::Arc<dyn Fn(u16, &[u8]) + Send + Sync>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("{0}")]
+    Network(&'static str),
     #[error("request cancelled")]
     Cancelled,
     #[error("request timed out")]
@@ -90,6 +106,8 @@ pub struct Response {
 #[derive(Clone)]
 pub struct Client {
     inner: reqwest::Client,
+    network: Arc<Network>,
+    jar: Arc<reqwest::cookie::Jar>,
 }
 
 impl Default for Client {
@@ -106,11 +124,7 @@ impl Client {
     }
 
     pub fn try_new() -> Result<Self, Error> {
-        let inner = reqwest::Client::builder()
-            .cookie_store(true)
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
-        Ok(Self { inner })
+        Self::with_network(Network::default())
     }
 
     /// Cancel using a clone of request.cancel, or drop the returned future.
@@ -138,7 +152,7 @@ impl Client {
             // All body modes use replayable in-memory bytes. Keep the template
             // separate so reqwest can select fresh cookies for every destination.
             let next = outgoing.try_clone().ok_or(Error::CannotReplay)?;
-            let response = self.inner.execute(next).await?;
+            let response = self.for_url(next.url()).await?.execute(next).await?;
             if max_redirects == 0 {
                 break response;
             }

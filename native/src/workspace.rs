@@ -24,7 +24,7 @@ pub struct Selection {
 }
 
 impl Preferences {
-    fn path() -> Option<PathBuf> {
+    pub(crate) fn path() -> Option<PathBuf> {
         Some(
             ProjectDirs::from("com", "Bruno", "Bruno Native")?
                 .config_dir()

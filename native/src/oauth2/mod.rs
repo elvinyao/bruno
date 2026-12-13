@@ -59,6 +59,7 @@ pub struct Account {
 }
 
 struct Settings {
+    network: bruno_http::Network,
     authorization: Option<Url>,
     token: Url,
     refresh: Url,
@@ -210,6 +211,7 @@ impl Tokens {
             "Unsupported OAuth token source"
         );
         let settings = Settings {
+            network: Default::default(),
             authorization,
             token,
             refresh,
@@ -256,6 +258,11 @@ impl Tokens {
 }
 
 impl Account {
+    pub fn with_network(mut self, network: bruno_http::Network) -> Self {
+        self.settings.network = network;
+        self
+    }
+
     fn lock(&self) -> Result<tokio::sync::MutexGuard<'_, Option<Token>>> {
         self.slot
             .try_lock()
@@ -342,13 +349,13 @@ impl Settings {
         mut form: Vec<(&str, String)>,
         previous: Option<&str>,
     ) -> Result<Token> {
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(30))
-            .build()
-            .context("OAuth client initialization failed")?;
+        // Token exchanges use the selected route with an isolated cookie jar.
+        let client = bruno_http::Client::with_network(self.network.clone())?
+            .for_url(endpoint)
+            .await?;
         let mut request = client
             .post(endpoint.clone())
+            .timeout(Duration::from_secs(30))
             .header("Accept", "application/json");
         if self.basic {
             // OAuth 2.0 section 2.3.1 encodes each component before Basic.

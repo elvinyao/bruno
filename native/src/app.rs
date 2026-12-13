@@ -133,6 +133,7 @@ pub struct App {
     git: Option<GitPanel>,
     show_git: bool,
     runner: Option<Runner>,
+    network: Option<crate::network::Editor>,
     scan: Option<u64>,
     file_pending: bool,
     error: Option<String>,
@@ -162,6 +163,7 @@ impl App {
             git: None,
             show_git: false,
             runner: None,
+            network: None,
             scan: None,
             file_pending: false,
             error: None,
@@ -536,6 +538,12 @@ impl App {
                     }
                 }
             }
+            if ui.button("Network").clicked() {
+                match crate::network::Editor::new(self.root.as_deref()) {
+                    Ok(editor) => self.network = Some(editor),
+                    Err(error) => self.error = Some(error.to_string()),
+                }
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let tab = &self.tabs[self.active];
                 if !self.show_git {
@@ -728,6 +736,7 @@ impl eframe::App for App {
         let switching = self.git.as_ref().is_some_and(GitPanel::switching);
         if !switching
             && self.runner.is_none()
+            && self.network.is_none()
             && self.confirm.is_none()
             && !self.file_pending
             && self.scan.is_none()
@@ -783,6 +792,14 @@ impl eframe::App for App {
                 .is_some_and(|runner| runner.show(ctx, &self.runtime))
         {
             self.runner = None;
+        }
+        if let Some(saved) = self.network.as_mut().and_then(|editor| editor.show(ctx)) {
+            self.network = None;
+            if saved {
+                if let Err(error) = self.reset_session() {
+                    self.error = Some(error.to_string());
+                }
+            }
         }
         if self.confirm.is_some() {
             let dialog = Modal::new(Id::new("discard")).show(ctx, |ui| {
