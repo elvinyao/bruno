@@ -3,10 +3,17 @@
 use super::*;
 use std::collections::HashSet;
 
+mod inheritance;
+mod lifecycle;
+mod metadata;
+
 pub struct EnvironmentDocument {
     path: PathBuf,
     source: String,
     original: scope::Environment,
+    parent: Option<String>,
+    active_secrets: Vec<String>,
+    inherited: Result<Vec<inheritance::InheritedVariable>>,
     // Keep source slots even after deletion. Names are editable and cannot
     // identify which row owns a comment, annotation or typed YAML value.
     slots: Vec<Option<Field>>,
@@ -48,6 +55,31 @@ fn location(root: &Path, filename: &str) -> Result<PathBuf> {
     Ok(root.canonicalize()?.join("environments").join(path))
 }
 
+fn stem(path: &Path) -> Result<&str> {
+    path.file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or(Invalid("missing environment name"))
+}
+
+fn extension(path: &Path) -> Result<&str> {
+    path.extension()
+        .and_then(|s| s.to_str())
+        .ok_or(Invalid("missing environment extension"))
+}
+
+fn validate_destination(path: &Path) -> Result<&str> {
+    let name = stem(path)?;
+    if matches!(
+        name,
+        "collection" | "folder" | "opencollection" | "workspace"
+    ) || name.trim() != name
+        || name.contains(['<', '>', '"', '|', '?', '*'])
+    {
+        return Err(Invalid("invalid or reserved environment name"));
+    }
+    Ok(name)
+}
+
 impl EnvironmentDocument {
     /// Use the collection root and the filename including its extension.
     pub fn open(root: &Path, filename: &str) -> Result<Self> {
@@ -60,7 +92,13 @@ impl EnvironmentDocument {
     fn from_source(path: PathBuf, source: String) -> Result<Self> {
         let original = parse_local(&path, &source)?;
         let slots = original.fields.iter().cloned().map(Some).collect();
+        let parent = original.parent.clone();
+        let inherited = inheritance::resolve(&path, parent.as_deref());
+        let active_secrets = Self::load_secrets(&path, &source, &original)?;
         Ok(Self {
+            parent,
+            inherited,
+            active_secrets,
             path,
             source,
             original,
@@ -72,18 +110,7 @@ impl EnvironmentDocument {
     /// Atomically create a local environment. Existing files are never replaced.
     pub fn create(root: &Path, filename: &str, fields: Vec<Field>) -> Result<Self> {
         let path = location(root, filename)?;
-        let name = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .ok_or(Invalid("missing name"))?;
-        if matches!(
-            name,
-            "collection" | "folder" | "opencollection" | "workspace"
-        ) || name.trim() != name
-            || name.contains(['<', '>', '"', '|', '?', '*'])
-        {
-            return Err(Invalid("invalid or reserved environment name"));
-        }
+        let name = validate_destination(&path)?;
         let source = match format(&path)? {
             Format::Bru => "vars {\n}\n".to_owned(),
             Format::Yaml => {
@@ -115,8 +142,19 @@ impl EnvironmentDocument {
         &self.path
     }
 
+    fn siblings(&self) -> Result<Vec<PathBuf>> {
+        let mut files = Vec::new();
+        for entry in fs::read_dir(directory(&self.path)?)? {
+            let path = entry?.path();
+            if path != self.path && path.extension() == self.path.extension() {
+                files.push(path);
+            }
+        }
+        Ok(files)
+    }
+
     pub fn parent_name(&self) -> Option<&str> {
-        self.original.parent.as_deref()
+        self.parent.as_deref()
     }
 
     /// Includes disabled declarations. Secret values are never editable.
@@ -153,6 +191,10 @@ impl EnvironmentDocument {
     }
 
     pub fn is_dirty(&self) -> bool {
+        self.parent != self.original.parent || self.fields_changed()
+    }
+
+    fn fields_changed(&self) -> bool {
         !self.added.is_empty() || self.variables().ne(&self.original.fields)
     }
 
@@ -182,26 +224,49 @@ impl EnvironmentDocument {
             }
         }
         let text = strip_bom(&self.source);
-        let mut out = match kind {
-            Format::Bru => bru::edit_environment(text, &self.slots, &self.added)?,
-            Format::Yaml => yaml::edit_environment(text, &self.slots, &self.added)?,
+        let mut out = if self.fields_changed() {
+            match kind {
+                Format::Bru => bru::edit_environment(text, &self.slots, &self.added)?,
+                Format::Yaml => yaml::edit_environment(text, &self.slots, &self.added)?,
+            }
+        } else {
+            text.to_owned()
         };
+        if self.parent != self.original.parent {
+            out = match kind {
+                Format::Bru => metadata::bru_parent(&out, self.parent_name()),
+                Format::Yaml => metadata::yaml_scalar(&out, "extends", self.parent_name())?,
+            };
+        }
         if text != self.source {
             out.insert(0, '\u{feff}');
         }
         let reloaded = parse_local(&self.path, &out)?;
         if self.variables().ne(&reloaded.fields)
             || reloaded.secrets != self.original.secrets
-            || reloaded.parent != self.original.parent
+            || reloaded.parent != self.parent
         {
             return Err(Unsupported("environment edit would change other data"));
         }
         Ok(out)
     }
 
+    fn require_resolved(self) -> Result<Self> {
+        match self.inherited {
+            Ok(_) => Ok(self),
+            Err(err) => Err(err),
+        }
+    }
+
     pub fn save(&mut self) -> Result<()> {
+        let _guard = lifecycle::lock_graph(&self.path)?;
         directory(&self.path).map_err(stale_if_gone)?;
-        let saved = Self::from_source(self.path.clone(), self.render()?)?;
+        let mut saved = Self::from_source(self.path.clone(), self.render()?)?;
+        // A legacy file with a missing parent may still receive local-only
+        // edits. Never introduce a broken reference or lose a resolved chain.
+        if self.inherited.is_ok() || self.parent != self.original.parent {
+            saved = saved.require_resolved()?;
+        }
         replace_checked(&self.path, &self.source, &saved.source)?;
         *self = saved;
         Ok(())

@@ -226,3 +226,45 @@ fn initialize_empty_and_comment_only_yaml_in_place() {
         assert_eq!(&read_collection(dir.path()).unwrap(), edit.scope());
     }
 }
+
+#[test]
+fn edit_request_response_variable_preserves_other_actions_and_nested_metadata() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("ping.yaml");
+    fs::write(
+        &path,
+        r#"info:
+  name: Demo
+  type: http
+http:
+  method: GET
+  url: https://example.org
+runtime:
+  actions:
+    - type: custom
+      phase: before-request
+    - type: set-variable
+      phase: after-response
+      selector:
+        method: jsonq
+        expression: res.status
+        extra: preserve
+      variable:
+        scope: runtime
+        name: code
+"#,
+    )
+    .unwrap();
+    let mut doc = bruno_files::Document::open(&path).unwrap();
+    assert_eq!(doc.request.post_vars.len(), 1);
+    doc.request.post_vars[0].value = "res.body.code".into();
+    doc.request.post_vars.push(field("second", "res.status"));
+    doc.save().unwrap();
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("type: custom"));
+    assert!(saved.contains("extra: preserve"));
+    let mut doc = bruno_files::Document::open(&path).unwrap();
+    doc.request.post_vars.remove(0);
+    assert!(matches!(doc.save(), Err(Error::Unsupported(_))));
+    assert_eq!(fs::read_to_string(&path).unwrap(), saved);
+}

@@ -83,6 +83,18 @@ pub(super) struct Environment {
 /// per layer. Enabled child values and secret declarations shadow parents.
 /// Disabled rows are retained, so callers should filter on Field::enabled.
 pub fn read_environment(path: &Path) -> Result<Vec<Field>> {
+    let layers = environment_layers(path, |_| {})?;
+    Ok(merge_layers(layers))
+}
+
+/// Watch every input, including a missing parent so creating it repairs a broken chain.
+pub fn environment_inputs(path: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let _ = environment_layers(path, |file| files.push(file.to_owned()));
+    files
+}
+
+fn environment_layers(path: &Path, mut visit: impl FnMut(&Path)) -> Result<Vec<Environment>> {
     let mut current = path.to_owned();
     let mut seen = HashSet::new();
     let mut layers = vec![];
@@ -92,6 +104,7 @@ pub fn read_environment(path: &Path) -> Result<Vec<Field>> {
                 "cyclic or excessively deep environment inheritance",
             ));
         }
+        visit(&current);
         let text = read(&current)?;
         let env = match format(&current)? {
             Format::Bru => bru::environment(strip_bom(&text), false)?,
@@ -110,6 +123,10 @@ pub fn read_environment(path: &Path) -> Result<Vec<Field>> {
             .ok_or(Invalid("missing environment extension"))?;
         current = path.with_file_name(format!("{name}.{ext}"));
     }
+    Ok(layers)
+}
+
+fn merge_layers(layers: Vec<Environment>) -> Vec<Field> {
     let mut result: Vec<Field> = vec![];
     for env in layers.into_iter().rev() {
         let overrides: HashSet<_> = env
@@ -126,7 +143,7 @@ pub fn read_environment(path: &Path) -> Result<Vec<Field>> {
                 .filter(|f| !env.secrets.contains(&f.name)),
         );
     }
-    Ok(result)
+    result
 }
 
 pub fn valid_dotenv_name(filename: &str) -> bool {

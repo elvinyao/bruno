@@ -16,12 +16,25 @@ type Stamp = Option<(SystemTime, u64)>;
 #[derive(Default, PartialEq)]
 struct Fingerprint {
     dotenv: Stamp,
-    environment: Stamp,
+    environment: Vec<(PathBuf, Stamp)>,
     workspace: Option<(PathBuf, Stamp)>,
 }
 
+fn stamp(path: &Path) -> Stamp {
+    let meta = path.symlink_metadata().ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    Some((meta.modified().ok()?, meta.len()))
+}
+
 impl Files {
-    fn read(root: &Path, active: &str, environment: Option<&str>) -> std::io::Result<Self> {
+    fn read(
+        root: &Path,
+        active: &str,
+        environment: Option<&str>,
+        previous: Vec<(PathBuf, Stamp)>,
+    ) -> std::io::Result<Self> {
         let mut files = Self::default();
         if let Some(dir) = crate::workspace::workspace_dir(root) {
             let stamp = dir
@@ -40,8 +53,21 @@ impl Files {
                     if item.file_type()?.is_file() && crate::workspace::is_request(&item.path()) {
                         let name = item.file_name().to_string_lossy().into_owned();
                         if environment == Some(name.as_str()) {
-                            let meta = item.metadata()?;
-                            files.active.environment = Some((meta.modified()?, meta.len()));
+                            let path = item.path();
+                            files.active.environment =
+                                if previous.first().is_some_and(|(p, _)| *p == path)
+                                    && previous.iter().all(|(p, old)| stamp(p) == *old)
+                                {
+                                    previous.clone()
+                                } else {
+                                    bruno_files::environment_inputs(&path)
+                                        .into_iter()
+                                        .map(|p| {
+                                            let current = stamp(&p);
+                                            (p, current)
+                                        })
+                                        .collect()
+                                };
                         }
                         files.envs.push(name);
                     }
@@ -98,6 +124,12 @@ impl App {
             .clone()
             .unwrap_or_else(|| ".env".into());
         let environment = self.selection.environment.clone();
+        let previous = self
+            .monitor
+            .active
+            .as_ref()
+            .map(|f| f.environment.clone())
+            .unwrap_or_default();
         let id = self.next();
         self.monitor.pending = Some(id);
         let tx = self.tx.clone();
@@ -105,7 +137,7 @@ impl App {
         self.runtime.spawn_blocking(move || {
             let _ = tx.send(Event::Files(
                 id,
-                Files::read(&root, &name, environment.as_deref()),
+                Files::read(&root, &name, environment.as_deref(), previous),
             ));
             ctx.request_repaint();
         });
@@ -119,7 +151,10 @@ impl App {
         self.monitor.last = Some(Instant::now());
         if let Ok(files) = result {
             self.sidebar.tree.dotenv = files.names;
-            self.sidebar.tree.environments = files.envs;
+            if self.sidebar.tree.environments != files.envs {
+                self.env_editor.refresh();
+                self.sidebar.tree.environments = files.envs;
+            }
             if self
                 .monitor
                 .active
@@ -291,4 +326,27 @@ fn picker(ui: &mut Ui, label: &str, icon: Option<Icon>, color: Color32) -> Respo
         .galley(p, galley, color);
     Icon::ChevronDown.paint(ui, rect.right_center() - vec2(12., 0.), 12., color);
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refreshes_on_parent_change_and_chain_repair_only() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let envs = root.path().join("environments");
+        fs::create_dir(&envs)?;
+        fs::write(envs.join("qa.bru"), "extends: base\nvars {\n}\n")?;
+        let poll = |previous| Files::read(root.path(), ".env", Some("qa.bru"), previous);
+        let missing = poll(vec![])?.active;
+        fs::write(envs.join("base.bru"), "vars {\n  host: test\n}\n")?;
+        let repaired = poll(missing.environment.clone())?.active;
+        assert!(missing != repaired);
+        fs::write(envs.join("other.bru"), "vars {\n}\n")?;
+        assert!(poll(repaired.environment.clone())?.active == repaired);
+        fs::remove_file(envs.join("base.bru"))?;
+        assert!(poll(repaired.environment)?.active == missing);
+        Ok(())
+    }
 }

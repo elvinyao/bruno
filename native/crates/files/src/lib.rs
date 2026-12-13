@@ -21,8 +21,8 @@ use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 
 pub use scope::{
-    read_active_dotenv, read_collection, read_dotenv, read_environment, read_inheritance,
-    read_scope, valid_dotenv_name, Scope,
+    environment_inputs, read_active_dotenv, read_collection, read_dotenv, read_environment,
+    read_inheritance, read_scope, valid_dotenv_name, Scope,
 };
 
 #[derive(Debug, thiserror::Error)]

@@ -4,12 +4,22 @@ use bruno_files::{EnvironmentDocument, Field};
 use eframe::egui::{self, Grid, ScrollArea, TextEdit, Ui};
 use std::path::{Path, PathBuf};
 
+#[derive(Default, PartialEq, Eq)]
+enum Action {
+    #[default]
+    Edit,
+    New,
+    Duplicate,
+    ConfirmDelete,
+}
+
 #[derive(Default)]
 pub(super) struct Editor {
     root: PathBuf,
     filename: Option<String>,
     doc: Option<EnvironmentDocument>,
-    creating: bool,
+    action: Action,
+    candidates: Vec<String>,
     new_name: String,
     extension: &'static str,
     confirm_discard: bool,
@@ -19,7 +29,7 @@ pub(super) struct Editor {
 
 impl Editor {
     pub(super) fn refresh(&mut self) {
-        if !self.dirty() && !self.creating {
+        if !self.dirty() && self.action == Action::Edit {
             *self = Self::default();
         }
     }
@@ -29,6 +39,7 @@ impl Editor {
     }
 
     fn load(&mut self, selected: &Option<String>) {
+        self.action = Action::Edit;
         self.error = None;
         self.confirm_discard = false;
         self.filename.clone_from(selected);
@@ -42,20 +53,75 @@ impl Editor {
                         None
                     }
                 });
+        self.refresh_candidates();
+    }
+
+    fn refresh_candidates(&mut self) {
+        self.candidates.clear();
+        if let Some(doc) = &self.doc {
+            match doc.parent_candidates() {
+                Ok(names) => self.candidates = names,
+                Err(err) => self.error = Some(err.to_string()),
+            }
+        }
         self.revision += 1;
     }
 
     fn create(&mut self, selected: &mut Option<String>) -> bool {
         let name = format!("{}.{}", self.new_name.trim(), self.extension);
-        match EnvironmentDocument::create(&self.root, &name, Vec::new()) {
+        let result = match self.action {
+            Action::Duplicate => {
+                let Some(doc) = &self.doc else { return false };
+                doc.duplicate(&name)
+            }
+            Action::New => EnvironmentDocument::create(&self.root, &name, Vec::new()),
+            _ => return false,
+        };
+        match result {
             Ok(doc) => {
                 self.doc = Some(doc);
                 self.filename = Some(name.clone());
                 *selected = Some(name);
                 self.new_name.clear();
-                self.creating = false;
+                self.action = Action::Edit;
                 self.error = None;
-                self.revision += 1;
+                self.refresh_candidates();
+                true
+            }
+            Err(err) => {
+                self.error = Some(err.to_string());
+                false
+            }
+        }
+    }
+
+    fn request_delete(&mut self) {
+        let Some(doc) = &self.doc else { return };
+        match doc.dependents() {
+            Ok(children) if children.is_empty() => {
+                self.error = None;
+                self.action = Action::ConfirmDelete;
+            }
+            Ok(children) => {
+                self.error = Some(format!(
+                    "Inherited by {}. Change their parent before deleting.",
+                    children.join(", ")
+                ))
+            }
+            Err(err) => self.error = Some(err.to_string()),
+        }
+    }
+
+    fn confirm_delete(&mut self, selected: &mut Option<String>) -> bool {
+        if self.action != Action::ConfirmDelete || self.filename != *selected || self.dirty() {
+            return false;
+        }
+        self.action = Action::Edit;
+        let Some(doc) = &self.doc else { return false };
+        match doc.delete() {
+            Ok(()) => {
+                *selected = None;
+                self.load(selected);
                 true
             }
             Err(err) => {
@@ -80,34 +146,64 @@ impl Editor {
                 ..Default::default()
             };
         }
-        if !self.creating && !self.dirty() && self.filename != *selected {
+        if matches!(self.action, Action::Edit | Action::ConfirmDelete)
+            && !self.dirty()
+            && self.filename != *selected
+        {
             self.load(selected);
         }
         let mut wrote = false;
         ui.add_space(8.);
-        if self.creating {
+        if self.action == Action::ConfirmDelete {
             ui.horizontal_wrapped(|ui| {
+                ui.label(format!(
+                    "Permanently delete {}?",
+                    self.filename.as_deref().unwrap_or_default()
+                ));
+                if ui.button("Cancel").clicked() {
+                    self.action = Action::Edit;
+                }
+                if ui
+                    .button(egui::RichText::new("Delete environment").color(RED))
+                    .clicked()
+                {
+                    wrote = self.confirm_delete(selected);
+                }
+            });
+        } else if matches!(self.action, Action::New | Action::Duplicate) {
+            ui.horizontal_wrapped(|ui| {
+                let duplicate = self.action == Action::Duplicate;
+                if duplicate {
+                    ui.label(format!(
+                        "Duplicate {}",
+                        self.filename.as_deref().unwrap_or_default()
+                    ));
+                }
                 ui.add(
                     TextEdit::singleline(&mut self.new_name)
                         .desired_width(180.)
                         .hint_text("Environment name"),
                 );
-                egui::ComboBox::from_id_salt("env-extension")
-                    .selected_text(format!(".{}", self.extension))
-                    .width(70.)
-                    .show_ui(ui, |ui| {
-                        for ext in ["bru", "yml", "yaml"] {
-                            ui.selectable_value(&mut self.extension, ext, format!(".{ext}"));
-                        }
-                    });
+                if duplicate {
+                    ui.weak(format!(".{}", self.extension));
+                } else {
+                    egui::ComboBox::from_id_salt("env-extension")
+                        .selected_text(format!(".{}", self.extension))
+                        .width(70.)
+                        .show_ui(ui, |ui| {
+                            for ext in ["bru", "yml", "yaml"] {
+                                ui.selectable_value(&mut self.extension, ext, format!(".{ext}"));
+                            }
+                        });
+                }
                 ui.add_enabled_ui(!self.new_name.trim().is_empty(), |ui| {
-                    if primary(ui, "Create").clicked() {
+                    if primary(ui, if duplicate { "Duplicate" } else { "Create" }).clicked() {
                         wrote = self.create(selected);
                     }
                 });
                 if ui.button("Cancel").clicked() {
                     self.new_name.clear();
-                    self.creating = false;
+                    self.action = Action::Edit;
                     self.error = None;
                 }
             });
@@ -124,8 +220,33 @@ impl Editor {
                     .add_enabled(!dirty, egui::Button::new("New environment"))
                     .clicked()
                 {
-                    self.creating = true;
+                    self.action = Action::New;
                     self.extension = if yaml { "yml" } else { "bru" };
+                }
+                if let Some(doc) = &self.doc {
+                    if ui
+                        .add_enabled(!dirty, egui::Button::new("Duplicate"))
+                        .clicked()
+                    {
+                        self.action = Action::Duplicate;
+                        self.new_name =
+                            format!("{} Copy", doc.path().file_stem().unwrap().to_string_lossy());
+                        self.extension = match doc.path().extension().and_then(|s| s.to_str()) {
+                            Some("yaml") => "yaml",
+                            Some("yml") => "yml",
+                            _ => "bru",
+                        };
+                    }
+                    if ui
+                        .add_enabled(
+                            !dirty,
+                            egui::Button::new(egui::RichText::new("Delete").color(RED))
+                                .frame(false),
+                        )
+                        .clicked()
+                    {
+                        self.request_delete();
+                    }
                 }
                 if self.filename.is_some() && Icon::Refresh.button(ui, "Reload from disk").clicked()
                 {
@@ -136,6 +257,10 @@ impl Editor {
                     }
                 }
             });
+            if self.action != Action::Edit {
+                ui.ctx().request_repaint();
+                return false;
+            }
             if dirty && self.filename != *selected {
                 ui.colored_label(
                     ACCENT,
@@ -154,8 +279,11 @@ impl Editor {
                 });
             }
             if let Some(doc) = &mut self.doc {
-                if let Some(parent) = doc.parent_name() {
-                    ui.weak(format!("Extends {parent} · Local variables only"));
+                if let Some(choice) = parent_picker(ui, doc, &self.candidates) {
+                    self.error = doc
+                        .set_parent(choice.as_deref())
+                        .err()
+                        .map(|err| err.to_string());
                 }
                 if !doc.secret_names().is_empty() {
                     ui.weak(format!(
@@ -165,7 +293,7 @@ impl Editor {
                 }
                 ui.add_space(4.);
                 ui.push_id((&self.filename, self.revision), |ui| {
-                    if let Some(index) = variables(ui, doc) {
+                    if let Some(index) = variables(ui, doc, selected) {
                         doc.remove(index);
                         self.revision += 1;
                     }
@@ -192,6 +320,9 @@ impl Editor {
                         }
                     });
                 });
+                if wrote {
+                    self.refresh_candidates();
+                }
             }
         }
         if let Some(message) = &self.error {
@@ -201,8 +332,37 @@ impl Editor {
     }
 }
 
-fn variables(ui: &mut Ui, doc: &mut EnvironmentDocument) -> Option<usize> {
+fn parent_picker(
+    ui: &mut Ui,
+    doc: &EnvironmentDocument,
+    names: &[String],
+) -> Option<Option<String>> {
+    let mut choice = doc.parent_name().map(str::to_owned);
+    if names.is_empty() && choice.is_none() {
+        return None;
+    }
+    ui.horizontal(|ui| {
+        ui.weak("Inherits from");
+        egui::ComboBox::from_id_salt("env-parent")
+            .selected_text(choice.as_deref().unwrap_or("No Environment"))
+            .width(174.)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut choice, None, "No Environment");
+                for name in names {
+                    ui.selectable_value(&mut choice, Some(name.clone()), name);
+                }
+            });
+    });
+    (choice.as_deref() != doc.parent_name()).then_some(choice)
+}
+
+fn variables(
+    ui: &mut Ui,
+    doc: &mut EnvironmentDocument,
+    selected: &mut Option<String>,
+) -> Option<usize> {
     let mut remove = None;
+    let mut inheritance_error = None;
     let width = (ui.available_width() - 130.).max(410.);
     ScrollArea::horizontal()
         .id_salt("env-scroll")
@@ -211,7 +371,7 @@ fn variables(ui: &mut Ui, doc: &mut EnvironmentDocument) -> Option<usize> {
                 .striped(true)
                 .spacing([8., 6.])
                 .show(ui, |ui| {
-                    for label in ["On", "Name", "Value", "Description", ""] {
+                    for label in ["On", "Name", "Value", "Description", "Source"] {
                         ui.weak(label);
                     }
                     ui.end_row();
@@ -226,9 +386,48 @@ fn variables(ui: &mut Ui, doc: &mut EnvironmentDocument) -> Option<usize> {
                         }
                         ui.end_row();
                     }
+                    let can_navigate = !doc.is_dirty();
+                    let inherited = match doc.inherited_variables() {
+                        Ok(rows) => rows,
+                        Err(err) => {
+                            inheritance_error = Some(err.to_string());
+                            return;
+                        }
+                    };
+                    for row in inherited {
+                        ui.add_enabled(false, egui::Checkbox::without_text(&mut true));
+                        inherited_cell(ui, &row.field.name, width * 0.25);
+                        let value = if row.secret {
+                            "••••••"
+                        } else {
+                            &row.field.value
+                        };
+                        inherited_cell(ui, value, width * 0.45);
+                        inherited_cell(ui, &row.field.description, width * 0.30);
+                        if ui
+                            .add_enabled(can_navigate, egui::Link::new(&row.source))
+                            .on_hover_text(format!("Inherited from {}", row.source))
+                            .clicked()
+                        {
+                            let ext = doc.path().extension().unwrap().to_string_lossy();
+                            *selected = Some(format!("{}.{ext}", row.source));
+                        }
+                        ui.end_row();
+                    }
                 });
         });
+    if let Some(error) = inheritance_error {
+        ui.colored_label(RED, error);
+    }
     remove
+}
+
+fn inherited_cell(ui: &mut Ui, text: &str, width: f32) {
+    ui.add_sized(
+        [width, 22.],
+        egui::Label::new(egui::RichText::new(text).weak()).truncate(),
+    )
+    .on_hover_text(text);
 }
 
 fn cell(ui: &mut Ui, text: &mut String, width: f32) {
@@ -238,4 +437,65 @@ fn cell(ui: &mut Ui, text: &mut String, width: f32) {
         TextEdit::singleline(text)
     };
     ui.add(edit.desired_width(width));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn duplicate_and_confirmed_delete_notify_and_update_selection() {
+        let root = tempfile::tempdir().unwrap();
+        let original = EnvironmentDocument::create(root.path(), "dev.yaml", vec![]).unwrap();
+        let mut selected = Some("dev.yaml".into());
+        let mut editor = Editor {
+            root: root.path().into(),
+            ..Default::default()
+        };
+        editor.load(&selected);
+        editor.action = Action::Duplicate;
+        editor.extension = "yaml";
+        editor.new_name = "clone".into();
+        assert!(editor.create(&mut selected));
+        assert_eq!(selected.as_deref(), Some("clone.yaml"));
+        assert!(!editor.dirty());
+        let copy = editor.doc.as_ref().unwrap().path().to_owned();
+        assert!(!editor.confirm_delete(&mut selected));
+        editor.request_delete();
+        assert!(copy.exists());
+        assert!(editor.confirm_delete(&mut selected));
+        assert!(!copy.exists());
+        assert!(original.path().exists());
+        assert!(selected.is_none());
+    }
+
+    #[test]
+    fn refresh_preserves_parent_draft_and_confirmation_rechecks_snapshot() {
+        let root = tempfile::tempdir().unwrap();
+        EnvironmentDocument::create(root.path(), "base.bru", vec![]).unwrap();
+        let dev = EnvironmentDocument::create(root.path(), "dev.bru", vec![]).unwrap();
+        let mut selected = Some("dev.bru".into());
+        let mut editor = Editor {
+            root: root.path().into(),
+            ..Default::default()
+        };
+        editor.load(&selected);
+        editor
+            .doc
+            .as_mut()
+            .unwrap()
+            .set_parent(Some("base"))
+            .unwrap();
+        editor.refresh();
+        assert!(editor.dirty());
+        editor.request_delete();
+        assert!(!editor.confirm_delete(&mut selected));
+        editor.load(&selected);
+        editor.request_delete();
+        std::fs::write(dev.path(), "vars {\n  changed: yes\n}\n").unwrap();
+        assert!(!editor.confirm_delete(&mut selected));
+        assert!(editor.error.is_some());
+        assert_eq!(selected.as_deref(), Some("dev.bru"));
+        assert!(dev.path().exists());
+    }
 }
