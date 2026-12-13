@@ -51,6 +51,8 @@ const getPanelStatus = async (targetPath) => {
       hasHeadCommit(git)
     ]);
 
+    const outside = (name) => scope !== '.' && name !== scope && !name.startsWith(`${scope}/`);
+    const allFiles = whole.files.map(toPanelFile);
     return {
       isRepo: true,
       repoRoot,
@@ -64,7 +66,8 @@ const getPanelStatus = async (targetPath) => {
       operation,
       repoHasTrackedChanges: whole.files.some((file) => file.index !== '?'),
       // a commit takes the whole index, so files staged elsewhere in the repo go in too
-      stagedOutsideScope: whole.files.filter((file) => toStagedCode(file.index) && !scoped.files.some((f) => f.path === file.path)).length,
+      stagedOutsideScope: allFiles.filter((file) => file.staged && (outside(file.path) || (file.from && outside(file.from)))).length,
+      conflictsOutsideScope: allFiles.filter((file) => file.conflicted && outside(file.path)).length,
       files: scoped.files.map(toPanelFile),
       remotes: redactRemotes(remotes)
     };

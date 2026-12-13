@@ -22,7 +22,7 @@ import StyledWrapper from './StyledWrapper';
 
 const GitPanelContent = ({ targetPath }) => {
   const collections = useSelector((state) => state.collections.collections);
-  const { status, stashes, busyAction, error, clearError, refresh, run } = useGitPanel(targetPath);
+  const { status, stashes, conflictDrafts, editConflict, busyAction, error, clearError, refresh, run } = useGitPanel(targetPath);
   const [selected, setSelected] = useState(null);
   const [openModal, setOpenModal] = useState(null);
   const [pendingConfirm, setPendingConfirm] = useState(null);
@@ -113,7 +113,15 @@ const GitPanelContent = ({ targetPath }) => {
         onOpenTokens={() => setOpenModal('tokens')}
       />
       {errorBanner}
-      {status.operation && <OperationBanner operation={status.operation} conflictCount={groups.conflicts.length} busyAction={busyAction} run={run} />}
+      {status.operation && (
+        <OperationBanner
+          operation={status.operation}
+          conflictCount={groups.conflicts.length}
+          conflictsOutsideScope={status.conflictsOutsideScope}
+          busyAction={busyAction}
+          run={run}
+        />
+      )}
       <div className="git-body flex flex-1 min-h-0">
         <div className="git-sidebar flex flex-col overflow-auto">
           <CommitBox
@@ -136,6 +144,8 @@ const GitPanelContent = ({ targetPath }) => {
           </div>
           <StashList
             stashes={stashes}
+            scoped={status.scope !== '.'}
+            stagedOutsideScope={status.stagedOutsideScope}
             hasChanges={status.files.length > 0}
             busyAction={busyAction}
             onStash={(message) => confirmDrafts('Stashing', () => run('stash-push', { message }, { successMessage: 'Stashed' }))}
@@ -144,9 +154,17 @@ const GitPanelContent = ({ targetPath }) => {
         </div>
         <div className="git-detail flex-1 min-w-0">
           {selectedFile && selectedFile.area === 'conflicts' && (
-            <ConflictResolver key={selectedFile.path} targetPath={targetPath} filePath={selectedFile.path} busyAction={busyAction} run={run} />
+            <ConflictResolver
+              key={selectedFile.path}
+              targetPath={targetPath}
+              filePath={selectedFile.path}
+              editedContent={conflictDrafts.get(selectedFile.path)}
+              onEdit={editConflict}
+              busyAction={busyAction}
+              run={run}
+            />
           )}
-          {selectedFile && selectedFile.area !== 'conflicts' && <FileDiff targetPath={targetPath} file={selectedFile} />}
+          {selectedFile && selectedFile.area !== 'conflicts' && <FileDiff targetPath={targetPath} file={selectedFile} refreshKey={status} />}
           {!selectedFile && <div className="p-4 text-sm opacity-70">Select a file to see its changes.</div>}
         </div>
       </div>

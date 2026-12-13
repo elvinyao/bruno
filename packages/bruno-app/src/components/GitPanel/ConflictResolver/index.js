@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import get from 'lodash/get';
 import { useSelector } from 'react-redux';
 import Button from 'ui/Button';
@@ -9,12 +9,10 @@ import { conflictLabels } from '../utils';
 
 const editorMode = (filePath) => (filePath.endsWith('.json') ? 'application/ld+json' : filePath.endsWith('.yml') || filePath.endsWith('.yaml') ? 'yaml' : 'text/plain');
 
-const ConflictResolver = ({ targetPath, filePath, busyAction, run }) => {
+const ConflictResolver = ({ targetPath, filePath, editedContent, onEdit, busyAction, run }) => {
   const { displayedTheme } = useTheme();
   const preferences = useSelector((state) => state.app.preferences);
   const { data: conflict, error } = useGitQuery('conflict', { targetPath, path: filePath }, 'Could not read the conflict');
-  // null until the user edits; the parent remounts this component per file (key={path})
-  const [editedContent, setEditedContent] = useState(null);
 
   if (error) return <div className="p-4 text-sm" data-testid="git-conflict-error">{error}</div>;
   if (!conflict) return <div className="p-4 text-sm opacity-70">Loading conflict…</div>;
@@ -50,7 +48,7 @@ const ConflictResolver = ({ targetPath, filePath, busyAction, run }) => {
           <CodeEditor
             theme={displayedTheme}
             value={content}
-            onEdit={setEditedContent}
+            onEdit={(value) => onEdit(filePath, value)}
             mode={editorMode(filePath)}
             font={get(preferences, 'font.codeFont', 'default')}
           />

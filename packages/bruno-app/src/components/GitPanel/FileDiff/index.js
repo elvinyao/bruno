@@ -36,12 +36,13 @@ const LABELS = {
   changes: ['Staged or HEAD', 'Working tree']
 };
 
-const FileDiff = ({ targetPath, file }) => {
+const FileDiff = ({ targetPath, file, refreshKey }) => {
   const [view, setView] = useState('visual');
   const { data: diff, error } = useGitQuery(
     'diff',
     { targetPath, path: file.path, area: file.area === 'staged' ? 'staged' : 'unstaged' },
-    'Could not load the diff'
+    'Could not load the diff',
+    refreshKey
   );
 
   if (error) return <div className="p-4 text-sm" data-testid="git-diff-error">{error}</div>;

@@ -33,6 +33,18 @@ describe('git-panel stash', () => {
     expect(await listStashes(collection)).toEqual([]);
   });
 
+  test('a scoped stash cannot capture staged changes outside its folder', async () => {
+    writeFile(a, 'collection/ping.bru', 'inside');
+    writeFile(a, 'README.md', 'outside');
+    git(a, ['add', 'README.md']);
+    const before = git(a, ['status', '--porcelain']);
+    await expect(stashPush(collection)).rejects.toThrow('Unstage changes outside');
+    expect(git(a, ['status', '--porcelain'])).toBe(before);
+    expect(await listStashes(collection)).toEqual([]);
+    await stashPush(collection, { repoWide: true });
+    expect(git(a, ['status', '--porcelain'])).toBe('');
+  });
+
   test('a scoped stash leaves changes outside the collection', async () => {
     writeFile(a, 'collection/ping.bru', PING_BRU('https://example.com/stashed'));
     writeFile(a, 'README.md', 'outside change\n');
@@ -81,6 +93,17 @@ describe('git-panel conflicts', () => {
     repos = createRemoteAndClones(['a', 'b']);
     ({ a, b } = repos.clones);
     collectionB = path.join(b, 'collection');
+  });
+
+  test('reports unresolved conflicts outside the collection separately', async () => {
+    writeFile(a, 'README.md', 'from a');
+    commitAll(a, 'from a');
+    git(a, ['push']);
+    writeFile(b, 'README.md', 'from b');
+    commitAll(b, 'from b');
+    await expect(pull(collectionB, { mode: 'merge' })).rejects.toThrow(/CONFLICT/);
+    expect(await getPanelStatus(collectionB)).toMatchObject({ files: [], conflictsOutsideScope: 1 });
+    expect(await getPanelStatus(b)).toMatchObject({ conflictsOutsideScope: 0 });
   });
 
   test('binary conflicts reject text edits and preserve the chosen bytes', async () => {

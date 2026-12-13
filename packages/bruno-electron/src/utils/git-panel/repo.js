@@ -13,6 +13,9 @@ const NETWORK_TIMEOUT_MS = 5 * 60 * 1000;
 // - No optional locks: the status refresh must not take index.lock while a stage or commit is running.
 const nonInteractiveEnv = () => ({
   ...process.env,
+  // Repository discovery, branch tracking and merge checks parse Git's English output.
+  LC_ALL: 'C',
+  LANGUAGE: 'C',
   GIT_TERMINAL_PROMPT: '0',
   GCM_INTERACTIVE: 'never',
   GIT_LITERAL_PATHSPECS: '1',
