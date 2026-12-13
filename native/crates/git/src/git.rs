@@ -11,6 +11,11 @@ use std::{
 
 use crate::status::{Area, File, Status, INVALID};
 
+mod operations;
+mod resolve;
+pub use operations::{Stash, StashOp};
+pub use resolve::{Choice, Conflict, Operation};
+
 pub type Result<T> = std::result::Result<T, &'static str>;
 
 const FAILED: &str = "Git failed. Check the repository and its permissions.";
@@ -43,9 +48,27 @@ pub enum Action {
     Commit(String),
     Switch { name: String, create: bool },
     Fetch,
+    Pull { rebase: bool },
+    Push,
+    Stash(String),
+    Saved(Stash, StashOp),
+    Resolve(std::sync::Arc<Conflict>, Choice),
+    Finish { abort: bool },
 }
 
 impl Action {
+    pub fn writes_worktree(&self) -> bool {
+        matches!(
+            self,
+            Self::Switch { .. }
+                | Self::Pull { .. }
+                | Self::Stash(_)
+                | Self::Saved(_, StashOp::Apply | StashOp::Pop)
+                | Self::Resolve(..)
+                | Self::Finish { .. }
+        )
+    }
+
     pub fn label(&self) -> &'static str {
         match self {
             Self::Refresh => "Refreshing",
@@ -55,6 +78,13 @@ impl Action {
             Self::Commit(_) => "Committing",
             Self::Switch { .. } => "Switching branch",
             Self::Fetch => "Fetching",
+            Self::Pull { .. } => "Pulling",
+            Self::Push => "Pushing",
+            Self::Stash(_) => "Stashing",
+            Self::Saved(..) => "Updating stash",
+            Self::Resolve(..) => "Resolving",
+            Self::Finish { abort: false } => "Continuing",
+            Self::Finish { abort: true } => "Aborting",
         }
     }
 }
@@ -149,9 +179,10 @@ impl Repo {
             prefix: self.line(&["rev-parse", "--show-prefix"])?,
             ..Status::default()
         };
+        // REBASE_HEAD can survive a successful --continue. Only the rebase
+        // state directories indicate that the operation is still active.
         status.operation = [
             "MERGE_HEAD",
-            "REBASE_HEAD",
             "CHERRY_PICK_HEAD",
             "REVERT_HEAD",
             "rebase-merge",
@@ -161,6 +192,7 @@ impl Repo {
         ]
         .iter()
         .any(|name| status.git_dir.join(name).try_exists().unwrap_or(true));
+        status.progress = Operation::read(&status.git_dir)?;
 
         // Avoid enumerating untracked files in sibling collections.
         status.tracked(&self.read(&[
@@ -187,6 +219,15 @@ impl Repo {
                 .map(str::to_owned)
                 .collect();
         }
+        for file in status.files.iter().take_while(|f| f.area == Area::Conflict) {
+            let stamp = self
+                .check_file(file)
+                .ok()
+                .and_then(|_| fs::symlink_metadata(self.root.join(&file.path)).ok())
+                .and_then(|m| Some((m.len(), m.modified().ok()?)));
+            status.conflict_versions.push(stamp);
+        }
+        status.stashes = self.stashes()?;
         Ok(status)
     }
 
@@ -194,10 +235,16 @@ impl Repo {
         let lock = worktree_lock(&previous.git_dir)?;
         let _guard = lock.lock().map_err(|_| FAILED)?;
         let current = self.status()?;
-        if !current.same_head(previous) {
+        if !current.same_head(previous) || previous.progress != current.progress {
             return Err(STALE);
         }
         match action {
+            Action::Pull { rebase } => self.pull(previous, &current, *rebase),
+            Action::Push => self.push(previous, &current),
+            Action::Stash(message) => self.stash(previous, &current, message),
+            Action::Saved(entry, op) => self.saved(&current, entry, *op),
+            Action::Resolve(conflict, choice) => self.resolve(&current, conflict, choice),
+            Action::Finish { abort } => self.finish(previous, &current, *abort),
             Action::Toggle(file) => {
                 if file.area == Area::Conflict || !current.files.contains(file) {
                     return Err(STALE);
@@ -298,6 +345,23 @@ impl Repo {
     }
 
     fn fetch(&self, status: &Status) -> Result<&'static str> {
+        let (remote, source, target) = self.tracking(status)?;
+        self.network(&[
+            "fetch",
+            "--quiet",
+            "--no-prune",
+            "--no-tags",
+            "--no-recurse-submodules",
+            "--no-write-fetch-head",
+            "--refmap=",
+            "--",
+            &remote,
+            &format!("{source}:{target}"),
+        ])?;
+        Ok("Fetched upstream")
+    }
+
+    fn tracking(&self, status: &Status) -> Result<(String, String, String)> {
         // Restrict updates to the tracking ref, even with broad fetch refspecs.
         let mapping = self.line(&[
             "for-each-ref",
@@ -314,18 +378,11 @@ impl Repo {
         {
             return Err("Configure a remote tracking branch first.");
         }
-        let mut cmd = self.command(&[
-            "fetch",
-            "--quiet",
-            "--no-prune",
-            "--no-tags",
-            "--no-recurse-submodules",
-            "--no-write-fetch-head",
-            "--refmap=",
-            "--",
-            remote,
-            &format!("{source}:{target}"),
-        ]);
+        Ok((remote.to_string(), source.to_string(), target.to_string()))
+    }
+
+    fn network(&self, args: &[&str]) -> Result<()> {
+        let mut cmd = self.command(args);
         cmd.env(
             "GIT_SSH_COMMAND",
             "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes",
@@ -335,15 +392,15 @@ impl Repo {
         loop {
             if let Some(exit) = child.try_wait().map_err(|_| FAILED)? {
                 return if exit.success() {
-                    Ok("Fetched upstream")
+                    Ok(())
                 } else {
-                    Err("Fetch failed. Check your connection and Git authentication.")
+                    Err("Sync failed. Check upstream, connectivity and Git authentication.")
                 };
             }
-            if start.elapsed() > Duration::from_secs(90) {
+            if start.elapsed() > Duration::from_secs(300) {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err("Fetch timed out.");
+                return Err("Sync timed out. Refresh and verify upstream before retrying.");
             }
             thread::sleep(Duration::from_millis(100));
         }

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use crate::git::Result;
+use crate::git::{Operation, Result, Stash};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Area {
@@ -25,7 +25,7 @@ pub struct File {
     pub area: Area,
     pub kind: char,
     // Index mode and blob ID identify what the user actually reviewed.
-    index: String,
+    pub index: String,
 }
 
 #[derive(Default, Debug)]
@@ -41,6 +41,9 @@ pub struct Status {
     pub outside: usize,
     pub conflicts: usize,
     pub operation: bool,
+    pub progress: Option<Operation>,
+    pub conflict_versions: Vec<Option<(u64, std::time::SystemTime)>>,
+    pub stashes: Vec<Stash>,
 }
 
 pub const INVALID: &str = "Git returned unsupported status data. Check paths and Git version.";
@@ -125,7 +128,9 @@ impl Status {
                 })
             };
             if conflict {
-                add(Area::Conflict, 'U', String::new());
+                // Include the base, both sides, modes and absent stages.
+                let stages = String::from_utf8(fields[..10].join(&b' ')).map_err(|_| INVALID)?;
+                add(Area::Conflict, 'U', stages);
                 continue;
             }
             let mode = std::str::from_utf8(fields[4]).map_err(|_| INVALID)?;

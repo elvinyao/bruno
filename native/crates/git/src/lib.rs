@@ -19,7 +19,7 @@ use std::{
     time::Duration,
 };
 
-use git::{Action, Repo, Result};
+use git::{Action, Conflict, Repo, Result};
 use status::{File, Status};
 
 struct Job {
@@ -35,6 +35,9 @@ struct Report {
     preview: Result<Vec<String>>,
     committed: bool,
     switched: bool,
+    conflict: Option<Arc<Conflict>>,
+    resolved: bool,
+    stashed: bool,
 }
 
 impl Report {
@@ -48,18 +51,22 @@ impl Report {
         let mut notice = None;
         let mut committed = false;
         let mut switched = false;
+        let mut resolved = false;
+        let mut stashed = false;
         let mut selection = selected;
         let status = repo.as_ref().map_err(|e| *e).and_then(|repo| {
             match &action {
                 Action::Refresh => {}
                 Action::Preview(file) => {
                     selection = Some(file.clone());
-                    return previous.ok_or("Refresh to load changes.");
+                    return previous.clone().ok_or("Refresh to load changes.");
                 }
                 _ => {
                     let result = repo.change(previous.as_deref().ok_or("Refresh first.")?, &action);
                     committed = result.is_ok() && matches!(action, Action::Commit(_));
-                    switched = result.is_ok() && matches!(action, Action::Switch { .. });
+                    switched = action.writes_worktree() && result.is_ok();
+                    resolved = result.is_ok() && matches!(action, Action::Resolve(..));
+                    stashed = result.is_ok() && matches!(action, Action::Stash(_));
                     if let Action::Toggle(file) = &action {
                         selection = Some(file.clone());
                     }
@@ -69,6 +76,19 @@ impl Report {
             repo.status().map(Arc::new)
         });
 
+        // A stopped merge, pop or rebase can leave new files and conflicts.
+        // A validation failure alone should not close the host's tabs.
+        if action.writes_worktree() && !switched {
+            switched = match (previous.as_deref(), status.as_deref()) {
+                (Some(before), Ok(after)) => {
+                    !before.same_head(after)
+                        || before.progress != after.progress
+                        || before.files != after.files
+                        || before.conflict_versions != after.conflict_versions
+                }
+                _ => true,
+            };
+        }
         selection = selection.and_then(|old| {
             let files = &status.as_ref().ok()?.files;
             files
@@ -77,7 +97,16 @@ impl Report {
                 .or_else(|| files.iter().find(|f| f.path == old.path))
                 .cloned()
         });
+        let mut conflict = None;
         let preview = match (&repo, &selection) {
+            (Ok(repo), Some(file)) if file.area == status::Area::Conflict => status
+                .as_ref()
+                .map_err(|e| *e)
+                .and_then(|s| repo.conflict(s, file))
+                .map(|snapshot| {
+                    conflict = Some(Arc::new(snapshot));
+                    Vec::new()
+                }),
             (Ok(repo), Some(file)) => repo.diff(file).map(|diff| {
                 diff.lines()
                     .map(|line| {
@@ -100,6 +129,9 @@ impl Report {
             preview,
             committed,
             switched,
+            conflict,
+            resolved,
+            stashed,
         }
     }
 }
@@ -115,6 +147,10 @@ pub struct GitPanel {
     refresh_pending: bool,
     message: String,
     branch_name: String,
+    stash_message: String,
+    conflict: Option<Arc<Conflict>>,
+    editing: Option<(Arc<Conflict>, String)>,
+    confirm: Option<(String, Action, Arc<Status>)>,
     pub has_drafts: bool,
     switched: bool,
 }
@@ -132,6 +168,10 @@ impl GitPanel {
             refresh_pending: false,
             message: String::new(),
             branch_name: String::new(),
+            stash_message: String::new(),
+            conflict: None,
+            editing: None,
+            confirm: None,
             has_drafts: false,
             switched: false,
         };
@@ -148,14 +188,32 @@ impl GitPanel {
         }
     }
 
+    /// True while a command may change files on disk, including conflict resolution.
     pub fn switching(&self) -> bool {
         self.job.as_ref().is_some_and(|job| job.switching)
     }
 
-    /// Returns true once when a checkout has changed the collection on disk.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn busy(&self) -> bool {
+        self.job.is_some()
+    }
+
+    pub fn dialog_open(&self) -> bool {
+        self.editing.is_some() || self.confirm.is_some()
+    }
+
+    pub fn editing_conflict(&self) -> bool {
+        self.editing.is_some()
+    }
+
+    /// Returns true once after a possible worktree write, including a stopped pull/pop.
     pub fn show(&mut self, ui: &mut egui::Ui) -> bool {
         self.poll();
-        if let Some(action) = self.render(ui) {
+        let action = self.render(ui);
+        if let Some(action) = self.dialogs(ui, action) {
             self.start(action);
         }
         if self.job.is_some() {
@@ -173,10 +231,10 @@ impl GitPanel {
         let status = self.status.clone();
         let selected = self.selection.clone();
         let label = action.label();
-        let switching = matches!(action, Action::Switch { .. });
+        let switching = action.writes_worktree();
         if switching && self.has_drafts {
             self.notice = Some(Err(
-                "Save or close edited requests before switching branches.",
+                "Save or discard unsaved request or collection edits before changing files.",
             ));
             return;
         }
@@ -209,6 +267,13 @@ impl GitPanel {
                     self.switched = true;
                     self.branch_name.clear();
                 }
+                if report.resolved {
+                    self.editing = None;
+                }
+                if report.stashed {
+                    self.stash_message.clear();
+                }
+                self.conflict = report.conflict;
                 self.selection = report.selection;
                 self.preview = report.preview;
                 self.notice = report.notice;

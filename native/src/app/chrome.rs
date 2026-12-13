@@ -19,6 +19,54 @@ impl App {
         }
     }
 
+    // Preserve each scope's commit message and selection. A workspace stays
+    // reachable while resolving a conflict in its own workspace.yml.
+    pub(super) fn git_scope(&mut self, ui: &mut Ui) {
+        let (Some(root), Some(panel)) = (&self.root, &self.git) else {
+            return;
+        };
+        let at_collection = root == panel.root();
+        let workspace = if at_collection {
+            self.other_git
+                .as_ref()
+                .map(GitPanel::root)
+                .or_else(|| self.workspace_root())
+        } else {
+            Some(panel.root())
+        };
+        let Some(workspace) = workspace else { return };
+        let mut switch = false;
+        ui.add_enabled_ui(!panel.busy() && !panel.dialog_open(), |ui| {
+            ui.horizontal(|ui| {
+                if tab(ui, "Collection", at_collection)
+                    .on_hover_text(root.display().to_string())
+                    .clicked()
+                    && !at_collection
+                {
+                    switch = true;
+                }
+                if tab(ui, "Workspace", !at_collection)
+                    .on_hover_text(workspace.display().to_string())
+                    .clicked()
+                    && at_collection
+                {
+                    switch = true;
+                }
+            });
+        });
+        if switch {
+            let workspace = workspace.to_owned();
+            let next = match self.other_git.take() {
+                Some(mut saved) => {
+                    saved.refresh();
+                    saved
+                }
+                None => GitPanel::new(workspace),
+            };
+            self.other_git = self.git.replace(next);
+        }
+    }
+
     fn run_collection(&mut self, ctx: &egui::Context) {
         let Some(root) = &self.root else { return };
         self.file_pending = true;
@@ -281,8 +329,10 @@ impl App {
                             }
                         }
                     }
-                    if self.page == Page::Git {
-                        request_tab(ui, "", "Git", true, false);
+                    if self.git.is_some()
+                        && request_tab(ui, "", "Git", self.page == Page::Git, false).0
+                    {
+                        self.show_git();
                     }
                     ui.add_space(8.);
                     if Icon::Plus.button(ui, "New request").clicked() {

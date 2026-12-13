@@ -216,6 +216,7 @@ pub struct App {
     selection: Selection,
     sidebar: Sidebar,
     git: Option<GitPanel>,
+    other_git: Option<GitPanel>,
     page: Page,
     ws: crate::ws::Workspace,
     grpc: crate::grpc::Workspace,
@@ -261,6 +262,7 @@ impl App {
             selection: Selection::default(),
             sidebar: Sidebar::default(),
             git: None,
+            other_git: None,
             page: Page::Requests,
             ws: Default::default(),
             grpc: Default::default(),
@@ -352,6 +354,10 @@ impl App {
                                     .unwrap_or_default();
                                 self.root = Some(path);
                                 self.git = None;
+                                self.other_git = None;
+                                if self.page == Page::Git {
+                                    self.page = Page::Overview;
+                                }
                                 self.collection_section = Default::default();
                                 if self.tabs.len() == 1
                                     && self.tabs[0].empty()
@@ -684,7 +690,7 @@ impl App {
     fn confirm(&mut self, ctx: &egui::Context, action: Confirm) {
         let dirty = match action {
             Confirm::Close(i) => self.tabs[i].dirty,
-            _ => self.has_drafts(),
+            _ => self.has_drafts() || self.git.as_ref().is_some_and(GitPanel::editing_conflict),
         };
         if dirty {
             self.confirm = Some(action)
@@ -741,11 +747,13 @@ impl App {
             return;
         }
         if self.page == Page::Git {
+            self.git_scope(ui);
             let dirty = self.has_drafts();
             if let Some(git) = &mut self.git {
                 git.has_drafts = dirty;
                 if git.show(ui) {
                     self.selection.modules = false;
+                    self.monitor = Default::default();
                     self.clear_tabs();
                     self.page = Page::Git;
                     if let Err(error) = self.reset_session() {
@@ -865,19 +873,22 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.receive(ctx);
         self.check_files(ctx);
-        if self.file_pending && ctx.input(|i| i.viewport().close_requested()) {
+        let switching = self.git.as_ref().is_some_and(GitPanel::switching);
+        let git_dialog = self.git.as_ref().is_some_and(GitPanel::dialog_open);
+        if (self.file_pending || switching) && ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         }
         if ctx.input(|i| i.viewport().close_requested())
             && !self.quitting
             && !self.file_pending
-            && self.has_drafts()
+            && !switching
+            && (self.has_drafts() || self.git.as_ref().is_some_and(GitPanel::editing_conflict))
         {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.confirm = Some(Confirm::Quit);
         }
-        let switching = self.git.as_ref().is_some_and(GitPanel::switching);
         if !switching
+            && !git_dialog
             && self.manager.is_none()
             && self.runner.is_none()
             && self.network.is_none()

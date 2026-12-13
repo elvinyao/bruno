@@ -6,6 +6,8 @@ use std::{
 };
 use tempfile::TempDir;
 
+mod operations;
+
 use super::{
     git::{Action, Repo},
     status::{Area, File, Status},

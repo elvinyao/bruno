@@ -9,6 +9,8 @@ use crate::{
     GitPanel,
 };
 
+mod controls;
+
 const BG: Color32 = Color32::from_rgb(255, 255, 255);
 const SIDEBAR: Color32 = Color32::from_rgb(248, 248, 248);
 const LINE: Color32 = Color32::from_rgb(230, 230, 230);
@@ -227,10 +229,10 @@ impl GitPanel {
     }
 
     fn changes(&mut self, ui: &mut Ui, status: &Status) -> Option<Action> {
-        let mut action = None;
         let ready = self.job.is_none();
         let title = self.root.file_name().unwrap_or_default().to_string_lossy();
         ui.add(Label::new(RichText::new(title).strong()).truncate());
+        let mut action = self.actions(ui, status);
         ui.add_space(4.);
         ScrollArea::vertical()
             .id_salt("commit-message")
@@ -341,6 +343,15 @@ impl GitPanel {
         });
         ui.add_space(6.);
         ui.separator();
+        if back {
+            self.selection = None;
+            self.conflict = None;
+            self.preview = Ok(Vec::new());
+            return None;
+        }
+        if let Some(conflict) = self.conflict.clone() {
+            return self.resolution(ui, conflict);
+        }
         match &self.preview {
             Err(reason) => {
                 ui.colored_label(RED, *reason);
@@ -388,10 +399,6 @@ impl GitPanel {
                         }
                     });
             }
-        }
-        if back {
-            self.selection = None;
-            self.preview = Ok(Vec::new());
         }
         action
     }

@@ -70,7 +70,7 @@ pub(super) struct Monitor {
 }
 
 impl App {
-    pub(super) fn workspace_dotenv(&self) -> Option<&Path> {
+    pub(super) fn workspace_root(&self) -> Option<&Path> {
         let (path, _) = self.monitor.active.as_ref()?.workspace.as_ref()?;
         Some(path)
     }

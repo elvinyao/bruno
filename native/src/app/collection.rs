@@ -47,7 +47,7 @@ impl App {
             self.collection_auth_ui(ui);
             return;
         }
-        let workspace = self.workspace_dotenv().map(Path::to_owned);
+        let workspace = self.workspace_root().map(Path::to_owned);
         let tree = &self.sidebar.tree;
         let scope = &tree.scope;
         let previous = self.selection.clone();
