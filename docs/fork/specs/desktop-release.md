@@ -44,7 +44,7 @@ node scripts/fork/build-desktop.js x64
 
 - macOS：第一次打开时右键点应用，选"打开"；或者执行 `xattr -dr com.apple.quarantine "/Applications/Bruno Fork.app"`
 - Windows：SmartScreen 弹窗里点"更多信息"，再点"仍要运行"
-- Linux：AppImage 要先 `chmod +x`
+- Linux：AppImage 要先 `chmod +x`。系统浏览器 OAuth 需要桌面环境能打开 `bruno-fork://`。直接运行 AppImage 时若提示缺少处理程序，可集成 AppImage 到桌面、安装 deb/rpm 包，或在 Preferences → General 关闭 “Use System Browser for OAuth2 Authorization” 使用内置浏览器。
 
 ## 决策
 

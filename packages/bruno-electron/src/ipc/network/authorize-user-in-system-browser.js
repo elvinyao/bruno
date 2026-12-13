@@ -1,8 +1,16 @@
-const { shell } = require('electron');
+const { app, shell } = require('electron');
+const { APP_PROTOCOL } = require('../../utils/app-protocol');
 const { registerOauth2AuthorizationRequest, rejectOauth2AuthorizationRequest } = require('../../utils/oauth2-protocol-handler');
 
 const authorizeUserInSystemBrowser = ({ authorizeUrl, callbackUrl, grantType = 'authorization_code', expectedState = null }) => {
   return new Promise((resolve, reject) => {
+    // xdg-mime can succeed even when a standalone AppImage has no desktop entry.
+    const needsDesktopEntry = process.platform === 'linux' && APP_PROTOCOL !== 'bruno' && callbackUrl.startsWith(`${APP_PROTOCOL}://`);
+    if (needsDesktopEntry && !app.getApplicationNameForProtocol(callbackUrl)) {
+      reject(new Error(`Linux has no handler for ${APP_PROTOCOL}://. Install the .deb or .rpm package, integrate the AppImage with your desktop, or turn off “Use System Browser for OAuth2 Authorization” in Preferences → General.`));
+      return;
+    }
+
     // Replace callback URL in authorization URL
     const authorizationUrlObj = new URL(authorizeUrl);
     authorizationUrlObj.searchParams.set('redirect_uri', callbackUrl);

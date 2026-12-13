@@ -41,6 +41,7 @@ npm test --workspace=packages/bruno-electron
 | `packages/bruno-electron/src/index.js` | 安装包发布 | 用 app-protocol 的 APP_PROTOCOL 注册应用协议和 Linux desktop 文件 |
 | `packages/bruno-electron/src/utils/deeplink.js` | 安装包发布 | 按应用协议识别启动参数和回调 |
 | `packages/bruno-electron/src/utils/oauth2.js` | 安装包发布 | 系统浏览器默认回调由 app-protocol 决定，授权和换取令牌共用回调地址 |
+| `packages/bruno-electron/src/ipc/network/authorize-user-in-system-browser.js` | 安装包发布 | Linux 打开系统浏览器前检查 fork 协议是否有桌面处理程序 |
 | `packages/bruno-electron/src/preload.js` | 安装包发布 | 暴露 systemBrowserCallbackUrl 给渲染端 |
 | `packages/bruno-app/src/components/RequestPane/Auth/OAuth2/{AuthorizationCode,Implicit}/index.js` | 安装包发布 | 展示当前应用的系统浏览器回调地址 |
 | `scripts/build-electron.js` | 安装包发布 | `// Copy build` 注释加一句：到删 sourcemap 为止的步骤在 `scripts/fork/build-desktop.js` 里重复了一份，要一起改 |
