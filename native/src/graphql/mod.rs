@@ -1,5 +1,7 @@
 //! GraphQL documents share HTTP transport, authentication and script state.
 mod schema;
+mod websocket;
+pub use websocket::subscribe;
 #[cfg(test)]
 mod tests;
 mod ui;
@@ -100,7 +102,14 @@ pub fn prepare(wire: &mut bruno_http::Request) -> Result<BodyKind> {
             .find(|op| op.name == selected)
             .context("Selected operation is missing from the GraphQL document")?
     };
-    if op.kind == "subscription" {
+    let websocket = wire
+        .resolved_url()
+        .is_ok_and(|u| matches!(u.scheme(), "ws" | "wss"));
+    ensure!(
+        !websocket || op.kind == "subscription",
+        "Use an HTTP(S) URL for queries and mutations"
+    );
+    if op.kind == "subscription" && !websocket {
         // GraphQL over SSE, distinct connections mode. The normal HTTP
         // observer owns streaming, cancellation and bounded previews.
         wire.headers

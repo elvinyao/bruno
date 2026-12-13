@@ -18,18 +18,22 @@ sha2 = { version = "0.10", features = ["oid"] }
 reqwest = { version = "0.12.24", default-features = false, features = ["rustls-tls", "http2", "cookies", "gzip", "deflate", "brotli", "multipart", "socks", "system-proxy"] }
 futures-util = "0.3"
 mime_guess = "2"
-hyper-util = { version = "0.1.17", features = ["client-proxy"] }
+hyper-util = { version = "0.1.17", features = ["client-proxy", "client-legacy", "tokio"] }
+hyper = { version = "1", features = ["client", "http1"] }
+tower = { version = "0.5", features = ["util"] }
+webpki-roots = "1"
+rustls-native-certs = "0.8"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 p12-keystore = "0.4.2"
 pkcs8 = { version = "0.11", features = ["encryption", "pem"] }
 pem-rfc7468 = { version = "1", features = ["alloc"] }
 zeroize = "1"
 serde_json = "1"
 thiserror = "2"
-tokio = { version = "1", features = ["macros", "rt", "time", "sync"] }
+tokio = { version = "1", features = ["macros", "rt", "time", "sync", "net", "io-util"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 
 [dev-dependencies]
 rcgen = "0.13"
 tempfile = "3"
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
 tokio = { version = "1", features = ["net", "io-util"] }

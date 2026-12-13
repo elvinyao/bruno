@@ -98,6 +98,10 @@ impl Panel {
                 .clicked();
             false
         } else {
+            if req.graphql.query.contains("subscription") {
+                ui.weak("HTTP for SSE · ws:// or wss:// for WebSocket")
+                    .on_hover_text("Default graphql-transport-ws. For legacy servers, set Sec-WebSocket-Protocol to graphql-ws.");
+            }
             operation_picker(ui, &mut req.graphql)
         }
     }

@@ -1,6 +1,6 @@
 [package]
 name = "bruno-native"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 license = "MIT"
 
@@ -39,6 +39,8 @@ tonic-reflection = { version = "0.14", default-features = false }
 tonic-prost = "0.14"
 tokio-stream = "0.1"
 http = "1"
+tower = { version = "0.5", features = ["util"] }
+hyper-util = { version = "0.1.17", features = ["tokio"] }
 
 [dev-dependencies]
 h2 = "0.4"

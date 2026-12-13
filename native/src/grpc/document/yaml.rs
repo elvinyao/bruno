@@ -1,4 +1,5 @@
-use super::{Request, Row, Value};
+use super::{auth_keys, Request, Row, Value, PHASES};
+mod patch;
 use anyhow::{bail, ensure, Context, Result};
 use serde_yaml_ng::{from_str, to_string, Mapping};
 
@@ -80,6 +81,11 @@ pub(super) fn parse(text: &str) -> Result<Request> {
         }
     }
     let auth = &grpc["auth"];
+    let mode = if auth.is_mapping() {
+        string(auth.get("type").unwrap_or(&auth["mode"]))?
+    } else {
+        string(auth)?
+    };
     let mut request = Request {
         name: string(&doc["info"]["name"])?,
         url: string(&grpc["url"])?,
@@ -89,8 +95,9 @@ pub(super) fn parse(text: &str) -> Result<Request> {
         metadata: rows(&grpc["metadata"], false)?,
         messages: rows(&grpc["message"], true)?,
         vars,
-        auth_fields: ["token", "username", "password", "key", "value", "placement"]
-            .into_iter()
+        auth_fields: auth_keys(&mode)
+            .iter()
+            .copied()
             .filter(|&name| !auth[name].is_null())
             .map(|name| {
                 Ok(bruno_files::Field {
@@ -100,11 +107,7 @@ pub(super) fn parse(text: &str) -> Result<Request> {
                 })
             })
             .collect::<Result<_>>()?,
-        auth: if auth.is_mapping() {
-            string(&auth["type"])?
-        } else {
-            string(auth)?
-        },
+        auth: mode,
         scripts: Default::default(),
     };
     if let Some(scripts) = doc["runtime"]["scripts"].as_sequence() {
@@ -196,6 +199,99 @@ fn replace(text: &mut String, section: &str, key: &str, value: &Value) -> Result
     Ok(())
 }
 
+fn edit_auth(root: &mut Value, old: &Request, new: &Request) {
+    if old.auth == new.auth && old.auth_fields == new.auth_fields {
+        return;
+    }
+    let auth = &mut root["grpc"]["auth"];
+    if !auth.is_mapping() {
+        if new.auth_fields.is_empty() {
+            *auth = new.auth.clone().into();
+            return;
+        }
+        *auth = Value::Mapping(Mapping::new());
+    }
+    let map = auth.as_mapping_mut().unwrap();
+    for field in &old.auth_fields {
+        if !new.auth_fields.iter().any(|next| next.name == field.name) {
+            map.remove(field.name.as_str());
+        }
+    }
+    // OpenCollection uses a scalar for inheritance. Leave extensions in
+    // their mapping when a request carries provider-specific options.
+    if new.auth_fields.is_empty()
+        && map
+            .keys()
+            .all(|key| matches!(key.as_str(), Some("type" | "mode")))
+    {
+        *auth = new.auth.clone().into();
+        return;
+    }
+    let mode = if map.contains_key("mode") && !map.contains_key("type") {
+        "mode"
+    } else {
+        "type"
+    };
+    map.insert(mode.into(), new.auth.clone().into());
+    for field in &new.auth_fields {
+        if !old.auth_fields.contains(field) {
+            map.insert(field.name.clone().into(), field.value.clone().into());
+        }
+    }
+}
+
+// Preserve original sequence positions, even when disabled rows share a phase
+// with an active hook. Extra fields on a cleared hook stay on an empty row.
+fn edit_scripts(root: &mut Value, old: &Request, new: &Request) -> Result<Vec<usize>> {
+    if old.scripts == new.scripts {
+        return Ok(vec![]);
+    }
+    ensure!(
+        root["runtime"].is_mapping() || root["runtime"].is_null(),
+        "Expected a runtime mapping"
+    );
+    let scripts = &mut root["runtime"]["scripts"];
+    if scripts.is_null() {
+        *scripts = Value::Sequence(vec![]);
+    }
+    let list = scripts
+        .as_sequence_mut()
+        .context("Expected a scripts list")?;
+    let mut removed = Vec::new();
+    for (phase, _) in PHASES {
+        if old.scripts.get(phase) == new.scripts.get(phase) {
+            continue;
+        }
+        let mut source = new.scripts.get(phase);
+        for (index, row) in list.iter_mut().enumerate() {
+            if row["disabled"] == true || row["type"] != phase {
+                continue;
+            }
+            if let Some(code) = source.take() {
+                row["code"] = code.clone().into();
+            } else if row.as_mapping().is_some_and(|map| {
+                map.keys()
+                    .all(|key| matches!(key.as_str(), Some("code" | "type" | "disabled")))
+            }) {
+                removed.push(index);
+            } else {
+                row["code"] = "".into();
+            }
+        }
+        if let Some(code) = source {
+            let mut row = Value::Null;
+            row["type"] = phase.into();
+            row["code"] = code.clone().into();
+            list.push(row);
+        }
+    }
+    removed.sort_unstable();
+    for &index in removed.iter().rev() {
+        list.remove(index);
+    }
+    Ok(removed)
+}
+
 pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
     let mut expected: Value = from_str(text)?;
     let mut output = text.replace("\r\n", "\n");
@@ -228,6 +324,12 @@ pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
             messages => entries(messages, true),
         };
         change("grpc", "message", value)?;
+    }
+    let previous = expected.clone();
+    edit_auth(&mut expected, old, new);
+    let removed = edit_scripts(&mut expected, old, new)?;
+    if previous != expected {
+        output = patch::render(&output, &previous, &expected, &removed)?;
     }
     ensure!(
         from_str::<Value>(&output)? == expected,

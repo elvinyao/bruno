@@ -156,7 +156,12 @@ impl Hooks {
     }
 
     pub async fn prepare(&mut self, request: &mut Request, run_scripts: bool) -> Result<()> {
-        let auth = crate::engine::auth(&request.auth, &request.auth_fields)?;
+        // Inline authorization is supplied by the request's metadata.
+        let auth = if request.auth == "inline" {
+            bruno_http::Auth::None
+        } else {
+            crate::engine::auth(&request.auth, &request.auth_fields)?
+        };
         self.state.headers = request
             .metadata
             .iter()

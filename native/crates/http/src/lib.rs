@@ -9,10 +9,9 @@
 //! and ordered [ClientCertificate] rules. Supply resolved credentials in memory
 //! and absolute paths, then call [Client::with_network] on a blocking worker.
 //! [Client::inner] exposes the pooled reqwest 0.12 client with proxy, CA roots
-//! and cookies. For transports supporting PAC or mTLS call [Client::for_url] on the
-//! final HTTPS URL before every hop, including redirects. Use the returned
-//! reqwest client only for that origin. [Client::execute] performs this selection
-//! automatically inside its cancellation and timeout budget.
+//! and cookies. Use [Client::dispatch] for each HTTP hop with PAC failover
+//! and mTLS, or [Client::socket] for upgraded connections. [Client::execute]
+//! handles redirects, cancellation and the overall timeout automatically.
 //!
 //! ```no_run
 //! # async fn send() -> Result<(), bruno_http::Error> {
@@ -32,6 +31,7 @@
 
 mod interpolate;
 mod network;
+pub use network::{Protocol, Socket};
 mod oauth1;
 mod pac;
 mod request;
@@ -58,6 +58,8 @@ pub type StreamObserver = std::sync::Arc<dyn Fn(u16, &[u8]) + Send + Sync>;
 pub enum Error {
     #[error("{0}")]
     Network(&'static str),
+    #[error("Cannot connect to proxy or host")]
+    Connect,
     #[error("request cancelled")]
     Cancelled,
     #[error("request timed out")]
@@ -161,7 +163,7 @@ impl Client {
                 Some(config) => config.signed_copy(&mut outgoing).await?,
                 None => outgoing.try_clone().ok_or(Error::CannotReplay)?,
             };
-            let response = self.for_url(next.url()).await?.execute(next).await?;
+            let response = self.dispatch(next).await?;
             if max_redirects == 0 {
                 break response;
             }

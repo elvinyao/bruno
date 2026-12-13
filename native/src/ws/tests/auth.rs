@@ -33,6 +33,39 @@ async fn check_upgrade(
 }
 
 #[test]
+fn edited_request_scripts_supply_api_keys_after_reopen() -> Result<()> {
+    let rt = Runtime::new()?;
+    local_test(&rt, async {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let dir = tempdir()?;
+        for ext in ["bru", "yaml"] {
+            let path = dir.path().join(format!("edited.{ext}"));
+            let mut doc = Document::default();
+            doc.request.url = format!("ws://{}/echo", listener.local_addr()?);
+            doc.request.select_auth("basic");
+            doc.request.auth[0].value = "initial".into();
+            doc.request.pre_script = "throw Error('old script');".into();
+            doc.save(&path)?;
+            let mut doc = Document::open(&path)?;
+            doc.request.select_auth("apikey");
+            doc.request.auth[0].value = "X-Example".into();
+            doc.request.auth[1].value = "{{example}}".into();
+            doc.request.auth[2].value = "query".into();
+            doc.request.pre_script =
+                "bru.setVar('example', 'new demo');\nreq.setHeader('X-Changed', 'yes');".into();
+            doc.save(&path)?;
+            check_upgrade(&rt, &listener, dir.path(), &path, |upgrade| {
+                assert_eq!(upgrade.uri().query(), Some("X-Example=new+demo"));
+                assert_eq!(upgrade.headers()["x-changed"], "yes");
+                assert!(!upgrade.headers().contains_key("authorization"));
+            })
+            .await?;
+        }
+        Ok(())
+    })
+}
+
+#[test]
 fn saved_basic_and_bearer_replace_stale_headers_and_respect_none() -> Result<()> {
     let rt = Runtime::new()?;
     local_test(&rt, async {

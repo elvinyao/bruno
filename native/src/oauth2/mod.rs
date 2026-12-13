@@ -428,12 +428,10 @@ impl Settings {
         previous: Option<&str>,
     ) -> Result<Token> {
         // Token exchanges use the selected route with an isolated cookie jar.
-        let client = bruno_http::Client::with_network(self.network.clone())?
-            .for_url(endpoint)
-            .await?;
+        let client = bruno_http::Client::with_network(self.network.clone())?;
         let mut request = client
+            .inner()
             .post(endpoint.clone())
-            .timeout(Duration::from_secs(30))
             .header("Accept", "application/json");
         if self.basic {
             // OAuth 2.0 section 2.3.1 encodes each component before Basic.
@@ -446,25 +444,31 @@ impl Settings {
                 form.push(("client_secret", self.secret.clone()));
             }
         }
-        let mut response = request
-            .form(&form)
-            .send()
-            .await
-            .map_err(|e| e.without_url())
-            .context("OAuth token request failed")?;
-        ensure!(
-            response.status().is_success(),
-            "OAuth provider returned HTTP {}",
-            response.status().as_u16()
-        );
-        let mut data = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|e| e.without_url())? {
+        let request = request.form(&form).build().map_err(|e| e.without_url())?;
+        // Cover route selection, the exchange and the entire response body
+        // even when nested TLS uses a separate HTTP connection.
+        let exchange = async {
+            let mut response = client
+                .dispatch(request)
+                .await
+                .context("OAuth token request failed")?;
             ensure!(
-                data.len() + chunk.len() <= 1024 * 1024,
-                "OAuth response exceeds 1 MiB"
+                response.status().is_success(),
+                "OAuth provider returned HTTP {}",
+                response.status().as_u16()
             );
-            data.extend_from_slice(&chunk);
-        }
-        Token::parse(&data, previous)
+            let mut data = Vec::new();
+            while let Some(chunk) = response.chunk().await.map_err(|e| e.without_url())? {
+                ensure!(
+                    data.len() + chunk.len() <= 1024 * 1024,
+                    "OAuth response exceeds 1 MiB"
+                );
+                data.extend_from_slice(&chunk);
+            }
+            Token::parse(&data, previous)
+        };
+        tokio::time::timeout(Duration::from_secs(30), exchange)
+            .await
+            .context("OAuth token request timed out")?
     }
 }

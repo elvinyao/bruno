@@ -586,6 +586,7 @@ dependencies = [
  "form_urlencoded",
  "futures-util",
  "hmac 0.12.1",
+ "hyper",
  "hyper-util",
  "mime_guess",
  "p12-keystore",
@@ -597,6 +598,7 @@ dependencies = [
  "reqwest",
  "rquickjs",
  "rsa",
+ "rustls-native-certs",
  "serde_json",
  "sha1 0.10.7",
  "sha2 0.10.9",
@@ -605,12 +607,14 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-util",
+ "tower",
+ "webpki-roots 1.0.12",
  "zeroize",
 ]
 
 [[package]]
 name = "bruno-native"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -624,6 +628,7 @@ dependencies = [
  "graphql-parser",
  "h2",
  "http",
+ "hyper-util",
  "prost-reflect",
  "protox",
  "reqwest",
@@ -639,6 +644,7 @@ dependencies = [
  "tonic",
  "tonic-prost",
  "tonic-reflection",
+ "tower",
  "tree-sitter",
  "tree-sitter-yaml",
  "url",
@@ -651,7 +657,9 @@ version = "0.1.0"
 dependencies = [
  "aes 0.8.4",
  "base64 0.22.1",
+ "brotli",
  "cbc 0.1.2",
+ "flate2",
  "getrandom 0.3.4",
  "hex",
  "hmac 0.12.1",

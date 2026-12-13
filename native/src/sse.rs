@@ -137,10 +137,11 @@ impl Stream {
         ui.horizontal_wrapped(|ui| {
             ui.colored_label(
                 if running { GREEN } else { MUTED },
-                if running {
-                    "SSE • Live"
-                } else {
-                    "SSE • Stopped"
+                match (status, running) {
+                    (101, true) => "GraphQL WS • Live",
+                    (101, false) => "GraphQL WS • Stopped",
+                    (_, true) => "SSE • Live",
+                    (_, false) => "SSE • Stopped",
                 },
             );
             ui.label(format!(

@@ -441,15 +441,16 @@ fn resolve_auth(
 
 // Only a dispatched request can trigger token I/O. Keep it in the same
 // cancellable future and timeout budget as the authenticated HTTP request.
-async fn execute(
+pub(crate) async fn execute(
     client: Client,
     mut wire: bruno_http::Request,
     oauth: Option<crate::oauth2::Account>,
 ) -> Result<bruno_http::Response> {
-    let Some(account) = oauth else {
+    let websocket = matches!(wire.body_kind, BodyKind::Graphql(_))
+        && matches!(wire.resolved_url()?.scheme(), "ws" | "wss");
+    if !websocket && oauth.is_none() {
         return Ok(client.execute(wire).await?);
-    };
-    let account = account.with_network(client.network().clone());
+    }
     let cancel = wire.cancel.clone();
     let timeout = wire.timeout;
     tokio::select! {
@@ -457,7 +458,12 @@ async fn execute(
         _ = cancel.cancelled() => Err(bruno_http::Error::Cancelled.into()),
         _ = tokio::time::sleep(timeout), if !timeout.is_zero() => Err(bruno_http::Error::Timeout.into()),
         result = async {
-            wire.auth = account.placement().await?;
+            if let Some(account) = oauth {
+                wire.auth = account.with_network(client.network().clone()).placement().await?;
+            }
+            if websocket {
+                return graphql::subscribe(client,wire).await;
+            }
             Ok(client.execute(wire).await?)
         } => result,
     }

@@ -184,7 +184,7 @@ fn proxy_form(ui: &mut Ui, proxy: &mut ProxySettings, global: bool) {
     }
     if global && proxy.source == "pac" {
         path_field(ui, "PAC URL or file", &mut proxy.pac.source);
-        ui.weak("FindProxyForURL runs for each request and redirect. Supports host, domain and wildcard rules.");
+        ui.weak("FindProxyForURL runs for each request and redirect. Routes are tried in order if a connection fails.");
         return;
     }
     let config = &mut proxy.config;

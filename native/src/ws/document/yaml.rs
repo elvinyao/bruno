@@ -54,21 +54,13 @@ fn auth(node: &Value) -> Result<(String, Vec<Field>)> {
             .context("Missing WebSocket authorization type")?,
         _ => bail!("Invalid WebSocket authorization"),
     };
-    let keys: &[&str] = match mode {
-        "basic" => &["username", "password"],
-        "bearer" => &["token"],
-        "apikey" | "apiKey" => &["key", "value", "placement"],
-        _ => &[],
-    };
     let mut fields = Vec::new();
-    for &key in keys {
-        if let Some(value) = node.get(key) {
-            fields.push(Field {
-                name: key.into(),
-                value: scalar(value)?,
-                enabled: true,
-            });
-        }
+    for &key in auth_keys(mode) {
+        fields.push(Field {
+            name: key.into(),
+            value: scalar(&node[key])?,
+            enabled: true,
+        });
     }
     Ok((mode.into(), fields))
 }
@@ -156,17 +148,28 @@ fn messages(original: &Value, request: &Request) -> Result<Value> {
     Ok(Value::Sequence(variants))
 }
 
-// Locate the two nested mappings independently of quoting and indentation.
+// Locate nested mappings and sequences independently of quoting and indentation.
 // Only fields edited by the workspace are replaced. Reparse the entire result
 // to verify that unrelated keys, including runtime and settings, still match.
-fn mapping(mut node: Node<'_>) -> Result<Node<'_>> {
-    while !matches!(node.kind(), "flow_mapping" | "block_mapping") {
+fn container(mut node: Node<'_>) -> Result<Node<'_>> {
+    while !matches!(
+        node.kind(),
+        "flow_mapping" | "block_mapping" | "flow_sequence" | "block_sequence"
+    ) {
         let child = node
             .named_children(&mut node.walk())
             .find(|n| n.kind() != "comment");
-        node = child.context("Unsupported YAML mapping")?;
+        node = child.context("Unsupported YAML structure")?;
     }
     Ok(node)
+}
+
+fn child<'a>(map: Node<'a>, source: &str, key: &str) -> Result<Node<'a>> {
+    container(
+        pair(map, source, key)
+            .and_then(|p| p.child_by_field_name("value"))
+            .context("Missing YAML section")?,
+    )
 }
 
 fn pair<'a>(node: Node<'a>, source: &str, key: &str) -> Option<Node<'a>> {
@@ -184,12 +187,56 @@ fn has_comment(node: Node<'_>) -> bool {
     node.kind() == "comment" || node.named_children(&mut node.walk()).any(has_comment)
 }
 
-fn patch(source: &str, root: &Value, updates: &[(&str, &str)]) -> Result<String> {
+fn remove_pair(map: Node<'_>, pair: Node<'_>) -> Result<std::ops::Range<usize>> {
+    ensure!(!has_comment(pair), "Edit would remove a YAML comment");
+    let mut range = pair.byte_range();
+    if map.kind() == "flow_mapping" {
+        if let Some(comma) = pair.next_sibling().filter(|n| n.kind() == ",") {
+            range.end = comma.end_byte();
+        } else if let Some(comma) = pair.prev_sibling().filter(|n| n.kind() == ",") {
+            range.start = comma.start_byte();
+        }
+    }
+    Ok(range)
+}
+
+fn format_value(map: Node<'_>, value: &Value, nl: &str, indent: &str) -> Result<String> {
+    if map.kind() == "block_mapping" {
+        if value.is_mapping() || value.is_sequence() {
+            let mut text = String::new();
+            for line in serde_yaml_ng::to_string(value)?.lines() {
+                text.push_str(nl);
+                text.push_str(indent);
+                text.push_str("  ");
+                text.push_str(line);
+            }
+            return Ok(text);
+        }
+        if value
+            .as_str()
+            .is_some_and(|s| s.contains('\n') && !s.ends_with('\n'))
+        {
+            let scalar = serde_yaml_ng::to_string(value)?;
+            let block = scalar
+                .trim_end_matches('\n')
+                .replace('\n', &format!("{nl}{indent}"));
+            return Ok(format!(" {block}"));
+        }
+    }
+    Ok(format!(" {}", serde_json::to_string(value)?))
+}
+
+fn patch(
+    source: &str,
+    root: &Value,
+    updates: &[(&str, &str)],
+    script_index: Option<usize>,
+) -> Result<String> {
     let mut parser = Parser::new();
     parser.set_language(&tree_sitter_yaml::LANGUAGE.into())?;
     let tree = parser.parse(source, None).context("Invalid YAML")?;
     ensure!(!tree.root_node().has_error(), "Unsupported YAML syntax");
-    let top = mapping(tree.root_node())?;
+    let top = container(tree.root_node())?;
     let mut output = source.to_owned();
     let mut edits = Vec::new();
     let nl = if source.contains("\r\n") {
@@ -198,27 +245,56 @@ fn patch(source: &str, root: &Value, updates: &[(&str, &str)]) -> Result<String>
         "\n"
     };
     for &(section, key) in updates {
-        let parent = pair(top, source, section)
-            .and_then(|p| p.child_by_field_name("value"))
-            .context("Missing section")?;
-        let map = mapping(parent)?;
-        let value = &root[section][key];
-        let indent = " ".repeat(map.start_position().column);
-        let formatted =
-            if map.kind() == "block_mapping" && (value.is_mapping() || value.is_sequence()) {
-                let block = serde_yaml_ng::to_string(value)?;
-                let mut text = String::new();
-                for line in block.lines() {
-                    text.push_str(nl);
-                    text.push_str(&indent);
-                    text.push_str("  ");
-                    text.push_str(line);
+        let (map, parent) = match section {
+            "" => (top, root),
+            "auth" => (
+                child(child(top, source, "websocket")?, source, "auth")?,
+                &root["websocket"]["auth"],
+            ),
+            "script" => {
+                let seq = child(child(top, source, "runtime")?, source, "scripts")?;
+                let scripts = &root["runtime"]["scripts"];
+                if let Some(index) = script_index {
+                    let item = seq
+                        .named_children(&mut seq.walk())
+                        .filter(|n| n.kind() != "comment")
+                        .nth(index)
+                        .context("Missing YAML script")?;
+                    (container(item)?, &scripts[index])
+                } else {
+                    // Insert a single item without reserializing other scripts.
+                    let row = serde_json::to_string(&scripts[0])?;
+                    let pos = seq.start_byte();
+                    if seq.kind() == "flow_sequence" {
+                        edits.push((pos + 1..pos + 1, format!("{row}, ")));
+                    } else {
+                        let indent = " ".repeat(seq.start_position().column);
+                        edits.push((pos..pos, format!("- {row}{nl}{indent}")));
+                    }
+                    continue;
                 }
-                text
-            } else {
-                format!(" {}", serde_json::to_string(value)?)
-            };
+            }
+            _ => (child(top, source, section)?, &root[section]),
+        };
+        let value = &parent[key];
+        let indent = " ".repeat(map.start_position().column);
+        let formatted = format_value(map, value, nl, &indent)?;
         if let Some(p) = pair(map, source, key) {
+            if parent.get(key).is_none() {
+                edits.push((remove_pair(map, p)?, String::new()));
+                continue;
+            }
+            if matches!(section, "auth" | "script") {
+                if let Some(node) = p.child_by_field_name("value") {
+                    ensure!(!has_comment(node), "Edit would remove a YAML comment");
+                    let end = node.start_byte()
+                        + source[node.byte_range()]
+                            .trim_end_matches(['\r', '\n'])
+                            .len();
+                    edits.push((node.start_byte()..end, formatted.trim_start().to_owned()));
+                    continue;
+                }
+            }
             let colon = p.child_by_field_name("key").unwrap().end_byte();
             let start = colon
                 + source[colon..p.end_byte()]
@@ -255,6 +331,89 @@ fn patch(source: &str, root: &Value, updates: &[(&str, &str)]) -> Result<String>
     Ok(output)
 }
 
+fn update_auth(
+    ws: &mut Value,
+    old: &Request,
+    req: &Request,
+    updates: &mut Vec<(&str, &str)>,
+) -> Result<()> {
+    if old.auth_type == req.auth_type && old.auth == req.auth {
+        return Ok(());
+    }
+    if old.auth_type == req.auth_type && ws["auth"].is_mapping() {
+        for &key in auth_keys(&req.auth_type) {
+            if let Some(field) = req
+                .auth
+                .iter()
+                .find(|f| f.name == key && !old.auth.contains(f))
+            {
+                ws["auth"][key] = field.value.clone().into();
+                updates.push(("auth", key));
+            }
+        }
+        return Ok(());
+    }
+    if ws["auth"].is_mapping() {
+        let mut keys = auth_keys(&old.auth_type).to_vec();
+        keys.extend(["type", "mode"]);
+        check_keys(&ws["auth"], &keys)?;
+    }
+    updates.push(("websocket", "auth"));
+    match req.auth_type.as_str() {
+        "none" => {
+            ws.as_mapping_mut()
+                .context("Expected WebSocket mapping")?
+                .remove("auth");
+        }
+        "inherit" => ws["auth"] = "inherit".into(),
+        mode => {
+            let mut auth = Value::Null;
+            auth["type"] = mode.into();
+            for field in &req.auth {
+                auth[&field.name] = field.value.clone().into();
+            }
+            ws["auth"] = auth;
+        }
+    }
+    Ok(())
+}
+
+fn update_script(
+    root: &mut Value,
+    code: &str,
+    updates: &mut Vec<(&str, &str)>,
+) -> Result<Option<usize>> {
+    let runtime = &mut root["runtime"];
+    ensure!(
+        runtime.is_mapping() || runtime.is_null(),
+        "Expected a runtime mapping"
+    );
+    let scripts = list(&runtime["scripts"])?;
+    let index = scripts
+        .iter()
+        .position(|row| row["type"] == "before-request" && row["disabled"] != true);
+    if let Some(i) = index {
+        runtime["scripts"][i]["code"] = code.into();
+        updates.push(("script", "code"));
+    } else {
+        let mut row = Value::Null;
+        row["type"] = "before-request".into();
+        row["code"] = code.into();
+        if scripts.is_empty() {
+            updates.push(if runtime.is_null() {
+                ("", "runtime")
+            } else {
+                ("runtime", "scripts")
+            });
+            runtime["scripts"] = Value::Sequence(vec![row]);
+        } else {
+            runtime["scripts"].as_sequence_mut().unwrap().insert(0, row);
+            updates.push(("script", "code"));
+        }
+    }
+    Ok(index)
+}
+
 pub(super) fn render(source: &str, old: &Request, request: &Request) -> Result<String> {
     let new = source.is_empty();
     let mut root: Value = if new {
@@ -270,6 +429,7 @@ pub(super) fn render(source: &str, old: &Request, request: &Request) -> Result<S
         updates.push(("info", "name"));
     }
     let ws = &mut root["websocket"];
+    update_auth(ws, old, request, &mut updates)?;
     if new || old.url != request.url {
         ws["url"] = request.url.clone().into();
         updates.push(("websocket", "url"));
@@ -299,9 +459,14 @@ pub(super) fn render(source: &str, old: &Request, request: &Request) -> Result<S
         ws["message"] = messages(&ws["message"], request)?;
         updates.push(("websocket", "message"));
     }
+    let script_index = if old.pre_script != request.pre_script {
+        update_script(&mut root, &request.pre_script, &mut updates)?
+    } else {
+        None
+    };
     if new {
         Ok(serde_yaml_ng::to_string(&root)?)
     } else {
-        patch(source, &root, &updates)
+        patch(source, &root, &updates, script_index)
     }
 }

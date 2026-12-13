@@ -103,12 +103,32 @@
     isRegExp: value => value instanceof RegExp,
     isPromise: value => value instanceof Promise
   };
+  const zlib = {
+    constants: {Z_NO_COMPRESSION: 0, Z_BEST_SPEED: 1, Z_BEST_COMPRESSION: 9, Z_DEFAULT_COMPRESSION: -1}
+  };
+  for (const operation of [
+    "gzipSync", "gunzipSync", "deflateSync", "inflateSync", "deflateRawSync",
+    "inflateRawSync", "brotliCompressSync", "brotliDecompressSync"
+  ]) {
+    zlib[operation] = (value, options = {}) => {
+      const {level = -1, maxOutputLength = 2 ** 21} = options;
+      if (!Number.isInteger(level) || level < -1 || level > 9) throw new RangeError("invalid level");
+      if (!Number.isSafeInteger(maxOutputLength) || maxOutputLength < 1) throw new RangeError("invalid maxOutputLength");
+      if (Object.keys(options).some(key => key !== "level" && key !== "maxOutputLength")) {
+        throw new TypeError("unsupported compression option");
+      }
+      const input = ArrayBuffer.isView(value)
+        ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+        : Buffer.from(value);
+      return new Buffer(host.compress(operation, input, level, Math.min(maxOutputLength, 2 ** 21)).buffer);
+    };
+  }
   const modules = new Map(Object.entries({
     "crypto-js": CryptoJS, uuid, nanoid: {nanoid}, lodash, atob, btoa
   }));
   for (const [id, value] of Object.entries({
     buffer: { Buffer, atob, btoa }, crypto, url: {URL, URLSearchParams}, querystring,
-    util: {TextEncoder, TextDecoder, types}
+    util: {TextEncoder, TextDecoder, types}, zlib
   })) {
     modules.set(id, value);
     modules.set("node:" + id, value);

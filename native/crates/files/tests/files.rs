@@ -9,7 +9,9 @@ const BRU: &str = include_str!("fixtures/create-user.bru");
 const YAML: &str = include_str!("fixtures/response-time/delayed-body.yml");
 const TYPED: &str = include_str!("fixtures/variable-datatypes/typed-vars.yml");
 fn fixtures() -> &'static Path {
-    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures"))
+    // Cargo runs tests in the package directory even when different source
+    // archives reuse a target directory. Avoid baking in a temporary path.
+    Path::new("tests/fixtures")
 }
 fn field(name: &str, value: &str) -> Field {
     Field {

@@ -132,15 +132,49 @@ impl Request {
             .collect()
     }
 
+    pub fn resolved_url(&self) -> Result<Url, Error> {
+        Url::parse(interpolate_url(&self.url, &self.vars).trim()).map_err(|_| Error::InvalidUrl)
+    }
+
+    /// Build the GET upgrade with the same header and query auth as HTTP.
+    /// Sign the actual HTTP handshake rather than the GraphQL envelope.
+    pub async fn upgrade(self, client: &crate::Client) -> Result<reqwest::Request, Error> {
+        use reqwest::cookie::CookieStore;
+        let mut url = self.resolved_url()?;
+        let scheme = match url.scheme() {
+            "ws" => "http",
+            "wss" => "https",
+            _ => return Err(Error::InvalidUrl),
+        };
+        url.set_scheme(scheme).map_err(|_| Error::InvalidUrl)?;
+        let (mut request, signer) = self.build_at(client.inner(), url).await?;
+        if !request.headers().contains_key("cookie") {
+            if let Some(cookie) = client.jar.cookies(request.url()) {
+                request.headers_mut().insert("cookie", cookie);
+            }
+        }
+        match signer {
+            Some(oauth) => oauth.signed_copy(&mut request).await,
+            None => Ok(request),
+        }
+    }
+
     pub(crate) async fn build(
+        self,
+        client: &reqwest::Client,
+    ) -> Result<(reqwest::Request, Option<crate::OAuth1>), Error> {
+        let url = self.resolved_url()?;
+        self.build_at(client, url).await
+    }
+
+    async fn build_at(
         mut self,
         client: &reqwest::Client,
+        mut url: Url,
     ) -> Result<(reqwest::Request, Option<crate::OAuth1>), Error> {
         let method = Method::from_bytes(self.method.trim().to_ascii_uppercase().as_bytes())
             .map_err(|_| Error::InvalidMethod)?;
         let is_get = method == Method::GET;
-        let mut url = Url::parse(interpolate_url(&self.url, &self.vars).trim())
-            .map_err(|_| Error::InvalidUrl)?;
         validate_url(&url)?;
         if !self.params.is_empty() {
             url.query_pairs_mut()

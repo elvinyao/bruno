@@ -110,13 +110,18 @@ pub(super) fn parse(source: &str) -> Result<Request> {
     );
     let ws = one("ws")?.context("Missing ws block")?;
     let auth_type = optional_scalar(ws, "auth")?.unwrap_or("none");
-    let auth = match auth_type {
+    let mut auth = match auth_type {
         "basic" | "bearer" | "apikey" | "apiKey" => {
             let block = format!("auth:{auth_type}");
             rows(one(&block)?.unwrap_or_default(), false)?
         }
         _ => Vec::new(),
     };
+    for field in &mut auth {
+        if field.name == "placement" && field.value == "queryparams" {
+            field.value = "query".into();
+        }
+    }
     let pre_script = one("script:pre-request")?
         .unwrap_or_default()
         .lines()
@@ -155,18 +160,101 @@ pub(super) fn parse(source: &str) -> Result<Request> {
 
 fn replace_row(block: &str, key: &str, value: &str, nl: &str) -> String {
     let mut output = String::new();
+    let mut found = false;
     for line in block.split_inclusive('\n') {
         if line
             .trim()
             .split_once(':')
             .is_some_and(|(k, _)| k.trim() == key)
         {
+            found = true;
             output.push_str(&format!("  {key}: {value}{nl}"));
         } else {
+            if !found && line.trim_end() == "}" {
+                output.push_str(&format!("  {key}: {value}{nl}"));
+            }
             output.push_str(line);
         }
     }
     output
+}
+
+fn auth_row(field: &Field, nl: &str) -> Result<String> {
+    let value = if field.name == "placement" && field.value == "query" {
+        "queryparams"
+    } else {
+        &field.value
+    };
+    ensure!(
+        !value.contains(['\r', '\n']) && value != "'''",
+        "Expected a single-line auth value"
+    );
+    Ok(format!("  {}: {value}{nl}", field.name))
+}
+
+// Keep comments, unedited rows and extension fields verbatim. A mode switch
+// removes the old credentials instead of leaving an inactive block on disk.
+fn edit_auth(inner: &str, old: &Request, req: &Request, nl: &str) -> Result<String> {
+    let switching = old.auth_type != req.auth_type;
+    let mut result = String::new();
+    let mut lines = inner.split_inclusive('\n');
+    let mut index = 0;
+    while let Some(line) = lines.next() {
+        if comment(line.trim()) {
+            result.push_str(line);
+            continue;
+        }
+        let mut raw = line.to_owned();
+        if line
+            .split_once(':')
+            .is_some_and(|(_, value)| value.trim() == "'''")
+        {
+            for part in lines.by_ref() {
+                raw.push_str(part);
+                if part.trim() == "'''" {
+                    break;
+                }
+            }
+        }
+        let previous = old.auth.get(index).context("Unexpected Bruno auth field")?;
+        let current = req.auth.get(index);
+        if !switching && current == Some(previous) {
+            result.push_str(&raw);
+        } else {
+            ensure!(
+                auth_keys(&old.auth_type).contains(&previous.name.as_str()),
+                "Cannot remove extra Bruno auth fields"
+            );
+            if !switching {
+                result.push_str(&auth_row(current.context("Missing auth field")?, nl)?);
+            }
+        }
+        index += 1;
+    }
+    if switching {
+        return Ok(result);
+    }
+    for field in req.auth.iter().skip(index) {
+        result.push_str(&auth_row(field, nl)?);
+    }
+    Ok(format!("auth:{} {{{nl}{result}}}{nl}", req.auth_type))
+}
+
+fn script(code: &str, nl: &str) -> String {
+    if code.is_empty() {
+        return String::new();
+    }
+    let mut result = format!("script:pre-request {{{nl}");
+    for line in code.split('\n') {
+        if !line.is_empty() {
+            result.push_str("  ");
+        }
+        result.push_str(line);
+        result.push_str(nl);
+    }
+    result.push('}');
+    result.push_str(nl);
+    result
 }
 
 fn headers(request: &Request) -> Result<String> {
@@ -231,8 +319,12 @@ pub(super) fn render(source: &str, old: &Request, request: &Request) -> Result<S
     };
     let mut out = String::new();
     if source.is_empty() {
-        out = format!("meta {{\n  name: {}\n  type: ws\n  seq: 1\n}}\n\nws {{\n  url: {}\n  body: ws\n  auth: inherit\n}}\n", request.name,request.url);
+        out = format!("meta {{\n  name: {}\n  type: ws\n  seq: 1\n}}\n\nws {{\n  url: {}\n  body: ws\n  auth: {}\n}}\n", request.name,request.url,request.auth_type);
     }
+    let switching = old.auth_type != request.auth_type;
+    let old_block = format!("auth:{}", old.auth_type);
+    let mut write_auth = switching || old.auth != request.auth;
+    let mut write_script = old.pre_script != request.pre_script;
     let mut write_headers = source.is_empty() || old.headers != request.headers;
     let replace_bodies =
         source.is_empty() || old.messages != request.messages || old.selected != request.selected;
@@ -249,8 +341,23 @@ pub(super) fn render(source: &str, old: &Request, request: &Request) -> Result<S
             "meta" if old.name != request.name => {
                 out.push_str(&replace_row(raw, "name", &request.name, nl))
             }
-            "ws" if old.url != request.url => {
-                out.push_str(&replace_row(raw, "url", &request.url, nl))
+            "ws" if old.url != request.url || switching => {
+                let mut ws = raw.to_owned();
+                if old.url != request.url {
+                    ws = replace_row(&ws, "url", &request.url, nl);
+                }
+                if switching {
+                    ws = replace_row(&ws, "auth", &request.auth_type, nl);
+                }
+                out.push_str(&ws);
+            }
+            key if write_auth && key == old_block && !auth_keys(&old.auth_type).is_empty() => {
+                out.push_str(&edit_auth(block.inner, old, request, nl)?);
+                write_auth = switching;
+            }
+            "script:pre-request" if write_script => {
+                out.push_str(&script(&request.pre_script, nl));
+                write_script = false;
             }
             "headers" if write_headers => {
                 rows(block.inner, true)?;
@@ -274,11 +381,19 @@ pub(super) fn render(source: &str, old: &Request, request: &Request) -> Result<S
         }
     }
     out.push_str(&source[last..]);
+    if write_auth && !auth_keys(&request.auth_type).is_empty() {
+        out.push_str(nl);
+        out.push_str(&edit_auth("", request, request, nl)?);
+    }
     if write_headers && !request.headers.is_empty() {
         out.push_str(&format!("{nl}{}", headers(request)?.replace('\n', nl)));
     }
     if replace_bodies && !wrote_bodies {
         out.push_str(&format!("{nl}{}", bodies(request)?.replace('\n', nl)));
+    }
+    if write_script && !request.pre_script.is_empty() {
+        out.push_str(nl);
+        out.push_str(&script(&request.pre_script, nl));
     }
     Ok(out)
 }

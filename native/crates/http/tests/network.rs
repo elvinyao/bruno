@@ -142,6 +142,10 @@ impl Pki {
     }
 
     fn acceptor(&self, require_cert: bool) -> TlsAcceptor {
+        self.acceptor_with_alpn(require_cert, Vec::new())
+    }
+
+    fn acceptor_with_alpn(&self, require_cert: bool, protocols: Vec<Vec<u8>>) -> TlsAcceptor {
         let mut roots = RootCertStore::empty();
         roots.add(self.root.der().clone()).unwrap();
         // Use the same ring provider as reqwest for the loopback fixture.
@@ -153,7 +157,7 @@ impl Pki {
         } else {
             verifier.allow_unauthenticated()
         };
-        let config = ServerConfig::builder_with_provider(provider)
+        let mut config = ServerConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .unwrap()
             .with_client_cert_verifier(verifier.build().unwrap())
@@ -162,6 +166,7 @@ impl Pki {
                 self.server_key.serialize_der().try_into().unwrap(),
             )
             .unwrap();
+        config.alpn_protocols = protocols;
         TlsAcceptor::from(Arc::new(config))
     }
 
@@ -418,4 +423,167 @@ async fn local_pac_respects_limits_and_never_silently_goes_direct() {
         .unwrap();
         assert_eq!(client.for_url(&url).await.is_ok(), success);
     }
+}
+
+#[tokio::test]
+async fn upgraded_streams_select_destination_identity_and_protocol() {
+    use bruno_http::Protocol;
+    let files = tempfile::tempdir().unwrap();
+    let pki = Pki::new();
+    let ca = files.path().join("trusted.pem");
+    let pfx = files.path().join("identity.p12");
+    fs::write(&ca, pki.root.pem()).unwrap();
+    fs::write(&pfx, pki.pfx()).unwrap();
+    let target = listener().await;
+    let addr = target.local_addr().unwrap();
+    let client = Client::with_network(Network {
+        proxy: Proxy::Direct,
+        ca_bundle: Some(ca),
+        certificates: vec![ClientCertificate::new(
+            &addr.to_string(),
+            IdentityFiles::Pkcs12(pfx),
+            "temporary".into(),
+        )
+        .unwrap()],
+    })
+    .unwrap();
+    let server = tokio::spawn(async move {
+        for expected in ["http/1.1", "h2"] {
+            let (tcp, _) = target.accept().await.unwrap();
+            let stream = pki
+                .acceptor_with_alpn(true, vec![b"h2".to_vec(), b"http/1.1".to_vec()])
+                .accept(tcp)
+                .await
+                .unwrap();
+            let tls = &stream.get_ref().1;
+            assert_eq!(tls.alpn_protocol(), Some(expected.as_bytes()));
+            assert_eq!(&tls.peer_certificates().unwrap()[0], pki.client.der());
+        }
+    });
+    for (scheme, protocol) in [("wss", Protocol::Http1), ("https", Protocol::Grpc)] {
+        let url = format!("{scheme}://{addr}/").parse().unwrap();
+        tokio::time::timeout(Duration::from_secs(5), client.socket(&url, protocol))
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn nested_https_proxy_never_receives_target_identity() {
+    let files = tempfile::tempdir().unwrap();
+    let pki = Pki::new();
+    let ca = files.path().join("trusted.pem");
+    let pfx = files.path().join("identity.p12");
+    fs::write(&ca, pki.root.pem()).unwrap();
+    fs::write(&pfx, pki.pfx()).unwrap();
+    let proxy = listener().await;
+    let target = "127.0.0.1:8543";
+    let client = Client::with_network(Network {
+        proxy: Proxy::manual(
+            "https",
+            "127.0.0.1",
+            Some(proxy.local_addr().unwrap().port()),
+            Some(("sample", "abc")),
+            "",
+        )
+        .unwrap(),
+        ca_bundle: Some(ca),
+        certificates: vec![ClientCertificate::new(
+            target,
+            IdentityFiles::Pkcs12(pfx),
+            "temporary".into(),
+        )
+        .unwrap()],
+    })
+    .unwrap();
+    let server = tokio::spawn(async move {
+        for index in 0..2 {
+            let (tcp, _) = proxy.accept().await.unwrap();
+            let mut outer = pki.acceptor(false).accept(tcp).await.unwrap();
+            assert!(outer.get_ref().1.peer_certificates().is_none());
+            let connect = headers(&mut outer).await;
+            assert!(connect.starts_with(&format!("connect {target} ")));
+            assert!(connect.contains("proxy-authorization: basic "));
+            outer.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await.unwrap();
+            let mut origin = pki.acceptor(true).accept(outer).await.unwrap();
+            assert_eq!(
+                &origin.get_ref().1.peer_certificates().unwrap()[0],
+                pki.client.der()
+            );
+            let message = headers(&mut origin).await;
+            assert!(!message.contains("proxy-authorization"));
+            if index == 0 {
+                assert!(message.starts_with("get /alpha?x=1 "));
+                origin.write_all(b"HTTP/1.1 302 Found\r\nLocation: /beta\r\nContent-Length: 0\r\nSet-Cookie: local=1; Secure\r\n\r\n").await.unwrap();
+            } else {
+                assert!(message.starts_with("get /beta "));
+                assert!(message.contains("cookie: local=1"));
+                origin
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                    .await
+                    .unwrap();
+            }
+            origin.flush().await.unwrap();
+        }
+    });
+    let response = client
+        .execute(request(format!("https://{target}/alpha?x=1")))
+        .await
+        .unwrap();
+    server.await.unwrap();
+    assert_eq!(response.body, b"ok");
+    assert_eq!(response.final_url, format!("https://{target}/beta"));
+}
+
+#[tokio::test]
+async fn pac_failover_only_retries_connection_failures() {
+    let files = tempfile::tempdir().unwrap();
+    let pac = files.path().join("failover.pac");
+    let proxy = listener().await;
+    let reserved = tokio::net::TcpSocket::new_v4().unwrap();
+    reserved.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let unavailable = reserved.local_addr().unwrap();
+    let addr = proxy.local_addr().unwrap();
+    fs::write(
+        &pac,
+        format!(
+            "function FindProxyForURL() {{return 'PROXY {unavailable}; PROXY {addr}; DIRECT';}}"
+        ),
+    )
+    .unwrap();
+    let client = Client::with_network(Network {
+        proxy: Proxy::pac(pac.to_str().unwrap()).unwrap(),
+        ..Default::default()
+    })
+    .unwrap();
+    let server = tokio::spawn(async move {
+        let (mut connection, _) = proxy.accept().await.unwrap();
+        assert!(headers(&mut connection)
+            .await
+            .starts_with("post http://api.invalid/test "));
+        connection
+            .write_all(b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\n\r\n")
+            .await
+            .unwrap();
+        let (mut connection, _) = proxy.accept().await.unwrap();
+        assert!(headers(&mut connection)
+            .await
+            .starts_with("connect api.invalid:80 "));
+        connection
+            .write_all(b"HTTP/1.1 200 OK\r\n\r\n")
+            .await
+            .unwrap();
+    });
+    let mut req = request("http://api.invalid/test".into());
+    req.method = "POST".into();
+    assert_eq!(client.execute(req).await.unwrap().status, 503);
+    let url = "ws://api.invalid/test".parse().unwrap();
+    let socket = client.socket(&url, bruno_http::Protocol::Http1);
+    tokio::time::timeout(Duration::from_secs(5), socket)
+        .await
+        .unwrap()
+        .unwrap();
+    server.await.unwrap();
 }

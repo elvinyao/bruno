@@ -181,6 +181,27 @@ pub(super) fn display_metadata(label: &str, meta: &MetadataMap) -> String {
     output
 }
 
+async fn connect(uri: Uri, client: bruno_http::Client) -> Result<tonic::transport::Channel> {
+    let url = url::Url::parse(&uri.to_string())?;
+    // TLS and ALPN are already handled by the shared stream connector.
+    // Keep the real origin in HTTP/2 pseudo-headers without wrapping TLS twice.
+    let mut parts = uri.clone().into_parts();
+    parts.scheme = Some(http::uri::Scheme::HTTP);
+    let connector = tower::service_fn(move |_: Uri| {
+        let url = url.clone();
+        let client = client.clone();
+        async move {
+            let stream = client.socket(&url, bruno_http::Protocol::Grpc).await?;
+            Ok::<_, bruno_http::Error>(hyper_util::rt::TokioIo::new(stream))
+        }
+    });
+    Ok(Endpoint::from(Uri::from_parts(parts)?)
+        .origin(uri)
+        .connect_timeout(Duration::from_secs(10))
+        .connect_with_connector(connector)
+        .await?)
+}
+
 // Drive the upload and response futures together. A client-streaming
 // server can wait for half-close before sending even its initial headers.
 pub(super) async fn execute(
@@ -188,6 +209,7 @@ pub(super) async fn execute(
     mut request: Request,
     mut input: mpsc::Receiver<String>,
     mut hooks: Hooks,
+    network: bruno_http::Client,
     report: impl Fn(String),
 ) -> Result<()> {
     request.kind = method.kind().into();
@@ -225,10 +247,7 @@ pub(super) async fn execute(
         Ok::<_, anyhow::Error>(())
     };
     let receive = async {
-        let channel = Endpoint::new(uri)?
-            .connect_timeout(Duration::from_secs(10))
-            .connect()
-            .await?;
+        let channel = connect(uri, network).await?;
         let mut client = Grpc::new(channel).accept_compressed(CompressionEncoding::Gzip);
         client.ready().await?;
         let codec = DynamicCodec(method.descriptor.output());

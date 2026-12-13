@@ -18,12 +18,21 @@ enum Action {
     Open(Box<Document>),
 }
 
+#[derive(Default, Clone, Copy, PartialEq, Eq, Hash)]
+enum Tab {
+    #[default]
+    Message,
+    Headers,
+    Auth,
+    PreRequest,
+}
+
 #[derive(Default)]
 pub struct Workspace {
     pub(crate) doc: Document,
     pub(crate) file_action: Option<FileAction>,
     session: Option<Session>,
-    headers: bool,
+    tab: Tab,
     pending: Option<Action>,
     error: Option<String>,
     detail: Option<Arc<SocketEvent>>,
@@ -62,7 +71,7 @@ impl Workspace {
         };
         self.reset_session();
         self.doc = doc;
-        self.headers = false;
+        self.tab = Tab::Message;
         self.revision += 1;
     }
 
@@ -215,26 +224,30 @@ impl Workspace {
             .frame(Frame::new())
             .show_inside(ui, |ui| {
                 let req = &mut self.doc.request;
-                ui.horizontal(|ui| {
-                    if tab(ui, "Message", !self.headers).clicked() {
-                        self.headers = false;
+                ui.horizontal_wrapped(|ui| {
+                    let headings = [
+                        (Tab::Message, "Message"),
+                        (Tab::Headers, &format!("Headers · {}", req.headers.len())),
+                        (Tab::Auth, &format!("Auth · {}", req.auth_type)),
+                        (
+                            Tab::PreRequest,
+                            if req.pre_script.is_empty() {
+                                "Pre-request"
+                            } else {
+                                "Pre-request · 1"
+                            },
+                        ),
+                    ];
+                    for (id, label) in headings {
+                        if tab(ui, label, self.tab == id).clicked() {
+                            self.tab = id;
+                        }
                     }
-                    if tab(
-                        ui,
-                        &format!("Headers · {}", req.headers.len()),
-                        self.headers,
-                    )
-                    .clicked()
-                    {
-                        self.headers = true;
-                    }
-                    if transport::supported_auth(&req.auth_type) {
-                        ui.colored_label(MUTED, format!("Auth · {}", req.auth_type));
-                    } else {
+                    if !transport::supported_auth(&req.auth_type) {
                         ui.colored_label(RED, "Unsupported auth")
                             .on_hover_text(&req.auth_type);
                     }
-                    if !self.headers {
+                    if self.tab == Tab::Message {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let send = ui.add_enabled_ui(connected, |ui| primary(ui, "Send")).inner;
                             if connected && (send.clicked() || execute) {
@@ -248,17 +261,30 @@ impl Workspace {
                         });
                     }
                 });
-                if self.headers {
+                if self.tab == Tab::Message {
+                    composer(ui, req);
+                } else {
                     if !idle {
-                        ui.colored_label(MUTED, "Disconnect to edit handshake headers.");
+                        ui.colored_label(MUTED, "Disconnect to edit the handshake.");
                     }
                     ui.add_enabled_ui(idle, |ui| {
                         ScrollArea::vertical()
-                            .id_salt("ws-headers")
-                            .show(ui, |ui| headers(ui, &mut req.headers));
+                            .id_salt(self.tab)
+                            .show(ui, |ui| match self.tab {
+                                Tab::Headers => headers(ui, &mut req.headers),
+                                Tab::Auth => auth_panel(ui, req),
+                                Tab::PreRequest => {
+                                    ui.add(
+                                        TextEdit::multiline(&mut req.pre_script)
+                                            .code_editor()
+                                            .desired_width(f32::INFINITY)
+                                            .desired_rows(8)
+                                            .hint_text("req.setHeader('X-Client', 'Ruff');"),
+                                    );
+                                }
+                                Tab::Message => unreachable!(),
+                            });
                     });
-                } else {
-                    composer(ui, req);
                 }
             });
         if let Some(event) = &self.detail {
@@ -354,6 +380,85 @@ fn dialog(root: Option<&Path>) -> rfd::FileDialog {
     } else {
         dialog
     }
+}
+
+fn auth_panel(ui: &mut Ui, req: &mut Request) {
+    if !transport::supported_auth(&req.auth_type) {
+        ui.colored_label(
+            RED,
+            "This authorization type is read-only and cannot connect.",
+        );
+        return;
+    }
+    ComboBox::from_id_salt("ws-auth")
+        .selected_text(&req.auth_type)
+        .show_ui(ui, |ui| {
+            for (mode, label) in [
+                ("none", "None"),
+                ("inherit", "Inherit"),
+                ("basic", "Basic"),
+                ("bearer", "Bearer"),
+                ("apikey", "API key"),
+            ] {
+                let active =
+                    req.auth_type == mode || (mode == "apikey" && req.auth_type == "apiKey");
+                if ui.selectable_label(active, label).clicked() && !active {
+                    req.select_auth(mode);
+                }
+            }
+        });
+    if req.auth_type == "inherit" {
+        ui.colored_label(
+            MUTED,
+            "Uses the nearest folder or collection authorization.",
+        );
+    }
+    // Missing fields in older requests stay absent until the user edits them.
+    Grid::new(("ws-auth-fields", &req.auth_type)).show(ui, |ui| {
+        for &name in document::auth_keys(&req.auth_type) {
+            ui.label(name);
+            let mut missing = Field {
+                name: name.into(),
+                value: String::new(),
+                enabled: true,
+            };
+            let field = req
+                .auth
+                .iter_mut()
+                .find(|f| f.enabled && f.name == name)
+                .unwrap_or(&mut missing);
+            if name == "placement" {
+                ui.horizontal(|ui| {
+                    let current = match field.value.as_str() {
+                        "" | "headers" => "header",
+                        "queryparams" => "query",
+                        value => value,
+                    };
+                    let header = ui.selectable_label(current == "header", "Header");
+                    let query = ui.selectable_label(current == "query", "Query");
+                    if !matches!(current, "header" | "query") {
+                        ui.colored_label(RED, "Unsupported placement");
+                    }
+                    if header.clicked() {
+                        field.value = "header".into();
+                    } else if query.clicked() {
+                        field.value = "query".into();
+                    }
+                });
+            } else {
+                ui.add(
+                    TextEdit::singleline(&mut field.value)
+                        .password(matches!(name, "password" | "token" | "value"))
+                        .hint_text("Value or {{variable}}")
+                        .desired_width(350.),
+                );
+            }
+            if !missing.value.is_empty() {
+                req.auth.push(missing);
+            }
+            ui.end_row();
+        }
+    });
 }
 
 fn headers(ui: &mut Ui, headers: &mut Vec<Field>) {

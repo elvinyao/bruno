@@ -1,5 +1,6 @@
 mod collection;
 mod document;
+mod editor;
 mod hooks;
 use crate::app::FileAction;
 pub(crate) use document::Document;
@@ -144,7 +145,8 @@ pub struct Workspace {
     methods: Vec<Method>,
     auto_load: bool,
     selected: usize,
-    metadata: bool,
+    tab: editor::Tab,
+    script_phase: usize,
     job: Option<Job>,
     response: Response,
     error: String,
@@ -160,7 +162,8 @@ impl Default for Workspace {
             methods: Vec::new(),
             auto_load: false,
             selected: 0,
-            metadata: false,
+            tab: editor::Tab::Messages,
+            script_phase: 0,
             job: None,
             response: Response::default(),
             error: String::new(),
@@ -246,14 +249,16 @@ impl Workspace {
         let session = self.session.clone();
         let task = rt.spawn(async move {
             let lookup = async {
-                let (mut request, state) = tokio::task::spawn_blocking(move || {
+                let (mut request, state, client) = tokio::task::spawn_blocking(move || {
                     let state = collection.resolve(&mut request)?;
-                    Ok::<_, anyhow::Error>((request, state))
+                    let client =
+                        crate::network::interactive(collection.root.as_deref(), &state.vars)?;
+                    Ok::<_, anyhow::Error>((request, state, client))
                 })
                 .await??;
                 let mut hooks = hooks::Hooks::new(state, session, tx.clone());
                 hooks.prepare(&mut request, false).await?;
-                wire::reflection::discover(&request).await
+                wire::reflection::discover(&request, client).await
             };
             let result = tokio::time::timeout(Duration::from_secs(30), lookup)
                 .await
@@ -293,14 +298,16 @@ impl Workspace {
                     .root
                     .clone()
                     .filter(|_| collection.selection.modules);
-                let (request, state) = tokio::task::spawn_blocking(move || {
+                let (request, state, client) = tokio::task::spawn_blocking(move || {
                     let state = collection.resolve(&mut request)?;
-                    Ok::<_, anyhow::Error>((request, state))
+                    let client =
+                        crate::network::interactive(collection.root.as_deref(), &state.vars)?;
+                    Ok::<_, anyhow::Error>((request, state, client))
                 })
                 .await??;
                 let mut hooks = hooks::Hooks::new(state, session, tx.clone());
                 hooks.modules = modules;
-                wire::execute(method, request, rx, hooks, |text| {
+                wire::execute(method, request, rx, hooks, client, |text| {
                     let _ = tx.send(Event::Output(text));
                 })
                 .await
@@ -563,22 +570,7 @@ impl Workspace {
         ui.separator();
         ui.columns(2, |columns| {
             let left = &mut columns[0];
-            left.horizontal(|ui| {
-                if theme::tab(ui, "Messages", !self.metadata).clicked() {
-                    self.metadata = false;
-                }
-                if theme::tab(ui, "Metadata", self.metadata).clicked() {
-                    self.metadata = true;
-                }
-            });
-            left.separator();
-            if self.metadata {
-                left.add_enabled_ui(self.job.is_none(), |ui| {
-                    edit_metadata(ui, &mut self.doc.request.metadata)
-                });
-            } else {
-                edit_messages(left, &mut self.doc.request.messages, &mut self.selected);
-            }
+            self.edit_request(left);
             self.response.show(&mut columns[1]);
         });
     }
@@ -668,7 +660,7 @@ fn edit_messages(ui: &mut Ui, rows: &mut Vec<Row>, selected: &mut usize) {
 }
 
 #[test]
-fn workspace_renders_both_editors_and_large_unicode_response() -> Result<()> {
+fn workspace_renders_request_tabs_and_large_unicode_response() -> Result<()> {
     let ctx = egui::Context::default();
     let rt = Runtime::new()?;
     let mut workspace = Workspace::default();
@@ -679,8 +671,13 @@ fn workspace_renders_both_editors_and_large_unicode_response() -> Result<()> {
         Duration::ZERO,
     );
     assert!(workspace.response.status.starts_with("3 InvalidArgument"));
-    for metadata in [false, true] {
-        workspace.metadata = metadata;
+    workspace.doc.request.set_auth("basic");
+    workspace
+        .doc
+        .request
+        .add_script("grpc:before-call-start", "console.log('demo');");
+    for (tab, _) in editor::TABS {
+        workspace.tab = tab;
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,

@@ -25,6 +25,50 @@ fn copy_bytes(input: &Bytes<'_>) -> Result<Vec<u8>> {
     }
 }
 
+fn compress<'js>(
+    ctx: Ctx<'js>,
+    operation: String,
+    input: Bytes<'js>,
+    level: i32,
+    limit: usize,
+) -> Result<Bytes<'js>> {
+    use flate2::{read, Compression};
+    use std::io::Read;
+
+    let bytes = copy_bytes(&input)?;
+    let data = bytes.as_slice();
+    let compression = match level {
+        -1 => Compression::default(),
+        0..=9 => Compression::new(level as u32),
+        _ => return Err(Exception::throw_range(&ctx, "invalid compression level")),
+    };
+    // Keep the Brotli window and quality bounded for synchronous execution.
+    let reader: Box<dyn Read + '_> = match operation.as_str() {
+        "gzipSync" => Box::new(read::GzEncoder::new(data, compression)),
+        "gunzipSync" => Box::new(read::MultiGzDecoder::new(data)),
+        "deflateSync" => Box::new(read::ZlibEncoder::new(data, compression)),
+        "inflateSync" => Box::new(read::ZlibDecoder::new(data)),
+        "deflateRawSync" => Box::new(read::DeflateEncoder::new(data, compression)),
+        "inflateRawSync" => Box::new(read::DeflateDecoder::new(data)),
+        "brotliCompressSync" => Box::new(brotli::CompressorReader::new(data, 8192, 5, 20)),
+        "brotliDecompressSync" => Box::new(brotli::Decompressor::new(data, 8192)),
+        _ => return Err(Exception::throw_type(&ctx, "unknown compression operation")),
+    };
+    let limit = limit.min(MAX_BYTES);
+    let mut output = Vec::new();
+    reader
+        .take(limit as u64 + 1)
+        .read_to_end(&mut output)
+        .map_err(|_| Exception::throw_message(&ctx, "invalid compressed data"))?;
+    if output.len() > limit {
+        return Err(Exception::throw_range(
+            &ctx,
+            "compression output exceeds limit",
+        ));
+    }
+    Bytes::new_copy(ctx, output)
+}
+
 fn random(ctx: Ctx<'_>, size: usize) -> Result<Bytes<'_>> {
     if size > 65536 {
         return Err(Exception::throw_range(&ctx, "random size exceeds 65536"));
@@ -217,6 +261,7 @@ pub(super) fn install(ctx: &Ctx<'_>) -> Result<()> {
     host.set("fromText", Function::new(ctx.clone(), from_text)?)?;
     host.set("toText", Function::new(ctx.clone(), to_text)?)?;
     host.set("random", Function::new(ctx.clone(), random)?)?;
+    host.set("compress", Function::new(ctx.clone(), compress)?)?;
     host.set("digest", Function::new(ctx.clone(), digest)?)?;
     host.set(
         "timingSafeEqual",

@@ -101,8 +101,11 @@ fn query(message: MessageRequest) -> ServerReflectionRequest {
     }
 }
 
-pub(in crate::grpc) async fn discover(request: &Request) -> Result<Vec<Method>> {
-    let channel = Endpoint::new(endpoint(&request.url)?)?.connect().await?;
+pub(in crate::grpc) async fn discover(
+    request: &Request,
+    client: bruno_http::Client,
+) -> Result<Vec<Method>> {
+    let channel = connect(endpoint(&request.url)?, client).await?;
     // v1alpha has the same protobuf wire format, with a different RPC path.
     let fetch = async |version: &str| {
         Reflection::open(channel.clone(), request, version)

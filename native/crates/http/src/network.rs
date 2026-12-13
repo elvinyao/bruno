@@ -1,12 +1,17 @@
+mod socket;
 use super::{Client, Error};
 use hyper_util::client::proxy::matcher::Matcher;
 use p12_keystore::{KeyStore, Pkcs12ImportPolicy};
 use pem_rfc7468::{encode_string, LineEnding};
 use reqwest::{cookie::Jar, ClientBuilder, Identity, Url};
+pub use socket::{Protocol, Socket};
 use std::{fs, path::PathBuf, sync::Arc};
 use zeroize::Zeroizing;
 
 use Error::Network as Invalid;
+
+// Leave time for the next PAC route within the caller's overall deadline.
+const ROUTE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Network {
@@ -231,7 +236,7 @@ impl ClientCertificate {
         })
     }
 
-    fn identity(&self) -> Result<Identity, Error> {
+    fn pem(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
         let bad_key = || Invalid("Invalid private key, certificate or passphrase");
         let mut pem = Zeroizing::new(Vec::new());
         match &self.files {
@@ -271,7 +276,7 @@ impl ClientCertificate {
                 append_private_key(&mut pem, chain.key().as_der())?;
             }
         }
-        Identity::from_pem(&pem).map_err(|_| bad_key())
+        Ok(pem)
     }
 }
 
@@ -289,11 +294,15 @@ impl Network {
         &self,
         jar: Arc<Jar>,
         mtls: Option<(&Url, &ClientCertificate)>,
+        has_fallback: bool,
     ) -> Result<reqwest::Client, Error> {
         let mut builder = reqwest::Client::builder()
             .use_rustls_tls()
             .cookie_provider(jar)
             .redirect(reqwest::redirect::Policy::none());
+        if has_fallback {
+            builder = builder.connect_timeout(ROUTE_TIMEOUT);
+        }
         builder = self.proxy.apply(builder, mtls.map(|(url, _)| url))?;
         if let Some(path) = &self.ca_bundle {
             let bytes = fs::read(path).map_err(|_| Invalid("Cannot read CA bundle"))?;
@@ -306,7 +315,10 @@ impl Network {
             }
         }
         if let Some((_, cert)) = mtls {
-            builder = builder.identity(cert.identity()?);
+            builder = builder.identity(
+                Identity::from_pem(&cert.pem()?)
+                    .map_err(|_| Invalid("Invalid private key, certificate or passphrase"))?,
+            );
         }
         Ok(builder.build()?)
     }
@@ -316,7 +328,7 @@ impl Client {
     /// Start a fresh cookie session. Reads optional CA roots synchronously.
     pub fn with_network(network: Network) -> Result<Self, Error> {
         let jar = Arc::new(Jar::default());
-        let inner = network.build(jar.clone(), None)?;
+        let inner = network.build(jar.clone(), None, false)?;
         Ok(Self {
             inner,
             network: Arc::new(network),
@@ -339,21 +351,44 @@ impl Client {
     /// bearing client must only be used for this destination. Re-select on each
     /// redirect, as execute does. External transports own timeout/cancellation.
     pub async fn for_url(&self, url: &Url) -> Result<reqwest::Client, Error> {
-        let cert = self
-            .network
+        let route = self
+            .routes(url)
+            .await?
+            .into_iter()
+            .next()
+            .ok_or(Invalid("Missing network route"))?;
+        self.transport(url, route, false).await
+    }
+
+    async fn routes(&self, url: &Url) -> Result<Vec<Proxy>, Error> {
+        let Proxy::Pac(source) = &self.network.proxy else {
+            return Ok(vec![self.network.proxy.clone()]);
+        };
+        let script = self
+            .pac
+            .load(source, self.network.ca_bundle.as_deref())
+            .await?;
+        let target = url.clone();
+        tokio::task::spawn_blocking(move || crate::pac::routes(&script, &target))
+            .await
+            .map_err(|_| Invalid("PAC evaluation failed"))?
+    }
+
+    fn certificate(&self, url: &Url) -> Option<&ClientCertificate> {
+        self.network
             .certificates
             .iter()
-            .find(|cert| url.scheme() == "https" && cert.target.matches(url));
-        let pac = if let Proxy::Pac(source) = &self.network.proxy {
-            Some(
-                self.pac
-                    .load(source, self.network.ca_bundle.as_deref())
-                    .await?,
-            )
-        } else {
-            None
-        };
-        if cert.is_none() && pac.is_none() {
+            .find(|cert| url.scheme() == "https" && cert.target.matches(url))
+    }
+
+    async fn transport(
+        &self,
+        url: &Url,
+        route: Proxy,
+        has_fallback: bool,
+    ) -> Result<reqwest::Client, Error> {
+        let cert = self.certificate(url);
+        if cert.is_none() && route == self.network.proxy {
             return Ok(self.inner.clone());
         }
         let cert = cert.cloned();
@@ -361,13 +396,72 @@ impl Client {
         let url = url.clone();
         let jar = self.jar.clone();
         tokio::task::spawn_blocking(move || {
-            if let Some(script) = pac {
-                Arc::make_mut(&mut network).proxy = crate::pac::route(&script, &url)?;
-            }
-            network.build(jar, cert.as_ref().map(|cert| (&url, cert)))
+            Arc::make_mut(&mut network).proxy = route;
+            network.build(jar, cert.as_ref().map(|cert| (&url, cert)), has_fallback)
         })
         .await
         .map_err(|_| Invalid("Could not prepare the network route"))?
+    }
+
+    /// Execute a single hop. Never replay a request after a response or an
+    /// ambiguous send failure, including for a non-idempotent upload.
+    pub async fn dispatch(&self, request: reqwest::Request) -> Result<reqwest::Response, Error> {
+        let url = request.url();
+        if self.certificate(url).is_none() && !matches!(self.network.proxy, Proxy::Pac(_)) {
+            return Ok(self.inner.execute(request).await?);
+        }
+        let mut routes = self.routes(url).await?.into_iter().peekable();
+        while let Some(route) = routes.next() {
+            let encrypted_proxy = self.certificate(url).is_some() && route.https_proxy(url)?;
+            let has_fallback = routes.peek().is_some();
+            let next = request.try_clone().ok_or(Error::CannotReplay)?;
+            let result = if encrypted_proxy {
+                self.nested_https(next, route, has_fallback).await
+            } else {
+                self.transport(url, route, has_fallback)
+                    .await?
+                    .execute(next)
+                    .await
+                    .map_err(|error| {
+                        if has_fallback && error.is_connect() && error.is_timeout() {
+                            Error::Connect
+                        } else {
+                            Error::from(error)
+                        }
+                    })
+            };
+            if has_fallback && result.as_ref().is_err_and(Error::can_fail_over) {
+                continue;
+            }
+            return result;
+        }
+        Err(Invalid("Missing network route"))
+    }
+}
+
+impl Error {
+    fn can_fail_over(&self) -> bool {
+        match self {
+            Error::Connect => true,
+            Error::Http(err) if err.is_connect() => {
+                // Proxy authentication and certificate errors must surface.
+                let mut cause = std::error::Error::source(err);
+                while let Some(error) = cause {
+                    if let Some(io) = error.downcast_ref::<std::io::Error>() {
+                        return matches!(
+                            io.kind(),
+                            std::io::ErrorKind::ConnectionRefused
+                                | std::io::ErrorKind::NetworkUnreachable
+                                | std::io::ErrorKind::HostUnreachable
+                                | std::io::ErrorKind::TimedOut
+                        );
+                    }
+                    cause = error.source();
+                }
+                false
+            }
+            _ => false,
+        }
     }
 }
 

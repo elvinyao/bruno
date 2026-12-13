@@ -6,6 +6,31 @@ fn check(source: &str) {
 }
 
 #[test]
+fn compression_roundtrips_binary_views_and_bounds_expansion() {
+    check(
+        r#"
+        const z = require("node:zlib");
+        expect(z).to.equal(require("zlib"));
+        const input = Buffer.from([11,0,255,7,9]).subarray(1,4);
+        for (const [encode, decode] of [
+          ["gzipSync","gunzipSync"], ["deflateSync","inflateSync"],
+          ["deflateRawSync","inflateRawSync"], ["brotliCompressSync","brotliDecompressSync"]
+        ]) {
+          const compressed = z[encode](input);
+          expect(z[decode](compressed).toString("hex")).to.equal("00ff07");
+          expect(() => z[decode](compressed, {maxOutputLength: 2})).to.throw();
+        }
+        const gzip = z.gzipSync("世界");
+        expect(z.gunzipSync(Buffer.concat([gzip,gzip])).toString()).to.equal("世界世界");
+        expect(() => z.gunzipSync(gzip.slice(0,-2))).to.throw();
+        expect(() => z.gzipSync("", {level: 10})).to.throw();
+        const chunk = z.gzipSync(Buffer.alloc(1024 * 1024 + 1));
+        expect(() => z.gunzipSync(Buffer.concat([chunk,chunk]))).to.throw();
+    "#,
+    );
+}
+
+#[test]
 fn pre_request_signs_unicode_and_binary_with_known_digests() {
     let mut state = State {
         body: "hello, 世界".into(),

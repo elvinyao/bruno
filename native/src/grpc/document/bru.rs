@@ -1,4 +1,4 @@
-use super::{Request, Row};
+use super::{auth_keys, Request, Row};
 use anyhow::{ensure, Context, Result};
 use std::ops::Range;
 
@@ -105,21 +105,30 @@ pub(super) fn parse(text: &str) -> Result<Request> {
         auth: scalar(grpc, "auth"),
         ..Default::default()
     };
-    if let Some(body) = get(&format!("auth:{}", req.auth)) {
+    if let Some(body) =
+        get(&format!("auth:{}", req.auth)).filter(|_| !auth_keys(&req.auth).is_empty())
+    {
         req.auth_fields = rows(body)?
             .into_iter()
+            .filter(|r| auth_keys(&req.auth).contains(&r.name.as_str()))
             .map(|r| bruno_files::Field {
                 name: r.name,
                 value: r.value,
                 enabled: !r.disabled,
             })
             .collect();
+        req.sort_auth();
     }
     for block in blocks {
         match block.name {
-            "tests" => req.add_script("tests", block.body),
-            name if name.starts_with("script:grpc:") => {
-                req.add_script(&name["script:".len()..], block.body)
+            name if script_phase(name).is_some() => {
+                let source = block
+                    .body
+                    .lines()
+                    .map(|line| line.strip_prefix("  ").unwrap_or(line))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                req.add_script(script_phase(name).unwrap(), &source)
             }
             "metadata" => req.metadata.extend(rows(block.body)?),
             "body:grpc" => {
@@ -145,6 +154,84 @@ pub(super) fn parse(text: &str) -> Result<Request> {
         }
     }
     Ok(req)
+}
+
+fn script_phase(name: &str) -> Option<&str> {
+    if name == "tests" {
+        Some(name)
+    } else {
+        name.strip_prefix("script:")
+            .filter(|p| p.starts_with("grpc:"))
+    }
+}
+
+fn script_block(phase: &str, code: &str) -> String {
+    let prefix = if phase == "tests" { "" } else { "script:" };
+    format!("{prefix}{phase} {{\n  {}\n}}\n", code.replace('\n', "\n  "))
+}
+
+// Preserve annotations, unrecognized fields and their original spelling.
+fn auth_body(body: &str, mode: &str, request: &Request) -> Result<String> {
+    use std::fmt::Write;
+    let mut output = String::new();
+    let mut remaining = if mode == request.auth {
+        request.auth_fields.clone()
+    } else {
+        vec![]
+    };
+    let mut lines = body.split_inclusive('\n');
+    while let Some(line) = lines.next() {
+        let Some((key, value)) = line.split_once(':') else {
+            output.push_str(line);
+            continue;
+        };
+        let key = key.trim().trim_start_matches('~').trim_matches('"');
+        let mut raw = line.to_string();
+        if value.trim() == "'''" {
+            for next in lines.by_ref() {
+                raw.push_str(next);
+                if next.trim() == "'''" {
+                    break;
+                }
+            }
+        }
+        if !auth_keys(mode).contains(&key) {
+            output.push_str(&raw);
+            continue;
+        }
+        if let Some(i) = remaining.iter().position(|f| f.name == key) {
+            let field = remaining.remove(i);
+            let previous = rows(&raw)?.pop().context("Invalid authorization field")?;
+            if previous.value == field.value && previous.disabled != field.enabled {
+                output.push_str(&raw);
+            } else {
+                writeln!(
+                    output,
+                    "  {}{key}: {}",
+                    if field.enabled { "" } else { "~" },
+                    auth_value(&field.value)?
+                )?;
+            }
+        }
+    }
+    for field in remaining {
+        writeln!(
+            output,
+            "  {}{}: {}",
+            if field.enabled { "" } else { "~" },
+            field.name,
+            auth_value(&field.value)?
+        )?;
+    }
+    Ok(output)
+}
+
+fn auth_value(value: &str) -> Result<String> {
+    if value.trim() != value || value.contains('\n') {
+        multiline(value)
+    } else {
+        Ok(value.into())
+    }
 }
 
 fn update(body: &str, changes: &[(&str, &str, &str)]) -> String {
@@ -179,6 +266,9 @@ pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
     let mut pos = 0;
     let mut metadata = old.metadata != new.metadata;
     let mut messages = old.messages != new.messages;
+    let mut scripts = new.scripts.clone();
+    let auth_changed = old.auth != new.auth || old.auth_fields != new.auth_fields;
+    let mut append_auth = auth_changed && !new.auth_fields.is_empty();
     let write_metadata = |out: &mut String| -> Result<()> {
         if !new.metadata.is_empty() {
             out.push_str("metadata {\n");
@@ -223,7 +313,13 @@ pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
                 let body = update(block.body, &[("name", &old.name, &new.name)]);
                 writeln!(output, "meta {{\n{body}}}")?;
             }
-            "grpc" => {
+            "grpc"
+                if old.url != new.url
+                    || old.method != new.method
+                    || old.kind != new.kind
+                    || old.proto != new.proto
+                    || old.auth != new.auth =>
+            {
                 let body = update(
                     block.body,
                     &[
@@ -231,9 +327,33 @@ pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
                         ("method", &old.method, &new.method),
                         ("methodType", &old.kind, &new.kind),
                         ("protoPath", &old.proto, &new.proto),
+                        ("auth", &old.auth, &new.auth),
                     ],
                 );
                 writeln!(output, "grpc {{\n{body}}}")?;
+            }
+            name if auth_changed && name.starts_with("auth:") => {
+                let mode = &name["auth:".len()..];
+                if (mode == new.auth || mode == old.auth) && !auth_keys(mode).is_empty() {
+                    let body = auth_body(block.body, mode, new)?;
+                    if !body.trim().is_empty() {
+                        writeln!(output, "{name} {{\n{body}}}")?;
+                    }
+                    if mode == new.auth {
+                        append_auth = false;
+                    }
+                } else {
+                    output.push_str(&text[block.range]);
+                }
+            }
+            name if script_phase(name).is_some() => {
+                let phase = script_phase(name).unwrap();
+                if old.scripts.get(phase) == new.scripts.get(phase) {
+                    output.push_str(&text[block.range]);
+                } else if let Some(code) = scripts.remove(phase) {
+                    output.push_str(&script_block(phase, &code));
+                }
+                scripts.remove(phase);
             }
             "metadata" if old.metadata != new.metadata => {
                 if metadata {
@@ -263,6 +383,14 @@ pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
             output.push('\n');
             write_messages(&mut output)?;
         }
+    }
+    if append_auth {
+        let body = auth_body("", &new.auth, new)?;
+        writeln!(output, "\nauth:{} {{\n{body}}}", new.auth)?;
+    }
+    for (phase, code) in scripts {
+        output.push('\n');
+        output.push_str(&script_block(&phase, &code));
     }
     Ok(output.replace('\n', nl))
 }

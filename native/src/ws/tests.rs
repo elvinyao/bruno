@@ -1,4 +1,5 @@
 mod auth;
+mod editing;
 
 use super::*;
 use anyhow::Result;
@@ -449,6 +450,48 @@ fn peer_close_and_history_limits() -> Result<()> {
             .any(|e| e.text.ends_with('…') && e.text.len() < 8200));
         session.clear();
         assert!(session.snapshot().events.is_empty());
+        Ok(())
+    })
+}
+
+#[test]
+fn collection_proxy_connects_before_websocket_upgrade() -> Result<()> {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let rt = Runtime::new()?;
+    local_test(&rt, async {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let dir = tempdir()?;
+        let config = serde_json::json!({"proxy": {"enabled":true,"hostname":"127.0.0.1","port":listener.local_addr()?.port()}});
+        fs::write(dir.path().join("bruno.json"), config.to_string())?;
+        let req = Request {
+            url: "ws://chat.invalid:8765/connect".into(),
+            ..Default::default()
+        };
+        let session = Session::start(
+            &rt,
+            &egui::Context::default(),
+            &req,
+            Some(dir.path()),
+            None,
+            &Selection::default(),
+        );
+        let mut socket = BufReader::new(listener.accept().await?.0);
+        let mut line = String::new();
+        socket.read_line(&mut line).await?;
+        assert!(line.starts_with("CONNECT chat.invalid:8765 "));
+        loop {
+            line.clear();
+            assert!(socket.read_line(&mut line).await? > 0);
+            if line == "\r\n" {
+                break;
+            }
+        }
+        socket.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await?;
+        let mut peer = accept_async(socket).await?;
+        peer.send(Message::text("proxied")).await?;
+        wait(&session, |h| h.events.iter().any(|e| e.text == "proxied")).await;
+        session.disconnect();
+        assert!(peer.next().await.unwrap()?.is_close());
         Ok(())
     })
 }

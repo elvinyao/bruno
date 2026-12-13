@@ -224,14 +224,21 @@ async fn exchange(method: Method, fail: bool, scripted: bool) -> Result<()> {
     let state = Collection::default().resolve(&mut req)?;
     let (events, reports) = std::sync::mpsc::channel();
     let hooks = Hooks::new(state, Default::default(), events);
-    let result = execute(method.clone(), req, rx, hooks, |text| {
-        if text.starts_with("Message 1") {
-            if let Some(tx) = pending.borrow_mut().take() {
-                tx.try_send(r#"{"text":"b"}"#.into()).unwrap();
+    let result = execute(
+        method.clone(),
+        req,
+        rx,
+        hooks,
+        bruno_http::Client::new(),
+        |text| {
+            if text.starts_with("Message 1") {
+                if let Some(tx) = pending.borrow_mut().take() {
+                    tx.try_send(r#"{"text":"b"}"#.into()).unwrap();
+                }
             }
-        }
-        output.borrow_mut().push_str(&text);
-    })
+            output.borrow_mut().push_str(&text);
+        },
+    )
     .await;
     server.await??;
     if scripted {
@@ -309,13 +316,42 @@ async fn scripted_calls_over_http2() -> Result<()> {
 
 #[tokio::test]
 async fn reflects_service_through_v1alpha_with_metadata() -> Result<()> {
+    reflect(false).await
+}
+
+#[tokio::test]
+async fn reflects_service_through_connect_proxy() -> Result<()> {
+    reflect(true).await
+}
+
+async fn reflect(proxied: bool) -> Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tonic_reflection::pb::v1::{
         server_reflection_response::MessageResponse, FileDescriptorResponse, ListServiceResponse,
         ServerReflectionResponse, ServiceResponse,
     };
     let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let (client, url) = if proxied {
+        let proxy = bruno_http::Proxy::manual(
+            "http",
+            "127.0.0.1",
+            Some(listener.local_addr()?.port()),
+            None,
+            "",
+        )?;
+        let client = bruno_http::Client::with_network(bruno_http::Network {
+            proxy,
+            ..Default::default()
+        })?;
+        (client, "grpc://demo.invalid:50051/api".to_string())
+    } else {
+        (
+            bruno_http::Client::new(),
+            format!("grpc://{}/api", listener.local_addr()?),
+        )
+    };
     let req = Request {
-        url: format!("grpc://{}/api", listener.local_addr()?),
+        url,
         metadata: vec![Row {
             name: "x-meta".into(),
             value: "demo".into(),
@@ -329,7 +365,16 @@ async fn reflects_service_through_v1alpha_with_metadata() -> Result<()> {
         .file_descriptor_proto()
         .encode_to_vec();
     let peer = tokio::spawn(async move {
-        let (socket, _) = listener.accept().await?;
+        let (mut socket, _) = listener.accept().await?;
+        if proxied {
+            let mut headers = Vec::new();
+            while !headers.ends_with(b"\r\n\r\n") {
+                assert!(headers.len() < 4096);
+                headers.push(socket.read_u8().await?);
+            }
+            assert!(headers.starts_with(b"CONNECT demo.invalid:50051 HTTP/1.1\r\n"));
+            socket.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await?;
+        }
         let mut conn = h2::server::handshake(socket).await?;
         let (v1, mut response) = conn.accept().await.unwrap()?;
         assert!(v1.uri().path().starts_with("/api/grpc.reflection.v1."));
@@ -382,7 +427,7 @@ async fn reflects_service_through_v1alpha_with_metadata() -> Result<()> {
         Ok::<_, anyhow::Error>(())
     });
     let methods =
-        tokio::time::timeout(Duration::from_secs(5), reflection::discover(&req)).await??;
+        tokio::time::timeout(Duration::from_secs(5), reflection::discover(&req, client)).await??;
     assert_eq!(methods.len(), 4);
     assert_eq!(methods[0].path, "/demo.Echo/One");
     tokio::time::timeout(Duration::from_secs(5), peer).await???;

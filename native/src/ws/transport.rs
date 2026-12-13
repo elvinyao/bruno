@@ -14,7 +14,7 @@ use std::{
 };
 use tokio::{runtime::Runtime, sync::mpsc, time::timeout};
 use tokio_tungstenite::{
-    connect_async_with_config,
+    client_async_with_config,
     tungstenite::{
         client::IntoClientRequest,
         handshake::client::Request as Handshake,
@@ -401,8 +401,13 @@ impl Setup {
         Ok((state, scopes))
     }
 
-    fn prepare(self, log: &Log, cancel: &CancellationToken) -> Result<(Handshake, Variables)> {
+    fn prepare(
+        self,
+        log: &Log,
+        cancel: &CancellationToken,
+    ) -> Result<(Handshake, Variables, bruno_http::Client)> {
         let (mut state, scopes) = self.load_scopes()?;
+        let client = crate::network::interactive(self.root.as_deref(), &state.vars)?;
         ensure!(!cancel.is_cancelled(), "Connection cancelled");
         let auth = if self.request.auth_type == "inherit" {
             scopes
@@ -488,7 +493,7 @@ impl Setup {
         if let Some((name, value)) = credential {
             request.headers_mut().insert(name, value);
         }
-        Ok((request, vars))
+        Ok((request, vars, client))
     }
 }
 
@@ -562,12 +567,14 @@ async fn run(
         // Stop between script phases on cancellation or handshake timeout.
         let preparing = cancel.child_token();
         let _guard = preparing.clone().drop_guard();
-        let (request, vars) =
+        let (request, vars, client) =
             tokio::task::spawn_blocking(move || setup.prepare(&log, &preparing)).await??;
         let config = WebSocketConfig::default()
             .max_frame_size(Some(MAX_FRAME))
             .max_message_size(Some(MAX_FRAME));
-        let (socket, _) = connect_async_with_config(request, Some(config), true).await?;
+        let url = Url::parse(&request.uri().to_string())?;
+        let stream = client.socket(&url, bruno_http::Protocol::Http1).await?;
+        let (socket, _) = client_async_with_config(request, stream, Some(config)).await?;
         Ok::<_, anyhow::Error>((socket, vars))
     };
     let (mut socket, vars) = tokio::select! {

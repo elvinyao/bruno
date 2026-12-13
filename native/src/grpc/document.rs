@@ -46,20 +46,67 @@ pub(super) struct Request {
     pub scripts: BTreeMap<String, String>,
 }
 
+pub(super) const PHASES: [(&str, &str); 5] = [
+    ("grpc:before-call-start", "Before call"),
+    ("grpc:before-message-send", "Before message send"),
+    ("grpc:after-message-receive", "After message receive"),
+    ("grpc:after-call-end", "After call"),
+    ("tests", "Tests"),
+];
+
+pub(super) fn auth_keys(mode: &str) -> &'static [&'static str] {
+    match mode {
+        "basic" => &["username", "password"],
+        "bearer" => &["token"],
+        "apikey" | "apiKey" => &["key", "value", "placement"],
+        _ => &[],
+    }
+}
+
 impl Request {
+    pub fn set_auth(&mut self, mode: &str) {
+        self.auth = mode.into();
+        self.auth_fields = auth_keys(mode)
+            .iter()
+            .map(|&name| bruno_files::Field {
+                name: name.into(),
+                value: if name == "placement" {
+                    "header".into()
+                } else {
+                    String::new()
+                },
+                enabled: true,
+            })
+            .collect();
+    }
+
+    pub fn set_auth_field(&mut self, name: &str, value: String) {
+        if let Some(field) = self.auth_fields.iter_mut().find(|field| field.name == name) {
+            field.value = value;
+            field.enabled = true;
+        } else {
+            self.auth_fields.push(bruno_files::Field {
+                name: name.into(),
+                value,
+                enabled: true,
+            });
+            self.sort_auth();
+        }
+    }
+
+    fn sort_auth(&mut self) {
+        let keys = auth_keys(&self.auth);
+        self.auth_fields
+            .sort_by_key(|field| keys.iter().position(|&name| name == field.name));
+    }
+
     pub fn add_script(&mut self, phase: &str, code: &str) {
-        if matches!(
-            phase,
-            "grpc:before-call-start"
-                | "grpc:before-message-send"
-                | "grpc:after-message-receive"
-                | "grpc:after-call-end"
-                | "tests"
-        ) && !code.trim().is_empty()
-        {
+        if PHASES.iter().any(|&(key, _)| key == phase) && !code.trim().is_empty() {
             let source = self.scripts.entry(phase.to_owned()).or_default();
+            if !source.is_empty() {
+                source.push('\n');
+            }
             source.push_str(code);
-            source.push('\n');
         }
     }
 }
@@ -154,16 +201,19 @@ impl Document {
                 self.original.clone(),
             )
         };
+        let mut desired = self.request.clone();
+        desired.scripts.retain(|_, code| !code.trim().is_empty());
+        desired.sort_auth();
         let mut output = if bru {
-            bru::edit(source, &original, &self.request)?
+            bru::edit(source, &original, &desired)?
         } else {
-            yaml::edit(source, &original, &self.request)?
+            yaml::edit(source, &original, &desired)?
         };
         if self.source.starts_with('\u{feff}') {
             output.insert(0, '\u{feff}');
         }
         let parsed = parse(bru, &output)?;
-        ensure!(parsed == self.request, "This edit would change the request on reload. Check names, metadata and message delimiters.");
+        ensure!(parsed == desired, "This edit would change the request on reload. Check fields, scripts and message delimiters.");
 
         let parent = path.parent().context("No request directory")?;
         let mut temp = NamedTempFile::new_in(parent)?;
@@ -185,12 +235,16 @@ impl Document {
             );
             temp.persist(path)?;
         }
+        self.request = desired;
         self.original = parsed;
         self.source = output;
         self.path = Some(path.canonicalize().unwrap_or_else(|_| path.into()));
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod roundtrip;
 
 #[cfg(test)]
 mod tests {

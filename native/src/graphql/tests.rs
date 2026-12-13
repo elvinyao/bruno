@@ -246,3 +246,129 @@ async fn subscription_negotiates_sse_and_streams_the_selected_operation() -> Res
     assert_eq!(reply.raw, events.as_bytes());
     Ok(())
 }
+
+#[tokio::test]
+async fn subscription_websocket_negotiates_both_protocols_and_streams_before_completion(
+) -> Result<()> {
+    use futures_util::{SinkExt, StreamExt};
+    use std::sync::{Arc, Mutex};
+    use tokio_tungstenite::{
+        accept_hdr_async,
+        tungstenite::{
+            handshake::server::{Request as Upgrade, Response},
+            Message,
+        },
+    };
+    for (protocol, start, item) in [
+        ("graphql-transport-ws", "subscribe", "next"),
+        ("graphql-ws", "start", "data"),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let mut req = request(format!(
+            "ws://{}/graphql?x={{{{id}}}}",
+            listener.local_addr()?
+        ));
+        req.pre_script =
+            "bru.setVar('id', 'a&b'); req.setHeader('Authorization','Bearer demo');".into();
+        req.graphql.query = "subscription Two($id: ID!) { record(id:$id) }".into();
+        req.tests = "test('data',()=>expect(res.getBody()[0].data.record).to.equal(7))".into();
+        if protocol == "graphql-ws" {
+            req.headers.push(Field {
+                name: "Sec-WebSocket-Protocol".into(),
+                value: protocol.into(),
+                enabled: true,
+            });
+        }
+        let mut engine = Engine::new()?;
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let capture = received.clone();
+        let notify = Arc::new(tokio::sync::Notify::new());
+        let live = notify.clone();
+        engine.on_sse = Some(Arc::new(move |status, bytes| {
+            assert_eq!(status, 101);
+            capture.lock().unwrap().extend_from_slice(bytes);
+            if !bytes.is_empty() {
+                live.notify_one();
+            }
+        }));
+        let server = tokio::spawn(async move {
+            let mut ws = accept_hdr_async(
+                listener.accept().await?.0,
+                move |upgrade: &Upgrade, mut res: Response| {
+                    assert_eq!(upgrade.headers()["authorization"], "Bearer demo");
+                    assert_eq!(upgrade.headers()["sec-websocket-protocol"], protocol);
+                    assert_eq!(upgrade.uri().to_string(), "/graphql?x=a%26b");
+                    res.headers_mut()
+                        .insert("sec-websocket-protocol", protocol.parse().unwrap());
+                    Ok(res)
+                },
+            )
+            .await?;
+            let read = |msg: Message| serde_json::from_slice::<Value>(&msg.into_data());
+            assert_eq!(read(ws.next().await.unwrap()?)?["type"], "connection_init");
+            ws.send(Message::text(r#"{"type":"connection_ack"}"#))
+                .await?;
+            let operation = read(ws.next().await.unwrap()?)?;
+            assert_eq!(operation["type"], start);
+            assert_eq!(operation["payload"]["operationName"], "Two");
+            assert_eq!(operation["payload"]["variables"]["id"], "a&b");
+            if protocol == "graphql-transport-ws" {
+                ws.send(Message::text(r#"{"type":"ping","payload":{"counter":1}}"#))
+                    .await?;
+                assert_eq!(
+                    read(ws.next().await.unwrap()?)?,
+                    json!({"type":"pong","payload":{"counter":1}})
+                );
+            }
+            ws.send(Message::text(
+                json!({"type":item,"id":"1","payload":{"data":{"record":7}}}).to_string(),
+            ))
+            .await?;
+            notify.notified().await;
+            ws.send(Message::text(r#"{"type":"complete","id":"1"}"#))
+                .await?;
+            Ok::<_, anyhow::Error>(())
+        });
+        let reply = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            engine.send(req, None, None, Default::default()),
+        )
+        .await??;
+        server.await??;
+        assert_eq!(reply.status, 101);
+        assert!(!reply.failed, "{}", reply.report);
+        assert_eq!(reply.raw, br#"[{"data":{"record":7}}]"#);
+        assert!(String::from_utf8(received.lock().unwrap().clone())?
+            .contains(&format!("event: {item}")));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancel_stalled_subscription_handshake() -> Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let wire = bruno_http::Request {
+        url: format!("ws://{}/graphql", listener.local_addr()?),
+        body_kind: BodyKind::Graphql(Map::new()),
+        ..Default::default()
+    };
+    let cancel = wire.cancel.clone();
+    let task = tokio::spawn(crate::engine::execute(
+        bruno_http::Client::new(),
+        wire,
+        None,
+    ));
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        let (mut peer, _) = listener.accept().await?;
+        cancel.cancel();
+        let error = task.await?.unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<bruno_http::Error>(),
+            Some(bruno_http::Error::Cancelled)
+        ));
+        let mut bytes = Vec::new();
+        peer.read_to_end(&mut bytes).await?;
+        Ok::<_, anyhow::Error>(())
+    })
+    .await?
+}

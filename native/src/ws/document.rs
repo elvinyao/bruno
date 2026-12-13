@@ -56,6 +56,33 @@ impl Default for Request {
     }
 }
 
+pub(super) fn auth_keys(mode: &str) -> &'static [&'static str] {
+    match mode {
+        "basic" => &["username", "password"],
+        "bearer" => &["token"],
+        "apikey" | "apiKey" => &["key", "value", "placement"],
+        _ => &[],
+    }
+}
+
+impl Request {
+    pub(super) fn select_auth(&mut self, mode: &str) {
+        self.auth_type = mode.into();
+        self.auth = auth_keys(mode)
+            .iter()
+            .map(|&name| Field {
+                name: name.into(),
+                value: if name == "placement" {
+                    "header".into()
+                } else {
+                    String::new()
+                },
+                enabled: true,
+            })
+            .collect();
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Document {
     pub(super) request: Request,

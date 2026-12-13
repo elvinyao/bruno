@@ -32,6 +32,12 @@ pub fn client(cache: &Mutex<Client>, root: Option<&Path>, dotenv: &Dotenv) -> Re
     Ok(current.clone())
 }
 
+/// Snapshot before running collection scripts, just like the HTTP engine.
+pub fn interactive(root: Option<&Path>, dotenv: &Dotenv) -> Result<Client> {
+    let settings = Settings::read(&settings_path()?)?;
+    Ok(Client::with_network(settings.resolve(root, dotenv)?)?)
+}
+
 fn settings_path() -> Result<PathBuf> {
     Ok(Preferences::path()
         .context("No configuration folder")?
