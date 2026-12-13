@@ -293,6 +293,7 @@ fn scoped_handshake_full_duplex_echo_and_disconnect() -> Result<()> {
             modules: false,
             environment: Some("test.bru".into()),
             dotenv: Some(".env.local".into()),
+            ..Default::default()
         };
         let req = Request {
             url: "ws://{{host}}/chat?q={{query}}".into(),

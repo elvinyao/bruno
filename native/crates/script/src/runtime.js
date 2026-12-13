@@ -80,6 +80,7 @@
 
   const bru = {
     isSafeMode: () => true,
+    getProcessEnv: name => vars.get("process.env." + name),
     interpolate: value => interpolate(value),
     getFolderVar: name => interpolate(folder.get(name)),
     getRequestVar: name => interpolate(request.get(name)),

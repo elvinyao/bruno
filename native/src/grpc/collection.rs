@@ -71,30 +71,7 @@ impl Collection {
             }
             merge(&mut metadata, std::mem::take(&mut request.metadata));
             request.metadata = metadata;
-            if let Some(name) = &self.selection.environment {
-                ensure!(
-                    Path::new(name).file_name() == Some(name.as_ref()),
-                    "Invalid environment name"
-                );
-                let path = root.join("environments").join(name);
-                state.scopes.env_name = path.file_stem().map(|s| s.to_string_lossy().into_owned());
-                for field in bruno_files::read_environment(&path)?
-                    .into_iter()
-                    .filter(|f| f.enabled)
-                {
-                    state.env.insert(field.name, field.value);
-                }
-            }
-            for field in self
-                .selection
-                .dotenv_fields(root)?
-                .into_iter()
-                .filter(|f| f.enabled)
-            {
-                state
-                    .vars
-                    .insert(format!("process.env.{}", field.name), field.value);
-            }
+            self.selection.load_environment(root, &mut state)?;
         }
         Ok(state)
     }
@@ -250,6 +227,7 @@ async fn reads_environment_and_imports_from_collection() -> Result<()> {
             modules: false,
             environment: Some("test.bru".into()),
             dotenv: Some(".env.dev".into()),
+            ..Default::default()
         },
     };
     let mut req = Document::new().request;

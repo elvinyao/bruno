@@ -3,10 +3,14 @@
 //! rows when the editor synchronizes them. Body and script strings use LF.
 //! Reading a file never expands variables or executes scripts.
 mod bru;
+mod collection_auth;
+mod environment;
 mod oauth1;
 mod scope;
 mod yaml;
 
+pub use collection_auth::CollectionAuth;
+pub use environment::EnvironmentDocument;
 pub use oauth1::OAUTH1_FIELDS;
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -50,7 +54,7 @@ fn check_protocol(kind: &str) -> Result<()> {
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Field {
-    /// Bruno description on request headers, query or path parameters.
+    /// Bruno description on request fields and local environment variables.
     pub description: String,
     pub name: String,
     pub value: String,
@@ -295,7 +299,7 @@ impl Document {
             request,
         };
         let source = doc.render()?;
-        let temp = doc.stage(&source)?;
+        let temp = stage(&doc.path, &source)?;
         temp.persist_noclobber(&doc.path).map_err(|e| e.error)?;
         doc.source = source;
         doc.original = doc.request.clone();
@@ -342,61 +346,66 @@ impl Document {
         self.path.parent().expect("absolute file path")
     }
 
-    fn stage(&self, source: &str) -> Result<NamedTempFile> {
-        let mut tmp = NamedTempFile::new_in(self.parent())?;
-        tmp.write_all(source.as_bytes())?;
-        tmp.as_file().sync_all()?;
-        Ok(tmp)
-    }
-
     /// Compare bytes under a cooperative lock immediately before atomic rename.
     /// A non-cooperating writer can still race the check and rename.
     pub fn save(&mut self) -> Result<()> {
-        let output = self.render()?;
-        let staged = if self.is_dirty() {
-            Some(self.stage(&output)?)
-        } else {
-            None
-        };
-        #[cfg(unix)]
-        let _lock = {
-            let dir = File::open(self.parent())?;
-            dir.lock()?;
-            dir
-        };
-        let meta = regular(&self.path).map_err(stale_if_gone)?;
-        #[cfg(windows)]
-        let disk = {
-            use std::io::Read;
-            let mut file = File::open(&self.path)?;
-            file.lock()?;
-            let mut bytes = Vec::new();
-            file.read_to_end(&mut bytes)?;
-            let handle = same_file::Handle::from_file(file)?;
-            if handle != same_file::Handle::from_path(&self.path)? {
-                return Err(Error::Stale);
-            }
-            (bytes, handle)
-        };
-        #[cfg(not(windows))]
-        let disk = (
-            fs::read(&self.path).map_err(|e| stale_if_gone(e.into()))?,
-            (),
-        );
-        if disk.0 != self.source.as_bytes() {
-            return Err(Error::Stale);
-        }
-        if let Some(temp) = staged {
-            if meta.permissions().readonly() {
-                return Err(io::Error::from(io::ErrorKind::PermissionDenied).into());
-            }
-            temp.as_file().set_permissions(meta.permissions())?;
-            temp.persist(&self.path).map_err(|e| e.error)?;
-            self.source = output;
-            self.original = self.request.clone();
-        }
+        self.save_rendered(self.render()?)
+    }
+
+    fn save_rendered(&mut self, output: String) -> Result<()> {
+        replace_checked(&self.path, &self.source, &output)?;
+        self.source = output;
+        self.original = self.request.clone();
         Ok(())
     }
+}
+
+fn stage(path: &Path, source: &str) -> Result<NamedTempFile> {
+    let mut tmp = NamedTempFile::new_in(path.parent().ok_or(Invalid("missing directory"))?)?;
+    tmp.write_all(source.as_bytes())?;
+    tmp.as_file().sync_all()?;
+    Ok(tmp)
+}
+
+fn replace_checked(path: &Path, source: &str, output: &str) -> Result<()> {
+    let staged = if source != output {
+        Some(stage(path, output)?)
+    } else {
+        None
+    };
+    #[cfg(unix)]
+    let _lock = {
+        let dir = File::open(path.parent().ok_or(Invalid("missing directory"))?)?;
+        dir.lock()?;
+        dir
+    };
+    let meta = regular(path).map_err(stale_if_gone)?;
+    #[cfg(windows)]
+    let disk = {
+        use std::io::Read;
+        let mut file = File::open(path)?;
+        file.lock()?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        let handle = same_file::Handle::from_file(file)?;
+        if handle != same_file::Handle::from_path(path)? {
+            return Err(Error::Stale);
+        }
+        (bytes, handle)
+    };
+    #[cfg(not(windows))]
+    let disk = (fs::read(path).map_err(|e| stale_if_gone(e.into()))?, ());
+    if disk.0 != source.as_bytes() {
+        return Err(Error::Stale);
+    }
+    if let Some(temp) = staged {
+        if meta.permissions().readonly() {
+            return Err(io::Error::from(io::ErrorKind::PermissionDenied).into());
+        }
+        temp.as_file().set_permissions(meta.permissions())?;
+        temp.persist(path).map_err(|e| e.error)?;
+    }
+    Ok(())
 }
 
 fn stale_if_gone(e: Error) -> Error {

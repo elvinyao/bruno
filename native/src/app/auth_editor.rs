@@ -1,0 +1,139 @@
+use super::*;
+use bruno_files::CollectionAuth;
+
+#[derive(Default)]
+pub(super) struct Editor {
+    root: Option<PathBuf>,
+    doc: Option<CollectionAuth>,
+    oauth: crate::oauth2::Panel,
+    selection: Selection,
+    error: Option<String>,
+}
+
+impl Editor {
+    pub(super) fn reset_session(&mut self) {
+        self.oauth = Default::default();
+    }
+
+    pub(super) fn dirty(&self) -> bool {
+        self.doc.as_ref().is_some_and(CollectionAuth::is_dirty)
+    }
+
+    // Refresh clean snapshots on rescan. Preserve unsaved work on the same
+    // collection so the writer can detect changes made outside this editor.
+    pub(super) fn scanned(&mut self, root: &Path) {
+        if self.root.as_deref() != Some(root) || !self.dirty() {
+            *self = Self::default();
+        }
+    }
+
+    fn load(&mut self, root: &Path) {
+        match CollectionAuth::open(root) {
+            Ok(doc) => {
+                self.doc = Some(doc);
+                self.error = None;
+                self.oauth = Default::default();
+            }
+            Err(err) => self.error = Some(err.to_string()),
+        }
+    }
+
+    fn show(
+        &mut self,
+        ui: &mut Ui,
+        root: &Path,
+        runtime: &Runtime,
+        engine: &Engine,
+        selection: &Selection,
+    ) -> bool {
+        if self.root.as_deref() != Some(root) {
+            *self = Self {
+                root: Some(root.to_owned()),
+                ..Default::default()
+            };
+            self.load(root);
+        }
+        if self.selection != *selection {
+            self.selection = selection.clone();
+            self.oauth = Default::default();
+        }
+        let dirty = self.dirty();
+        let mut save = false;
+        ui.horizontal(|ui| {
+            ui.heading("Collection authentication");
+            save = ui.add_enabled(dirty, Button::new("Save")).clicked();
+            let reload = if dirty {
+                "Discard and reload"
+            } else {
+                "Reload"
+            };
+            if ui.button(reload).clicked() {
+                self.load(root);
+            }
+        });
+        ui.weak("Requests set to inherit use these settings after saving.");
+        if let Some(error) = &self.error {
+            ui.colored_label(RED, error);
+        }
+        let Some(doc) = &mut self.doc else {
+            return false;
+        };
+        ui.add_space(10.);
+        ScrollArea::both()
+            .id_salt("collection-auth")
+            .show(ui, |ui| {
+                let mut controls = crate::oauth2::Controls {
+                    panel: &mut self.oauth,
+                    runtime,
+                    engine,
+                    root: Some(root),
+                    path: None,
+                    selection,
+                };
+                let req = doc.request_mut();
+                if !matches!(
+                    req.auth_type.as_str(),
+                    "none" | "basic" | "bearer" | "apikey" | "oauth1" | "oauth2"
+                ) {
+                    ui.label(format!(
+                        "Unsupported authentication mode: {}",
+                        req.auth_type
+                    ));
+                    return;
+                }
+                // The panel may fill in omitted fields for display. Only commit the
+                // result when the user actually changes the form.
+                let mut draft = req.clone();
+                if editor::auth_panel(ui, &mut draft, &mut controls, true) {
+                    *req = draft;
+                    self.oauth = Default::default();
+                    self.error = None;
+                }
+            });
+        if save || (doc.is_dirty() && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S))) {
+            match doc.save() {
+                Ok(()) => {
+                    self.error = None;
+                    return true;
+                }
+                Err(err) => self.error = Some(format!("Save failed — {err}")),
+            }
+        }
+        false
+    }
+}
+
+impl App {
+    pub(super) fn collection_auth_ui(&mut self, ui: &mut Ui) {
+        let Some(root) = &self.root else { return };
+        if self
+            .collection_auth
+            .show(ui, root, &self.runtime, &self.engine, &self.selection)
+        {
+            if let Err(err) = self.reset_session() {
+                self.error = Some(err.to_string());
+            }
+            self.after_save(ui.ctx(), Ok(()));
+        }
+    }
+}

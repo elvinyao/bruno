@@ -1,5 +1,7 @@
+mod auth_editor;
 mod chrome;
 mod collection;
+mod env_editor;
 mod environment;
 use crate::{
     editor::{self, Section},
@@ -197,6 +199,9 @@ pub struct App {
     hide_sidebar: bool,
     stacked: bool,
     collection_section: collection::Section,
+    collection_auth: auth_editor::Editor,
+    env_editor: env_editor::Editor,
+    system_key: String,
     monitor: environment::Monitor,
     manager: Option<crate::dotenv::Manager>,
     runtime: Runtime,
@@ -239,6 +244,9 @@ impl App {
             hide_sidebar: false,
             stacked: false,
             collection_section: Default::default(),
+            collection_auth: Default::default(),
+            env_editor: Default::default(),
+            system_key: String::new(),
             monitor: Default::default(),
             manager: None,
             runtime,
@@ -326,6 +334,7 @@ impl App {
                     self.scan = None;
                     match result {
                         Ok(tree) => {
+                            self.collection_auth.scanned(&path);
                             if self.root.as_ref() != Some(&path) {
                                 if let Err(e) = self.reset_session() {
                                     self.error = Some(e.to_string());
@@ -466,12 +475,17 @@ impl App {
         self.manager
             .as_ref()
             .is_some_and(crate::dotenv::Manager::dirty)
+            || self.collection_auth.dirty()
+            || self.env_editor.dirty()
             || self.ws.is_dirty()
             || self.grpc.dirty()
             || self.tabs.iter().any(|tab| tab.dirty)
     }
 
     fn clear_tabs(&mut self) {
+        self.collection_auth = Default::default();
+        self.env_editor = Default::default();
+        self.system_key.clear();
         self.ws = Default::default();
         self.grpc = Default::default();
         self.tabs.clear();
@@ -481,6 +495,7 @@ impl App {
     // A different dotenv may identify another account on the same host.
     fn reset_session(&mut self) -> Result<()> {
         self.engine = Engine::new()?;
+        self.collection_auth.reset_session();
         self.runner = None;
         self.ws.reset_session();
         self.grpc.reset_call();

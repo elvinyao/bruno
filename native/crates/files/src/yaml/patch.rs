@@ -33,6 +33,9 @@ struct Patch<'a> {
     text: &'a str,
     nl: &'static str,
     edits: Vec<Edit>,
+    // Only the variables sequence is changed when editing an environment.
+    // Its explicit removals disambiguate rename + remove + append in one save.
+    removed_variables: Option<&'a [bool]>,
 }
 
 impl Patch<'_> {
@@ -136,9 +139,18 @@ impl Patch<'_> {
         }
         // Binary variants and named form fields have different required
         // keys. Replacing the whole list avoids deleting a shared "- key:" line.
-        let switching_file_mode = a.first().is_some_and(|row| row.get("filePath").is_some())
-            != b.first().is_some_and(|row| row.get("filePath").is_some());
-        if b.is_empty() || a.is_empty() || switching_file_mode {
+        let removed = self.removed_variables.take();
+        if removed.is_some_and(|slots| slots.len() != items.len()) {
+            return Err(UNSUPPORTED);
+        }
+        let switching_file_mode = removed.is_none()
+            && (a.first().is_some_and(|row| row.get("filePath").is_some())
+                != b.first().is_some_and(|row| row.get("filePath").is_some()));
+        if b.is_empty()
+            || a.is_empty()
+            || switching_file_mode
+            || removed.is_some_and(|slots| slots.iter().all(|r| *r))
+        {
             let span = self.span(node);
             if self.text[span.clone()].contains('#') {
                 return Err(UNSUPPORTED);
@@ -157,13 +169,17 @@ impl Patch<'_> {
         let mut previous_end = node.start_byte() + 1;
         let inline = node.kind() == "flow_sequence";
         for (i, item) in items.into_iter().enumerate() {
-            if a.len() - i > b.len() - j
-                && b.get(j).is_none_or(|v| {
-                    a[i]["name"] != v["name"]
-                        || a[i]["type"] != v["type"]
-                        || (a[i] != *v && a.get(i + 1) == Some(v))
-                })
-            {
+            let delete = if let Some(slots) = removed {
+                slots[i]
+            } else {
+                a.len() - i > b.len() - j
+                    && b.get(j).is_none_or(|v| {
+                        a[i]["name"] != v["name"]
+                            || a[i]["type"] != v["type"]
+                            || (a[i] != *v && a.get(i + 1) == Some(v))
+                    })
+            };
+            if delete {
                 if inline {
                     removed_start.get_or_insert(item.start_byte());
                 } else {
@@ -208,8 +224,14 @@ impl Patch<'_> {
         }
         let node = unwrap_node(node)?;
         match (a, b) {
+            // Deleting the last field of a block would turn the map into null.
+            // For inline deletions, replace that flow map with an equivalent
+            // flow value, subject to the comment and semantic checks below.
             (Value::Mapping(a), Value::Mapping(b))
-                if matches!(node.kind(), "block_mapping" | "flow_mapping") =>
+                if !b.is_empty()
+                    && (node.kind() == "block_mapping"
+                        || (node.kind() == "flow_mapping"
+                            && a.keys().all(|k| b.contains_key(k)))) =>
             {
                 self.mapping(node, a, b)
             }
@@ -255,6 +277,7 @@ pub(super) fn render(
     original: &Value,
     desired: &Value,
     rename: Option<(usize, &str)>,
+    removed_variables: Option<&[bool]>,
 ) -> Result<String> {
     let mut parser = Parser::new();
     parser
@@ -268,6 +291,7 @@ pub(super) fn render(
         text,
         nl: newline(text),
         edits: vec![],
+        removed_variables,
     };
     if let Some((index, key)) = rename {
         let root = unwrap_node(tree.root_node())?;

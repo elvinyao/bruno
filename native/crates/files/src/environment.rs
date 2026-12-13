@@ -1,0 +1,209 @@
+//! A single collection environment. Runtime inheritance is resolved separately
+//! by read_environment, so saving a child never materializes its parent's rows.
+use super::*;
+use std::collections::HashSet;
+
+pub struct EnvironmentDocument {
+    path: PathBuf,
+    source: String,
+    original: scope::Environment,
+    // Keep source slots even after deletion. Names are editable and cannot
+    // identify which row owns a comment, annotation or typed YAML value.
+    slots: Vec<Option<Field>>,
+    added: Vec<Field>,
+}
+
+fn parse_local(path: &Path, source: &str) -> Result<scope::Environment> {
+    let text = strip_bom(source);
+    match format(path)? {
+        Format::Bru => bru::environment(text, true),
+        Format::Yaml => yaml::environment(text, true),
+    }
+}
+
+fn directory(path: &Path) -> Result<&Path> {
+    let dir = path
+        .parent()
+        .ok_or(Invalid("missing environment directory"))?;
+    if !dir.symlink_metadata()?.is_dir() || dir.canonicalize()? != dir {
+        return Err(Unsupported("linked environment directory"));
+    }
+    Ok(dir)
+}
+
+fn location(root: &Path, filename: &str) -> Result<PathBuf> {
+    let path = Path::new(filename);
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    if filename.contains(['/', '\\', ':'])
+        || filename.chars().any(char::is_control)
+        || stem.trim().is_empty()
+        || matches!(stem, "." | "..")
+        || !matches!(
+            path.extension().and_then(|e| e.to_str()),
+            Some("bru" | "yml" | "yaml")
+        )
+    {
+        return Err(Invalid("expected a collection environment filename"));
+    }
+    Ok(root.canonicalize()?.join("environments").join(path))
+}
+
+impl EnvironmentDocument {
+    /// Use the collection root and the filename including its extension.
+    pub fn open(root: &Path, filename: &str) -> Result<Self> {
+        let path = location(root, filename)?;
+        directory(&path)?;
+        let source = read(&path)?;
+        Self::from_source(path, source)
+    }
+
+    fn from_source(path: PathBuf, source: String) -> Result<Self> {
+        let original = parse_local(&path, &source)?;
+        let slots = original.fields.iter().cloned().map(Some).collect();
+        Ok(Self {
+            path,
+            source,
+            original,
+            slots,
+            added: Vec::new(),
+        })
+    }
+
+    /// Atomically create a local environment. Existing files are never replaced.
+    pub fn create(root: &Path, filename: &str, fields: Vec<Field>) -> Result<Self> {
+        let path = location(root, filename)?;
+        let name = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .ok_or(Invalid("missing name"))?;
+        if matches!(
+            name,
+            "collection" | "folder" | "opencollection" | "workspace"
+        ) || name.trim() != name
+            || name.contains(['<', '>', '"', '|', '?', '*'])
+        {
+            return Err(Invalid("invalid or reserved environment name"));
+        }
+        let source = match format(&path)? {
+            Format::Bru => "vars {\n}\n".to_owned(),
+            Format::Yaml => {
+                let name = serde_json::to_string(name).map_err(|_| Invalid("invalid name"))?;
+                // The fork omits variables for an empty environment. The
+                // first insertion then creates a normal block sequence.
+                format!("name: {name}\n")
+            }
+        };
+        let mut draft = Self::from_source(path, source)?;
+        draft.added = fields;
+        let doc = Self::from_source(draft.path.clone(), draft.render()?)?;
+        let dir = doc
+            .path
+            .parent()
+            .ok_or(Invalid("missing environment directory"))?;
+        match fs::create_dir(dir) {
+            Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e.into()),
+            _ => {}
+        }
+        directory(&doc.path)?;
+        stage(&doc.path, &doc.source)?
+            .persist_noclobber(&doc.path)
+            .map_err(|e| e.error)?;
+        Ok(doc)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn parent_name(&self) -> Option<&str> {
+        self.original.parent.as_deref()
+    }
+
+    /// Includes disabled declarations. Secret values are never editable.
+    pub fn secret_names(&self) -> &[String] {
+        &self.original.secrets
+    }
+
+    pub fn variables(&self) -> impl Iterator<Item = &Field> {
+        self.slots.iter().flatten().chain(&self.added)
+    }
+
+    /// Indices are stable until a removal or successful save.
+    pub fn variables_mut(&mut self) -> impl Iterator<Item = (usize, &mut Field)> {
+        self.slots
+            .iter_mut()
+            .flatten()
+            .chain(&mut self.added)
+            .enumerate()
+    }
+
+    pub fn push(&mut self, field: Field) {
+        self.added.push(field);
+    }
+
+    pub fn remove(&mut self, index: usize) -> Option<Field> {
+        let mut remaining = index;
+        for row in self.slots.iter_mut().filter(|row| row.is_some()) {
+            if remaining == 0 {
+                return row.take();
+            }
+            remaining -= 1;
+        }
+        (remaining < self.added.len()).then(|| self.added.remove(remaining))
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        !self.added.is_empty() || self.variables().ne(&self.original.fields)
+    }
+
+    fn render(&self) -> Result<String> {
+        if !self.is_dirty() {
+            return Ok(self.source.clone());
+        }
+        let kind = format(&self.path)?;
+        let mut names: HashSet<&str> = self.secret_names().iter().map(String::as_str).collect();
+        for field in self.variables() {
+            let name = field.name.as_str();
+            if name.trim().is_empty() || name.trim() != name || name.chars().any(char::is_control) {
+                return Err(Invalid(
+                    "enter a variable name without surrounding whitespace",
+                ));
+            }
+            if !names.insert(name) {
+                return Err(Invalid("duplicate variable or reserved secret name"));
+            }
+            if matches!(kind, Format::Bru)
+                && (name.contains(char::is_whitespace)
+                    || name.contains([':', '"', '{', '}'])
+                    || name.starts_with(['~', '@', '#'])
+                    || name.starts_with("//"))
+            {
+                return Err(Invalid("invalid Bruno variable name"));
+            }
+        }
+        let text = strip_bom(&self.source);
+        let mut out = match kind {
+            Format::Bru => bru::edit_environment(text, &self.slots, &self.added)?,
+            Format::Yaml => yaml::edit_environment(text, &self.slots, &self.added)?,
+        };
+        if text != self.source {
+            out.insert(0, '\u{feff}');
+        }
+        let reloaded = parse_local(&self.path, &out)?;
+        if self.variables().ne(&reloaded.fields)
+            || reloaded.secrets != self.original.secrets
+            || reloaded.parent != self.original.parent
+        {
+            return Err(Unsupported("environment edit would change other data"));
+        }
+        Ok(out)
+    }
+
+    pub fn save(&mut self) -> Result<()> {
+        directory(&self.path).map_err(stale_if_gone)?;
+        let saved = Self::from_source(self.path.clone(), self.render()?)?;
+        replace_checked(&self.path, &self.source, &saved.source)?;
+        *self = saved;
+        Ok(())
+    }
+}

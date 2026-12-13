@@ -193,7 +193,7 @@ fn only_explicit_state_survives_and_no_host_io_is_installed() {
             expect(globalThis[name], name).to.be.undefined;
         }
         expect(bru.sendRequest).to.be.undefined;
-        expect(bru.getProcessEnv).to.be.undefined;
+        expect(bru.getProcessEnv("PATH")).to.be.undefined;
     "#,
     )
     .unwrap();

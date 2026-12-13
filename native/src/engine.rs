@@ -204,7 +204,7 @@ impl Engine {
                 root.as_deref(),
                 &selection,
             )?;
-            wire.url = state.url;
+            wire.url = request_url(&req, &state.url, &wire.vars);
             wire.headers = state.headers;
             wire.method = "POST".into();
             wire.body_kind = BodyKind::Json;
@@ -286,11 +286,11 @@ impl Engine {
                 log.run(&mut state, &scope.pre_script, "Inherited pre-request")?;
             }
             log.run(&mut state, &req.pre_script, "Pre-request")?;
-            wire.url = state.url.clone();
             wire.method = state.method.clone();
             wire.body = state.body.clone();
             wire.headers = state.headers.clone();
             wire.vars = variables(&state);
+            wire.url = request_url(&req, &state.url, &wire.vars);
             let oauth = resolve_auth(
                 &tokens,
                 &req,
@@ -544,22 +544,8 @@ fn load_scopes(
         } else {
             scopes.push(bruno_files::read_collection(root)?);
         }
-        if let Some(name) = selection.environment.as_deref() {
-            if Path::new(&name).file_name() != Some(name.as_ref()) {
-                bail!("Invalid environment name")
-            }
-            state.scopes.env_name = Path::new(&name)
-                .file_stem()
-                .map(|n| n.to_string_lossy().into_owned());
-            let env_path = root.join("environments").join(name);
-            let fields = bruno_files::read_environment(&env_path)?;
-            state.env.extend(pairs(&fields));
-        }
-        for (key, value) in pairs(&selection.dotenv_fields(root)?) {
-            let name = format!("process.env.{key}");
-            state.vars.insert(name.clone(), value.clone());
-            local.insert(name, value);
-        }
+        selection.load_environment(root, state)?;
+        local.clone_from(&state.vars);
     }
     for (index, scope) in scopes.iter().enumerate() {
         overlay_headers(&mut state.headers, &scope.headers);
@@ -571,22 +557,46 @@ fn load_scopes(
     }
     overlay_headers(&mut state.headers, &req.headers);
     state.scopes.request.extend(pairs(&req.vars));
-    let path_vars = req.settings.encode_url.then(|| variables(state));
-    for (name, mut value) in pairs(&req.path_params) {
-        if let Some(vars) = &path_vars {
-            value = bruno_http::encode_component(&bruno_http::interpolate(&value, vars));
-        }
-        let key = format!(":{name}");
-        let (url, tail) = state
-            .url
-            .split_at(state.url.find(['?', '#']).unwrap_or(state.url.len()));
-        let segments = url
-            .split('/')
-            .map(|s| if s == key { value.as_str() } else { s })
-            .collect::<Vec<_>>();
-        state.url = format!("{}{tail}", segments.join("/"));
+    if !req.settings.encode_url {
+        state.url = substitute_path(&state.url, &req.path_params, None);
     }
     Ok((scopes, local))
+}
+
+fn request_url(req: &Request, url: &str, vars: &BTreeMap<String, String>) -> String {
+    // Delay encoding until pre-request scripts have supplied the variables.
+    if req.settings.encode_url {
+        substitute_path(url, &req.path_params, Some(vars))
+    } else {
+        url.to_owned()
+    }
+}
+
+fn substitute_path(url: &str, fields: &[Field], vars: Option<&BTreeMap<String, String>>) -> String {
+    if fields.is_empty() {
+        return url.to_owned();
+    }
+    let (base, tail) = url.split_at(url.find(['?', '#']).unwrap_or(url.len()));
+    let mut output = String::with_capacity(url.len());
+    for (index, segment) in base.split('/').enumerate() {
+        if index != 0 {
+            output.push('/');
+        }
+        let param = segment.strip_prefix(':').and_then(|name| {
+            fields
+                .iter()
+                .find(|field| field.enabled && !name.is_empty() && field.name == name)
+        });
+        match (param, vars) {
+            (Some(field), Some(vars)) => output.push_str(&bruno_http::encode_component(
+                &bruno_http::interpolate(&field.value, vars),
+            )),
+            (Some(field), None) => output.push_str(&field.value),
+            _ => output.push_str(segment),
+        }
+    }
+    output.push_str(tail);
+    output
 }
 
 #[cfg(test)]
@@ -814,6 +824,85 @@ mod tests {
         let response = client.await??;
         assert!(!response.failed, "{}", response.report);
         assert!(response.report.contains("PASS  raw body"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn encoded_path_and_inherited_query_key_follow_environment_and_scripts() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().join("api");
+        fs::create_dir(&root)?;
+        fs::write(
+            dir.path().join("workspace.yml"),
+            "info: {name: Demo, type: workspace}\ncollections: [{path: api}]",
+        )?;
+        fs::write(dir.path().join(".env"), "ITEM=group/1\nAPI_KEY=workspace")?;
+        fs::write(root.join(".env"), "API_KEY=default")?;
+        fs::write(root.join(".env.qa"), "API_KEY=A+B/C=")?;
+        fs::write(
+            root.join("opencollection.yml"),
+            r#"opencollection: "1.0.0"
+info:
+  name: Demo
+"#,
+        )?;
+        let field = |name: &str, value: &str| Field {
+            name: name.into(),
+            value: value.into(),
+            ..Default::default()
+        };
+        let mut auth = bruno_files::CollectionAuth::open(&root)?;
+        auth.request_mut().auth_type = "apikey".into();
+        auth.request_mut().auth = vec![
+            field("key", "api_key"),
+            field("value", "{{process.env.API_KEY}}"),
+            field("placement", "query"),
+        ];
+        auth.save()?;
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+        let host = listener.local_addr()?;
+        let mut env = bruno_files::EnvironmentDocument::create(&root, "qa.yml", vec![])?;
+        env.push(field("host", &host.to_string()));
+        env.save()?;
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await?;
+            let mut lines = BufReader::new(&mut socket).lines();
+            let first = lines.next_line().await?.unwrap();
+            while lines
+                .next_line()
+                .await?
+                .is_some_and(|line| !line.is_empty())
+            {}
+            socket
+                .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                .await?;
+            Ok::<_, anyhow::Error>(first)
+        });
+        let mut request = Request {
+            url: "{{host}}/items/:id?q=hello world".into(),
+            auth_type: "inherit".into(),
+            path_params: vec![Field {
+                name: "id".into(),
+                value: "{{id}}".into(),
+                ..Default::default()
+            }],
+            pre_script: r#"bru.setVar("id",bru.getProcessEnv("ITEM"));"#.into(),
+            ..Default::default()
+        };
+        request.settings.encode_url = true;
+        let selection = Selection {
+            environment: Some("qa.yml".into()),
+            dotenv: Some(".env.qa".into()),
+            ..Default::default()
+        };
+        let reply = Engine::new()?
+            .send(request, Some(root), None, selection)
+            .await?;
+        assert_eq!(reply.status, 204);
+        assert_eq!(
+            server.await??,
+            "GET /items/group%2F1?q=hello+world&api_key=A%2BB%2FC%3D HTTP/1.1"
+        );
         Ok(())
     }
 

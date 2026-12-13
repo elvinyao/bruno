@@ -21,20 +21,91 @@ pub struct Selection {
     pub modules: bool,
     pub environment: Option<String>,
     pub dotenv: Option<String>,
+    /// Only names explicitly shared with this collection are stored locally.
+    #[serde(default)]
+    pub system_keys: Vec<String>,
 }
 
 impl Selection {
+    pub fn load_environment(&self, root: &Path, state: &mut bruno_script::State) -> Result<()> {
+        if let Some(name) = &self.environment {
+            if Path::new(name).file_name() != Some(name.as_ref()) {
+                bail!("Invalid environment name");
+            }
+            let directory = root.join("environments");
+            if !directory.symlink_metadata()?.is_dir() {
+                bail!("Expected a collection environments directory");
+            }
+            let path = directory.join(name);
+            state.scopes.env_name = path.file_stem().map(|s| s.to_string_lossy().into_owned());
+            for field in bruno_files::read_environment(&path)?
+                .into_iter()
+                .filter(|f| f.enabled)
+            {
+                state.env.insert(field.name, field.value);
+            }
+        }
+        for name in &self.system_keys {
+            if let Ok(value) = std::env::var(name) {
+                state.vars.insert(format!("process.env.{name}"), value);
+            }
+        }
+        if let Some(dir) = workspace_dir(root) {
+            for field in dotenv(&dir, ".env")? {
+                state
+                    .vars
+                    .insert(format!("process.env.{}", field.name), field.value);
+            }
+        }
+        for field in self.dotenv_fields(root)? {
+            state
+                .vars
+                .insert(format!("process.env.{}", field.name), field.value);
+        }
+        Ok(())
+    }
+
     // A removed selection stays selected. Reload on every send so a restored
     // file works immediately, regardless of the file list refresh interval.
     pub fn dotenv_fields(&self, root: &Path) -> Result<Vec<bruno_files::Field>> {
         let name = self.dotenv.as_deref().unwrap_or(".env");
-        match bruno_files::read_active_dotenv(root, name) {
-            Err(bruno_files::Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
-                Ok(Vec::new())
-            }
-            result => Ok(result?),
-        }
+        dotenv(root, name)
     }
+}
+
+fn dotenv(root: &Path, name: &str) -> Result<Vec<bruno_files::Field>> {
+    match bruno_files::read_active_dotenv(root, name) {
+        Err(bruno_files::Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+            Ok(Vec::new())
+        }
+        result => Ok(result?),
+    }
+}
+
+// A parent .env belongs to this collection only when a Bruno workspace
+// explicitly lists the collection. Ignore unrelated project manifests.
+pub fn workspace_dir(root: &Path) -> Option<PathBuf> {
+    let root = root.canonicalize().ok()?;
+    root.ancestors().skip(1).find_map(|dir| {
+        let path = dir.join("workspace.yml");
+        let meta = path.symlink_metadata().ok()?;
+        if !meta.is_file() || meta.len() > 1024 * 1024 {
+            return None;
+        }
+        let doc: serde_yaml_ng::Value = serde_yaml_ng::from_slice(&fs::read(path).ok()?).ok()?;
+        let attr = |key: &str| doc["info"][key].as_str().or_else(|| doc[key].as_str());
+        if attr("type") != Some("workspace") || attr("name")?.trim().is_empty() {
+            return None;
+        }
+        let member = doc["collections"].as_sequence()?.iter().any(|entry| {
+            entry["path"].as_str().is_some_and(|relative| {
+                dir.join(relative)
+                    .canonicalize()
+                    .is_ok_and(|path| path == root)
+            })
+        });
+        member.then(|| dir.to_owned())
+    })
 }
 
 impl Preferences {
@@ -410,6 +481,41 @@ fn ordered_folders(mut folders: Vec<(usize, Row)>) -> Vec<Row> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn process_environment_respects_workspace_membership_and_active_file() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().join("api");
+        fs::create_dir(&root)?;
+        fs::write(root.join(".env"), "CARGO_PKG_NAME=default")?;
+        fs::write(dir.path().join(".env"), "CARGO_PKG_NAME=workspace")?;
+        let manifest = dir.path().join("workspace.yml");
+        fs::write(
+            &manifest,
+            "type: workspace\nname: Demo\ncollections: [{path: other}]",
+        )?;
+        let selection = Selection {
+            system_keys: vec!["CARGO_PKG_NAME".to_owned()],
+            dotenv: Some(".env.qa".into()),
+            ..Default::default()
+        };
+        let value = || -> Result<String> {
+            let mut state = bruno_script::State::default();
+            selection.load_environment(&root, &mut state)?;
+            Ok(state.vars["process.env.CARGO_PKG_NAME"].clone())
+        };
+        assert_eq!(value()?, env!("CARGO_PKG_NAME"));
+        fs::write(
+            manifest,
+            "info: {type: workspace, name: Demo}\ncollections: [{path: ./api}]",
+        )?;
+        assert_eq!(value()?, "workspace");
+        fs::write(root.join(".env.qa"), "CARGO_PKG_NAME=collection")?;
+        assert_eq!(value()?, "collection");
+        fs::remove_file(root.join(".env.qa"))?;
+        assert_eq!(value()?, "workspace");
+        Ok(())
+    }
+
     #[test]
     fn selected_dotenv_replaces_default_and_survives_removal() -> Result<()> {
         let dir = tempfile::tempdir()?;

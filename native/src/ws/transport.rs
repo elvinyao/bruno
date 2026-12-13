@@ -358,21 +358,7 @@ impl Setup {
         if let Some(root) = self.root.as_deref() {
             state.scopes.collection_name =
                 root.file_name().map(|s| s.to_string_lossy().into_owned());
-            if let Some(name) = self.selection.environment.as_deref() {
-                ensure!(
-                    Path::new(&name).file_name() == Some(name.as_ref()),
-                    "Invalid environment name"
-                );
-                state.scopes.env_name = Path::new(&name)
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().into_owned());
-                state.env.extend(pairs(&bruno_files::read_environment(
-                    &root.join("environments").join(name),
-                )?));
-            }
-            for (name, value) in pairs(&self.selection.dotenv_fields(root)?) {
-                state.vars.insert(format!("process.env.{name}"), value);
-            }
+            self.selection.load_environment(root, &mut state)?;
             scopes = match self.path.as_deref() {
                 Some(path) => bruno_files::read_inheritance(root, path)?,
                 None => vec![bruno_files::read_collection(root)?],

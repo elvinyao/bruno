@@ -14,6 +14,7 @@ use tempfile::NamedTempFile;
 
 pub struct Manager {
     root: PathBuf,
+    workspace_member: Option<PathBuf>,
     files: Vec<String>,
     draft: Option<Draft>,
     pending: Option<Action>,
@@ -180,10 +181,27 @@ impl Draft {
 }
 
 impl Manager {
+    pub fn workspace(collection: &Path) -> Result<Self> {
+        let dir = crate::workspace::workspace_dir(collection).context("Workspace unavailable")?;
+        let mut manager = Self::new(&dir)?;
+        manager.workspace_member = Some(collection.to_owned());
+        manager.draft = Some(if manager.files.iter().any(|f| f == ".env") {
+            Draft::open(&dir, ".env".into())?
+        } else {
+            Draft {
+                name: ".env".into(),
+                original: None,
+                text: String::new(),
+            }
+        });
+        Ok(manager)
+    }
+
     pub fn new(root: &Path) -> Result<Self> {
         let root = std::path::absolute(root)?;
         Ok(Self {
             files: list(&root)?,
+            workspace_member: None,
             root,
             draft: None,
             pending: None,
@@ -207,6 +225,13 @@ impl Manager {
         let Some(draft) = &mut self.draft else {
             return Ok(());
         };
+        if let Some(member) = &self.workspace_member {
+            ensure!(
+                crate::workspace::workspace_dir(member).as_ref() == Some(&self.root)
+                    && draft.name == ".env",
+                "Workspace changed. Reopen the editor."
+            );
+        }
         draft.save(&self.root)?;
         if let Err(i) = self.files.binary_search(&draft.name) {
             self.files.insert(i, draft.name.clone());
@@ -326,7 +351,7 @@ impl Manager {
         };
         let creating = draft.original.is_none();
         ui.horizontal(|ui| {
-            if creating {
+            if creating && self.workspace_member.is_none() {
                 ui.add(
                     TextEdit::singleline(&mut draft.name)
                         .desired_width(ui.available_width() - 92.)
@@ -368,8 +393,13 @@ impl Manager {
     }
 
     pub fn show(&mut self, ctx: &egui::Context, selection: &mut Selection) -> bool {
-        let id = Id::new("collection-dotenv");
-        let editing = id.with("text");
+        let workspace = self.workspace_member.is_some();
+        let id = Id::new(if workspace {
+            "workspace-dotenv"
+        } else {
+            "collection-dotenv"
+        });
+        let editing = id.with((&self.root, "text"));
         let confirming = self.pending.is_some();
         let mut action = None;
         let mut discard = false;
@@ -432,12 +462,17 @@ impl Manager {
                 ui.set_width((size.x - 72.).clamp(460., 748.));
                 let height = (size.y - 206.).clamp(154., 332.);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Manage .env files").size(17.).strong());
+                    let title = if workspace {
+                        "Workspace .env"
+                    } else {
+                        "Manage .env files"
+                    };
+                    ui.label(RichText::new(title).size(17.).strong());
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.button("Close").clicked() {
                             action = Some(Action::Close);
                         }
-                        if ui.button("Refresh").clicked() {
+                        if !workspace && ui.button("Refresh").clicked() {
                             match list(&self.root) {
                                 Ok(files) => {
                                     self.files = files;
@@ -450,7 +485,11 @@ impl Manager {
                 });
                 ui.separator();
                 let active = selection.dotenv.as_deref().unwrap_or(".env");
-                if selection.dotenv.is_some() && !self.files.iter().any(|name| name == active) {
+                if workspace {
+                    ui.weak(self.root.display().to_string());
+                } else if selection.dotenv.is_some()
+                    && !self.files.iter().any(|name| name == active)
+                {
                     ui.colored_label(red, format!("{active} (missing)"));
                 }
                 let mut activate = None;
@@ -458,6 +497,10 @@ impl Manager {
                     vec2(ui.available_width(), height),
                     Layout::left_to_right(Align::Min),
                     |ui| {
+                        if workspace {
+                            ui.vertical(|ui| self.editor(ui, height, editing, muted, accent, edge));
+                            return;
+                        }
                         let left = (ui.available_width() * 0.31).min(215.);
                         let (requested, chosen) = ui
                             .allocate_ui_with_layout(
@@ -669,6 +712,30 @@ mod tests {
         let link = root.join("alias");
         symlink(root, &link)?;
         assert!(Manager::new(&link).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn workspace_editor_checks_membership_before_writing() -> Result<()> {
+        let dir = tempdir()?;
+        let root = dir.path().join("api");
+        fs::create_dir(&root)?;
+        let manifest = dir.path().join("workspace.yml");
+        fs::write(
+            &manifest,
+            "type: workspace\nname: Demo\ncollections: [{path: api}]",
+        )?;
+        let mut manager = Manager::workspace(&root)?;
+        manager.draft.as_mut().unwrap().text = "MODE=workspace".into();
+        manager.save()?;
+        assert!(!root.join(".env").exists());
+        fs::remove_file(manifest)?;
+        manager.draft.as_mut().unwrap().text.clear();
+        assert!(manager.save().is_err());
+        assert_eq!(
+            fs::read_to_string(dir.path().join(".env"))?,
+            "MODE=workspace"
+        );
         Ok(())
     }
 

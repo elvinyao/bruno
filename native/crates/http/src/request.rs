@@ -333,10 +333,7 @@ impl Request {
 // URLSearchParams.set semantics: replace the first matching field and remove
 // further duplicates. Leave unrelated repeated fields in their original order.
 fn set_query_key(url: &mut Url, name: &str, value: &str) {
-    if !url.query_pairs().any(|(key, _)| key == name) {
-        url.query_pairs_mut().append_pair(name, value);
-        return;
-    }
+    // URLSearchParams.set serializes the entire query even for a new key.
     let original = url.clone();
     let mut pairs = url.query_pairs_mut();
     pairs.clear();
@@ -348,5 +345,8 @@ fn set_query_key(url: &mut Url, name: &str, value: &str) {
             pairs.append_pair(name, value);
             replaced = true;
         }
+    }
+    if !replaced {
+        pairs.append_pair(name, value);
     }
 }

@@ -131,9 +131,10 @@ fn auth(v: &Value, default: &str) -> Result<(String, Vec<Field>)> {
     Ok((mode, fields))
 }
 
-pub(super) fn environment(text: &str) -> Result<scope::Environment> {
+pub(super) fn environment(text: &str, editing: bool) -> Result<scope::Environment> {
     let root = load(text)?;
-    if !root.is_mapping() {
+    if !root.is_mapping() || (editing && (root.get("http").is_some() || root.get("info").is_some()))
+    {
         return Err(Invalid("expected YAML environment"));
     }
     let mut env = scope::Environment::default();
@@ -141,13 +142,68 @@ pub(super) fn environment(text: &str) -> Result<scope::Environment> {
         env.parent = Some(scalar(&root["extends"], "")?);
     }
     for row in list(&root["variables"])? {
+        if editing && !matches!(row["secret"], Value::Null | Value::Bool(_)) {
+            return Err(Unsupported("unknown environment secret flag"));
+        }
         if row["secret"] != true {
-            env.fields.push(read_field(row)?);
-        } else if row["disabled"] != true {
+            env.fields.push(if editing {
+                described_field(row)?
+            } else {
+                read_field(row)?
+            });
+        } else if editing || row["disabled"] != true {
             env.secrets.push(scalar(&row["name"], "")?);
         }
     }
     Ok(env)
+}
+
+pub(super) fn edit_environment(
+    text: &str,
+    fields: &[Option<Field>],
+    extra: &[Field],
+) -> Result<String> {
+    let original = load(text)?;
+    let mut desired = original.clone();
+    let mut fields = fields.iter();
+    let mut rows = Vec::new();
+    let mut removed = Vec::new();
+    for mut row in list(&original["variables"])?.iter().cloned() {
+        // Secret declarations occupy source slots but have no editable value.
+        if row["secret"] != true {
+            let Some(field) = fields.next().ok_or(Invalid("missing environment row"))? else {
+                if !simple(
+                    &row,
+                    &["name", "value", "description", "secret", "disabled"],
+                ) {
+                    return Err(Unsupported("deleting a variable with metadata"));
+                }
+                removed.push(true);
+                continue;
+            };
+            let before = described_field(&row)?;
+            // Environment rows have stable source slots, so a rename cannot
+            // accidentally transfer metadata to a different variable.
+            if field.name != before.name {
+                row["name"] = field.name.clone().into();
+            }
+            set_field(&mut row, field)?;
+            if field.description != before.description {
+                set_description(&mut row, &field.description)?;
+            }
+        }
+        removed.push(false);
+        rows.push(row);
+    }
+    for field in extra {
+        rows.push(new_field(field, None)?);
+    }
+    desired["variables"] = Value::Sequence(rows);
+    let out = patch::render(text, &original, &desired, None, Some(&removed))?;
+    if load(&out)? != desired {
+        return Err(Unsupported("YAML edit would change other data"));
+    }
+    Ok(out)
 }
 
 pub(super) fn scope(text: &str) -> Result<Scope> {
@@ -357,22 +413,26 @@ fn set_fields(node: &mut Value, kind: Option<&str>, old: &[Field], new: &[Field]
         }
     }
     for f in extra {
-        let mut row = Value::Mapping(Mapping::new());
-        row["name"] = f.name.clone().into();
-        row["value"] = f.value.clone().into();
-        if let Some(k) = kind {
-            row["type"] = k.into();
-        }
-        if !f.description.is_empty() {
-            set_description(&mut row, &f.description)?;
-        }
-        if !f.enabled {
-            row["disabled"] = true.into();
-        }
-        rows.push(row);
+        rows.push(new_field(f, kind)?);
     }
     *node = Value::Sequence(rows);
     Ok(())
+}
+
+fn new_field(f: &Field, kind: Option<&str>) -> Result<Value> {
+    let mut row = Value::Mapping(Mapping::new());
+    row["name"] = f.name.clone().into();
+    row["value"] = f.value.clone().into();
+    if let Some(k) = kind {
+        row["type"] = k.into();
+    }
+    if !f.description.is_empty() {
+        set_description(&mut row, &f.description)?;
+    }
+    if !f.enabled {
+        row["disabled"] = true.into();
+    }
+    Ok(row)
 }
 
 fn set_assertion(row: &mut Value, field: &Field) -> Result<()> {
@@ -456,7 +516,12 @@ fn set_auth(http: &mut Value, old: &Request, new: &Request) -> Result<()> {
         }
     }
     if new.auth_type == "oauth2" {
-        return oauth2::write(&mut http["auth"], &old.auth, &new.auth);
+        let previous = if old.auth_type == "oauth2" {
+            old.auth.as_slice()
+        } else {
+            &[]
+        };
+        return oauth2::write(&mut http["auth"], previous, &new.auth);
     }
     let map = http["auth"]
         .as_mapping_mut()
@@ -630,6 +695,29 @@ fn update(root: &mut Value, old: &Request, new: &Request) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn edit_collection_auth(text: &str, old: &Request, new: &Request) -> Result<String> {
+    let original = load(text)?;
+    if !original.is_mapping()
+        || !(original["request"].is_mapping() || original["request"].is_null())
+    {
+        return Err(Invalid("expected an OpenCollection mapping"));
+    }
+    let mut desired = original.clone();
+    // Scalar auth (e.g. "auth: bearer") has no field map yet.
+    if old.auth_type == new.auth_type && desired["request"]["auth"].is_string() {
+        desired["request"]["auth"] = Value::Null;
+        desired["request"]["auth"]["type"] = new.auth_type.clone().into();
+    }
+    set_auth(&mut desired["request"], old, new)?;
+    let output = patch::render(text, &original, &desired, None, None)?;
+    if load(&output)? != desired {
+        return Err(Unsupported(
+            "collection auth edit would change other YAML data",
+        ));
+    }
+    Ok(output)
+}
+
 pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
     let mut original = load(text)?;
     let mut rename = None;
@@ -664,7 +752,7 @@ pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
         desired["info"]["type"] = kind.into();
     }
     update(&mut desired, old, new)?;
-    let out = patch::render(text, &original, &desired, rename)?;
+    let out = patch::render(text, &original, &desired, rename, None)?;
     if load(&out)? != desired {
         return Err(Unsupported("YAML edit would change other data"));
     }

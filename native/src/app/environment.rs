@@ -17,11 +17,20 @@ type Stamp = Option<(SystemTime, u64)>;
 struct Fingerprint {
     dotenv: Stamp,
     environment: Stamp,
+    workspace: Option<(PathBuf, Stamp)>,
 }
 
 impl Files {
     fn read(root: &Path, active: &str, environment: Option<&str>) -> std::io::Result<Self> {
         let mut files = Self::default();
+        if let Some(dir) = crate::workspace::workspace_dir(root) {
+            let stamp = dir
+                .join(".env")
+                .symlink_metadata()
+                .ok()
+                .and_then(|meta| Some((meta.modified().ok()?, meta.len())));
+            files.active.workspace = Some((dir, stamp));
+        }
         for entry in fs::read_dir(root)? {
             let entry = entry?;
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -61,6 +70,11 @@ pub(super) struct Monitor {
 }
 
 impl App {
+    pub(super) fn workspace_dotenv(&self) -> Option<&Path> {
+        let (path, _) = self.monitor.active.as_ref()?.workspace.as_ref()?;
+        Some(path)
+    }
+
     pub(super) fn check_files(&mut self, ctx: &egui::Context) {
         let Some(root) = self.root.clone() else {
             return;
@@ -112,6 +126,7 @@ impl App {
                 .as_ref()
                 .is_some_and(|prev| *prev != files.active)
             {
+                self.env_editor.refresh();
                 if let Err(err) = self.reset_session() {
                     self.error = Some(err.to_string());
                 }
@@ -178,6 +193,11 @@ impl App {
                         .on_hover_text(name);
                 }
             });
+            ui.separator();
+            if ui.button("Edit environments…").clicked() {
+                self.page = Page::Overview;
+                self.collection_section = collection::Section::Environments;
+            }
         });
         let active = self
             .selection

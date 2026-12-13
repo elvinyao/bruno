@@ -93,8 +93,8 @@ pub fn read_environment(path: &Path) -> Result<Vec<Field>> {
         }
         let text = read(&current)?;
         let env = match format(&current)? {
-            Format::Bru => bru::environment(strip_bom(&text))?,
-            Format::Yaml => yaml::environment(strip_bom(&text))?,
+            Format::Bru => bru::environment(strip_bom(&text), false)?,
+            Format::Yaml => yaml::environment(strip_bom(&text), false)?,
         };
         let parent = env.parent.clone();
         layers.push(env);

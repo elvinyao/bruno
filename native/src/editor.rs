@@ -274,7 +274,12 @@ pub(crate) fn code(ui: &mut Ui, text: &mut String, hint: &str) -> bool {
     .inner
 }
 
-fn auth_panel(ui: &mut Ui, req: &mut Request, oauth: &mut crate::oauth2::Controls<'_>) -> bool {
+pub(crate) fn auth_panel(
+    ui: &mut Ui,
+    req: &mut Request,
+    oauth: &mut crate::oauth2::Controls<'_>,
+    collection: bool,
+) -> bool {
     let mut changed = false;
     let before = req.auth_type.clone();
     ComboBox::from_id_salt("authorization")
@@ -283,21 +288,32 @@ fn auth_panel(ui: &mut Ui, req: &mut Request, oauth: &mut crate::oauth2::Control
             for mode in [
                 "none", "inherit", "basic", "bearer", "apikey", "oauth1", "oauth2",
             ] {
+                if collection && mode == "inherit" {
+                    continue;
+                }
                 changed |= ui
                     .selectable_value(&mut req.auth_type, mode.into(), mode)
                     .changed();
             }
         });
-    if before != req.auth_type {
+    if before != req.auth_type || collection {
         let names: &[&str] = match req.auth_type.as_str() {
             "basic" => &["username", "password"],
             "bearer" => &["token"],
             "apikey" => &["key", "value", "placement"],
             _ => &[],
         };
-        req.auth = names
-            .iter()
-            .map(|&name| Field {
+        if before != req.auth_type {
+            req.auth.clear();
+            if req.auth_type == "oauth2" {
+                req.auth = crate::oauth2::defaults();
+            }
+        }
+        for &name in names {
+            if req.auth.iter().any(|f| f.name == name) {
+                continue;
+            }
+            req.auth.push(Field {
                 description: String::new(),
                 name: name.into(),
                 value: if name == "placement" {
@@ -306,10 +322,7 @@ fn auth_panel(ui: &mut Ui, req: &mut Request, oauth: &mut crate::oauth2::Control
                     String::new()
                 },
                 enabled: true,
-            })
-            .collect();
-        if req.auth_type == "oauth2" {
-            req.auth = crate::oauth2::defaults();
+            });
         }
     }
     if matches!(req.auth_type.as_str(), "oauth2" | "inherit") {
@@ -471,7 +484,7 @@ pub fn editor(
                         let edited = table(ui, &mut req.headers, true).changed();
                         bulk(ui, &mut req.headers) || edited
                     }
-                    Auth => auth_panel(ui, req, oauth),
+                    Auth => auth_panel(ui, req, oauth, false),
                     Vars => table(ui, &mut req.vars, false).changed(),
                     Settings => {
                         let settings = &mut req.settings;

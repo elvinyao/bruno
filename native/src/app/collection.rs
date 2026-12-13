@@ -43,10 +43,16 @@ impl App {
             }
         });
         ui.add_space(12.);
+        if self.collection_section == Auth {
+            self.collection_auth_ui(ui);
+            return;
+        }
+        let workspace = self.workspace_dotenv().map(Path::to_owned);
         let tree = &self.sidebar.tree;
         let scope = &tree.scope;
         let previous = self.selection.clone();
         let mut manage = false;
+        let mut env_saved = false;
         if let Some(message) = &tree.scope_error {
             ui.colored_label(RED, message);
         }
@@ -102,10 +108,7 @@ impl App {
                 }
                 Headers => fields(ui, &scope.headers, "No collection headers"),
                 Vars => fields(ui, &scope.vars, "No collection variables"),
-                Auth => {
-                    ui.label("Authentication");
-                    ui.weak(auth_label(scope));
-                }
+                Auth => unreachable!(),
                 Script => {
                     script(ui, "Pre Request", &scope.pre_script);
                     ui.add_space(18.);
@@ -122,6 +125,7 @@ impl App {
                             name,
                         );
                     }
+                    env_saved = self.env_editor.show(ui, root, &mut self.selection.environment, is_yaml_collection(root));
                     ui.add_space(18.);
                     heading(ui, Icon::Key, ".ENV FILES");
                     for name in &tree.dotenv {
@@ -135,13 +139,65 @@ impl App {
                         });
                     }
                     manage = ui.link("Manage .env files").clicked();
+                    if let Some(dir) = &workspace {
+                        ui.add_space(18.);
+                        heading(ui, Icon::Folder, "Workspace .env");
+                        ui.weak(dir.display().to_string());
+                        if ui.link("Edit workspace .env").clicked() {
+                            match crate::dotenv::Manager::workspace(root) {
+                                Ok(manager) => self.manager = Some(manager),
+                                Err(err) => self.error = Some(err.to_string()),
+                            }
+                        }
+                    }
+                    ui.add_space(18.);
+                    heading(ui, Icon::Terminal, "System variables");
+                    ui.weak("Share names with this collection. Collection and workspace .env values take precedence.");
+                    system_variables(ui, &mut self.system_key, &mut self.selection.system_keys);
                 }
             });
+        if env_saved {
+            if previous == self.selection {
+                if let Err(error) = self.reset_session() {
+                    self.error = Some(error.to_string());
+                }
+            }
+            self.monitor = Default::default();
+            self.after_save(ui.ctx(), Ok(()));
+        }
         self.apply_selection(previous);
         if manage {
             self.manage_env();
         }
     }
+}
+
+fn system_variables(ui: &mut Ui, input: &mut String, keys: &mut Vec<String>) {
+    ui.horizontal(|ui| {
+        let edit = ui.add(TextEdit::singleline(input).hint_text("Variable name"));
+        let name = input.trim();
+        let valid = !name.is_empty()
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            && !keys.iter().any(|key| key == name);
+        if ui.add_enabled(valid, Button::new("Add")).clicked()
+            || (valid && edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
+        {
+            keys.push(name.to_owned());
+            input.clear();
+        }
+    });
+    keys.retain(|key| {
+        ui.horizontal(|ui| {
+            ui.monospace(format!("{{{{process.env.{key}}}}}"));
+            if std::env::var_os(key).is_none() {
+                ui.weak("Not set");
+            }
+            !ui.link("Remove").clicked()
+        })
+        .inner
+    });
 }
 
 fn auth_label(scope: &bruno_files::Scope) -> &str {

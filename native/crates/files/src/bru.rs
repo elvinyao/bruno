@@ -24,7 +24,7 @@ struct Row {
     line: Range<usize>,
     key: Range<usize>,
     value: Range<usize>,
-    annotated: bool,
+    annotations: usize,
     description: Description,
 }
 
@@ -238,13 +238,19 @@ impl<'a> Bru<'a> {
                 }
             };
             if name == "vars:secret" {
-                for key in text[inner_start..end]
-                    .lines()
-                    .flat_map(|line| line.split(','))
-                    .map(str::trim)
-                {
-                    if !key.is_empty() && !key.starts_with(['~', '@']) {
-                        secrets.push(key.to_owned());
+                let mut lines = text[inner_start..end].lines().map(str::trim);
+                while let Some(line) = lines.next() {
+                    if line.starts_with('@') {
+                        if line.contains("('''") && !line.contains("''')") {
+                            lines.by_ref().find(|l| l.contains("''')"));
+                        }
+                    } else if !comment(line) {
+                        secrets.extend(
+                            line.split(',')
+                                .map(str::trim)
+                                .filter(|key| !key.is_empty() && !key.starts_with('@'))
+                                .map(str::to_owned),
+                        );
                     }
                 }
             }
@@ -298,7 +304,10 @@ impl<'a> Bru<'a> {
 
     fn rows(&self, name: &str) -> Result<Vec<Row>> {
         let upload = matches!(name, "body:multipart-form" | "body:file");
-        let described = matches!(name, "headers" | "params:query" | "params:path" | "query");
+        let described = matches!(
+            name,
+            "headers" | "params:query" | "params:path" | "query" | "vars"
+        );
         let mut description = Description::Missing;
         let mut description_text = String::new();
         let mut rows = vec![];
@@ -306,7 +315,7 @@ impl<'a> Bru<'a> {
             return Ok(rows);
         };
         let mut pos = block.inner.start;
-        let mut annotated = false;
+        let mut annotations = 0;
         let mut lines = self.text[block.inner.clone()].split_inclusive('\n');
         while let Some(l) = lines.next() {
             let start = pos;
@@ -321,7 +330,7 @@ impl<'a> Bru<'a> {
                     .split_once(':')
                     .is_some_and(|(key, _)| !key.contains('('))
             {
-                annotated = true;
+                annotations += 1;
                 if line
                     .split_once('(')
                     .is_some_and(|(_, arg)| arg.starts_with("'''") && !arg[3..].contains("'''"))
@@ -400,12 +409,12 @@ impl<'a> Bru<'a> {
                 line: start..pos,
                 key: key_start..key_start + key.len(),
                 value: val_start..val_end,
-                annotated,
+                annotations,
                 description: std::mem::take(&mut description),
             });
-            annotated = false;
+            annotations = 0;
         }
-        if annotated {
+        if annotations != 0 {
             return Err(Invalid("annotation without field"));
         }
         Ok(rows)
@@ -470,7 +479,9 @@ impl<'a> Bru<'a> {
     fn append(&self, edits: &mut Vec<Edit>, name: &str, content: String) {
         let pos = self.text.len();
         let nl = self.nl;
-        let prefix = if self.text.ends_with('\n') {
+        let prefix = if self.text.is_empty() && edits.is_empty() {
+            String::new()
+        } else if self.text.ends_with('\n') {
             nl.to_owned()
         } else {
             nl.repeat(2)
@@ -508,17 +519,30 @@ impl<'a> Bru<'a> {
     }
 
     fn set_fields(&self, edits: &mut Vec<Edit>, name: &str, fields: &[Field]) -> Result<()> {
+        let rows = self.rows(name)?;
+        let old: Vec<_> = rows.iter().map(|r| r.field.clone()).collect();
+        let (keep, extra) = align(&old, fields);
+        self.edit_rows(edits, name, rows, keep, extra)
+    }
+
+    fn edit_rows(
+        &self,
+        edits: &mut Vec<Edit>,
+        name: &str,
+        rows: Vec<Row>,
+        keep: Vec<Option<&Field>>,
+        extra: &[Field],
+    ) -> Result<()> {
         let encode = |value: &str| match name {
             "body:multipart-form" | "body:file" => upload::encode(value, self.nl),
             _ => encode_value(value, self.nl),
         };
-        let rows = self.rows(name)?;
-        let old: Vec<_> = rows.iter().map(|r| r.field.clone()).collect();
-        let (keep, extra) = align(&old, fields);
         for (row, field) in rows.into_iter().zip(keep) {
             let Some(field) = field else {
-                if row.annotated {
-                    return Err(Unsupported("deleting an annotated field"));
+                match (name, row.annotations, row.description) {
+                    (_, 0, _) => {}
+                    ("vars", 1, Description::Line(span)) => edits.push((span, String::new())),
+                    _ => return Err(Unsupported("deleting an annotated field")),
                 }
                 edits.push((row.line, String::new()));
                 continue;
@@ -545,7 +569,7 @@ impl<'a> Bru<'a> {
                 }
             }
             if field.name != row.field.name || field.enabled != row.field.enabled {
-                if row.annotated && field.name != row.field.name {
+                if name != "vars" && row.annotations != 0 && field.name != row.field.name {
                     return Err(Unsupported("reordering annotated fields"));
                 }
                 edits.push((row.key, encode_key(field)?));
@@ -646,13 +670,46 @@ pub(super) fn request(text: &str) -> Result<Request> {
     })
 }
 
-pub(super) fn environment(text: &str) -> Result<scope::Environment> {
+pub(super) fn environment(text: &str, editing: bool) -> Result<scope::Environment> {
     let file = Bru::parse(text)?;
+    if editing
+        && file
+            .blocks
+            .iter()
+            .any(|b| METHODS.contains(&b.name) || b.name == "meta")
+    {
+        return Err(Invalid("expected a Bruno environment"));
+    }
+    let fields = file.fields("vars")?;
+    let secrets = file
+        .secrets
+        .into_iter()
+        .filter_map(|key| {
+            if let Some(name) = key.strip_prefix('~') {
+                editing.then(|| name.to_owned())
+            } else {
+                Some(key)
+            }
+        })
+        .collect();
     Ok(scope::Environment {
-        fields: file.fields("vars")?,
+        fields,
         parent: file.parent,
-        secrets: file.secrets,
+        secrets,
     })
+}
+
+pub(super) fn edit_environment(
+    text: &str,
+    fields: &[Option<Field>],
+    extra: &[Field],
+) -> Result<String> {
+    let file = Bru::parse(text)?;
+    let rows = file.rows("vars")?;
+    let keep = fields.iter().map(Option::as_ref).collect();
+    let mut edits = Vec::new();
+    file.edit_rows(&mut edits, "vars", rows, keep, extra)?;
+    apply(text, edits)
 }
 
 pub(super) fn scope(text: &str) -> Result<Scope> {
@@ -827,12 +884,17 @@ pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
         }
         file.set_text(&mut edits, &block, &new.body)?;
     }
+    set_auth(&file, &mut edits, old, new)?;
+    apply(text, edits)
+}
+
+fn set_auth(file: &Bru<'_>, edits: &mut Vec<Edit>, old: &Request, new: &Request) -> Result<()> {
     if (old.auth_type != new.auth_type || old.auth != new.auth)
         && !auth_keys(&new.auth_type).is_empty()
     {
         let block = format!("auth:{}", new.auth_type);
         if old.auth_type != new.auth_type
-            && file.block(&block)?.is_some()
+            && !file.fields(&block)?.is_empty()
             && file.auth(&new.auth_type)? != new.auth
         {
             return Err(Unsupported(
@@ -857,12 +919,41 @@ pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
         }) {
             for f in &fields {
                 if !file.fields(&block)?.contains(f) {
-                    file.set(&mut edits, &block, &f.name, &f.value)?;
+                    file.set(edits, &block, &f.name, &f.value)?;
                 }
             }
         } else {
-            file.set_fields(&mut edits, &block, &fields)?;
+            file.set_fields(edits, &block, &fields)?;
         }
     }
+    Ok(())
+}
+
+pub(super) fn edit_collection_auth(text: &str, old: &Request, new: &Request) -> Result<String> {
+    let file = Bru::parse(text)?;
+    let mut edits = vec![];
+    if old.auth_type != new.auth_type {
+        // Never leave credentials from the previous active mode in the file.
+        if !auth_keys(&old.auth_type).is_empty() {
+            let name = format!("auth:{}", old.auth_type);
+            if let Some(block) = file.block(&name)? {
+                let rows = file.rows(&name)?;
+                if rows.len() != old.auth.len() || rows.iter().any(|r| r.annotations != 0) {
+                    return Err(Unsupported("removing collection auth with extra metadata"));
+                }
+                if text[block.inner.clone()].lines().any(|l| comment(l.trim())) {
+                    file.set_fields(&mut edits, &name, &[])?;
+                } else {
+                    let end = text[block.inner.end..]
+                        .split_inclusive('\n')
+                        .next()
+                        .unwrap();
+                    edits.push((block.start..block.inner.end + end.len(), String::new()));
+                }
+            }
+        }
+        file.set(&mut edits, "auth", "mode", &new.auth_type)?;
+    }
+    set_auth(&file, &mut edits, old, new)?;
     apply(text, edits)
 }
