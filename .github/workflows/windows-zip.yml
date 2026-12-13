@@ -1,0 +1,149 @@
+name: Windows x64 ZIP releases
+
+on:
+  push:
+    branches:
+      - rust-port
+      - claude/switchable-dotenv-git-panel
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event.deleted == false
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Build Bruno Native for Windows x64
+        if: github.ref == 'refs/heads/rust-port'
+        working-directory: native
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc
+          cargo +stable build --locked --release -p bruno-native --target x86_64-pc-windows-msvc
+
+      - name: Package the native executable and licenses
+        if: github.ref == 'refs/heads/rust-port'
+        shell: python
+        run: |
+          import json
+          import subprocess
+          from pathlib import Path
+          from zipfile import ZipFile, ZIP_DEFLATED
+
+          target = "x86_64-pc-windows-msvc"
+          meta = json.loads(subprocess.check_output([
+              "cargo", "+stable", "metadata", "--locked", "--format-version", "1",
+              "--filter-platform", target, "--manifest-path", "native/Cargo.toml"
+          ]))
+          exe = Path(meta["target_directory"]) / target / "release" / "bruno-native.exe"
+          notices = [Path("license.md"), Path("NOTICE"), *Path("native/assets").glob("*-LICENSE.txt")]
+          license_texts = [p.read_text(encoding="utf-8") for p in notices]
+          for package in meta["packages"]:
+              folder = Path(package["manifest_path"]).parent
+              license_texts.append(f"{package['name']} {package['version']} {package['license'] or ''}")
+              files = [p for p in folder.iterdir() if p.is_file() and
+                       p.name.lower().startswith(("license", "licence", "copying", "notice"))]
+              if package["name"] == "rquickjs-sys":
+                  files.append(folder / "quickjs/LICENSE")
+              if package["name"] == "epaint_default_fonts":
+                  files.extend((folder / "fonts").glob("*.txt"))
+              license_texts.extend(p.read_text(encoding="utf-8", errors="replace") for p in sorted(files))
+          Path("release-zip").mkdir(exist_ok=True)
+          with ZipFile("release-zip/Bruno-Native-Windows-x64.zip", "w", ZIP_DEFLATED) as archive:
+              archive.write(exe, exe.name)
+              archive.writestr("Licenses.txt", "\n\n".join(license_texts))
+
+      - name: Set up the Electron workspace
+        if: github.ref == 'refs/heads/claude/switchable-dotenv-git-panel'
+        uses: ./.github/actions/common/setup-node-deps
+        with:
+          shell: bash
+
+      - name: Build Bruno Fork and select the portable ZIP
+        if: github.ref == 'refs/heads/claude/switchable-dotenv-git-panel'
+        run: |
+          set -euo pipefail
+          npm run build:web
+          node scripts/fork/build-desktop.js x64
+          mkdir -p release-zip
+          cp packages/bruno-electron/out/bruno-fork_*_x64_win.zip release-zip/Bruno-Fork-Windows-x64.zip
+
+      - name: Verify ZIP and executable
+        shell: python
+        run: |
+          import os
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          native = os.environ["GITHUB_REF_NAME"] == "rust-port"
+          exe = "bruno-native.exe" if native else "Bruno Fork.exe"
+          archive_path, = Path("release-zip").glob("*.zip")
+          with ZipFile(archive_path) as archive:
+              if archive.testzip() is not None:
+                  raise SystemExit("ZIP integrity check failed")
+              with archive.open(exe) as stream:
+                  if stream.read(2) != b"MZ":
+                      raise SystemExit("Expected a Windows executable")
+              if native:
+                  archive.getinfo("Licenses.txt")
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windows-x64
+          path: release-zip/*.zip
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          name: windows-x64
+          path: dist
+
+      - name: Publish a separate release for this branch and commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "$GITHUB_REF_NAME" in
+            rust-port)
+              prefix=rust-win
+              title="Bruno Native"
+              ;;
+            claude/switchable-dotenv-git-panel)
+              prefix=fork-win
+              title="Bruno Fork"
+              ;;
+            *) exit 1 ;;
+          esac
+          tag="${prefix}-${GITHUB_RUN_ID}"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' > draft-state; then
+            if [[ $(cat draft-state) == false ]]; then
+              echo "Release $tag is already published."
+              exit 0
+            fi
+            gh release upload "$tag" dist/*.zip --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
+          else
+            gh release create "$tag" dist/*.zip --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --latest=false \
+              --title "$title · Windows x64 · ${GITHUB_SHA:0:8}" \
+              --notes "Unsigned portable ZIP. Extract the entire archive before launching. Source: $GITHUB_REF_NAME @ $GITHUB_SHA."
+          fi
