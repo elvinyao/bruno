@@ -680,6 +680,11 @@ pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
         let after = &new.settings;
         for (key, changed, value) in [
             (
+                "encodeUrl",
+                before.encode_url != after.encode_url,
+                after.encode_url.to_string(),
+            ),
+            (
                 "timeout",
                 before.timeout_ms != after.timeout_ms,
                 after.timeout_ms.to_string(),

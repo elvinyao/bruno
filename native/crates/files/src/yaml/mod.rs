@@ -266,7 +266,16 @@ pub(super) fn request(text: &str) -> Result<Request> {
     let [pre_script, post_script, tests] = scripts(runtime)?;
     let (auth_type, auth) = auth(&http["auth"], "none")?;
     Ok(Request {
-        settings: Settings::read(|key| scalar(&root["settings"][key], ""))?,
+        settings: Settings::read(|key| {
+            // OpenCollection defaults encoding on inside a settings map.
+            let settings = &root["settings"];
+            let fallback = if key == "encodeUrl" && settings.is_mapping() {
+                "true"
+            } else {
+                ""
+            };
+            scalar(&settings[key], fallback)
+        })?,
         name: scalar(&info["name"], "")?,
         method,
         url: scalar(&http["url"], "")?,
@@ -473,6 +482,9 @@ fn set_auth(http: &mut Value, old: &Request, new: &Request) -> Result<()> {
 fn update(root: &mut Value, old: &Request, new: &Request) -> Result<()> {
     let before = &old.settings;
     let after = &new.settings;
+    if before.encode_url != after.encode_url || (before != after && root["settings"].is_null()) {
+        root["settings"]["encodeUrl"] = after.encode_url.into();
+    }
     if before.timeout_ms != after.timeout_ms {
         root["settings"]["timeout"] = after.timeout_ms.into();
     }

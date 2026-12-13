@@ -61,6 +61,8 @@ pub struct Request {
     pub auth: Auth,
     /// Total time including the final body. Zero disables the deadline.
     pub timeout: Duration,
+    /// Apply Bruno's component encoding before appending authentication.
+    pub encode_url: bool,
     /// Whether to retain authorization when redirecting within an origin.
     pub forward_authorization: bool,
     /// Zero returns the first redirect response to the caller.
@@ -83,6 +85,7 @@ impl Default for Request {
             body: String::new(),
             body_kind: BodyKind::Text,
             auth: Auth::None,
+            encode_url: false,
             timeout: Duration::from_secs(30),
             forward_authorization: true,
             max_redirects: 10,
@@ -133,7 +136,21 @@ impl Request {
     }
 
     pub fn resolved_url(&self) -> Result<Url, Error> {
-        Url::parse(interpolate_url(&self.url, &self.vars).trim()).map_err(|_| Error::InvalidUrl)
+        let resolved = if self.encode_url {
+            crate::encoding::encode_url(&self.url, &self.vars)
+        } else {
+            interpolate_url(&self.url, &self.vars)
+        };
+        let raw = resolved.trim();
+        if raw.is_empty() || raw.starts_with(['/', '\\', '?', '#']) {
+            return Err(Error::InvalidUrl);
+        }
+        let parsed = if crate::encoding::authority_start(raw).is_some() {
+            Url::parse(raw)
+        } else {
+            Url::parse(&format!("http://{raw}"))
+        };
+        parsed.map_err(|_| Error::InvalidUrl)
     }
 
     /// Build the GET upgrade with the same header and query auth as HTTP.

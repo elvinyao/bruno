@@ -482,6 +482,7 @@ pub fn editor(
                                 .suffix(" ms").speed(100)).changed();
                             ui.weak("0 disables the timeout");
                         });
+                        changed |= ui.checkbox(&mut settings.encode_url, "Encode URL").changed();
                         changed |= ui.checkbox(&mut settings.follow_redirects,"Follow redirects").changed();
                         ui.add_enabled_ui(settings.follow_redirects,|ui|{
                             ui.horizontal(|ui|{

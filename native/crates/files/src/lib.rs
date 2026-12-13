@@ -70,6 +70,7 @@ impl Default for Field {
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Settings {
+    pub encode_url: bool,
     pub timeout_ms: u64,
     pub follow_redirects: bool,
     pub max_redirects: usize,
@@ -79,6 +80,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            encode_url: false,
             timeout_ms: 0,
             follow_redirects: true,
             max_redirects: 5,
@@ -91,6 +93,7 @@ impl Settings {
     fn read(get: impl Fn(&str) -> Result<String>) -> Result<Self> {
         let mut settings = Self::default();
         for (key, value) in [
+            ("encodeUrl", &mut settings.encode_url),
             ("followRedirects", &mut settings.follow_redirects),
             (
                 "forwardAuthorizationHeader",
@@ -101,7 +104,7 @@ impl Settings {
             if !text.is_empty() {
                 *value = text
                     .parse()
-                    .map_err(|_| Invalid("expected a boolean redirect setting"))?;
+                    .map_err(|_| Invalid("expected a boolean request setting"))?;
             }
         }
         let timeout = get("timeout")?;

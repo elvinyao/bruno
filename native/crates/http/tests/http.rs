@@ -203,6 +203,38 @@ async fn json_escaping_bearer_and_post_redirect_to_get_with_session_cookies() {
 }
 
 #[tokio::test]
+async fn schemeless_hosts_and_bruno_url_encoding_on_wire() {
+    let (base, task) = server(vec![ok(), ok(), ok()]).await;
+    let client = Client::new();
+    let mut req = Request {
+        url: "{{host}}/a%2Fb/c:d?q=%20&flag&empty=&a={{v}}&next=https://a.test/#end".into(),
+        vars: [
+            ("host".into(), base.trim_start_matches("http://").into()),
+            ("v".into(), "a+b=c&d".into()),
+        ]
+        .into(),
+        ..Request::default()
+    };
+    client.execute(req.clone()).await.unwrap();
+    req.encode_url = true;
+    client.execute(req.clone()).await.unwrap();
+    req.url = "{{host}}/x?page=1&key=old&key=duplicate".into();
+    req.auth = Auth::ApiKey {
+        name: "key".into(),
+        value: "A+B/C=".into(),
+        location: ApiKeyLocation::Query,
+    };
+    client.execute(req).await.unwrap();
+    let sent = task.await.unwrap();
+    assert_eq!(
+        sent[0].line,
+        "GET /a%2Fb/c:d?q=%20&flag&empty=&a=a%2Bb%3Dc%26d&next=https://a.test/ HTTP/1.1"
+    );
+    assert_eq!(sent[1].line, "GET /a%2Fb/c%3Ad?q=%2520&flag&empty=&a=a%2Bb%3Dc%26d&next=https%3A%2F%2Fa.test%2F%23end HTTP/1.1");
+    assert_eq!(sent[2].line, "GET /x?page=1&key=A%2BB%2FC%3D HTTP/1.1");
+}
+
+#[tokio::test]
 async fn form_and_query_api_key_survive_as_encoded_fields() {
     let (base, task) = server(vec![ok()]).await;
     let req = Request {

@@ -32,8 +32,10 @@
 mod interpolate;
 mod network;
 pub use network::{Protocol, Socket};
+mod encoding;
 mod oauth1;
 mod pac;
+pub use encoding::encode_component;
 mod request;
 mod upload;
 

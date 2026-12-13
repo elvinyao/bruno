@@ -368,6 +368,7 @@ impl Engine {
 
 fn transport(req: &Request) -> bruno_http::Request {
     bruno_http::Request {
+        encode_url: req.settings.encode_url,
         timeout: std::time::Duration::from_millis(req.settings.timeout_ms),
         max_redirects: if req.settings.follow_redirects {
             req.settings.max_redirects
@@ -570,7 +571,11 @@ fn load_scopes(
     }
     overlay_headers(&mut state.headers, &req.headers);
     state.scopes.request.extend(pairs(&req.vars));
-    for (name, value) in pairs(&req.path_params) {
+    let path_vars = req.settings.encode_url.then(|| variables(state));
+    for (name, mut value) in pairs(&req.path_params) {
+        if let Some(vars) = &path_vars {
+            value = bruno_http::encode_component(&bruno_http::interpolate(&value, vars));
+        }
         let key = format!(":{name}");
         let (url, tail) = state
             .url

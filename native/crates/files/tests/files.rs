@@ -42,6 +42,7 @@ fn edit_http_settings_preserves_other_keys_and_roundtrips() {
     for (name, input) in [("req.bru", BRU), ("req.yml", YAML)] {
         let (_dir, mut d) = doc(name, input);
         d.request.settings = Settings {
+            encode_url: d.request.settings.encode_url,
             timeout_ms: 1250,
             follow_redirects: false,
             max_redirects: 2,
@@ -51,6 +52,8 @@ fn edit_http_settings_preserves_other_keys_and_roundtrips() {
         if input.contains("encodeUrl: true") {
             assert!(updated.contains("encodeUrl: true"));
         }
+        d.request.settings.encode_url = !d.request.settings.encode_url;
+        save(&mut d);
         d.request.settings = Settings::default();
         save(&mut d);
     }
