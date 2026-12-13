@@ -3,7 +3,7 @@
 //! In Auth, select oauth2 or inherit, then Review OAuth 2.0 settings to
 //! resolve collection, folder, environment, dotenv and request variables.
 //! Review is local and skips pre-request scripts. Send uses the resolved
-//! settings after scripts. Select Get token or Sign in via browser first.
+//! settings after scripts. Browser sign-in always requires an explicit click.
 //!
 //! - client_credentials sends scope and credentials as a form or Basic.
 //! - password exchanges resource owner credentials using the token endpoint.
@@ -18,9 +18,10 @@
 //!
 //! Tokens are shared in memory by resolved credentials and scope until
 //! cleared or the session changes. The runner reuses tokens for matching accounts.
-//! Auto-fetch/refresh flags are preserved but only Auth buttons contact
-//! providers. Other grants, custom callback schemes and additional
-//! parameter blocks are unsupported.
+//! On Send or GraphQL introspection, auto_refresh_token (default false)
+//! prefers a refresh grant for expired tokens. Otherwise auto_fetch_token
+//! (default true) fetches missing or expired tokens for non-browser grants.
+//! Other grants, custom callback schemes and additional parameters are unsupported.
 mod callback;
 #[cfg(test)]
 mod tests;
@@ -37,7 +38,10 @@ use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
     time::{Duration, Instant},
 };
 
@@ -49,18 +53,24 @@ struct Key {
     fingerprint: [u8; 32],
 }
 
-type Slot = Arc<tokio::sync::Mutex<Option<Token>>>;
+#[derive(Default)]
+struct Slot {
+    token: tokio::sync::Mutex<Option<Token>>,
+    completed: AtomicUsize,
+}
 
 #[derive(Default, Clone)]
-pub struct Tokens(Arc<Mutex<HashMap<Key, Slot>>>);
+pub struct Tokens(Arc<Mutex<HashMap<Key, Arc<Slot>>>>);
 
 pub struct Account {
     settings: Settings,
-    slot: Slot,
+    slot: Arc<Slot>,
 }
 
 struct Settings {
     network: bruno_http::Network,
+    auto_fetch: bool,
+    auto_refresh: bool,
     authorization: Option<Url>,
     resource_owner: Option<(String, String)>,
     token: Url,
@@ -171,6 +181,12 @@ impl Tokens {
             );
         }
         let get = |name: &str| values.get(name).map(String::as_str).unwrap_or("");
+        let flag = |name: &str, default: bool| match get(name) {
+            "" => Ok(default),
+            "true" => Ok(true),
+            "false" => Ok(false),
+            _ => bail!("Expected true or false for OAuth {name}"),
+        };
         let authorization = match get("grant_type") {
             "authorization_code" => {
                 Some(endpoint(get("authorization_url")).context("Authorization URL")?)
@@ -226,6 +242,8 @@ impl Tokens {
         );
         let settings = Settings {
             network: Default::default(),
+            auto_fetch: authorization.is_none() && flag("auto_fetch_token", true)?,
+            auto_refresh: flag("auto_refresh_token", false)?,
             authorization,
             resource_owner,
             token,
@@ -282,13 +300,31 @@ impl Account {
 
     fn lock(&self) -> Result<tokio::sync::MutexGuard<'_, Option<Token>>> {
         self.slot
+            .token
             .try_lock()
             .ok()
             .context("OAuth token operation in progress")
     }
 
-    pub fn placement(&self) -> Result<Auth> {
-        let slot = self.lock()?;
+    /// A send owns its exchange future. Aborting it releases the lock so a
+    /// waiting send can take over. Concurrent sends reuse a completed attempt,
+    /// including a failure, instead of each retrying the same failed exchange.
+    pub async fn placement(&self) -> Result<Auth> {
+        let completed = self.slot.completed.load(Ordering::Relaxed);
+        let mut slot = self.slot.token.lock().await;
+        if slot.as_ref().is_none_or(Token::expired)
+            && self.slot.completed.load(Ordering::Relaxed) == completed
+        {
+            let refresh = slot
+                .as_ref()
+                .and_then(|token| token.refresh.as_deref())
+                .filter(|_| self.settings.auto_refresh);
+            if refresh.is_some() || self.settings.auto_fetch {
+                let result = self.settings.automatic(refresh).await;
+                self.slot.completed.fetch_add(1, Ordering::Relaxed);
+                *slot = Some(result?);
+            }
+        }
         let token = slot
             .as_ref()
             .context("Open Auth and get an OAuth 2.0 token first")?;
@@ -321,28 +357,21 @@ impl Account {
     async fn fetch(&self, open: impl FnOnce(&Url) -> Result<()>) -> Result<()> {
         let mut slot = self.lock()?;
         let settings = &self.settings;
-        let mut form = vec![];
-        if let Some(authorization) = &settings.authorization {
+        let token = if let Some(authorization) = &settings.authorization {
             let code = callback::authorize(settings, authorization.clone(), open).await?;
-            form.push(("grant_type", "authorization_code".into()));
-            form.push(("code", code.value));
-            form.push(("redirect_uri", code.redirect));
+            let mut form = vec![
+                ("grant_type", "authorization_code".into()),
+                ("code", code.value),
+                ("redirect_uri", code.redirect),
+            ];
             if let Some(verifier) = code.verifier {
                 form.push(("code_verifier", verifier));
             }
+            settings.exchange(&settings.token, form, None).await?
         } else {
-            if let Some((username, password)) = &settings.resource_owner {
-                form.push(("grant_type", "password".into()));
-                form.push(("username", username.clone()));
-                form.push(("password", password.clone()));
-            } else {
-                form.push(("grant_type", "client_credentials".into()));
-            }
-            if !settings.scope.is_empty() {
-                form.push(("scope", settings.scope.clone()));
-            }
-        }
-        *slot = Some(settings.exchange(&settings.token, form, None).await?);
+            settings.non_interactive().await?
+        };
+        *slot = Some(token);
         Ok(())
     }
 
@@ -352,20 +381,46 @@ impl Account {
             .as_ref()
             .and_then(|t| t.refresh.as_deref())
             .context("No refresh token available")?;
-        let form = vec![
-            ("grant_type", "refresh_token".into()),
-            ("refresh_token", previous.to_owned()),
-        ];
-        *slot = Some(
-            self.settings
-                .exchange(&self.settings.refresh, form, Some(previous))
-                .await?,
-        );
+        *slot = Some(self.settings.refresh_token(previous).await?);
         Ok(())
     }
 }
 
 impl Settings {
+    async fn automatic(&self, refresh: Option<&str>) -> Result<Token> {
+        if let Some(previous) = refresh {
+            let result = self.refresh_token(previous).await;
+            if result.is_ok() || !self.auto_fetch {
+                return result;
+            }
+        }
+        self.non_interactive().await
+    }
+
+    async fn non_interactive(&self) -> Result<Token> {
+        ensure!(self.authorization.is_none(), "Sign in via browser first");
+        let mut form = vec![];
+        if let Some((username, password)) = &self.resource_owner {
+            form.push(("grant_type", "password".into()));
+            form.push(("username", username.clone()));
+            form.push(("password", password.clone()));
+        } else {
+            form.push(("grant_type", "client_credentials".into()));
+        }
+        if !self.scope.is_empty() {
+            form.push(("scope", self.scope.clone()));
+        }
+        self.exchange(&self.token, form, None).await
+    }
+
+    async fn refresh_token(&self, previous: &str) -> Result<Token> {
+        let form = vec![
+            ("grant_type", "refresh_token".into()),
+            ("refresh_token", previous.to_owned()),
+        ];
+        self.exchange(&self.refresh, form, Some(previous)).await
+    }
+
     async fn exchange(
         &self,
         endpoint: &Url,

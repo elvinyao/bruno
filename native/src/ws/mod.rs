@@ -176,7 +176,12 @@ impl Workspace {
                         rt,
                         ui.ctx(),
                         &self.doc.request,
-                        root,
+                        root.filter(|dir| {
+                            self.doc
+                                .path
+                                .as_ref()
+                                .is_none_or(|path| path.starts_with(dir))
+                        }),
                         self.doc.path.as_deref(),
                         selection,
                     ));
@@ -222,6 +227,12 @@ impl Workspace {
                     .clicked()
                     {
                         self.headers = true;
+                    }
+                    if transport::supported_auth(&req.auth_type) {
+                        ui.colored_label(MUTED, format!("Auth · {}", req.auth_type));
+                    } else {
+                        ui.colored_label(RED, "Unsupported auth")
+                            .on_hover_text(&req.auth_type);
                     }
                     if !self.headers {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

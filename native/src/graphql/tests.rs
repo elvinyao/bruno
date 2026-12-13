@@ -6,6 +6,13 @@ use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
 async fn mock(response: Value) -> Result<(String, JoinHandle<Result<(String, String)>>)> {
+    mock_body("application/json", response.to_string()).await
+}
+
+async fn mock_body(
+    mime: &'static str,
+    data: String,
+) -> Result<(String, JoinHandle<Result<(String, String)>>)> {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
     let url = format!("http://{}/graphql", listener.local_addr()?);
     let task = tokio::spawn(async move {
@@ -26,9 +33,8 @@ async fn mock(response: Value) -> Result<(String, JoinHandle<Result<(String, Str
         }
         let mut body = vec![0; length];
         read.read_exact(&mut body).await?;
-        let data = response.to_string();
         let reply = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{data}", data.len()
+            "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{data}", data.len()
         );
         socket.write_all(reply.as_bytes()).await?;
         Ok((headers, String::from_utf8(body)?))
@@ -142,7 +148,6 @@ fn graphql_operation_validation() -> Result<()> {
         ("POST", document, "Read", "[]", "object"),
         ("POST", document, "Read", "{broken", "JSON"),
         ("POST", "query A { a } query A { b }", "A", "", "Duplicate"),
-        ("POST", "subscription Live { a }", "", "", "streaming"),
     ] {
         let mut wire = bruno_http::Request {
             method: method.into(),
@@ -207,5 +212,37 @@ async fn graphql_introspection_shares_auth_but_skips_scripts() -> Result<()> {
     assert_eq!(member.signature, "people(id: ID): [Person]!");
     assert_eq!(member.target.as_deref(), Some("Person"));
     assert!(Schema::parse(200, br#"{"errors":[{"message":"disabled"}]}"#).is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn subscription_negotiates_sse_and_streams_the_selected_operation() -> Result<()> {
+    use std::sync::{Arc, Mutex};
+    let events = "event: next\ndata: {\"data\":{\"a\":1}}\n\nevent: complete\ndata:\n\n";
+    let (url, wire) = mock_body("text/event-stream", events.into()).await?;
+    let mut req = request(url);
+    req.graphql.query = "query One { a } subscription Two { a }".into();
+    req.graphql.variables.clear();
+    req.headers.push(Field {
+        name: "accept".into(),
+        value: "application/json".into(),
+        enabled: true,
+    });
+    let mut engine = Engine::new()?;
+    let received = Arc::new(Mutex::new(Vec::new()));
+    let capture = received.clone();
+    engine.on_sse = Some(Arc::new(move |_, bytes| {
+        capture.lock().unwrap().extend_from_slice(bytes)
+    }));
+    let reply = engine.send(req, None, None, Default::default()).await?;
+    let (headers, body) = wire.await??;
+    assert_eq!(headers.to_lowercase().matches("accept: ").count(), 1);
+    assert!(headers.to_lowercase().contains("accept: text/event-stream"));
+    assert_eq!(
+        serde_json::from_str::<Value>(&body)?["operationName"],
+        "Two"
+    );
+    assert_eq!(*received.lock().unwrap(), events.as_bytes());
+    assert_eq!(reply.raw, events.as_bytes());
     Ok(())
 }

@@ -43,6 +43,36 @@ fn payload(value: &Value, name: String) -> Result<Payload> {
     })
 }
 
+fn auth(node: &Value) -> Result<(String, Vec<Field>)> {
+    let mode = match node {
+        Value::Null => "none",
+        Value::String(mode) => mode.as_str(),
+        Value::Mapping(_) => node
+            .get("type")
+            .unwrap_or(&node["mode"])
+            .as_str()
+            .context("Missing WebSocket authorization type")?,
+        _ => bail!("Invalid WebSocket authorization"),
+    };
+    let keys: &[&str] = match mode {
+        "basic" => &["username", "password"],
+        "bearer" => &["token"],
+        "apikey" | "apiKey" => &["key", "value", "placement"],
+        _ => &[],
+    };
+    let mut fields = Vec::new();
+    for &key in keys {
+        if let Some(value) = node.get(key) {
+            fields.push(Field {
+                name: key.into(),
+                value: scalar(value)?,
+                enabled: true,
+            });
+        }
+    }
+    Ok((mode.into(), fields))
+}
+
 pub(super) fn parse(source: &str) -> Result<Request> {
     let root: Value = serde_yaml_ng::from_str(source)?;
     let ws = &root["websocket"];
@@ -50,11 +80,27 @@ pub(super) fn parse(source: &str) -> Result<Request> {
         root["info"]["type"] == "websocket" && ws.is_mapping(),
         "Expected a WebSocket request"
     );
+    let (auth_type, auth) = auth(&ws["auth"])?;
+    let mut scripts = list(&root["runtime"]["scripts"])?
+        .iter()
+        .filter(|row| row["type"] == "before-request" && row["disabled"] != true);
+    let pre_script = scripts
+        .next()
+        .map(|row| scalar(&row["code"]))
+        .transpose()?
+        .unwrap_or_default();
+    ensure!(
+        scripts.next().is_none(),
+        "Duplicate WebSocket pre-request script"
+    );
     let mut request = Request {
         name: scalar(&root["info"]["name"])?,
         url: scalar(&ws["url"])?,
         headers: fields(&ws["headers"])?,
         vars: fields(&root["runtime"]["variables"])?,
+        auth_type,
+        auth,
+        pre_script,
         messages: Vec::new(),
         selected: 0,
     };

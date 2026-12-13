@@ -95,7 +95,7 @@ impl Controls<'_> {
         if req.auth_type == "inherit" {
             return false;
         }
-        ui.weak("Tokens stay in memory. Fetch and refresh are manual.");
+        ui.weak("Tokens stay in memory. Browser sign-in is always manual.");
         ui.separator();
         edit(ui, &mut req.auth)
     }
@@ -118,6 +118,13 @@ impl Controls<'_> {
                 "Refresh provider · {}",
                 settings.refresh.origin().ascii_serialization()
             ));
+        }
+        if settings.auto_fetch || settings.auto_refresh {
+            ui.weak(match (settings.auto_fetch, settings.auto_refresh) {
+                (true, true) => "On send · Fetch missing tokens and refresh expired tokens",
+                (true, false) => "On send · Fetch missing or expired tokens",
+                _ => "On send · Refresh expired tokens when a refresh token is available",
+            });
         }
         let (present, refresh) = match account.lock() {
             Ok(slot) => {
@@ -218,7 +225,7 @@ pub fn defaults() -> Vec<Field> {
         field("token_source", "access_token"),
         field("token_placement", "header"),
         field("token_header_prefix", "Bearer"),
-        field("auto_fetch_token", "false"),
+        field("auto_fetch_token", "true"),
         field("auto_refresh_token", "false"),
     ]
 }
@@ -333,6 +340,24 @@ fn edit(ui: &mut Ui, fields: &mut Vec<Field>) -> bool {
                 changed |= input(ui, fields, "username", "Username", "", &[]);
                 changed |= input(ui, fields, "password", "Password", "", &[]);
             }
+            if value(fields, "grant_type", "") != "authorization_code" {
+                changed |= input(
+                    ui,
+                    fields,
+                    "auto_fetch_token",
+                    "Auto-fetch on send",
+                    "true",
+                    &["true", "false"],
+                );
+            }
+            changed |= input(
+                ui,
+                fields,
+                "auto_refresh_token",
+                "Auto-refresh on expiry",
+                "false",
+                &["true", "false"],
+            );
             for (key, label) in [
                 ("access_token_url", "Token URL"),
                 ("refresh_token_url", "Refresh URL"),

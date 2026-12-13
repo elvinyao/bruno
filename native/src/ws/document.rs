@@ -33,6 +33,9 @@ pub(super) struct Request {
     pub url: String,
     pub headers: Vec<Field>,
     pub vars: Vec<Field>,
+    pub auth_type: String,
+    pub auth: Vec<Field>,
+    pub pre_script: String,
     pub messages: Vec<Payload>,
     pub selected: usize,
 }
@@ -44,6 +47,9 @@ impl Default for Request {
             url: String::new(),
             headers: Vec::new(),
             vars: Vec::new(),
+            auth_type: "inherit".into(),
+            auth: Vec::new(),
+            pre_script: String::new(),
             messages: vec![Payload::default()],
             selected: 0,
         }

@@ -1,3 +1,5 @@
+mod auth;
+
 use super::*;
 use anyhow::Result;
 use eframe::egui;

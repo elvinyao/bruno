@@ -1,4 +1,5 @@
 use super::*;
+mod automatic;
 use crate::engine::Engine;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use bruno_files::Request;
@@ -72,8 +73,8 @@ async fn inherited_client_credentials_refresh_and_placement() -> Result<()> {
         header: Custom
       source: access_token
     settings:
-      autoFetchToken: true
-      autoRefreshToken: true
+      autoFetchToken: false
+      autoRefreshToken: false
 "#,
     )?;
     fs::write(root.join(".env"), "TEST_CLIENT=dummy\n")?;
@@ -313,8 +314,8 @@ async fn declined_or_cancelled_browser_flow_releases_listener_and_slot() -> Resu
     Ok(())
 }
 
-#[test]
-fn token_scope_and_error_handling() -> Result<()> {
+#[tokio::test]
+async fn token_scope_and_error_handling() -> Result<()> {
     let tokens = Tokens::default();
     let mut fields = defaults();
     fields.extend([
@@ -333,7 +334,7 @@ fn token_scope_and_error_handling() -> Result<()> {
     let account = tokens.account(&fields, &vars, None, &Selection::default())?;
     *account.lock()? = Some(Token::parse(br#"{"access_token":"test"}"#, None)?);
     assert!(
-        matches!(account.placement()?,Auth::ApiKey {name,value,..} if name=="Authorization" && value=="Bearer test")
+        matches!(account.placement().await?,Auth::ApiKey {name,value,..} if name=="Authorization" && value=="Bearer test")
     );
     let selected = Selection {
         environment: Some("other.yml".into()),
@@ -341,8 +342,8 @@ fn token_scope_and_error_handling() -> Result<()> {
     };
     assert!(tokens
         .account(&fields, &vars, None, &selected)?
-        .placement()
-        .is_err());
+        .lock()?
+        .is_none());
     fields.push(Field {
         name: "scope".into(),
         value: "other".into(),
@@ -350,8 +351,8 @@ fn token_scope_and_error_handling() -> Result<()> {
     });
     assert!(tokens
         .account(&fields, &vars, None, &Selection::default())?
-        .placement()
-        .is_err());
+        .lock()?
+        .is_none());
     assert!(Token::parse(br#"{"access_token":"test","expires_in":"bad"}"#, None).is_err());
     assert!(endpoint("http://issuer.example.test/token").is_err());
     assert!(endpoint("https://user:dummy@issuer.example.test/token").is_err());
@@ -418,8 +419,8 @@ async fn password_grant_roundtrip_and_runner_scope() -> Result<()> {
         saved.vars[0].value = "another-account".into();
         assert!(run
             .review_oauth(&saved, Some(root), Some(&path), Selection::default())?
-            .placement()
-            .is_err());
+            .lock()?
+            .is_none());
     }
     Ok(())
 }

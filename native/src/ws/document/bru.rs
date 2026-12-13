@@ -79,13 +79,17 @@ fn rows(inner: &str, replacing: bool) -> Result<Vec<Field>> {
 }
 
 fn scalar<'a>(inner: &'a str, key: &str) -> Result<&'a str> {
+    optional_scalar(inner, key)?.context("Missing WebSocket field")
+}
+
+fn optional_scalar<'a>(inner: &'a str, key: &str) -> Result<Option<&'a str>> {
     let mut values = inner
         .lines()
         .filter_map(|line| line.trim().split_once(':'))
         .filter(|(k, _)| k.trim() == key);
-    let value = values.next().context("Missing WebSocket field")?.1.trim();
+    let value = values.next().map(|(_, v)| v.trim());
     ensure!(
-        values.next().is_none() && value != "'''",
+        values.next().is_none() && value != Some("'''"),
         "Expected one single-line {key}"
     );
     Ok(value)
@@ -105,11 +109,28 @@ pub(super) fn parse(source: &str) -> Result<Request> {
         "Expected a WebSocket request"
     );
     let ws = one("ws")?.context("Missing ws block")?;
+    let auth_type = optional_scalar(ws, "auth")?.unwrap_or("none");
+    let auth = match auth_type {
+        "basic" | "bearer" | "apikey" | "apiKey" => {
+            let block = format!("auth:{auth_type}");
+            rows(one(&block)?.unwrap_or_default(), false)?
+        }
+        _ => Vec::new(),
+    };
+    let pre_script = one("script:pre-request")?
+        .unwrap_or_default()
+        .lines()
+        .map(|line| line.strip_prefix("  ").unwrap_or(line))
+        .collect::<Vec<_>>()
+        .join("\n");
     let mut request = Request {
         name: scalar(meta, "name")?.into(),
         url: scalar(ws, "url")?.into(),
         headers: rows(one("headers")?.unwrap_or_default(), false)?,
         vars: rows(one("vars:pre-request")?.unwrap_or_default(), false)?,
+        auth_type: auth_type.into(),
+        auth,
+        pre_script,
         messages: Vec::new(),
         selected: 0,
     };

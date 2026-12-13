@@ -2,7 +2,7 @@ use super::document::{Payload, Request};
 use crate::workspace::Selection;
 use anyhow::{bail, ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use bruno_files::Field;
+use bruno_files::{Field, Scope};
 use bruno_http::{interpolate, CancellationToken};
 use eframe::egui;
 use futures_util::{SinkExt, StreamExt};
@@ -172,8 +172,14 @@ impl Session {
         };
         let setup = Setup {
             url: request.url.clone(),
-            headers: request.headers.clone(),
-            vars: request.vars.clone(),
+            request: Scope {
+                headers: request.headers.clone(),
+                vars: request.vars.clone(),
+                auth_type: request.auth_type.clone(),
+                auth: request.auth.clone(),
+                pre_script: request.pre_script.clone(),
+                ..Default::default()
+            },
             root: root.map(Path::to_owned),
             path: path.map(Path::to_owned),
             selection: selection.clone(),
@@ -226,74 +232,245 @@ impl Session {
 
 struct Setup {
     url: String,
-    headers: Vec<Field>,
-    vars: Vec<Field>,
+    request: Scope,
     root: Option<PathBuf>,
     path: Option<PathBuf>,
     selection: Selection,
 }
 
-fn pairs(fields: Vec<Field>) -> impl Iterator<Item = (String, String)> {
+fn pairs(fields: &[Field]) -> impl Iterator<Item = (String, String)> + '_ {
     fields
-        .into_iter()
+        .iter()
         .filter(|f| f.enabled)
-        .map(|f| (f.name, f.value))
+        .map(|f| (f.name.clone(), f.value.clone()))
 }
 
-fn overlay(headers: &mut Vec<Field>, layer: Vec<Field>) {
-    headers.retain(|h| !layer.iter().any(|f| f.name.eq_ignore_ascii_case(&h.name)));
-    headers.extend(layer);
+fn overlay(headers: &mut Vec<(String, String)>, layer: &[Field]) {
+    headers.retain(|(name, _)| !layer.iter().any(|f| f.name.eq_ignore_ascii_case(name)));
+    headers.extend(pairs(layer));
+}
+
+fn reserved(name: &HeaderName) -> bool {
+    matches!(
+        name.as_str(),
+        "sec-websocket-version"
+            | "sec-websocket-key"
+            | "sec-websocket-extensions"
+            | "connection"
+            | "upgrade"
+            | "host"
+            | "transfer-encoding"
+            | "content-length"
+    )
+}
+
+pub(super) fn supported_auth(mode: &str) -> bool {
+    matches!(
+        mode,
+        "none" | "inherit" | "basic" | "bearer" | "apikey" | "apiKey"
+    )
+}
+
+// Apply the selected credential last, replacing any same-name header or
+// query parameter. Do not include interpolated credential values in errors.
+fn authorize(
+    scope: &Scope,
+    vars: &Variables,
+    url: &mut Url,
+) -> Result<Option<(HeaderName, HeaderValue)>> {
+    let field = |key: &str| -> Result<String> {
+        let mut fields = scope.auth.iter().filter(|f| f.enabled && f.name == key);
+        let raw = fields.next().map(|f| f.value.as_str()).unwrap_or_default();
+        ensure!(
+            fields.next().is_none(),
+            "Duplicate WebSocket auth field {key}"
+        );
+        let value = interpolate(raw, vars);
+        ensure!(
+            !value.contains("{{"),
+            "Unresolved variable in WebSocket auth field {key}"
+        );
+        Ok(value)
+    };
+    let (name, value) = match scope.auth_type.as_str() {
+        "none" | "inherit" => return Ok(None),
+        "basic" => {
+            let username = field("username")?;
+            let password = field("password")?;
+            ensure!(
+                !username.contains(':') && (!username.is_empty() || !password.is_empty()),
+                "Invalid WebSocket Basic credentials"
+            );
+            let encoded = STANDARD.encode(format!("{username}:{password}"));
+            (http::header::AUTHORIZATION, format!("Basic {encoded}"))
+        }
+        "bearer" => {
+            let token = field("token")?;
+            ensure!(!token.trim().is_empty(), "Missing WebSocket Bearer token");
+            (http::header::AUTHORIZATION, format!("Bearer {token}"))
+        }
+        "apikey" | "apiKey" => {
+            let name = field("key")?;
+            let value = field("value")?;
+            ensure!(
+                !name.trim().is_empty() && !value.is_empty(),
+                "Missing WebSocket API key name or value"
+            );
+            match field("placement")?.as_str() {
+                "query" | "queryparams" => {
+                    if url.query_pairs().any(|(key, _)| key == name) {
+                        let original = url.clone();
+                        url.query_pairs_mut()
+                            .clear()
+                            .extend_pairs(original.query_pairs().filter(|(key, _)| key != &name));
+                    }
+                    url.query_pairs_mut().append_pair(&name, &value);
+                    return Ok(None);
+                }
+                "" | "header" | "headers" => {
+                    let key = HeaderName::from_bytes(name.as_bytes())
+                        .context("Invalid WebSocket API key header")?;
+                    ensure!(
+                        !reserved(&key) && key != "sec-websocket-protocol",
+                        "Reserved WebSocket API key header"
+                    );
+                    (key, value)
+                }
+                _ => bail!("Unsupported WebSocket API key placement"),
+            }
+        }
+        other => bail!("Unsupported WebSocket authorization: {other}"),
+    };
+    let mut value =
+        HeaderValue::from_str(&value).context("Invalid WebSocket authorization header")?;
+    value.set_sensitive(true);
+    Ok(Some((name, value)))
 }
 
 impl Setup {
-    fn prepare(self) -> Result<(Handshake, Variables)> {
-        let mut vars = Variables::new();
-        let mut headers = Vec::new();
-        if let Some(root) = self.root {
-            if let Some(name) = self.selection.environment {
+    fn load_scopes(&self) -> Result<(bruno_script::State, Vec<Scope>)> {
+        let mut state = bruno_script::State {
+            url: self.url.clone(),
+            method: "GET".into(),
+            ..Default::default()
+        };
+        let mut scopes = Vec::new();
+        if let Some(root) = self.root.as_deref() {
+            state.scopes.collection_name =
+                root.file_name().map(|s| s.to_string_lossy().into_owned());
+            if let Some(name) = self.selection.environment.as_deref() {
                 ensure!(
                     Path::new(&name).file_name() == Some(name.as_ref()),
                     "Invalid environment name"
                 );
-                vars.extend(pairs(bruno_files::read_environment(
+                state.scopes.env_name = Path::new(&name)
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned());
+                state.env.extend(pairs(&bruno_files::read_environment(
                     &root.join("environments").join(name),
                 )?));
             }
             let filename = self.selection.dotenv.as_deref().unwrap_or(".env");
             if self.selection.dotenv.is_some() || root.join(filename).try_exists()? {
-                for (name, value) in pairs(bruno_files::read_active_dotenv(&root, filename)?) {
-                    vars.insert(format!("process.env.{name}"), value);
+                for (name, value) in pairs(&bruno_files::read_active_dotenv(root, filename)?) {
+                    state.vars.insert(format!("process.env.{name}"), value);
                 }
             }
-            let scopes = match self.path {
-                Some(path) => bruno_files::read_inheritance(&root, &path)?,
-                None => vec![bruno_files::read_collection(&root)?],
+            scopes = match self.path.as_deref() {
+                Some(path) => bruno_files::read_inheritance(root, path)?,
+                None => vec![bruno_files::read_collection(root)?],
             };
-            for scope in scopes {
-                vars.extend(pairs(scope.vars));
-                overlay(&mut headers, scope.headers);
+            let collection = [
+                "collection.bru",
+                "opencollection.yml",
+                "opencollection.yaml",
+            ]
+            .iter()
+            .any(|name| root.join(name).is_file());
+            for (index, scope) in scopes.iter().enumerate() {
+                if index == 0 && collection {
+                    state.scopes.collection.extend(pairs(&scope.vars));
+                } else {
+                    state.scopes.folder.extend(pairs(&scope.vars));
+                }
+                overlay(&mut state.headers, &scope.headers);
             }
         }
-        vars.extend(pairs(self.vars));
-        overlay(&mut headers, self.headers);
-        let url = resolve_url(&self.url, &vars)?;
+        state.scopes.request.extend(pairs(&self.request.vars));
+        overlay(&mut state.headers, &self.request.headers);
+        Ok((state, scopes))
+    }
+
+    fn prepare(self, log: &Log, cancel: &CancellationToken) -> Result<(Handshake, Variables)> {
+        let (mut state, scopes) = self.load_scopes()?;
+        ensure!(!cancel.is_cancelled(), "Connection cancelled");
+        let auth = if self.request.auth_type == "inherit" {
+            scopes
+                .iter()
+                .rev()
+                .find(|s| !matches!(s.auth_type.as_str(), "" | "inherit"))
+                .unwrap_or(&self.request)
+        } else {
+            &self.request
+        };
+        ensure!(
+            supported_auth(&auth.auth_type),
+            "Unsupported WebSocket authorization: {}",
+            auth.auth_type
+        );
+        if self.request.auth_type == "inherit" {
+            let mode = if auth.auth_type == "inherit" {
+                "none"
+            } else {
+                &auth.auth_type
+            };
+            log.info(&format!("Inherited auth · {mode}"));
+        }
+        let modules = self.root.as_deref().filter(|_| self.selection.modules);
+        let phases = scopes
+            .iter()
+            .map(|scope| ("Inherited", scope))
+            .chain([("Request", &self.request)]);
+        for (phase, scope) in phases {
+            if scope.pre_script.trim().is_empty() {
+                continue;
+            }
+            ensure!(!cancel.is_cancelled(), "Connection cancelled");
+            let report = bruno_script::run_with_modules(&mut state, &scope.pre_script, modules)
+                .map_err(|_| {
+                    // Thrown values and console output may contain credentials.
+                    anyhow::anyhow!("{phase} pre-request script failed. Connection cancelled.")
+                })?;
+            ensure!(!cancel.is_cancelled(), "Connection cancelled");
+            log.info(&format!(
+                "{phase} pre-request script · {} passed · {} failed",
+                report.passed(),
+                report.failed()
+            ));
+        }
+        ensure!(
+            state.method.eq_ignore_ascii_case("GET") && state.body.is_empty(),
+            "WebSocket handshake requires GET with no body"
+        );
+        // Same precedence as bru.interpolate and the HTTP engine.
+        let mut vars = state.scopes.global_env;
+        vars.extend(state.scopes.collection);
+        vars.extend(state.env);
+        vars.extend(state.scopes.folder);
+        vars.extend(state.scopes.request);
+        vars.extend(state.vars);
+        let mut url = resolve_url(&state.url, &vars)?;
+        let credential = authorize(auth, &vars, &mut url)?;
         let mut request = url.as_str().into_client_request()?;
         let mut protocols = Vec::new();
-        for (name, value) in pairs(headers) {
+        for (name, value) in state.headers {
             let key = HeaderName::from_bytes(interpolate(&name, &vars).trim().as_bytes())
                 .context("Invalid header name")?;
             let value = interpolate(&value, &vars);
             match key.as_str() {
                 "sec-websocket-protocol" => protocols.push(value),
                 "sec-websocket-version" if value == "13" => (),
-                "sec-websocket-version"
-                | "sec-websocket-key"
-                | "sec-websocket-extensions"
-                | "connection"
-                | "upgrade"
-                | "host"
-                | "transfer-encoding"
-                | "content-length" => bail!("The WebSocket client manages {key}"),
+                _ if reserved(&key) => bail!("The WebSocket client manages {key}"),
                 _ => {
                     request.headers_mut().append(
                         key,
@@ -307,6 +484,9 @@ impl Setup {
                 "sec-websocket-protocol",
                 HeaderValue::from_str(&protocols.join(", "))?,
             );
+        }
+        if let Some((name, value)) = credential {
+            request.headers_mut().insert(name, value);
         }
         Ok((request, vars))
     }
@@ -377,7 +557,13 @@ async fn run(
     cancel: &CancellationToken,
 ) -> Result<()> {
     let connect = async {
-        let (request, vars) = tokio::task::spawn_blocking(move || setup.prepare()).await??;
+        let log = log.clone();
+        // Dropping a blocking task's JoinHandle does not cancel its work.
+        // Stop between script phases on cancellation or handshake timeout.
+        let preparing = cancel.child_token();
+        let _guard = preparing.clone().drop_guard();
+        let (request, vars) =
+            tokio::task::spawn_blocking(move || setup.prepare(&log, &preparing)).await??;
         let config = WebSocketConfig::default()
             .max_frame_size(Some(MAX_FRAME))
             .max_message_size(Some(MAX_FRAME));

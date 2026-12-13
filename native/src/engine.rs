@@ -181,7 +181,7 @@ impl Engine {
         let session = self.session.clone();
         let tokens = self.tokens.clone();
         let cache = self.client.clone();
-        let (client, wire) = tokio::task::spawn_blocking(move || {
+        let (client, wire, oauth) = tokio::task::spawn_blocking(move || {
             let mut state = State {
                 url: req.url.clone(),
                 ..Default::default()
@@ -196,11 +196,11 @@ impl Engine {
             )?;
             session.lock().unwrap().apply(&mut state);
             wire.vars = variables(&state);
-            wire.auth = resolve_auth(
+            let oauth = resolve_auth(
                 &tokens,
                 &req,
                 &scopes,
-                &wire.vars,
+                &mut wire,
                 root.as_deref(),
                 &selection,
             )?;
@@ -210,10 +210,10 @@ impl Engine {
             wire.body_kind = BodyKind::Json;
             wire.body = serde_json::json!({"query": graphql::INTROSPECTION}).to_string();
             let client = crate::network::client(&cache, root.as_deref(), &dotenv)?;
-            Ok::<_, anyhow::Error>((client, wire))
+            Ok::<_, anyhow::Error>((client, wire, oauth))
         })
         .await??;
-        let response = client.execute(wire).await?;
+        let response = execute(client, wire, oauth).await?;
         if response.truncated {
             bail!("GraphQL schema exceeded the response size limit");
         }
@@ -253,7 +253,7 @@ impl Engine {
         let uploads = self.uploads.clone();
         let tokens = self.tokens.clone();
         let cache = self.client.clone();
-        let (client, wire, mut state, mut log, scripts) = tokio::task::spawn_blocking(move || {
+        let (outgoing, mut state, mut log, scripts) = tokio::task::spawn_blocking(move || {
             let mut state = State {
                 url: req.url.clone(),
                 method: req.method.clone(),
@@ -291,11 +291,11 @@ impl Engine {
             wire.body = state.body.clone();
             wire.headers = state.headers.clone();
             wire.vars = variables(&state);
-            wire.auth = resolve_auth(
+            let oauth = resolve_auth(
                 &tokens,
                 &req,
                 &scopes,
-                &wire.vars,
+                &mut wire,
                 root.as_deref(),
                 &selection,
             )?;
@@ -328,12 +328,12 @@ impl Engine {
             };
             let scripts = response_scripts(req, scopes, root.as_deref())?;
             let client = crate::network::client(&cache, root.as_deref(), &dotenv)?;
-            Ok::<_, anyhow::Error>((client, wire, state, log, scripts))
+            Ok::<_, anyhow::Error>(((client, wire, oauth), state, log, scripts))
         })
         .await??;
-        let mut wire = wire;
+        let (client, mut wire, oauth) = outgoing;
         wire.on_sse.clone_from(&self.on_sse);
-        let response = client.execute(wire).await?;
+        let response = execute(client, wire, oauth).await?;
         let (reply, log, state) = tokio::task::spawn_blocking(move || {
             if response.truncated {
                 log.fail("Response truncated at 16 MiB. Scripts and tests skipped.");
@@ -423,20 +423,43 @@ fn resolve_auth(
     tokens: &crate::oauth2::Tokens,
     req: &Request,
     scopes: &[bruno_files::Scope],
-    vars: &BTreeMap<String, String>,
+    wire: &mut bruno_http::Request,
     root: Option<&Path>,
     selection: &Selection,
-) -> Result<bruno_http::Auth> {
+) -> Result<Option<crate::oauth2::Account>> {
     let (kind, fields) = effective_auth(req, scopes);
-    if kind == "oauth1" {
-        Ok(bruno_http::Auth::OAuth1(bruno_http::OAuth1::new(
-            pairs(fields),
-            root,
-        )))
-    } else if kind == "oauth2" {
-        tokens.account(fields, vars, root, selection)?.placement()
+    if kind == "oauth2" {
+        return Ok(Some(tokens.account(fields, &wire.vars, root, selection)?));
+    }
+    wire.auth = if kind == "oauth1" {
+        bruno_http::Auth::OAuth1(bruno_http::OAuth1::new(pairs(fields), root))
     } else {
-        auth(kind, fields)
+        auth(kind, fields)?
+    };
+    Ok(None)
+}
+
+// Only a dispatched request can trigger token I/O. Keep it in the same
+// cancellable future and timeout budget as the authenticated HTTP request.
+async fn execute(
+    client: Client,
+    mut wire: bruno_http::Request,
+    oauth: Option<crate::oauth2::Account>,
+) -> Result<bruno_http::Response> {
+    let Some(account) = oauth else {
+        return Ok(client.execute(wire).await?);
+    };
+    let account = account.with_network(client.network().clone());
+    let cancel = wire.cancel.clone();
+    let timeout = wire.timeout;
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(bruno_http::Error::Cancelled.into()),
+        _ = tokio::time::sleep(timeout), if !timeout.is_zero() => Err(bruno_http::Error::Timeout.into()),
+        result = async {
+            wire.auth = account.placement().await?;
+            Ok(client.execute(wire).await?)
+        } => result,
     }
 }
 

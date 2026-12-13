@@ -100,10 +100,14 @@ pub fn prepare(wire: &mut bruno_http::Request) -> Result<BodyKind> {
             .find(|op| op.name == selected)
             .context("Selected operation is missing from the GraphQL document")?
     };
-    ensure!(
-        op.kind != "subscription",
-        "GraphQL subscriptions require a streaming transport"
-    );
+    if op.kind == "subscription" {
+        // GraphQL over SSE, distinct connections mode. The normal HTTP
+        // observer owns streaming, cancellation and bounded previews.
+        wire.headers
+            .retain(|(name, _)| !name.eq_ignore_ascii_case("accept"));
+        wire.headers
+            .push(("Accept".into(), "text/event-stream".into()));
+    }
     wire.method = wire.method.trim().to_ascii_uppercase();
     match wire.method.as_str() {
         "GET" if op.kind == "mutation" => bail!("Use POST to send GraphQL mutations"),
