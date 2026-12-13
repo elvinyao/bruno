@@ -14,7 +14,7 @@ pub fn interpolate(text: &str, vars: &BTreeMap<String, String>) -> String {
     expand(text, vars, &mut Vec::new(), &mut 4096, Target::Text)
 }
 
-pub(crate) fn interpolate_json(text: &str, vars: &BTreeMap<String, String>) -> String {
+pub fn interpolate_json(text: &str, vars: &BTreeMap<String, String>) -> String {
     expand(text, vars, &mut Vec::new(), &mut 4096, Target::Json)
 }
 

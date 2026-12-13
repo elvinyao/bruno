@@ -1,3 +1,4 @@
+use crate::graphql::{self, Schema};
 use crate::response::{Body, Reply};
 use crate::workspace::Selection;
 use anyhow::{bail, Context, Result};
@@ -159,6 +160,47 @@ impl Engine {
         })
     }
 
+    // Schema discovery shares the active session and inherited auth. It
+    // must not execute a request's mutation scripts, tests or assertions.
+    pub async fn introspect(
+        &self,
+        req: Request,
+        root: Option<PathBuf>,
+        path: Option<PathBuf>,
+        selection: Selection,
+    ) -> Result<Schema> {
+        let session = self.session.clone();
+        let wire = tokio::task::spawn_blocking(move || {
+            let mut state = State {
+                url: req.url.clone(),
+                ..Default::default()
+            };
+            let mut wire = transport(&req);
+            load_scopes(
+                root.as_deref(),
+                path.as_deref(),
+                selection,
+                &req,
+                &mut state,
+                &mut wire,
+            )?;
+            session.lock().unwrap().apply(&mut state);
+            wire.vars = variables(&state);
+            wire.url = state.url;
+            wire.headers = state.headers;
+            wire.method = "POST".into();
+            wire.body_kind = BodyKind::Json;
+            wire.body = serde_json::json!({"query": graphql::INTROSPECTION}).to_string();
+            Ok::<_, anyhow::Error>(wire)
+        })
+        .await??;
+        let response = self.client.execute(wire).await?;
+        if response.truncated {
+            bail!("GraphQL schema exceeded the response size limit");
+        }
+        tokio::task::spawn_blocking(move || Schema::parse(response.status, &response.body)).await?
+    }
+
     pub async fn send(
         &self,
         req: Request,
@@ -172,7 +214,9 @@ impl Engine {
             let mut state = State {
                 url: req.url.clone(),
                 method: req.method.clone(),
-                body: if matches!(
+                body: if req.body_type == "graphql" {
+                    graphql::script_body(&req.graphql)
+                } else if matches!(
                     req.body_type.as_str(),
                     "none" | "formUrlEncoded" | "multipartForm" | "file"
                 ) {
@@ -186,16 +230,7 @@ impl Engine {
                 modules: root.clone().filter(|_| selection.modules),
                 ..Log::default()
             };
-            let mut wire = bruno_http::Request {
-                timeout: std::time::Duration::from_millis(req.settings.timeout_ms),
-                max_redirects: if req.settings.follow_redirects {
-                    req.settings.max_redirects
-                } else {
-                    0
-                },
-                forward_authorization: req.settings.forward_authorization,
-                ..Default::default()
-            };
+            let mut wire = transport(&req);
             let scopes = load_scopes(
                 root.as_deref(),
                 path.as_deref(),
@@ -215,6 +250,11 @@ impl Engine {
             wire.headers = state.headers.clone();
             wire.vars = variables(&state);
             wire.body_kind = match req.body_type.as_str() {
+                "graphql" => {
+                    let kind = graphql::prepare(&mut wire)?;
+                    state.body.clone_from(&wire.body);
+                    kind
+                }
                 "json" => BodyKind::Json,
                 "none" | "" | "text" => BodyKind::Text,
                 "formUrlEncoded" => BodyKind::Form(pairs(&req.form)),
@@ -272,6 +312,19 @@ impl Engine {
         .await?;
         self.session.lock().unwrap().commit(&log, &state);
         Ok(reply)
+    }
+}
+
+fn transport(req: &Request) -> bruno_http::Request {
+    bruno_http::Request {
+        timeout: std::time::Duration::from_millis(req.settings.timeout_ms),
+        max_redirects: if req.settings.follow_redirects {
+            req.settings.max_redirects
+        } else {
+            0
+        },
+        forward_authorization: req.settings.forward_authorization,
+        ..Default::default()
     }
 }
 

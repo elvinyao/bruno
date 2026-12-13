@@ -432,9 +432,10 @@ impl<'a> Bru<'a> {
 
 pub(super) fn request(text: &str) -> Result<Request> {
     let file = Bru::parse(text)?;
-    check_protocol(&file.scalar("meta", "type", "http")?)?;
-    if file.scalar("meta", "type", "http")? != "http" {
-        return Err(Unsupported("expected HTTP meta.type"));
+    let kind = file.scalar("meta", "type", "http")?;
+    check_protocol(&kind)?;
+    if !matches!(kind.as_str(), "http" | "graphql") {
+        return Err(Unsupported("expected HTTP or GraphQL meta.type"));
     }
     let http = file.http()?.name;
     let method = if http == "http" {
@@ -445,7 +446,19 @@ pub(super) fn request(text: &str) -> Result<Request> {
     if method.is_empty() {
         return Err(Invalid("missing HTTP method"));
     }
-    let body_type = file.scalar(http, "body", "none")?;
+    let mut body_type = file.scalar(http, "body", "none")?;
+    if kind == "graphql" && body_type == "none" {
+        body_type = kind;
+    }
+    let graphql = if body_type == "graphql" {
+        Graphql {
+            query: file.content("body:graphql")?,
+            variables: file.content("body:graphql:vars")?,
+            operation_name: file.scalar(http, "operationName", "")?,
+        }
+    } else {
+        Graphql::default()
+    };
     let (multipart, binary) = upload::read(&file, &body_type)?;
     let body = if raw(&body_type) {
         file.content(&file.body_block(&body_type)?)?
@@ -462,6 +475,7 @@ pub(super) fn request(text: &str) -> Result<Request> {
         params: file.fields(file.query()?)?,
         path_params: file.fields("params:path")?,
         assertions: file.fields("assert")?,
+        graphql,
         form: if body_type == "formUrlEncoded" {
             file.fields("body:form-urlencoded")?
         } else {
@@ -550,6 +564,40 @@ pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
     }
     if old.name != new.name {
         file.set(&mut edits, "meta", "name", &new.name)?;
+    }
+    if (old.body_type == "graphql") != (new.body_type == "graphql") {
+        let kind = if new.body_type == "graphql" {
+            "graphql"
+        } else {
+            "http"
+        };
+        file.set(&mut edits, "meta", "type", kind)?;
+    }
+    if new.body_type == "graphql" {
+        let before = &old.graphql;
+        let after = &new.graphql;
+        for (name, from, to) in [
+            ("body:graphql", &before.query, &after.query),
+            ("body:graphql:vars", &before.variables, &after.variables),
+        ] {
+            if old.body_type != "graphql"
+                && file.block(name)?.is_some()
+                && file.content(name)? != *to
+            {
+                return Err(Unsupported("would overwrite an inactive GraphQL body"));
+            }
+            if from != to {
+                file.set_text(&mut edits, name, to)?;
+            }
+        }
+        if file.scalar(http.name, "operationName", "")? != after.operation_name {
+            file.set(
+                &mut edits,
+                http.name,
+                "operationName",
+                &after.operation_name,
+            )?;
+        }
     }
     if old.method != new.method {
         let lower = new.method.to_ascii_lowercase();

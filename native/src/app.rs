@@ -1,6 +1,7 @@
 use crate::{
     editor::{self, Section},
     engine::{self, Engine},
+    graphql::{Panel as GraphqlPanel, Schema},
     response::{Reply, Viewer},
     runner::Runner,
     sidebar::{Action, Sidebar},
@@ -25,6 +26,7 @@ struct Tab {
     uploads: crate::uploads::Uploads,
     dirty: bool,
     section: Section,
+    graphql: GraphqlPanel,
     viewer: Viewer,
     stream: Stream,
     reply: Option<Result<Reply>>,
@@ -51,6 +53,7 @@ impl Tab {
             },
             dirty: false,
             section: Section::Params,
+            graphql: GraphqlPanel::default(),
             viewer: Viewer::default(),
             stream: Stream::default(),
             reply: None,
@@ -104,6 +107,7 @@ enum Event {
     Opened(PathBuf, Result<Box<Document>>),
     Saved(u64, Result<Box<Document>>),
     Response(u64, u64, Result<Reply>),
+    Schema(u64, u64, String, Result<Schema>),
 }
 
 enum Confirm {
@@ -274,6 +278,16 @@ impl App {
                         Err(error) => self.error = Some(format!("Save failed — {error:#}")),
                     }
                 }
+                Event::Schema(tab_id, job, url, result) => {
+                    if let Some(tab) = self.tabs.iter_mut().find(|tab| {
+                        tab.id == tab_id && tab.running.as_ref().is_some_and(|(id, _)| *id == job)
+                    }) {
+                        tab.running = None;
+                        if tab.request.url == url {
+                            tab.graphql.loaded(result);
+                        }
+                    }
+                }
                 Event::Response(tab_id, job, result) => {
                     if let Some(tab) = self.tabs.iter_mut().find(|tab| {
                         tab.id == tab_id && tab.running.as_ref().is_some_and(|(id, _)| *id == job)
@@ -302,6 +316,7 @@ impl App {
             }
             tab.reply = None;
             tab.stream = Stream::default();
+            tab.graphql = GraphqlPanel::default();
             tab.viewer = Viewer::default();
         }
         Ok(())
@@ -348,7 +363,7 @@ impl App {
         // Keep inactive editor drafts in memory. Only serialize the active mode.
         if matches!(
             request.body_type.as_str(),
-            "none" | "formUrlEncoded" | "multipartForm" | "file"
+            "none" | "formUrlEncoded" | "multipartForm" | "file" | "graphql"
         ) {
             request.body.clear();
         }
@@ -357,6 +372,9 @@ impl App {
         }
         if request.body_type != "file" {
             request.binary.clear();
+        }
+        if request.body_type != "graphql" {
+            request.graphql = Default::default();
         }
         if request.body_type != "formUrlEncoded" {
             request.form.clear();
@@ -412,7 +430,7 @@ impl App {
         });
         Ok(())
     }
-    fn send(&mut self, ctx: &egui::Context, resend: bool) {
+    fn send(&mut self, ctx: &egui::Context, resend: bool, introspect: bool) {
         let job = self.next();
         let tab = &mut self.tabs[self.active];
         if let Some((_, handle)) = tab.running.take() {
@@ -435,8 +453,15 @@ impl App {
         let root = self.root.clone();
         let id = tab.id;
         let handle = self.runtime.spawn(async move {
-            let result = engine.send(req, root, path, selection).await;
-            let _ = tx.send(Event::Response(id, job, result));
+            let event = if introspect {
+                let url = req.url.clone();
+                let result = engine.introspect(req, root, path, selection).await;
+                Event::Schema(id, job, url, result)
+            } else {
+                let result = engine.send(req, root, path, selection).await;
+                Event::Response(id, job, result)
+            };
+            let _ = tx.send(event);
             ctx.request_repaint();
         });
         tab.running = Some((job, handle));
@@ -611,8 +636,12 @@ impl App {
         let tab = &mut self.tabs[self.active];
         let send = ui
             .push_id(tab.id, |ui| {
+                let was_graphql = tab.request.body_type == "graphql";
                 let (edited, send) =
                     editor::request_bar(ui, &mut tab.request, tab.running.is_some());
+                if !was_graphql && tab.request.body_type == "graphql" {
+                    tab.section = Section::Body;
+                }
                 tab.dirty |= edited;
                 ui.add_space(4.);
                 let height = ui.available_height();
@@ -631,13 +660,16 @@ impl App {
                             &mut tab.section,
                             &mut tab.uploads,
                             self.root.as_deref(),
+                            &mut tab.graphql,
+                            tab.running.is_some(),
                         );
                     });
                 send
             })
             .inner;
-        if send {
-            self.send(ui.ctx(), false);
+        let introspect = tab.graphql.take_fetch();
+        if send || introspect {
+            self.send(ui.ctx(), false, introspect);
         }
     }
     fn shortcuts(&mut self, ctx: &egui::Context) {
@@ -652,7 +684,7 @@ impl App {
                     self.error = Some(format!("{e:#}"));
                 }
             } else if pressed(Key::Enter) {
-                self.send(ctx, self.tabs[self.active].stream.started());
+                self.send(ctx, self.tabs[self.active].stream.started(), false);
             } else if pressed(Key::W) {
                 self.confirm(ctx, Confirm::Close(self.active));
             }

@@ -12,6 +12,8 @@ pub enum BodyKind {
     /// Interpolate quoted strings with JSON escaping and unquoted values verbatim.
     /// Raw editor contents are sent without parsing or reformatting.
     Json,
+    /// Validated, already interpolated GraphQL envelope.
+    Graphql(serde_json::Map<String, serde_json::Value>),
     /// Replaces the raw body with URL-encoded fields, preserving duplicate keys.
     Form(Vec<(String, String)>),
     Multipart(Vec<UploadPart>),
@@ -128,12 +130,35 @@ impl Request {
     ) -> Result<reqwest::Request, Error> {
         let method = Method::from_bytes(self.method.trim().to_ascii_uppercase().as_bytes())
             .map_err(|_| Error::InvalidMethod)?;
+        let is_get = method == Method::GET;
         let mut url = Url::parse(interpolate_url(&self.url, &self.vars).trim())
             .map_err(|_| Error::InvalidUrl)?;
         validate_url(&url)?;
         if !self.params.is_empty() {
             url.query_pairs_mut()
                 .extend_pairs(self.fields(&self.params));
+        }
+        if let BodyKind::Graphql(payload) = &self.body_kind {
+            if is_get {
+                // Replace reserved parameters, including stale operation names.
+                let reserved = |key: &str| {
+                    matches!(key, "query" | "operationName" | "variables" | "extensions")
+                };
+                if url.query_pairs().any(|(key, _)| reserved(&key)) {
+                    let original = url.clone();
+                    url.query_pairs_mut()
+                        .clear()
+                        .extend_pairs(original.query_pairs().filter(|(key, _)| !reserved(key)));
+                }
+                let mut pairs = url.query_pairs_mut();
+                for (key, value) in payload {
+                    if let Some(text) = value.as_str() {
+                        pairs.append_pair(key, text);
+                    } else {
+                        pairs.append_pair(key, &value.to_string());
+                    }
+                }
+            }
         }
         if let Auth::ApiKey {
             name,
@@ -219,6 +244,13 @@ impl Request {
                     );
                 }
                 builder = builder.body(bytes);
+            }
+            BodyKind::Graphql(_) if is_get => {}
+            BodyKind::Graphql(payload) => {
+                if !has_type {
+                    builder = builder.header(CONTENT_TYPE, "application/json");
+                }
+                builder = builder.body(serde_json::to_vec(&payload).expect("GraphQL JSON values"));
             }
             BodyKind::Json => {
                 if !has_type {

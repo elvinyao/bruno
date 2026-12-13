@@ -3,6 +3,7 @@
 mod app;
 mod editor;
 mod engine;
+mod graphql;
 mod query;
 mod response;
 mod runner;

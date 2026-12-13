@@ -123,21 +123,49 @@ pub(super) fn scope(text: &str) -> Result<Scope> {
     })
 }
 
+// OpenCollection also allows named variants. Edit the selected one in place
+// (or the first when none is selected), preserving the other variants.
+fn variant(body: &Value) -> Result<Option<usize>> {
+    if !body.is_sequence() {
+        return Ok(None);
+    }
+    let variants = list(body)?;
+    if variants.is_empty() {
+        return Err(Invalid("empty GraphQL body variants"));
+    }
+    Ok(Some(
+        variants
+            .iter()
+            .position(|v| v["selected"] == true)
+            .unwrap_or(0),
+    ))
+}
+
 pub(super) fn request(text: &str) -> Result<Request> {
     let root = load(text)?;
     let info = &root["info"];
-    check_protocol(&scalar(&info["type"], "http")?)?;
-    let http = &root["http"];
+    let kind = scalar(&info["type"], "http")?;
+    check_protocol(&kind)?;
+    let http = &root[kind.as_str()];
     let runtime = &root["runtime"];
-    if !http.is_mapping() || scalar(&info["type"], "http")? != "http" {
-        return Err(Unsupported("expected OpenCollection HTTP request"));
+    if !http.is_mapping() || !matches!(kind.as_str(), "http" | "graphql") {
+        return Err(Unsupported(
+            "expected OpenCollection HTTP or GraphQL request",
+        ));
     }
-    for v in [info, runtime, &http["body"], &root["settings"]] {
+    let mut payload = &http["body"];
+    if kind == "graphql" {
+        if let Some(index) = variant(payload)? {
+            payload = &payload[index]["body"];
+        }
+    }
+    for v in [info, runtime, payload, &root["settings"]] {
         if !(v.is_mapping() || v.is_null()) {
             return Err(Unsupported("expected YAML mapping"));
         }
     }
-    let method = scalar(&http["method"], "")?.to_ascii_uppercase();
+    let default_method = if kind == "graphql" { "POST" } else { "" };
+    let method = scalar(&http["method"], default_method)?.to_ascii_uppercase();
     if method.is_empty() {
         return Err(Invalid("missing HTTP method"));
     }
@@ -150,7 +178,20 @@ pub(super) fn request(text: &str) -> Result<Request> {
             _ => return Err(Unsupported("unknown parameter type")),
         }
     }
-    let mut body_type = scalar(&http["body"]["type"], "none")?;
+    let mut body_type = if kind == "graphql" {
+        kind
+    } else {
+        scalar(&payload["type"], "none")?
+    };
+    let graphql = if body_type == "graphql" {
+        Graphql {
+            query: scalar(&payload["query"], "")?,
+            variables: scalar(&payload["variables"], "")?,
+            operation_name: scalar(&payload["operationName"], "")?,
+        }
+    } else {
+        Graphql::default()
+    };
     let (multipart, binary) = upload::read(&http["body"]["data"], &mut body_type)?;
     let form = if body_type == "form-urlencoded" {
         body_type = "formUrlEncoded".into();
@@ -187,6 +228,7 @@ pub(super) fn request(text: &str) -> Result<Request> {
         form,
         multipart,
         binary,
+        graphql,
         body_type,
         body,
         auth_type,
@@ -372,8 +414,14 @@ fn update(root: &mut Value, old: &Request, new: &Request) -> Result<()> {
     if old.name != new.name {
         root["info"]["name"] = new.name.clone().into();
     }
-    let http = &mut root["http"];
-    if old.method != new.method {
+    let kind = if new.body_type == "graphql" {
+        "graphql"
+    } else {
+        "http"
+    };
+    let http = &mut root[kind];
+    let switching = (old.body_type == "graphql") != (new.body_type == "graphql");
+    if old.method != new.method || switching {
         http["method"] = new.method.clone().into();
     }
     if old.url != new.url {
@@ -391,7 +439,36 @@ fn update(root: &mut Value, old: &Request, new: &Request) -> Result<()> {
             &new.path_params,
         )?;
     }
-    if upload::changed(old, new) {
+    if switching && !http["body"].is_null() {
+        let known: &[&str] = if old.body_type == "graphql" {
+            &["query", "variables", "operationName"]
+        } else {
+            &["type", "data"]
+        };
+        if !simple(&http["body"], known) {
+            return Err(Unsupported("replacing body variants or structured data"));
+        }
+        http.as_mapping_mut().unwrap().remove("body");
+    }
+    if new.body_type == "graphql" {
+        if switching || old.graphql != new.graphql {
+            let mut body = &mut http["body"];
+            if let Some(index) = variant(body)? {
+                body = &mut body[index]["body"];
+            }
+            let before = &old.graphql;
+            let after = &new.graphql;
+            if switching || before.query != after.query {
+                body["query"] = after.query.clone().into();
+            }
+            if before.variables != after.variables {
+                body["variables"] = after.variables.clone().into();
+            }
+            if before.operation_name != after.operation_name {
+                body["operationName"] = after.operation_name.clone().into();
+            }
+        }
+    } else if upload::changed(old, new) {
         upload::edit(http, old, new)?;
     } else if new.body_type == "formUrlEncoded" {
         if old.body_type != new.body_type {
@@ -408,7 +485,7 @@ fn update(root: &mut Value, old: &Request, new: &Request) -> Result<()> {
             ));
         }
         if new.body_type == "none" {
-            if !simple(&http["body"], &["type", "data"]) {
+            if !http["body"].is_null() && !simple(&http["body"], &["type", "data"]) {
                 return Err(Unsupported("removing body with metadata"));
             }
             http.as_mapping_mut().unwrap().remove("body");
@@ -468,10 +545,40 @@ fn update(root: &mut Value, old: &Request, new: &Request) -> Result<()> {
 }
 
 pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
-    let original = load(text)?;
+    let mut original = load(text)?;
+    let mut rename = None;
+    if (old.body_type == "graphql") != (new.body_type == "graphql") {
+        let (from, to) = if new.body_type == "graphql" {
+            ("http", "graphql")
+        } else {
+            ("graphql", "http")
+        };
+        let root = original
+            .as_mapping_mut()
+            .ok_or(Invalid("expected request mapping"))?;
+        if root.contains_key(to) {
+            return Err(Unsupported(
+                "request already has both HTTP and GraphQL data",
+            ));
+        }
+        // Keep the key in its original slot so the source patcher can still
+        // match every nested node by index, including comments and extensions.
+        let index = root
+            .iter()
+            .position(|(key, _)| key == from)
+            .ok_or(Invalid("missing request"))?;
+        *root = std::mem::take(root)
+            .into_iter()
+            .map(|(key, value)| (if key == from { to.into() } else { key }, value))
+            .collect();
+        rename = Some((index, to));
+    }
     let mut desired = original.clone();
+    if let Some((_, kind)) = rename {
+        desired["info"]["type"] = kind.into();
+    }
     update(&mut desired, old, new)?;
-    let out = patch::render(text, &original, &desired)?;
+    let out = patch::render(text, &original, &desired, rename)?;
     if load(&out)? != desired {
         return Err(Unsupported("YAML edit would change other data"));
     }

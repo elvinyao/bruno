@@ -23,7 +23,7 @@ mod interpolate;
 mod request;
 mod upload;
 
-pub use interpolate::interpolate;
+pub use interpolate::{interpolate, interpolate_json};
 pub use request::{ApiKeyLocation, Auth, BodyKind, Request};
 pub use tokio_util::sync::CancellationToken;
 pub use upload::{UploadPart, MAX_UPLOAD_BYTES, MAX_UPLOAD_PARTS};

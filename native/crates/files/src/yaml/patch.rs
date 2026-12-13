@@ -250,7 +250,12 @@ impl Patch<'_> {
     }
 }
 
-pub(super) fn render(text: &str, original: &Value, desired: &Value) -> Result<String> {
+pub(super) fn render(
+    text: &str,
+    original: &Value,
+    desired: &Value,
+    rename: Option<(usize, &str)>,
+) -> Result<String> {
     let mut parser = Parser::new();
     parser
         .set_language(&tree_sitter_yaml::LANGUAGE.into())
@@ -264,6 +269,14 @@ pub(super) fn render(text: &str, original: &Value, desired: &Value) -> Result<St
         nl: newline(text),
         edits: vec![],
     };
+    if let Some((index, key)) = rename {
+        let root = unwrap_node(tree.root_node())?;
+        let name = children(root)
+            .get(index)
+            .and_then(|pair| pair.child_by_field_name("key"))
+            .ok_or(UNSUPPORTED)?;
+        patch.edits.push((name.byte_range(), key.into()));
+    }
     patch.change(tree.root_node(), original, desired)?;
     apply(text, patch.edits)
 }

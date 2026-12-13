@@ -115,6 +115,15 @@ impl Settings {
     }
 }
 
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
+pub struct Graphql {
+    pub query: String,
+    /// JSON template, resolved after pre-request scripts.
+    pub variables: String,
+    /// Empty means auto-select the sole operation.
+    pub operation_name: String,
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum MultipartValue {
     Text(String),
@@ -147,10 +156,11 @@ pub struct Request {
     pub path_params: Vec<Field>,
     pub assertions: Vec<Field>,
     pub form: Vec<Field>,
+    pub graphql: Graphql,
     /// Path strings are references only. Opening a document grants no file access.
     pub multipart: Vec<MultipartField>,
     pub binary: Vec<BinaryFile>,
-    /// none, json, xml, text, sparql, formUrlEncoded, multipartForm or file.
+    /// none, json, xml, text, sparql, formUrlEncoded, multipartForm file or graphql.
     pub body_type: String,
     pub body: String,
     pub pre_script: String,
@@ -181,6 +191,7 @@ impl Default for Request {
             form: vec![],
             multipart: vec![],
             binary: vec![],
+            graphql: Graphql::default(),
             auth: vec![],
             vars: vec![],
             body: String::new(),
@@ -420,7 +431,7 @@ fn validate(old: &Request, new: &Request) -> Result<()> {
             if !raw(mode)
                 && !matches!(
                     mode.as_str(),
-                    "none" | "formUrlEncoded" | "multipartForm" | "file"
+                    "none" | "formUrlEncoded" | "multipartForm" | "file" | "graphql"
                 )
             {
                 return Err(Unsupported("editing structured bodies"));

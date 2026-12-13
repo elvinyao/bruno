@@ -64,7 +64,7 @@ fn table(ui: &mut Ui, rows: &mut Vec<Field>) -> bool {
     changed
 }
 
-fn code(ui: &mut Ui, text: &mut String, hint: &str) -> bool {
+pub(crate) fn code(ui: &mut Ui, text: &mut String, hint: &str) -> bool {
     let height = ui.available_height().max(84.);
     let width = ui.available_width();
     ui.horizontal_top(|ui| {
@@ -164,6 +164,8 @@ pub fn editor(
     selected: &mut Section,
     uploads: &mut crate::uploads::Uploads,
     root: Option<&std::path::Path>,
+    graphql: &mut crate::graphql::Panel,
+    running: bool,
 ) -> bool {
     use Section::*;
     ui.horizontal_wrapped(|ui| {
@@ -171,7 +173,15 @@ pub fn editor(
             (Params, "Params", req.params.len()),
             (Headers, "Headers", req.headers.len()),
             (Auth, "Auth", 0),
-            (Body, "Body", 0),
+            (
+                Body,
+                if req.body_type == "graphql" {
+                    "GraphQL"
+                } else {
+                    "Body"
+                },
+                0,
+            ),
             (Vars, "Vars", 0),
             (Pre, "Pre", 0),
             (Post, "Post", 0),
@@ -193,7 +203,7 @@ pub fn editor(
     ui.separator();
     let mut edited = false;
     if *selected == Body {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             section(ui, "FORMAT");
             ComboBox::from_id_salt("format")
                 .selected_text(&req.body_type)
@@ -212,8 +222,15 @@ pub fn editor(
                             .selectable_value(&mut req.body_type, kind.into(), kind)
                             .changed();
                     }
+                    edited |= graphql_choice(ui, req);
                 });
+            if req.body_type == "graphql" {
+                edited |= graphql.toolbar(ui, req, running);
+            }
         });
+        if req.body_type == "graphql" {
+            return graphql.show(ui, req) || edited;
+        }
     }
     ui.push_id(*selected, |ui| {
         ScrollArea::both()
@@ -288,6 +305,16 @@ pub fn editor(
     edited
 }
 
+fn graphql_choice(ui: &mut Ui, req: &mut Request) -> bool {
+    let active = req.body_type == "graphql";
+    if ui.selectable_label(active, "GraphQL").clicked() && !active {
+        req.body_type = "graphql".into();
+        req.method = "POST".into();
+        return true;
+    }
+    false
+}
+
 pub fn request_bar(ui: &mut Ui, req: &mut Request, running: bool) -> (bool, bool) {
     let mut edited = false;
     let mut send = false;
@@ -302,6 +329,9 @@ pub fn request_bar(ui: &mut Ui, req: &mut Request, running: bool) -> (bool, bool
             )
             .show_ui(ui, |ui| {
                 for method in ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] {
+                    if req.body_type == "graphql" && !matches!(method, "GET" | "POST") {
+                        continue;
+                    }
                     edited |= ui
                         .selectable_value(
                             &mut req.method,
@@ -309,6 +339,10 @@ pub fn request_bar(ui: &mut Ui, req: &mut Request, running: bool) -> (bool, bool
                             RichText::new(method).color(method_color(method)),
                         )
                         .changed();
+                }
+                if req.body_type != "graphql" {
+                    ui.separator();
+                    edited |= graphql_choice(ui, req);
                 }
             });
         let width = ui.available_width() - 90.;
