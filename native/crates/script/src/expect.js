@@ -96,6 +96,21 @@
       equal: value => check(equal(actual, value), "equal " + display(value)),
       eql: value => check(deepEqual(actual, value), "deeply equal " + display(value)),
       a: name => check(type(actual) === name.toLowerCase(), "be a " + name),
+      instanceOf: ctor => check(actual instanceof ctor, "be an instance of " + ctor.name),
+      throw(expected) {
+        if (typeof actual !== "function") throw new TypeError("throw requires a function");
+        try {
+          actual();
+        } catch (error) {
+          const text = String(error?.message ?? error);
+          let matches = expected === undefined;
+          if (typeof expected === "string") matches = text.includes(expected);
+          else if (typeof expected === "function") matches = error instanceof expected;
+          else if (expected instanceof RegExp) matches = expected.test(text);
+          return check(matches, "throw matching error");
+        }
+        return check(false, "throw");
+      },
       above: n => check(subject() > n, "be above " + n),
       below: n => check(subject() < n, "be below " + n),
       least: n => check(subject() >= n, "be at least " + n),
@@ -112,7 +127,7 @@
       greaterThan: "above", gt: "above", lessThan: "below", lt: "below",
       greaterThanOrEqual: "least", gte: "least", lessThanOrEqual: "most", lte: "most",
       length: "lengthOf", contain: "include", contains: "include", includes: "include",
-      key: "keys", exist: "exists"
+      key: "keys", exist: "exists", instanceof: "instanceOf", throws: "throw"
     };
 
     // An unknown assertion must fail even when it is a terminal getter.

@@ -20,16 +20,24 @@ pub struct Engine {
 struct Variables {
     runtime: BTreeMap<String, String>,
     environment: BTreeMap<String, Option<String>>,
+    collection: BTreeMap<String, Option<String>>,
+    global: BTreeMap<String, Option<String>>,
 }
 
 impl Variables {
     fn apply(&self, state: &mut State) {
         state.vars.extend(self.runtime.clone());
-        for (name, value) in &self.environment {
-            if let Some(value) = value {
-                state.env.insert(name.clone(), value.clone());
-            } else {
-                state.env.remove(name);
+        for (changes, scope) in [
+            (&self.environment, &mut state.env),
+            (&self.collection, &mut state.scopes.collection),
+            (&self.global, &mut state.scopes.global_env),
+        ] {
+            for (name, value) in changes {
+                if let Some(value) = value {
+                    scope.insert(name.clone(), value.clone());
+                } else {
+                    scope.remove(name);
+                }
             }
         }
     }
@@ -47,9 +55,22 @@ impl Variables {
                 self.runtime.remove(name);
             }
         }
-        for name in &log.changed_env {
-            self.environment
-                .insert(name.clone(), state.env.get(name).cloned());
+        for (names, target, values) in [
+            (&log.changed_env, &mut self.environment, &state.env),
+            (
+                &log.changed_global,
+                &mut self.global,
+                &state.scopes.global_env,
+            ),
+            (
+                &log.changed_collection,
+                &mut self.collection,
+                &state.scopes.collection,
+            ),
+        ] {
+            for name in names {
+                target.insert(name.clone(), values.get(name).cloned());
+            }
         }
     }
 }
@@ -61,6 +82,8 @@ struct Log {
     failed: bool,
     changed_vars: Vec<String>,
     changed_env: Vec<String>,
+    changed_global: Vec<String>,
+    changed_collection: Vec<String>,
 }
 
 impl Log {
@@ -79,6 +102,8 @@ impl Log {
         )?;
         self.changed_vars.extend(report.changed_vars);
         self.changed_env.extend(report.changed_env);
+        self.changed_global.extend(report.changed_global_env);
+        self.changed_collection.extend(report.changed_collection);
         for line in report.logs {
             writeln!(self.text, "{line}")?;
         }
@@ -97,6 +122,22 @@ impl Log {
         self.failed = true;
         let _ = writeln!(self.text, "{error:#}");
     }
+}
+
+fn variables(state: &State) -> BTreeMap<String, String> {
+    let scopes = &state.scopes;
+    [
+        &scopes.global_env,
+        &scopes.collection,
+        &state.env,
+        &scopes.folder,
+        &scopes.request,
+        &state.vars,
+    ]
+    .into_iter()
+    .flat_map(|values| values.iter())
+    .map(|(k, v)| (k.clone(), v.clone()))
+    .collect()
 }
 
 fn pairs(fields: &[Field]) -> Vec<(String, String)> {
@@ -166,8 +207,7 @@ impl Engine {
             wire.method = state.method.clone();
             wire.body = state.body.clone();
             wire.headers = state.headers.clone();
-            wire.vars = state.env.clone();
-            wire.vars.extend(state.vars.clone());
+            wire.vars = variables(&state);
             wire.body_kind = match req.body_type.as_str() {
                 "json" => BodyKind::Json,
                 "none" | "" | "text" => BodyKind::Text,
@@ -311,7 +351,16 @@ fn load_scopes(
     wire: &mut bruno_http::Request,
 ) -> Result<Vec<bruno_files::Scope>> {
     let mut scopes = Vec::new();
+    let mut collection_layer = false;
     if let Some(root) = root {
+        state.scopes.collection_name = root.file_name().map(|n| n.to_string_lossy().into_owned());
+        collection_layer = [
+            "collection.bru",
+            "opencollection.yml",
+            "opencollection.yaml",
+        ]
+        .iter()
+        .any(|name| root.join(name).is_file());
         if let Some(path) = path {
             scopes = bruno_files::read_inheritance(root, path)?;
         } else {
@@ -321,6 +370,9 @@ fn load_scopes(
             if Path::new(&name).file_name() != Some(name.as_ref()) {
                 bail!("Invalid environment name")
             }
+            state.scopes.env_name = Path::new(&name)
+                .file_stem()
+                .map(|n| n.to_string_lossy().into_owned());
             let env_path = root.join("environments").join(name);
             let fields = bruno_files::read_environment(&env_path)?;
             state.env.extend(pairs(&fields));
@@ -344,12 +396,16 @@ fn load_scopes(
         }
     }
     wire.auth = auth(chosen.0, chosen.1)?;
-    for scope in &scopes {
+    for (index, scope) in scopes.iter().enumerate() {
         overlay_headers(&mut state.headers, &scope.headers);
-        state.vars.extend(pairs(&scope.vars));
+        if index == 0 && collection_layer {
+            state.scopes.collection.extend(pairs(&scope.vars));
+        } else {
+            state.scopes.folder.extend(pairs(&scope.vars));
+        }
     }
     overlay_headers(&mut state.headers, &req.headers);
-    state.vars.extend(pairs(&req.vars));
+    state.scopes.request.extend(pairs(&req.vars));
     for (name, value) in pairs(&req.path_params) {
         let key = format!(":{name}");
         let (url, tail) = state

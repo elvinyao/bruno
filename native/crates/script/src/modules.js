@@ -53,45 +53,17 @@
   };
   path.posix = path;
 
-  const querystring = {
-    escape: encodeURIComponent,
-    unescape: decodeURIComponent,
-    parse(text, sep = "&", eq = "=") {
-      const entries = Object.create(null);
-      const decode = value => decodeURIComponent(value.replace(/\+/g, " "));
-      for (const part of text.split(sep)) {
-        if (!part) continue;
-        const [raw, ...rest] = part.split(eq);
-        const key = decode(raw);
-        const value = decode(rest.join(eq));
-        if (!(key in entries)) entries[key] = value;
-        else if (Array.isArray(entries[key])) entries[key].push(value);
-        else entries[key] = [entries[key], value];
-      }
-      return entries;
-    },
-    stringify(values, sep = "&", eq = "=") {
-      return Object.entries(values).flatMap(([key, item]) => {
-        const prefix = encodeURIComponent(key) + eq;
-        return (Array.isArray(item) ? item : [item]).map(value => prefix + encodeURIComponent(value ?? ""));
-      }).join(sep);
-    }
-  };
-  querystring.decode = querystring.parse;
-  querystring.encode = querystring.stringify;
-
   function importModule(id, parent) {
     if (typeof id !== "string" || !id) throw new TypeError("Expected a module name");
     const relative = id.startsWith("./") || id.startsWith("../");
     if (id === "node:path" || id === "path" || id === "path/posix") return path;
-    if (id === "node:querystring" || id === "querystring") return querystring;
     if (!relative && builtin) {
       try { return builtin(id); }
       catch (error) {
         if (!enabled || id.startsWith("node:")) throw error;
       }
     }
-    if (!enabled) throw new Error("Enable collection modules to import " + id);
+    if (!enabled) return builtin(id);
     const key = JSON.stringify([parent, id]);
     const cached = names.get(key);
     if (cache.has(cached)) return cache.get(cached).exports;

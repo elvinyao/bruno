@@ -420,6 +420,7 @@ impl<'a> Bru<'a> {
 
 pub(super) fn request(text: &str) -> Result<Request> {
     let file = Bru::parse(text)?;
+    check_protocol(&file.scalar("meta", "type", "http")?)?;
     if file.scalar("meta", "type", "http")? != "http" {
         return Err(Unsupported("expected HTTP meta.type"));
     }

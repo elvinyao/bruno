@@ -125,6 +125,7 @@ pub(super) fn scope(text: &str) -> Result<Scope> {
 pub(super) fn request(text: &str) -> Result<Request> {
     let root = load(text)?;
     let info = &root["info"];
+    check_protocol(&scalar(&info["type"], "http")?)?;
     let http = &root["http"];
     let runtime = &root["runtime"];
     if !http.is_mapping() || scalar(&info["type"], "http")? != "http" {

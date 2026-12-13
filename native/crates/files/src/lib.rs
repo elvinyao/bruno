@@ -19,6 +19,10 @@ pub use scope::{
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("Open this request in the WebSocket workspace")]
+    WebSocket,
+    #[error("Open this request in the gRPC workspace")]
+    Grpc,
     #[error(transparent)]
     Io(#[from] io::Error),
     #[error("the file changed or was removed since opening")]
@@ -33,6 +37,14 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 use Error::{Invalid, Unsupported};
+
+fn check_protocol(kind: &str) -> Result<()> {
+    match kind {
+        "ws" | "websocket" => Err(Error::WebSocket),
+        "grpc" => Err(Error::Grpc),
+        _ => Ok(()),
+    }
+}
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Field {

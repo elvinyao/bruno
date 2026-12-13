@@ -22,6 +22,7 @@ fn sample() -> State {
         elapsed_ms: 25,
         response: r#"{"items":[{"id":7,"name":"東京"}],"ok":true}"#.into(),
         response_headers: vec![("Content-Type".into(), "application/json".into())],
+        scopes: Default::default(),
     }
 }
 
@@ -187,7 +188,7 @@ fn only_explicit_state_survives_and_no_host_io_is_installed() {
     run(
         &mut state,
         r#"
-        for (const name of ["leaked", "require", "process", "fetch", "XMLHttpRequest", "WebSocket",
+        for (const name of ["leaked", "process", "fetch", "XMLHttpRequest", "WebSocket",
                             "Deno", "Bun", "std", "os", "readFile", "setTimeout"]) {
             expect(globalThis[name], name).to.be.undefined;
         }

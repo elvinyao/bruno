@@ -1,6 +1,7 @@
 //! Run one Bruno pre-request, post-response or test script per call.
 //!
 //! Each call has a fresh QuickJS heap. Local modules require an explicit root.
+//! No filesystem, process or network APIs are exposed to scripts.
 //! Provide only data the script may read. Scripts can change the outgoing
 //! request and write to logs. The in-process limits are cooperative, not an
 //! OS isolation boundary. Call from a worker thread in a desktop application.
@@ -17,7 +18,9 @@
 //! # Ok::<(), bruno_script::Error>(())
 //! ```
 
+mod builtins;
 mod modules;
+
 use rquickjs::{CatchResultExt, CaughtError, Context, Ctx, Function, Runtime};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -43,10 +46,25 @@ pub struct State {
     pub headers: Vec<(String, String)>,
     pub vars: BTreeMap<String, String>,
     pub env: BTreeMap<String, String>,
+    pub scopes: Scopes,
     pub status: u16,
     pub elapsed_ms: u64,
     pub response: String,
     pub response_headers: Vec<(String, String)>,
+}
+
+/// Optional metadata and separate variable scopes supplied by the caller.
+/// Request and folder are read-only. The runtime does not infer scopes from
+/// flattened variables or access the process environment.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Scopes {
+    pub global_env: BTreeMap<String, String>,
+    pub collection: BTreeMap<String, String>,
+    pub folder: BTreeMap<String, String>,
+    pub request: BTreeMap<String, String>,
+    pub env_name: Option<String>,
+    pub global_env_name: Option<String>,
+    pub collection_name: Option<String>,
 }
 
 /// Results in test registration order, including failed assertions.
@@ -58,6 +76,8 @@ pub struct Report {
     /// requests without retaining variables read from a particular file.
     pub changed_vars: Vec<String>,
     pub changed_env: Vec<String>,
+    pub changed_global_env: Vec<String>,
+    pub changed_collection: Vec<String>,
 }
 
 impl Report {
@@ -113,6 +133,8 @@ struct Output {
     headers: Vec<(String, String)>,
     vars: BTreeMap<String, String>,
     env: BTreeMap<String, String>,
+    global_env: BTreeMap<String, String>,
+    collection: BTreeMap<String, String>,
     response: String,
     report: Report,
 }
@@ -211,6 +233,8 @@ pub fn run_with_modules(
     state.headers = output.headers;
     state.vars = output.vars;
     state.env = output.env;
+    state.scopes.global_env = output.global_env;
+    state.scopes.collection = output.collection;
     state.response = output.response;
     Ok(output.report)
 }
@@ -222,6 +246,7 @@ fn execute(
     deadline: Instant,
     root: Option<&std::path::Path>,
 ) -> rquickjs::Result<String> {
+    builtins::install(ctx)?;
     let install: Function = ctx.eval(include_str!("runtime.js"))?;
     let expect: Function = ctx.eval(include_str!("expect.js"))?;
     // State is data, never interpolated into executable source. Only the host

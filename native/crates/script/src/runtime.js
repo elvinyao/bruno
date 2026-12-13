@@ -47,13 +47,11 @@
 
   const vars = new Map(Object.entries(state.vars));
   const env = new Map(Object.entries(state.env));
-  const changedVars = new Set();
-  const changedEnv = new Set();
-
-  function clearScope(scope, changes) {
-    for (const name of scope.keys()) changes.add(name);
-    scope.clear();
-  }
+  const globalEnv = new Map(Object.entries(state.scopes.global_env));
+  const collection = new Map(Object.entries(state.scopes.collection));
+  const folder = new Map(Object.entries(state.scopes.folder));
+  const request = new Map(Object.entries(state.scopes.request));
+  const scopes = [vars, request, folder, env, collection, globalEnv];
 
   function interpolate(value, depth = 0) {
     if (depth > 10) throw new Error("variable interpolation exceeds 10 levels");
@@ -63,8 +61,8 @@
     }
     if (typeof value !== "string") return value;
     return value.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (token, key) => {
-      const scope = vars.has(key) ? vars : env;
-      return scope.has(key) ? encode(interpolate(scope.get(key), depth + 1)) : token;
+      const scope = scopes.find(scope => scope.has(key));
+      return scope ? encode(interpolate(scope.get(key), depth + 1)) : token;
     });
   }
 
@@ -74,7 +72,6 @@
     }
     // Snapshot objects at the call boundary, retaining types within this run.
     scope.set(name, typeof value === "string" ? value : parse(encode(value)));
-    (scope === vars ? changedVars : changedEnv).add(name);
   }
 
   function exportScope(scope) {
@@ -84,35 +81,61 @@
   const bru = {
     isSafeMode: () => true,
     interpolate: value => interpolate(value),
-    hasVar: name => vars.has(name),
-    getVar: name => interpolate(vars.get(name)),
-    getAllVars: () => Object.fromEntries(vars),
-    setVar: (name, value) => store(vars, name, value),
-    deleteVar(name) {
-      if (vars.has(name)) changedVars.add(name);
-      return vars.delete(name);
-    },
-    deleteAllVars: () => clearScope(vars, changedVars),
-    hasEnvVar: name => env.has(name),
-    getEnvVar: name => interpolate(env.get(name)),
-    getAllEnvVars: () => Object.fromEntries(env),
-    setEnvVar: (name, value) => store(env, name, value),
-    deleteEnvVar(name) {
-      if (env.has(name)) changedEnv.add(name);
-      return env.delete(name);
-    },
-    deleteAllEnvVars: () => clearScope(env, changedEnv)
+    getFolderVar: name => interpolate(folder.get(name)),
+    getRequestVar: name => interpolate(request.get(name)),
+    getEnvName: () => state.scopes.env_name ?? undefined,
+    getGlobalEnvName: () => state.scopes.global_env_name ?? undefined,
+    getCollectionName: () => state.scopes.collection_name ?? undefined
   };
+
+  function writableScope(label, scope) {
+    const changes = new Set();
+    bru["has" + label] = name => scope.has(name);
+    bru["get" + label] = name => interpolate(scope.get(name));
+    bru["getAll" + label + "s"] = () => Object.fromEntries(scope);
+    bru["set" + label] = (name, value) => {
+      store(scope, name, value);
+      changes.add(name);
+    };
+    bru["delete" + label] = name => {
+      if (scope.has(name)) changes.add(name);
+      return scope.delete(name);
+    };
+    bru["deleteAll" + label + "s"] = () => {
+      for (const name of scope.keys()) changes.add(name);
+      scope.clear();
+    };
+    return changes;
+  }
+  const changedVars = writableScope("Var", vars);
+  const changedEnv = writableScope("EnvVar", env);
+  const changedGlobal = writableScope("GlobalEnvVar", globalEnv);
+  const changedCollection = writableScope("CollectionVar", collection);
 
   // Keep the original pairs until a mutation. Object views alone lose duplicates.
   function headerList(pairs, writable) {
-    const matches = name => ([key]) => key.toLowerCase() === String(name).toLowerCase();
+    function matches(name, value) {
+      if (typeof name === "function") return ([key, value], i) => name({key, value}, i);
+      if (name && typeof name === "object") ({key: name, value} = name);
+      const lower = String(name).toLowerCase();
+      return ([key, item]) => key.toLowerCase() === lower && (value === undefined || value === item);
+    }
     const all = () => pairs.map(([key, value]) => ({ key, value }));
+    const idx = i => pairs[i] && ({ key: pairs[i][0], value: pairs[i][1] });
+    const indexOf = item => pairs.findIndex(matches(item));
     const list = {
-      all,
+      all, idx, indexOf,
+      one: name => idx(indexOf(name)),
       count: () => pairs.length,
       get: name => pairs.find(matches(name))?.[1],
-      has: name => pairs.some(matches(name)),
+      has: (name, value) => pairs.some(matches(name, value)),
+      each: (fn, context) => all().forEach(fn, context),
+      find: (fn, context) => all().find(fn, context),
+      filter: (fn, context) => all().filter(fn, context),
+      map: (fn, context) => all().map(fn, context),
+      reduce: (fn, initial, context) => all().reduce(fn.bind(context), initial),
+      toJSON: all,
+      toString: () => pairs.map(([key, value]) => key + ": " + value).join("\r\n"),
       toObject: (lowercase = false) =>
         Object.fromEntries(pairs.map(([key, value]) => [lowercase ? key.toLowerCase() : key, value])),
       [Symbol.iterator]: () => all()[Symbol.iterator]()
@@ -121,7 +144,7 @@
       list.remove = name => {
         const match = matches(name);
         for (let i = pairs.length - 1; i >= 0; i--) {
-          if (match(pairs[i])) pairs.splice(i, 1);
+          if (match(pairs[i], i)) pairs.splice(i, 1);
         }
       };
       list.add = (key, value) => {
@@ -132,6 +155,13 @@
         if (typeof key === "object") ({ key, value } = key);
         list.remove(key);
         list.add(key, value);
+      };
+      list.clear = () => { pairs.length = 0; };
+      list.populate = items => {
+        for (const item of items) if (!list.has(item.key)) list.add(item);
+      };
+      list.assimilate = items => {
+        for (const item of items) list.upsert(item);
       };
     }
     return Object.freeze(list);
@@ -243,7 +273,11 @@
     return stringify({
       method: state.method, url: state.url, headers: state.headers, body: state.body,
       vars: exportScope(vars), env: exportScope(env), response: state.response,
-      report: { logs, tests, changed_vars: [...changedVars], changed_env: [...changedEnv] }
+      global_env: exportScope(globalEnv), collection: exportScope(collection),
+      report: {
+        logs, tests, changed_vars: [...changedVars], changed_env: [...changedEnv],
+        changed_global_env: [...changedGlobal], changed_collection: [...changedCollection]
+      }
     });
   };
 })
