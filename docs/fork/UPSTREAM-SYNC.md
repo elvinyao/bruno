@@ -38,10 +38,17 @@ npm test --workspace=packages/bruno-electron
 | `packages/bruno-app/src/utils/snapshot/index.js` | Git 面板 | import `getGitPanelTab`；`SINGLETON_TAB_TYPES` 加 `'git'`；按类型恢复 uid 时 `git` 用 `getGitPanelTab(collection.uid).uid` |
 | `packages/bruno-app/src/utils/snapshot/index.spec.js` | Git 面板 | `deserializeTab` 里加一条用例：恢复 Git tab 的 uid |
 | `packages/bruno-app/src/components/MockServer/MockConfirmModal/index.js` | Git 面板 | 新增 `footerLeft` 参数并传给 `Modal`（Git 面板的确认框复用它） |
+| `packages/bruno-electron/src/index.js` | 安装包发布 | 用 app-protocol 的 APP_PROTOCOL 注册应用协议和 Linux desktop 文件 |
+| `packages/bruno-electron/src/utils/deeplink.js` | 安装包发布 | 按应用协议识别启动参数和回调 |
+| `packages/bruno-electron/src/utils/oauth2.js` | 安装包发布 | 系统浏览器默认回调由 app-protocol 决定，授权和换取令牌共用回调地址 |
+| `packages/bruno-electron/src/ipc/network/authorize-user-in-system-browser.js` | 安装包发布 | Linux 打开系统浏览器前检查 fork 协议是否有桌面处理程序 |
+| `packages/bruno-electron/src/preload.js` | 安装包发布 | 暴露 systemBrowserCallbackUrl 给渲染端 |
+| `packages/bruno-app/src/components/RequestPane/Auth/OAuth2/{AuthorizationCode,Implicit}/index.js` | 安装包发布 | 展示当前应用的系统浏览器回调地址 |
 | `scripts/build-electron.js` | 安装包发布 | `// Copy build` 注释加一句：到删 sourcemap 为止的步骤在 `scripts/fork/build-desktop.js` 里重复了一份，要一起改 |
 | `packages/bruno-cli/src/runner/prepare-request.js` | CLI query 参数 API key 修复 | 不再用 `new URL` 解析未插值的 URL 加 key，改成记下 `apiKeyAuthValueForQueryParams` |
 | `packages/bruno-cli/src/runner/interpolate-vars.js` | CLI query 参数 API key 修复 | 插值 `apiKeyAuthValueForQueryParams` 的 key 和 value |
-| `packages/bruno-cli/src/runner/run-single-request.js` | CLI query 参数 API key 修复 | URL 插值并补上协议后，把 API key 设进 query 参数 |
+| `packages/bruno-cli/src/runner/run-single-request.js` | CLI query 参数 API key 修复 | URL 插值、补上协议并完成可选编码后，把 API key 设进 query 参数 |
+| `packages/bruno-electron/src/app/collection-watcher.js` | 可切换 .env 文件 | 关闭集合时把 UID 传给 dotenv watcher，回归测试在同目录的 collection-watcher.spec.js |
 | `packages/bruno-cli/tests/runner/prepare-request.spec.js`、`interpolate-vars.spec.js` | CLI query 参数 API key 修复 | 对应的用例调整和新增用例 |
 | `packages/bruno-electron/src/store/process-env.js` | 可切换 .env 文件 | 新增 `activeDotEnvVars` 和 `setActiveDotEnvVars`；`getProcessEnvVars` 里集合那一层优先用 `activeDotEnvVars[collectionUid]` |
 | `packages/bruno-electron/src/app/dotenv-watcher.js` | 可切换 .env 文件 | require `./active-dotenv`；集合 `.env*` 文件变化和删除后调用 `onCollectionDotEnvFile`；`addCollectionWatcher` 调用 `resetCollection`；`removeCollectionWatcher` 调用 `forgetCollection` |

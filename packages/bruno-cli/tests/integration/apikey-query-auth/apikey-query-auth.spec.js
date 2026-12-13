@@ -72,6 +72,14 @@ describe('CLI run — api key auth in query params with a templated URL', () => 
     expect(output).not.toContain('Invalid URL');
   }, RUN_TIMEOUT);
 
+  it('encodes the query key value exactly once with URL encoding enabled', async () => {
+    fs.appendFileSync(path.join(workDir, 'request-level.yml'), '\nsettings:\n  encodeUrl: true\n');
+    const envFile = path.join(workDir, 'environments', 'local.yml');
+    fs.writeFileSync(envFile, fs.readFileSync(envFile, 'utf8').replace('secret-value', 'A+B/C='));
+    await run('request-level.yml');
+    expect(requestedUrls).toEqual(['/y?page=1&req_key=A%2BB%2FC%3D']);
+  }, RUN_TIMEOUT);
+
   it('adds a request-level api key alongside the existing query params', async () => {
     const output = await run('request-level.yml');
 

@@ -1,4 +1,5 @@
 const { redactRemotes } = require('./auth');
+const { listConflictStages } = require('./conflicts');
 const { localGit, resolveRepo, getOperation, toGitError } = require('./repo');
 
 const CONFLICT_PAIRS = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU']);
@@ -51,6 +52,15 @@ const getPanelStatus = async (targetPath) => {
       hasHeadCommit(git)
     ]);
 
+    const outside = (name) => scope !== '.' && name !== scope && !name.startsWith(`${scope}/`);
+    const allFiles = whole.files.map(toPanelFile);
+    const files = scoped.files.map(toPanelFile);
+    if (files.some((file) => file.conflicted)) {
+      const conflicts = await listConflictStages(git, repoRoot, scope);
+      for (const file of files) {
+        if (file.conflicted) file.version = conflicts.get(file.path)?.version;
+      }
+    }
     return {
       isRepo: true,
       repoRoot,
@@ -64,8 +74,9 @@ const getPanelStatus = async (targetPath) => {
       operation,
       repoHasTrackedChanges: whole.files.some((file) => file.index !== '?'),
       // a commit takes the whole index, so files staged elsewhere in the repo go in too
-      stagedOutsideScope: whole.files.filter((file) => toStagedCode(file.index) && !scoped.files.some((f) => f.path === file.path)).length,
-      files: scoped.files.map(toPanelFile),
+      stagedOutsideScope: allFiles.filter((file) => file.staged && (outside(file.path) || (file.from && outside(file.from)))).length,
+      conflictsOutsideScope: allFiles.filter((file) => file.conflicted && outside(file.path)).length,
+      files,
       remotes: redactRemotes(remotes)
     };
   } catch (error) {

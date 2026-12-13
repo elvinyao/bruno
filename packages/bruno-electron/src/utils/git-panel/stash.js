@@ -15,6 +15,13 @@ const stashPush = (targetPath, { message, repoWide = false } = {}) =>
     if (status.files.length === 0) {
       throw new Error('There are no local changes to stash');
     }
+    if (!repoWide && scope !== '.') {
+      // Even with a pathspec Git snapshots the entire index. Check both sides of renames.
+      const staged = await git.raw(['diff', '--cached', '--name-only', '--no-renames', '-z']);
+      if (staged.split('\0').some((file) => file && file !== scope && !file.startsWith(`${scope}/`))) {
+        throw new Error('Unstage changes outside this folder before creating a scoped stash.');
+      }
+    }
     const messageArgs = typeof message === 'string' && message.trim() ? ['-m', message.trim()] : [];
     return git.raw(['stash', 'push', '--include-untracked', ...messageArgs, ...pathspec]);
   });

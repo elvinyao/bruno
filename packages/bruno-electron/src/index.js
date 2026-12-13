@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
-const { execSync } = require('node:child_process');
+const { execFileSync } = require('node:child_process');
+const { APP_PROTOCOL } = require('./utils/app-protocol');
 const isDev = require('electron-is-dev');
 const os = require('os');
 const { initializeShellEnv, waitForShellEnv } = require('./store/shell-env-state');
@@ -175,14 +176,11 @@ if (useSingleInstance && !gotTheLock) {
 } else {
   // This is the primary instance (or single instance is disabled)
 
-  // Try to remove any existing registrations
-  app.removeAsDefaultProtocolClient('bruno');
-  // Register as default handler for `bruno://` protocol URLs
-  app.setAsDefaultProtocolClient('bruno');
+  app.setAsDefaultProtocolClient(APP_PROTOCOL);
 
   if (isLinux) {
     try {
-      execSync('xdg-mime default bruno.desktop x-scheme-handler/bruno');
+      execFileSync('xdg-mime', ['default', `${APP_PROTOCOL}.desktop`, `x-scheme-handler/${APP_PROTOCOL}`]);
     } catch (err) {}
   }
 

@@ -81,6 +81,12 @@ describe('CollectionWatcher', () => {
     jest.clearAllMocks();
   });
 
+  it('passes the collection UID to the dotenv cleanup on close', () => {
+    const watchPath = path.join('tmp', 'collection');
+    collectionWatcher.removeWatcher(watchPath, null, 'collection-uid');
+    expect(require('./dotenv-watcher').removeCollectionWatcher).toHaveBeenCalledWith(watchPath, 'collection-uid');
+  });
+
   it('honors configured ignore paths during the initial scan', () => {
     const watchPath = path.join('tmp', 'collection');
     const collectionUid = 'collection-uid';

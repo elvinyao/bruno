@@ -8,7 +8,7 @@ const { safeParseJSON, safeStringifyJSON } = require('./common');
 const { preferencesUtil } = require('../store/preferences');
 const qs = require('qs');
 
-const BRUNO_OAUTH2_CALLBACK_URL = 'https://oauth.usebruno.com/callback';
+const { getOAuth2CallbackUrl } = require('./app-protocol');
 
 const oauth2Store = new Oauth2Store();
 
@@ -155,7 +155,8 @@ const getOAuth2TokenUsingAuthorizationCode = async ({ request, collectionUid, fo
     autoFetchToken,
     additionalParameters
   } = oAuth;
-  const effectiveCallbackUrl = callbackUrl && callbackUrl.length ? callbackUrl : BRUNO_OAUTH2_CALLBACK_URL;
+  const useSystemBrowser = preferencesUtil.shouldUseSystemBrowser();
+  const effectiveCallbackUrl = getOAuth2CallbackUrl(callbackUrl, useSystemBrowser);
   const url = requestCopy?.oauth2?.accessTokenUrl;
 
   // Validate required fields
@@ -249,7 +250,7 @@ const getOAuth2TokenUsingAuthorizationCode = async ({ request, collectionUid, fo
   }
 
   // Fetch new token process
-  let { authorizationCode, debugInfo } = await getOAuth2AuthorizationCode(requestCopy, codeChallenge, collectionUid);
+  let { authorizationCode, debugInfo } = await getOAuth2AuthorizationCode(requestCopy, codeChallenge, collectionUid, effectiveCallbackUrl, useSystemBrowser);
 
   let axiosRequestConfig = {};
   axiosRequestConfig.method = 'POST';
@@ -302,12 +303,10 @@ const getOAuth2TokenUsingAuthorizationCode = async ({ request, collectionUid, fo
   }
 };
 
-const getOAuth2AuthorizationCode = (request, codeChallenge, collectionUid) => {
+const getOAuth2AuthorizationCode = (request, codeChallenge, collectionUid, effectiveCallbackUrl, useSystemBrowser) => {
   return new Promise(async (resolve, reject) => {
     const { oauth2 } = request;
-    const { callbackUrl, clientId, authorizationUrl, scope, state, pkce, accessTokenUrl, additionalParameters } = oauth2;
-    const useSystemBrowser = preferencesUtil.shouldUseSystemBrowser();
-    const effectiveCallbackUrl = callbackUrl && callbackUrl.length ? callbackUrl : BRUNO_OAUTH2_CALLBACK_URL;
+    const { clientId, authorizationUrl, scope, state, pkce, accessTokenUrl, additionalParameters } = oauth2;
     // Use the user-configured state if present, otherwise generate a cryptographically
     // random one. The state is validated when the callback is received to prevent CSRF.
     const effectiveState = generateState({ userState: state });
@@ -767,7 +766,7 @@ const getOAuth2TokenUsingImplicitGrant = async ({ request, collectionUid, forceF
     additionalParameters
   } = oauth2;
   const useSystemBrowser = preferencesUtil.shouldUseSystemBrowser();
-  const effectiveCallbackUrl = callbackUrl && callbackUrl.length ? callbackUrl : BRUNO_OAUTH2_CALLBACK_URL;
+  const effectiveCallbackUrl = getOAuth2CallbackUrl(callbackUrl, useSystemBrowser);
   // Use the user-configured state if present, otherwise generate a cryptographically
   // random one. The state is validated when the callback is received to prevent CSRF.
   const effectiveState = generateState({ userState: state });

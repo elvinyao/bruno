@@ -6,7 +6,7 @@ import TextInput from 'ui/TextInput';
 import ConfirmModal from 'components/MockServer/MockConfirmModal';
 import StyledWrapper from './StyledWrapper';
 
-const StashList = ({ stashes, hasChanges, busyAction, onStash, run }) => {
+const StashList = ({ stashes, hasChanges, scoped, stagedOutsideScope, busyAction, onStash, run }) => {
   const [message, setMessage] = useState('');
   const [stashToDrop, setStashToDrop] = useState(null);
 
@@ -17,7 +17,14 @@ const StashList = ({ stashes, hasChanges, busyAction, onStash, run }) => {
 
   return (
     <StyledWrapper className="p-3 flex flex-col gap-2" data-testid="git-stashes">
-      <div className="text-xs font-semibold uppercase opacity-70">Stashes</div>
+      <div className="text-xs font-semibold uppercase opacity-70">Repository stashes</div>
+      {scoped && (
+        <div className="text-xs opacity-70">
+          {stagedOutsideScope > 0
+            ? 'Unstage changes outside this folder to stash here.'
+            : 'Stash saves this folder. Apply and Pop affect the whole repository.'}
+        </div>
+      )}
       <div className="flex gap-2">
         <TextInput
           className="flex-1"
@@ -27,7 +34,7 @@ const StashList = ({ stashes, hasChanges, busyAction, onStash, run }) => {
           onChange={(event) => setMessage(event.target.value)}
           data-testid="git-stash-message"
         />
-        <Button size="sm" variant="ghost" icon={<IconArchive size={14} />} disabled={!hasChanges} loading={busyAction === 'stash-push'} onClick={stash} data-testid="git-stash-push">
+        <Button size="sm" variant="ghost" icon={<IconArchive size={14} />} disabled={!hasChanges || stagedOutsideScope > 0} loading={busyAction === 'stash-push'} onClick={stash} data-testid="git-stash-push">
           Stash
         </Button>
       </div>

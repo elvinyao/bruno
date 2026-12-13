@@ -20,16 +20,21 @@ const listBranches = async (targetPath) => {
   try {
     const output = await git.raw([
       'for-each-ref',
-      '--format=%(refname)%00%(upstream:short)%00%(upstream:track,nobracket)',
+      '--format=%(refname)%00%(upstream:short)%00%(upstream)%00%(upstream:track,nobracket)',
       'refs/heads',
       'refs/remotes'
     ]);
     const local = [];
     const remote = [];
     output.split(/\r\n|\r|\n/).filter(Boolean).forEach((line) => {
-      const [refname, upstream, track] = line.split('\0');
+      const [refname, upstream, upstreamRef, track] = line.split('\0');
       if (refname.startsWith('refs/heads/')) {
-        local.push({ name: refname.slice('refs/heads/'.length), upstream: upstream || null, ...parseTrack(track || '') });
+        local.push({
+          name: refname.slice('refs/heads/'.length),
+          upstream: upstream || null,
+          upstreamRef: upstreamRef || null,
+          ...parseTrack(track || '')
+        });
       } else if (!refname.endsWith('/HEAD')) {
         remote.push(refname.slice('refs/remotes/'.length));
       }
@@ -56,20 +61,27 @@ const refExists = async (git, ref) => {
 };
 
 // A remote branch with no local twin is checked out as a new local branch that tracks it.
-const checkoutBranch = (targetPath, { name } = {}) =>
-  runLocked(targetPath, async ({ git }) => {
+const checkoutBranch = (targetPath, { name, remote, localName } = {}) =>
+  runLocked(targetPath, async ({ git, repoRoot }) => {
     assertSafeArg(name, 'Branch name');
-    if (await refExists(git, `refs/heads/${name}`)) {
+    if (!remote && await refExists(git, `refs/heads/${name}`)) {
       return git.raw(['checkout', name, '--']);
     }
-    if (await refExists(git, `refs/remotes/${name}`)) {
-      const localName = name.slice(name.indexOf('/') + 1);
-      if (await refExists(git, `refs/heads/${localName}`)) {
-        return git.raw(['checkout', localName, '--']);
-      }
-      return git.raw(['checkout', '--track', name, '--']);
+    const remoteRef = `refs/remotes/${name}`;
+    if (remote === false || !(await refExists(git, remoteRef))) {
+      throw new Error(`Branch not found: ${name}`);
     }
-    throw new Error(`Branch not found: ${name}`);
+    const branch = localName ?? name.slice(name.indexOf('/') + 1);
+    await assertBranchName(repoRoot, branch);
+    const localRef = `refs/heads/${branch}`;
+    if (await refExists(git, localRef)) {
+      const upstream = await git.raw(['for-each-ref', '--format=%(upstream)', localRef]);
+      if (upstream.trim() !== remoteRef) {
+        throw new Error(`${branch} does not track ${name}. Choose another local branch name.`);
+      }
+      return git.raw(['checkout', branch, '--']);
+    }
+    return git.raw(['checkout', '-b', branch, '--track', remoteRef, '--']);
   });
 
 const deleteBranch = (targetPath, { name, force = false } = {}) =>

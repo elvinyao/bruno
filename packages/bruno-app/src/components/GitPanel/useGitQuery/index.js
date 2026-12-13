@@ -7,7 +7,7 @@ import { invokeGit } from '../useGitPanel';
  * change or `reload` is called. A reply that arrives after the arguments changed is dropped.
  * `setData` replaces the data with the reply of a mutation that returns the new list.
  */
-const useGitQuery = (action, args, fallbackError) => {
+const useGitQuery = (action, args, fallbackError, refreshKey) => {
   const argsKey = JSON.stringify(args);
   const [result, setResult] = useState({ data: null, error: null });
   const [version, setVersion] = useState(0);
@@ -21,7 +21,7 @@ const useGitQuery = (action, args, fallbackError) => {
     return () => {
       cancelled = true;
     };
-  }, [action, argsKey, fallbackError, version]);
+  }, [action, argsKey, fallbackError, version, refreshKey]);
 
   const reload = useCallback(() => setVersion((v) => v + 1), []);
   const setData = useCallback((data) => setResult({ data, error: null }), []);

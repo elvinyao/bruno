@@ -44,7 +44,7 @@ node scripts/fork/build-desktop.js x64
 
 - macOS：第一次打开时右键点应用，选"打开"；或者执行 `xattr -dr com.apple.quarantine "/Applications/Bruno Fork.app"`
 - Windows：SmartScreen 弹窗里点"更多信息"，再点"仍要运行"
-- Linux：AppImage 要先 `chmod +x`
+- Linux：AppImage 要先 `chmod +x`。系统浏览器 OAuth 需要桌面环境能打开 `bruno-fork://`。直接运行 AppImage 时若提示缺少处理程序，可集成 AppImage 到桌面、安装 deb/rpm 包，或在 Preferences → General 关闭 “Use System Browser for OAuth2 Authorization” 使用内置浏览器。
 
 ## 决策
 
@@ -77,7 +77,7 @@ node scripts/fork/build-desktop.js x64
 | `productName` | Bruno Fork | 应用名、安装目录 |
 | `appId` | `io.github.elvinyao.bruno-fork` | macOS bundle id、Windows 卸载项 |
 | `extraMetadata.name` / `productName` | `bruno-fork` / Bruno Fork | Electron 用它们命名设置目录（userData）；Linux 用 `name` 命名可执行文件和 deb/rpm 包。上游只在打包配置里写产品名，打进应用的 `package.json` 还是 `bruno`，不改就会和官方共用设置目录 |
-| 协议 | `bruno-fork://` | 源码里没有注册或处理 `bruno://`，只影响系统登记 |
+| 协议 | `bruno-fork://` | 系统登记、启动参数和 OAuth 回调按打包后的包名选择协议。使用系统浏览器时需在 OAuth 服务端登记默认回调 `bruno-fork://app/oauth2/callback`，显式配置的回调地址优先。 |
 
 代码里的 `@usebruno/*`、`.bru`、`bruno.json` 等内部名字不变。
 
@@ -106,7 +106,7 @@ node scripts/fork/build-desktop.js x64
 
 ## 接线点
 
-上游只改了 `scripts/build-electron.js` 里一行注释。依赖上游配置的部分见 `docs/fork/UPSTREAM-SYNC.md` 的"安装包发布依赖的上游文件"。
+运行时从打包后的包名读取协议，启动注册、深链处理、OAuth 默认回调和界面提示共用该配置。接线点和上游打包依赖见 `docs/fork/UPSTREAM-SYNC.md`。
 
 ## 验收标准
 

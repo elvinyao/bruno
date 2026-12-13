@@ -21,6 +21,8 @@ describe('GitPanel utils', () => {
   });
 
   test('Windows paths match whatever their case, POSIX paths do not', () => {
+    expect(getRepoRootInAppPaths('C:/Repo/API', 'API')).toBe('C:/Repo');
+    expect(getRepoRootInAppPaths('//Server/Share/repo/api', 'API')).toBe('//Server/Share/repo');
     expect(getRepoRootInAppPaths('C:\\Work\\Repo\\API\\col', 'api/col')).toBe('C:/Work/Repo');
     expect(getRepoRootInAppPaths('/var/x/Repo/API', 'api')).toBe('/var/x/Repo/API');
 

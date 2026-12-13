@@ -7,6 +7,10 @@ export const invokeGit = (action, args) => window.ipcRenderer.invoke(`renderer:g
 const useGitPanel = (targetPath) => {
   const [status, setStatus] = useState(null);
   const [stashes, setStashes] = useState([]);
+  const [conflictDrafts, setConflictDrafts] = useState(() => new Map());
+  const editConflict = (version, content) => {
+    setConflictDrafts((drafts) => new Map(drafts).set(version, content));
+  };
   const [busyAction, setBusyAction] = useState(null);
   const [error, setError] = useState(null);
 
@@ -22,6 +26,12 @@ const useGitPanel = (targetPath) => {
       if (requestId !== latestRefresh.current) return;
       setStatus(nextStatus);
       setStashes(nextStashes);
+      // Keep edits across file switches, but discard them once the conflict is gone.
+      setConflictDrafts((drafts) => {
+        if (!drafts.size) return drafts;
+        const unresolved = new Set((nextStatus.files || []).filter((file) => file.conflicted).map((file) => file.version));
+        return new Map([...drafts].filter(([version]) => unresolved.has(version)));
+      });
     } catch (err) {
       if (requestId !== latestRefresh.current) return;
       setError(formatIpcError(err) || 'Could not read the Git status');
@@ -55,7 +65,7 @@ const useGitPanel = (targetPath) => {
 
   const clearError = useCallback(() => setError(null), []);
 
-  return { status, stashes, busyAction, error, clearError, refresh, run };
+  return { status, stashes, conflictDrafts, editConflict, busyAction, error, clearError, refresh, run };
 };
 
 export default useGitPanel;

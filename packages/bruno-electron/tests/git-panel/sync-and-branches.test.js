@@ -137,6 +137,24 @@ describe('git-panel branches, remotes and init', () => {
     ({ a, b } = repos.clones);
   });
 
+  test('a remote checkout never reuses a branch tracking a different remote', async () => {
+    git(a, ['remote', 'add', 'other', b]);
+    git(a, ['fetch', 'other']);
+    await createBranch(a, { name: 'other/main' });
+    const options = { name: 'other/main', remote: true };
+    await expect(checkoutBranch(a, options)).rejects.toThrow('does not track');
+    expect(git(a, ['branch', '--show-current'])).toBe('other/main');
+    await checkoutBranch(a, { ...options, localName: 'mirror-main' });
+    expect(git(a, ['rev-parse', '--symbolic-full-name', '@{u}'])).toBe('refs/remotes/other/main');
+    await checkoutBranch(a, { name: 'origin/main', remote: true });
+    expect(git(a, ['rev-parse', '--symbolic-full-name', '@{u}'])).toBe('refs/remotes/origin/main');
+    const { local } = await listBranches(a);
+    const tracking = local.filter((branch) => branch.upstreamRef === 'refs/remotes/other/main');
+    expect(tracking.map((branch) => branch.name)).toEqual(['mirror-main']);
+    await checkoutBranch(a, { ...options, localName: tracking[0].name });
+    expect(git(a, ['branch', '--show-current'])).toBe('mirror-main');
+  });
+
   test('create, list and checkout a remote branch', async () => {
     await createBranch(a, { name: 'feature/x' });
     expect((await listBranches(a)).current).toBe('feature/x');

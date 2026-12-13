@@ -4,8 +4,9 @@ const omit = require('lodash/omit');
 const upstream = require('./electron-builder-config');
 
 const PRODUCT_NAME = 'Bruno Fork';
+const APP_NAME = 'bruno-fork';
 const ARTIFACT_NAME = 'bruno-fork_${version}_${arch}_${os}.${ext}';
-const PROTOCOLS = [{ name: PRODUCT_NAME, schemes: ['bruno-fork'] }];
+const PROTOCOLS = [{ name: PRODUCT_NAME, schemes: [APP_NAME] }];
 
 // Upstream lists x64 and arm64 on every target, and the --x64/--arm64 CLI flags don't narrow such a list, so a
 // build would also try the other architecture on the wrong hardware. BUILD_ARCH builds just the one asked for.
@@ -25,7 +26,7 @@ const config = {
   // `name`; upstream leaves them as "bruno", which would share the official app's settings and package.
   extraMetadata: {
     ...upstream.extraMetadata,
-    name: 'bruno-fork',
+    name: APP_NAME,
     productName: PRODUCT_NAME,
     ...(process.env.RELEASE_VERSION ? { version: process.env.RELEASE_VERSION } : {})
   },
@@ -53,11 +54,12 @@ const config = {
     protocols: PROTOCOLS,
     desktop: {
       ...upstream.linux.desktop,
-      entry: { ...upstream.linux.desktop.entry, MimeType: 'x-scheme-handler/bruno-fork;' }
+      entry: { ...upstream.linux.desktop.entry, MimeType: `x-scheme-handler/${APP_NAME};` }
     }
   },
   win: {
     ...upstreamWin,
+    protocols: PROTOCOLS,
     artifactName: ARTIFACT_NAME,
     // Besides the installer, a zip of the unpacked app that runs without installing (bruno-fork_<version>_<arch>_win.zip)
     target: forBuildArch([...upstreamWin.target, { target: 'zip', arch: ['x64', 'arm64'] }])

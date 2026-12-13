@@ -12,7 +12,7 @@
  * chokidar reports every existing file once, which also restores a saved choice.
  */
 const { ActiveDotEnvFiles } = require('../store/active-dotenv-files');
-const { setActiveDotEnvVars } = require('../store/process-env');
+const { clearDotEnvVars, setActiveDotEnvVars } = require('../store/process-env');
 const { isValidDotEnvFilename } = require('../utils/filesystem');
 
 const DEFAULT_FILE = '.env';
@@ -47,9 +47,15 @@ const apply = (win, collectionUid) => {
   sendProcessEnv(win, collectionUid, active, { ...vars });
 };
 
-const resetCollection = (collectionUid, collectionPath) => {
+const resetCollection = (collectionUid, collectionPath, win) => {
+  // A missing file emits no initial watcher event. Never reuse values from a previous mount.
+  clearDotEnvVars(collectionUid);
   collections.set(collectionUid, { collectionPath, files: new Map() });
-  setActiveDotEnvVars(collectionUid, null);
+  if (activeFileOf(collections.get(collectionUid)) === DEFAULT_FILE) {
+    setActiveDotEnvVars(collectionUid, null);
+  } else {
+    apply(win, collectionUid);
+  }
 };
 
 const forgetCollection = (collectionUid) => {
@@ -65,7 +71,7 @@ const forgetCollection = (collectionUid) => {
  */
 const onCollectionDotEnvFile = (win, collectionUid, collectionPath, filename, vars) => {
   if (!collections.has(collectionUid)) {
-    resetCollection(collectionUid, collectionPath);
+    return;
   }
   const state = collections.get(collectionUid);
   if (vars) {

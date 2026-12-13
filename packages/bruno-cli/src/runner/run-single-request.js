@@ -394,15 +394,16 @@ const runSingleRequest = async function (
       request.url = `http://${request.url}`;
     }
 
+    if (request.settings?.encodeUrl) {
+      request.url = encodeUrl(request.url);
+    }
+
+    // URLSearchParams encodes the key and value when serializing the URL.
     const apiKeyQueryParam = request.apiKeyAuthValueForQueryParams;
     if (apiKeyQueryParam?.placement === 'queryparams') {
       const urlObj = new URL(request.url);
       urlObj.searchParams.set(apiKeyQueryParam.key, apiKeyQueryParam.value);
       request.url = urlObj.toString();
-    }
-
-    if (request.settings?.encodeUrl) {
-      request.url = encodeUrl(request.url);
     }
 
     const insecure = get(options, 'insecure', false);

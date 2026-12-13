@@ -9,9 +9,11 @@ export const groupFiles = (files = []) => ({
 
 // Windows paths (drive letter or UNC) ignore case, and git's realpath may spell a folder differently from the
 // path a collection was opened with. Paths are compared in this form, never displayed in it.
+const isWindowsPath = (p) => /^[a-z]:\//i.test(p) || p.startsWith('//');
+
 const toComparablePath = (p) => {
   const normalized = normalizePath(p);
-  return /^[a-z]:\//i.test(normalized) || normalized.startsWith('//') ? normalized.toLowerCase() : normalized;
+  return isWindowsPath(normalized) ? normalized.toLowerCase() : normalized;
 };
 
 // The main process reports the repo root as a real path (macOS: /private/var/...), while collections keep the
@@ -19,7 +21,9 @@ const toComparablePath = (p) => {
 export const getRepoRootInAppPaths = (targetPath, scope) => {
   const target = normalizePath(targetPath);
   if (!scope || scope === '.') return target;
-  return toComparablePath(target).endsWith(toComparablePath(`/${scope}`)) ? target.slice(0, -(scope.length + 1)) : target;
+  const suffix = `/${normalizePath(scope)}`;
+  const matches = toComparablePath(target).endsWith(isWindowsPath(target) ? suffix.toLowerCase() : suffix);
+  return matches ? target.slice(0, -suffix.length) : target;
 };
 
 const isInsideFolder = (candidate, folder) => {

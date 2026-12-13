@@ -178,6 +178,21 @@ describe('active .env file per collection', () => {
     expect(lastProcessEnvUpdate().processEnvVariables).toEqual({ API_USER: 'bob', API_PASS: 'bob-pass' });
   });
 
+  it('reopens with empty collection variables if both selected and default files disappeared', async () => {
+    await mount(['.env', '.env.alice', '.env.bob']);
+    set('.env.alice');
+    modules.watcher.removeCollectionWatcher(collectionPath, UID);
+    fs.unlinkSync(path.join(collectionPath, '.env.alice'));
+    fs.unlinkSync(path.join(collectionPath, '.env'));
+    win.webContents.send.mockClear();
+    await mount(['.env.bob']);
+    expect(get()).toBe('.env.alice');
+    expect(lastProcessEnvUpdate().processEnvVariables).toEqual({});
+    expect(env().API_USER).toBe(process.env.API_USER);
+    set('.env');
+    expect(env().API_USER).toBe(process.env.API_USER);
+  });
+
   it('forgets the file in use for the session when the collection is closed', async () => {
     await mount(['.env', '.env.alice', '.env.bob']);
     set('.env.alice');
