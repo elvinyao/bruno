@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use crate::git::{Operation, Result, Stash};
+use crate::git::{Branches, Operation, Remote, Result, Stash};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Area {
@@ -36,7 +36,8 @@ pub struct Status {
     pub oid: String,
     pub upstream: Option<String>,
     pub divergence: Option<String>,
-    pub branches: Vec<String>,
+    pub branches: Branches,
+    pub remotes: Vec<Remote>,
     pub files: Vec<File>,
     pub outside: usize,
     pub conflicts: usize,
@@ -65,13 +66,19 @@ impl Status {
         None
     }
 
+    pub fn can_stash_and_switch(&self) -> bool {
+        self.prefix.is_empty()
+            && !self.operation
+            && self.conflicts == 0
+            && self.oid != "(initial)"
+            && !self.files.is_empty()
+    }
+
     pub fn switch_guard(&self) -> Option<&'static str> {
         if !self.prefix.is_empty() {
             Some("Open the repository root to switch branches.")
         } else if self.operation || !self.files.is_empty() {
             Some("Switching requires a clean repository.")
-        } else if self.oid == "(initial)" {
-            Some("Create the first commit before switching.")
         } else {
             None
         }

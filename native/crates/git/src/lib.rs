@@ -29,6 +29,7 @@ struct Job {
 }
 
 struct Report {
+    init_root: Option<PathBuf>,
     reviewed: Option<git::ReviewedFile>,
     status: Result<Arc<Status>>,
     notice: Option<Result<&'static str>>,
@@ -58,6 +59,9 @@ impl Report {
         let status = repo.as_ref().map_err(|e| *e).and_then(|repo| {
             match &action {
                 Action::Refresh => {}
+                Action::Init(expected) => {
+                    notice = Some(repo.init(expected));
+                }
                 Action::Preview(file) => {
                     selection = Some(file.clone());
                     return previous.clone().ok_or("Refresh to load changes.");
@@ -129,7 +133,14 @@ impl Report {
             }),
             _ => Ok(Vec::new()),
         };
+        let init_root = match (&repo, &status) {
+            (Ok(repo), Err(reason)) if *reason == git::NO_REPO && repo.can_init() => {
+                root.canonicalize().ok()
+            }
+            _ => None,
+        };
         Self {
+            init_root,
             reviewed: reviewed.filter(|_| preview.is_ok()),
             status,
             notice,
@@ -146,6 +157,8 @@ impl Report {
 
 /// An asynchronous Git view scoped to a single collection directory.
 pub struct GitPanel {
+    init_root: Option<PathBuf>,
+    manager: Option<ui::Manager>,
     reviewed: Option<git::ReviewedFile>,
     root: PathBuf,
     status: Option<Arc<Status>>,
@@ -169,6 +182,8 @@ impl GitPanel {
     pub fn new(root: PathBuf) -> Self {
         let mut panel = Self {
             reviewed: None,
+            init_root: None,
+            manager: None,
             root,
             status: None,
             selection: None,
@@ -212,7 +227,7 @@ impl GitPanel {
     }
 
     pub fn dialog_open(&self) -> bool {
-        self.editing.is_some() || self.confirm.is_some()
+        self.editing.is_some() || self.confirm.is_some() || self.manager.is_some()
     }
 
     pub fn editing_conflict(&self) -> bool {
@@ -270,10 +285,17 @@ impl GitPanel {
         let Some(job) = &self.job else { return };
         match job.result.try_recv() {
             Ok(report) => {
+                self.init_root = report.init_root;
+                if let Some(ui::Manager::Init(path)) = &self.manager {
+                    if self.init_root.as_ref() != Some(path) {
+                        self.manager = None;
+                    }
+                }
                 if report.committed {
                     self.message.clear();
                 }
                 if report.switched {
+                    self.manager = None;
                     self.switched = true;
                     self.branch_name.clear();
                 }
@@ -289,9 +311,32 @@ impl GitPanel {
                 self.preview = report.preview;
                 self.notice = report.notice;
                 self.status = match report.status {
-                    Ok(status) => Some(status),
+                    Ok(status) => {
+                        // A saved or externally edited URL invalidates the draft for that remote.
+                        if let Some(previous) = &self.status {
+                            match &self.manager {
+                                Some(ui::Manager::Remotes { .. })
+                                    if previous.remotes != status.remotes =>
+                                {
+                                    self.manager = Some(ui::Manager::remotes(&status));
+                                }
+                                Some(ui::Manager::Track { .. })
+                                    if previous.branches != status.branches =>
+                                {
+                                    self.manager = Some(ui::Manager::Branches);
+                                }
+                                _ => {}
+                            }
+                        }
+                        Some(status)
+                    }
                     Err(e) => {
-                        self.notice = Some(Err(e));
+                        if !matches!(self.manager, Some(ui::Manager::Init(_))) {
+                            self.manager = None;
+                        }
+                        if self.notice.is_none() && self.init_root.is_none() {
+                            self.notice = Some(Err(e));
+                        }
                         None
                     }
                 };

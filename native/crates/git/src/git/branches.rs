@@ -1,0 +1,213 @@
+use super::{Repo, Result, Status, INVALID, STALE};
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Branches {
+    pub local: Vec<Branch>,
+    pub remote: Vec<Branch>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Branch {
+    pub name: String,
+    pub upstream: String,
+    pub tracking: String,
+    oid: String,
+}
+
+impl Branches {
+    pub fn tracking(&self, remote: &str) -> Vec<&str> {
+        let full = format!("refs/remotes/{remote}");
+        self.local
+            .iter()
+            .filter(|branch| branch.upstream == full)
+            .map(|branch| branch.name.as_str())
+            .collect()
+    }
+
+    pub fn exists(&self, local: &str) -> bool {
+        self.local.iter().any(|branch| branch.name == local)
+    }
+}
+
+impl Repo {
+    pub(super) fn branches(&self) -> Result<Branches> {
+        let mut branches = Branches::default();
+        let refs = self.line(&["for-each-ref",
+            "--format=%(refname)%00%(objectname)%00%(upstream)%00%(upstream:track,nobracket)%00%(symref)",
+            "refs/heads/", "refs/remotes/"])?;
+        for row in refs.lines() {
+            let parts: Vec<_> = row.split('\0').collect();
+            let [reference, oid, upstream, tracking, symref] = parts.as_slice() else {
+                return Err(INVALID);
+            };
+            if !symref.is_empty() {
+                continue;
+            }
+            let (name, list) = if let Some(local) = reference.strip_prefix("refs/heads/") {
+                (local, &mut branches.local)
+            } else if let Some(remote) = reference.strip_prefix("refs/remotes/") {
+                if remote.ends_with("/HEAD") {
+                    continue;
+                }
+                (remote, &mut branches.remote)
+            } else {
+                continue;
+            };
+            list.push(Branch {
+                name: name.into(),
+                oid: oid.to_string(),
+                upstream: upstream.to_string(),
+                tracking: tracking.to_string(),
+            });
+        }
+        Ok(branches)
+    }
+
+    pub(super) fn fetch_branches(&self, s: &Status) -> Result<&'static str> {
+        if s.operation || s.conflicts > 0 {
+            return Err("Finish the active Git operation before fetching.");
+        }
+        if !s.prefix.is_empty() {
+            let (name, _, _) = self.tracking(s)?;
+            if !s.remotes.iter().any(|r| r.name == name && r.fetchable) {
+                return Err("Configure a clean upstream URL and standard branch mapping first.");
+            }
+            return self.fetch(s);
+        }
+        if s.remotes.is_empty() || s.remotes.iter().any(|r| !r.fetchable) {
+            return Err(
+                "Configure clean remote URLs and standard branch mappings before fetching.",
+            );
+        }
+        for remote in &s.remotes {
+            // Ignore configured extra refspecs and never fetch into local branches or tags.
+            let mapping = format!("refs/heads/*:refs/remotes/{}/*", remote.name);
+            self.network(&[
+                "fetch",
+                "--quiet",
+                "--no-prune",
+                "--no-tags",
+                "--no-recurse-submodules",
+                "--no-write-fetch-head",
+                "--refmap=",
+                "--",
+                &remote.name,
+                &mapping,
+            ])?;
+        }
+        Ok("Fetched remote branches")
+    }
+
+    fn validate_branch(&self, name: &str) -> Result<()> {
+        if name.starts_with('-') || name.contains("@{") || matches!(name, "HEAD" | "@") {
+            return Err("Invalid branch name.");
+        }
+        self.run(&["check-ref-format", &format!("refs/heads/{name}")])
+            .map_err(|_| "Invalid branch name.")
+    }
+
+    pub(super) fn switch(
+        &self,
+        s: &Status,
+        target: &super::Action,
+        stash: Option<&Status>,
+    ) -> Result<&'static str> {
+        let (name, create, remote) = match target {
+            super::Action::Switch { name, create } => (name.as_str(), *create, None),
+            super::Action::Track { remote, local } => {
+                (local.as_str(), false, Some(remote.as_str()))
+            }
+            _ => return Err(INVALID),
+        };
+        if let Some(previous) = stash {
+            if !s.can_stash_and_switch()
+                || previous.files != s.files
+                || previous.stashes != s.stashes
+                || name == s.branch
+            {
+                return Err(STALE);
+            }
+        } else if let Some(reason) = s.switch_guard() {
+            return Err(reason);
+        }
+        self.validate_branch(name)?;
+        let mut args = vec![
+            "switch",
+            "--no-guess",
+            "--no-overwrite-ignore",
+            "--no-recurse-submodules",
+        ];
+        let exists = s.branches.exists(name);
+        let reference;
+        if let Some(target) = remote {
+            if !s.branches.remote.iter().any(|branch| branch.name == target) {
+                return Err(STALE);
+            }
+            let matches = s.branches.tracking(target);
+            if !matches.is_empty() {
+                if !matches.contains(&name) {
+                    return Err("Choose an existing local branch tracking this remote.");
+                }
+                args.push(name);
+            } else {
+                if exists {
+                    return Err("This local name is already in use. Choose another.");
+                }
+                reference = format!("refs/remotes/{target}");
+                args.extend(["--track", "-c", name, &reference]);
+            }
+        } else {
+            if create == exists || s.oid == "(initial)" {
+                return Err("Choose an available branch or check out a remote branch.");
+            }
+            if create {
+                args.push("-c");
+            }
+            args.push(name);
+        }
+        if let Some(previous) = stash {
+            self.stash(previous, s, &format!("Before switching to {name}"))?;
+            let stopped =
+                "Changes stashed. Branch switch stopped. Check the worktree and stash list.";
+            let clean = self.status().map_err(|_| stopped)?;
+            if !clean.same_head(s)
+                || clean.switch_guard().is_some()
+                || clean.branches != s.branches
+                || clean.remotes != s.remotes
+                || clean.stashes == s.stashes
+            {
+                return Err(stopped);
+            }
+            self.run(&args).map_err(|_| stopped)?;
+            return Ok("Changes stashed and branch switched");
+        }
+        self.run(&args)
+            .map_err(|_| "Could not switch. Check branch name, worktrees and local files.")?;
+        Ok("Branch switched")
+    }
+
+    pub(super) fn delete_branch(&self, s: &Status, name: &str) -> Result<&'static str> {
+        if !s.prefix.is_empty()
+            || s.operation
+            || s.conflicts > 0
+            || s.branch == name
+            || s.branch == "(detached)"
+            || s.oid == "(initial)"
+        {
+            return Err("Check out another local branch at the repository root first.");
+        }
+        self.validate_branch(name)?;
+        let branch = s
+            .branches
+            .local
+            .iter()
+            .find(|b| b.name == name)
+            .ok_or(STALE)?;
+        // Git -d alone checks upstream when present, which can be ahead of HEAD.
+        self.run(&["merge-base", "--is-ancestor", &branch.oid, &s.oid])
+            .map_err(|_| "Branch is not fully merged into the current branch.")?;
+        self.run(&["branch", "-d", "--", name])
+            .map_err(|_| "Branch is in use or not merged into its upstream.")?;
+        Ok("Deleted local branch")
+    }
+}

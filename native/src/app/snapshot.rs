@@ -26,12 +26,13 @@ pub(super) struct Loaded {
 
 impl Snapshot {
     pub(super) fn load(mut self, root: &Path, tree: &Tree, requested: Option<PathBuf>) -> Loaded {
-        let mut allowed: HashSet<_> = tree
+        let allowed: HashSet<_> = tree
             .rows
             .iter()
             .filter(|row| !row.directory)
             .map(|row| row.path.as_path())
             .collect();
+        let mut seen = HashSet::new();
         let mut documents = Vec::new();
         let mut error = None;
         let paths = self
@@ -52,7 +53,14 @@ impl Snapshot {
                 continue;
             }
             let path = root.join(relative);
-            if requested.as_ref() == Some(&path) || !allowed.remove(path.as_path()) {
+            if requested.as_ref() == Some(&path) || !seen.insert(relative) {
+                continue;
+            }
+            if !allowed.contains(path.as_path()) {
+                error = Some(format!(
+                    "Could not reopen {} — no longer in the collection",
+                    relative.display()
+                ));
                 continue;
             }
             match Opened::read(&path) {
@@ -208,6 +216,10 @@ mod tests {
         assert_eq!(loaded.git_root.as_ref(), Some(&workspace));
         assert!(loaded.view.page == Page::Git);
         assert_eq!(loaded.documents.len(), 1);
+        assert!(loaded
+            .error
+            .as_deref()
+            .is_some_and(|s| s.contains("gone.bru")));
         let (_, Opened::Request(doc), Some(Section::Headers)) = &loaded.documents[0] else {
             panic!("wrong tab")
         };

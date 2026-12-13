@@ -6,6 +6,7 @@ use std::{
 };
 use tempfile::TempDir;
 
+mod management;
 mod operations;
 
 use super::{

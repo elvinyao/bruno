@@ -11,19 +11,23 @@ use std::{
 
 use crate::status::{Area, File, Status, INVALID};
 
+mod branches;
 mod discard;
 mod operations;
+mod remotes;
 mod resolve;
+pub use branches::Branches;
 pub use discard::ReviewedFile;
 pub use operations::{Stash, StashOp};
+pub use remotes::{clean_url, valid_remote, Remote, RemoteEdit};
 pub use resolve::{Choice, Conflict, Operation};
 
 pub type Result<T> = std::result::Result<T, &'static str>;
 
 const FAILED: &str = "Git failed. Check the repository and its permissions.";
 const STALE: &str = "The repository changed. Review the updated files and retry.";
-const MISSING: &str = "Install Git and make sure it is on PATH.";
-const NO_REPO: &str = "Open a collection inside a Git working tree.";
+pub(crate) const MISSING: &str = "Install Git and make sure it is on PATH.";
+pub(crate) const NO_REPO: &str = "Open a collection inside a Git working tree.";
 const MAX_DIFF: u64 = 512 * 1024;
 
 // Coordinate writes from different open collections. Git's own locks still
@@ -50,6 +54,11 @@ pub enum Action {
     Discard(ReviewedFile),
     Commit(String),
     Switch { name: String, create: bool },
+    Track { remote: String, local: String },
+    StashAndSwitch(Box<Action>),
+    DeleteBranch(String),
+    Remote(RemoteEdit),
+    Init(PathBuf),
     Fetch,
     Pull { rebase: bool },
     Push,
@@ -64,6 +73,8 @@ impl Action {
         matches!(
             self,
             Self::Switch { .. }
+                | Self::Track { .. }
+                | Self::StashAndSwitch(_)
                 | Self::Discard(_)
                 | Self::Pull { .. }
                 | Self::Stash(_)
@@ -81,7 +92,11 @@ impl Action {
             Self::Toggle(_) => "Staging",
             Self::Discard(_) => "Discarding changes",
             Self::Commit(_) => "Committing",
-            Self::Switch { .. } => "Switching branch",
+            Self::Switch { .. } | Self::Track { .. } => "Switching branch",
+            Self::StashAndSwitch(_) => "Stashing and switching",
+            Self::DeleteBranch(_) => "Deleting branch",
+            Self::Remote(_) => "Updating remotes",
+            Self::Init(_) => "Initializing repository",
             Self::Fetch => "Fetching",
             Self::Pull { .. } => "Pulling",
             Self::Push => "Pushing",
@@ -217,13 +232,8 @@ impl Repo {
             "--",
             ".",
         ])?)?;
-        if status.prefix.is_empty() {
-            status.branches = self
-                .line(&["for-each-ref", "--format=%(refname:strip=2)", "refs/heads/"])?
-                .lines()
-                .map(str::to_owned)
-                .collect();
-        }
+        status.branches = self.branches()?;
+        status.remotes = self.remotes()?;
         for file in status.files.iter().take_while(|f| f.area == Area::Conflict) {
             let stamp = self
                 .check_file(file)
@@ -241,6 +251,22 @@ impl Repo {
         let _guard = lock.lock().map_err(|_| FAILED)?;
         let current = self.status()?;
         if !current.same_head(previous) || previous.progress != current.progress {
+            return Err(STALE);
+        }
+        if matches!(
+            action,
+            Action::Switch { .. }
+                | Action::Track { .. }
+                | Action::StashAndSwitch(_)
+                | Action::DeleteBranch(_)
+                | Action::Remote(_)
+                | Action::Fetch
+                | Action::Push
+                | Action::Pull { .. }
+        ) && (previous.branches != current.branches
+            || previous.remotes != current.remotes
+            || previous.upstream != current.upstream)
+        {
             return Err(STALE);
         }
         match action {
@@ -266,38 +292,11 @@ impl Repo {
                 }
             }
             Action::Commit(message) => self.commit(previous, &current, message),
-            Action::Switch { name, create } => {
-                if let Some(reason) = current.switch_guard() {
-                    return Err(reason);
-                }
-                if name.starts_with('-') || name.contains("@{") || name == "HEAD" || name == "@" {
-                    return Err("Invalid branch name.");
-                }
-                self.run(&["check-ref-format", &format!("refs/heads/{name}")])
-                    .map_err(|_| "Invalid branch name.")?;
-                let mut args = vec![
-                    "switch",
-                    "--no-guess",
-                    "--no-overwrite-ignore",
-                    "--no-recurse-submodules",
-                ];
-                if *create {
-                    args.push("-c");
-                } else if !current.branches.contains(name) {
-                    return Err(STALE);
-                }
-                args.push(name);
-                self.run(&args).map_err(|_| {
-                    "Could not switch. Check branch name, worktrees and local files."
-                })?;
-                Ok("Branch switched")
-            }
-            Action::Fetch => {
-                if previous.upstream.is_none() || previous.upstream != current.upstream {
-                    return Err(STALE);
-                }
-                self.fetch(&current)
-            }
+            Action::Switch { .. } | Action::Track { .. } => self.switch(&current, action, None),
+            Action::StashAndSwitch(target) => self.switch(&current, target, Some(previous)),
+            Action::DeleteBranch(name) => self.delete_branch(&current, name),
+            Action::Remote(edit) => self.edit_remote(&current, edit),
+            Action::Fetch => self.fetch_branches(&current),
             _ => Err(FAILED),
         }
     }

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use egui::{Button, Modal, ScrollArea, TextEdit, Ui};
 
 use super::{caption, GitPanel, Status, RED};
-use crate::git::{Action, Choice, Conflict, StashOp};
+use crate::git::{Action, Choice, Conflict, RemoteEdit, StashOp};
 
 impl GitPanel {
     pub(super) fn actions(&mut self, ui: &mut Ui, status: &Status) -> Option<Action> {
@@ -208,7 +208,12 @@ impl GitPanel {
             }
             return save;
         }
-        if let Some((message, _, previous)) = &self.confirm {
+        if let Some((message, command, previous)) = &self.confirm {
+            let label = if matches!(command, Action::StashAndSwitch(_)) {
+                "Stash and switch"
+            } else {
+                "Confirm"
+            };
             let mut accept = false;
             let mut cancel = false;
             let result = Modal::new(id).show(ui.ctx(), |ui| {
@@ -217,7 +222,7 @@ impl GitPanel {
                 ui.horizontal(|ui| {
                     cancel = ui.button("Cancel").clicked();
                     accept = ui
-                        .add_enabled(self.job.is_none(), Button::new("Confirm"))
+                        .add_enabled(self.job.is_none(), Button::new(label))
                         .clicked();
                 });
             });
@@ -237,9 +242,31 @@ impl GitPanel {
             }
             return None;
         }
-        let action = action?;
+        let action = if self.manager.is_some() {
+            self.management_dialog(ui)?
+        } else {
+            action?
+        };
         let status = self.status.as_ref();
         let message = match &action {
+            Action::Switch { name, create: true } => {
+                format!("Create {name} from HEAD and switch to it?")
+            }
+            Action::Switch {
+                name,
+                create: false,
+            } => format!("Switch to local branch {name}?"),
+            Action::DeleteBranch(name) => format!("Delete the merged local branch {name}?"),
+            Action::Track { remote, local } => {
+                format!("Check out {remote} using local branch {local}?")
+            }
+            Action::Remote(RemoteEdit::Remove(name)) => {
+                format!("Remove {name} and its local remote-tracking references?")
+            }
+            Action::Remote(RemoteEdit::Set(name, url)) => {
+                format!("Replace the URL for {name} with {url}?")
+            }
+            Action::Remote(RemoteEdit::Add(name, url)) => format!("Add remote {name} at {url}?"),
             Action::Discard(reviewed) => {
                 let path = &reviewed.file.path;
                 if reviewed.file.kind == '?' {
@@ -283,7 +310,15 @@ impl GitPanel {
             }
             _ => return Some(action),
         };
-        self.confirm = Some((message, action, status?.clone()));
+        let status = status?;
+        let (message, action) = if matches!(action, Action::Switch { .. } | Action::Track { .. })
+            && status.can_stash_and_switch()
+        {
+            (format!("{message} Git will first stash staged, unstaged and untracked files. Use Pop to restore them later."), Action::StashAndSwitch(Box::new(action)))
+        } else {
+            (message, action)
+        };
+        self.confirm = Some((message, action, status.clone()));
         ui.ctx().request_repaint();
         None
     }

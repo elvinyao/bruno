@@ -10,6 +10,8 @@ use crate::{
 };
 
 mod controls;
+mod manager;
+pub(super) use manager::Manager;
 
 const BG: Color32 = Color32::from_rgb(255, 255, 255);
 const SIDEBAR: Color32 = Color32::from_rgb(248, 248, 248);
@@ -58,34 +60,53 @@ impl GitPanel {
         bar.max.y = rect.top() + 46.;
         let mut header = pane(&mut body, bar.shrink2(vec2(12., 8.)), "toolbar");
         header.horizontal_centered(|ui| {
-            if bar.width() > 440. {
-                ui.label(RichText::new("Source Control").strong().size(15.));
-                ui.separator();
-            }
             ui.add_enabled_ui(!busy, |ui| {
                 if let Some(status) = &status {
-                    if let Some(cmd) = self.branch_menu(ui, status) {
-                        action = Some(cmd);
-                    }
+                    self.branch_menu(ui, status);
                 }
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if let Some(status) = &status {
+                    ui.add_enabled_ui(!busy, |ui| {
+                        ui.menu_button("•••", |ui| {
+                            if ui.button("Remotes…").clicked() {
+                                self.manager = Some(Manager::remotes(status));
+                                self.notice = None;
+                                ui.close();
+                            }
+                        })
+                        .response
+                        .on_hover_text("More Git actions");
+                    });
+                }
                 if ui.add_enabled(!busy, Button::new("Refresh")).clicked() {
                     action = Some(Action::Refresh);
                 }
                 if let Some(status) = &status {
-                    if let Some(remote) = &status.upstream {
-                        if ui
-                            .add_enabled(!busy, Button::new("Fetch"))
-                            .on_hover_text(format!("Fetch {remote}"))
-                            .clicked()
-                        {
-                            action = Some(Action::Fetch);
-                        }
-                        if bar.width() > 560. {
-                            let counts = status.divergence.as_deref().unwrap_or("gone");
-                            caption(ui, &format!("{remote}   {counts}"));
-                        }
+                    let available = if status.prefix.is_empty() {
+                        !status.remotes.is_empty()
+                    } else {
+                        status.upstream.is_some()
+                    };
+                    if ui
+                        .add_enabled(!busy && available, Button::new("Fetch").frame(false))
+                        .clicked()
+                    {
+                        action = Some(Action::Fetch);
+                    }
+                    if bar.width() > 510. {
+                        let counts = status
+                            .divergence
+                            .as_deref()
+                            .unwrap_or(if status.upstream.is_some() {
+                                "gone"
+                            } else {
+                                "+0 -0"
+                            })
+                            .replace('+', "↑ ")
+                            .replace('-', "↓ ");
+                        let remote = status.upstream.as_deref().unwrap_or("no upstream");
+                        caption(ui, &format!("{counts}    {remote}"));
                     }
                 }
             });
@@ -117,6 +138,26 @@ impl GitPanel {
             return action;
         }
         let Some(status) = &status else {
+            if let Some(path) = &self.init_root {
+                if manager::initialize(&mut body, content, path, !busy) {
+                    self.manager = Some(Manager::Init(path.clone()));
+                }
+                return action;
+            }
+            if !busy && self.notice == Some(Err(crate::git::MISSING)) {
+                let mut area = pane(&mut body, content, "missing-git");
+                area.add_space((content.height() * 0.5 - 38.).max(0.));
+                area.vertical_centered(|ui| {
+                    ui.label(
+                        "Git was not found on this computer. Install Git, then restart Bruno.",
+                    );
+                    ui.add_space(8.);
+                    if ui.button("How to install Git").clicked() {
+                        self.manager = Some(Manager::Missing);
+                    }
+                });
+                return action;
+            }
             let text = if busy {
                 "Reading repository…"
             } else {
@@ -157,14 +198,16 @@ impl GitPanel {
         action
     }
 
-    fn branch_menu(&mut self, ui: &mut Ui, status: &Status) -> Option<Action> {
-        let mut action = None;
+    fn branch_menu(&mut self, ui: &mut Ui, status: &Status) {
         let name = if status.branch == "(detached)" {
             format!("Detached · {}", &status.oid[..status.oid.len().min(8)])
         } else {
             status.branch.clone()
         };
-        let mut short: String = name.chars().take(18).collect();
+        let mut short: String = name
+            .chars()
+            .take(if ui.available_width() < 420. { 10 } else { 18 })
+            .collect();
         if short != name {
             short.push('…');
         }
@@ -178,54 +221,14 @@ impl GitPanel {
         for center in [a, b, c] {
             ui.painter().circle(center, 2., BG, stroke);
         }
-        ui.menu_button(short, |ui| {
-            ui.set_min_width(212.);
-            if self.has_drafts {
-                ui.label("Save or close edited requests before switching branches.");
-                return;
-            }
-            if let Some(reason) = status.switch_guard() {
-                ui.label(reason);
-                return;
-            }
-            ui.horizontal(|ui| {
-                ui.add(
-                    TextEdit::singleline(&mut self.branch_name)
-                        .desired_width(150.)
-                        .hint_text("New branch"),
-                );
-                if ui
-                    .add_enabled(!self.branch_name.trim().is_empty(), Button::new("Create"))
-                    .clicked()
-                {
-                    action = Some(Action::Switch {
-                        name: self.branch_name.trim().to_owned(),
-                        create: true,
-                    });
-                    ui.close();
-                }
-            });
-            ui.separator();
-            ScrollArea::vertical().max_height(240.).show(ui, |ui| {
-                for branch in &status.branches {
-                    if ui
-                        .selectable_label(branch == &status.branch, branch)
-                        .clicked()
-                    {
-                        if branch != &status.branch {
-                            action = Some(Action::Switch {
-                                name: branch.clone(),
-                                create: false,
-                            });
-                        }
-                        ui.close();
-                    }
-                }
-            });
-        })
-        .response
-        .on_hover_text(name);
-        action
+        if ui
+            .add(Button::new(short).frame(false))
+            .on_hover_text(format!("Branches · {name}"))
+            .clicked()
+        {
+            self.manager = Some(Manager::Branches);
+            self.notice = None;
+        }
     }
 
     fn changes(&mut self, ui: &mut Ui, status: &Status) -> Option<Action> {
