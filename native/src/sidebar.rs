@@ -88,7 +88,7 @@ impl Sidebar {
             self.refilter();
         }
         ui.add_space(4.);
-        let height = (ui.available_height() - 169.).max(80.);
+        let height = (ui.available_height() - 198.).max(80.);
         let mut toggle = None;
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 0.;
@@ -137,6 +137,8 @@ impl Sidebar {
             &mut selection.dotenv,
             "Default (.env)",
         );
+        ui.checkbox(&mut selection.modules, "Collection modules")
+            .on_hover_text("Allow scripts to import JS, CommonJS and JSON inside this collection, including its node_modules, for this session.");
         action
     }
 }

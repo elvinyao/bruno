@@ -17,6 +17,8 @@ pub struct Preferences {
 
 #[derive(Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Selection {
+    #[serde(skip)]
+    pub modules: bool,
     pub environment: Option<String>,
     pub dotenv: Option<String>,
 }

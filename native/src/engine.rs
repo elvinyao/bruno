@@ -56,6 +56,7 @@ impl Variables {
 
 #[derive(Default)]
 struct Log {
+    modules: Option<PathBuf>,
     text: String,
     failed: bool,
     changed_vars: Vec<String>,
@@ -67,7 +68,8 @@ impl Log {
         if script.trim().is_empty() {
             return Ok(());
         }
-        let report = bruno_script::run(state, script).with_context(|| format!("{phase} script"))?;
+        let report = bruno_script::run_with_modules(state, script, self.modules.as_deref())
+            .with_context(|| format!("{phase} script"))?;
         self.failed |= report.failed() > 0;
         writeln!(
             self.text,
@@ -133,7 +135,10 @@ impl Engine {
                 },
                 ..Default::default()
             };
-            let mut log = Log::default();
+            let mut log = Log {
+                modules: root.clone().filter(|_| selection.modules),
+                ..Log::default()
+            };
             let mut wire = bruno_http::Request {
                 timeout: std::time::Duration::from_millis(req.settings.timeout_ms),
                 max_redirects: if req.settings.follow_redirects {
@@ -367,6 +372,81 @@ mod tests {
     use tokio::net::TcpListener;
 
     #[test]
+    fn commonjs_loads_collection_helpers_and_pure_js_packages_only_when_enabled() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().join("project");
+        fs::create_dir_all(root.join("lib"))?;
+        fs::write(root.join("lib/value.json"), r#"{"n": 42}"#)?;
+        fs::write(
+            root.join("lib/math.js"),
+            "exports.value = require('./value.json').n;",
+        )?;
+        let package = root.join("node_modules/@team/sample");
+        fs::create_dir_all(&package)?;
+        fs::write(package.join("package.json"), r#"{"main":"./entry.cjs"}"#)?;
+        fs::write(package.join("entry.cjs"), "module.exports = n => n*2;")?;
+        fs::write(tmp.path().join("outside.js"), "module.exports = 1;")?;
+        let mut state = State::default();
+        let source = "const math = require('./lib/math'); bru.setVar('result',require('@team/sample')(math.value));";
+        assert!(bruno_script::run(&mut state, source).is_err());
+        let mut log = Log {
+            modules: Some(root.clone()),
+            ..Log::default()
+        };
+        log.run(&mut state, source, "Pre-request")?;
+        assert_eq!(state.vars["result"], "84");
+        for script in [
+            "require('../outside')",
+            "require('./lib/../../outside')",
+            "require('fs')",
+        ] {
+            assert!(log.run(&mut state, script, "Pre-request").is_err());
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(tmp.path().join("outside.js"), root.join("link.js"))?;
+            assert!(log
+                .run(&mut state, "require('./link')", "Pre-request")
+                .is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn advanced_assertions_run_against_response_and_variables() -> Result<()> {
+        let mut state = State {
+            response: r#"{"items":["bruno"],"ok":true}"#.into(),
+            status: 201,
+            ..Default::default()
+        };
+        state.vars.insert("lower".into(), "200".into());
+        let cases = [
+            ("res.status", "in [200, 201]"),
+            ("res.status", "notIn 404,500"),
+            ("res.status", "between {{lower}},299"),
+            ("res.body.items", "length 1"),
+            ("res.getBody().items[0]", "startsWith bru"),
+            ("res.body.items[0]", "endsWith no"),
+            ("res.body.items[0]", "matches /^bru/"),
+            ("res.body.items[0]", "notMatches ^abc"),
+            ("res.body.ok", "isTruthy"),
+            ("!res.body.ok", "isFalsy"),
+            ("res.body", "isJson"),
+            ("res.getStatus()", "201"),
+        ];
+        let script = format!(
+            "{}\ncheckAssertions({});",
+            include_str!("assertions.js"),
+            serde_json::to_string(&cases)?
+        );
+        let mut log = Log::default();
+        log.run(&mut state, &script, "Assertions")?;
+        assert!(!log.failed, "{}", log.text);
+        assert_eq!(log.text.matches("PASS  ").count(), cases.len());
+        Ok(())
+    }
+
+    #[test]
     fn inherited_scripts_finish_before_assertions_and_tests() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let request = Request {
@@ -564,6 +644,7 @@ mod tests {
         let selection = Selection {
             environment: Some("Local.bru".into()),
             dotenv: Some(".env.alice".into()),
+            ..Default::default()
         };
         let engine = Engine::new()?;
         let reply = engine

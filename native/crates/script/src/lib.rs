@@ -1,6 +1,6 @@
 //! Run one Bruno pre-request, post-response or test script per call.
 //!
-//! Each call has a fresh QuickJS heap, no module loader and no host I/O.
+//! Each call has a fresh QuickJS heap. Local modules require an explicit root.
 //! Provide only data the script may read. Scripts can change the outgoing
 //! request and write to logs. The in-process limits are cooperative, not an
 //! OS isolation boundary. Call from a worker thread in a desktop application.
@@ -17,6 +17,7 @@
 //! # Ok::<(), bruno_script::Error>(())
 //! ```
 
+mod modules;
 use rquickjs::{CatchResultExt, CaughtError, Context, Ctx, Function, Runtime};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -142,6 +143,15 @@ impl Write for Input {
 /// at engine interrupts and job boundaries. Heap and stack exhaustion surface
 /// as JavaScript errors. Up to 1,000 log lines and 1,000 tests are recorded.
 pub fn run(state: &mut State, script: &str) -> Result<Report, Error> {
+    run_with_modules(state, script, None)
+}
+
+/// Opt into CommonJS imports from a user-selected collection for this run.
+pub fn run_with_modules(
+    state: &mut State,
+    script: &str,
+    root: Option<&std::path::Path>,
+) -> Result<Report, Error> {
     if script.len() > SCRIPT_BYTES {
         return Err(Error::Limit("script exceeds 256 KiB"));
     }
@@ -166,7 +176,7 @@ pub fn run(state: &mut State, script: &str) -> Result<Report, Error> {
 
     let context = Context::full(&runtime)?;
     let result = context.with(|ctx| {
-        execute(&ctx, input.0, script, deadline)
+        execute(&ctx, input.0, script, deadline, root)
             .catch(&ctx)
             .map_err(|err| match err {
                 CaughtError::Error(rquickjs::Error::WouldBlock) => {
@@ -210,12 +220,14 @@ fn execute(
     input: Vec<u8>,
     script: &str,
     deadline: Instant,
+    root: Option<&std::path::Path>,
 ) -> rquickjs::Result<String> {
     let install: Function = ctx.eval(include_str!("runtime.js"))?;
     let expect: Function = ctx.eval(include_str!("expect.js"))?;
     // State is data, never interpolated into executable source. Only the host
     // retains the closure which serializes the updated state and test report.
     let finish: Function = install.call((ctx.json_parse(input)?, expect))?;
+    modules::install(ctx, root)?;
     let main = ctx.eval_promise(script)?;
     // A script may leave async tests outstanding after its own promise resolves.
     while ctx.execute_pending_job() {

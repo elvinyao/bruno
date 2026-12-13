@@ -275,6 +275,7 @@ mod tests {
         let selection = Selection {
             environment: None,
             dotenv: Some(".env.bob".into()),
+            ..Default::default()
         };
         let mut runner = Runner::new(root, &Tree::scan(root)?, &selection);
         for entry in &mut runner.entries {

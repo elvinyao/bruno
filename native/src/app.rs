@@ -202,9 +202,13 @@ impl App {
     fn store(&mut self) {
         if let Some(root) = &self.root {
             self.prefs.last = Some(root.clone());
-            self.prefs
-                .selections
-                .insert(root.clone(), self.selection.clone());
+            self.prefs.selections.insert(
+                root.clone(),
+                Selection {
+                    modules: false,
+                    ..self.selection.clone()
+                },
+            );
             if let Err(e) = self.prefs.save() {
                 self.error = Some(format!("Could not save preferences: {e}"));
             }
@@ -576,6 +580,7 @@ impl App {
             if let Some(git) = &mut self.git {
                 git.has_drafts = self.tabs.iter().any(|tab| tab.dirty);
                 if git.show(ui) {
+                    self.selection.modules = false;
                     self.clear_tabs();
                     self.show_git = true;
                     if let Err(error) = self.reset_session() {
