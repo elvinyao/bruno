@@ -33,6 +33,8 @@ use reqwest::header::{
 use reqwest::{Method, StatusCode, Url};
 use std::time::{Duration, Instant};
 
+pub type StreamObserver = std::sync::Arc<dyn Fn(u16, &[u8]) + Send + Sync>;
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("request cancelled")]
@@ -125,6 +127,7 @@ impl Client {
         let max_redirects = request.max_redirects;
         let forward_authorization = request.forward_authorization;
         let limit = request.max_response_bytes;
+        let observer = request.on_sse.clone();
         let mut outgoing = request.build(&self.inner)?;
         drop(request);
         let mut redirects = 0;
@@ -152,6 +155,17 @@ impl Client {
         };
 
         let status = incoming.status().as_u16();
+        let stream = observer.filter(|_| {
+            incoming
+                .headers()
+                .get(CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.split(';').next())
+                .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("text/event-stream"))
+        });
+        if let Some(receive) = &stream {
+            receive(status, &[]);
+        }
         let final_url = incoming.url().to_string();
         let headers = incoming
             .headers()
@@ -169,11 +183,17 @@ impl Client {
         let mut body = Vec::with_capacity(initial.min(limit));
         let mut truncated = false;
         while let Some(chunk) = incoming.chunk().await? {
+            if let Some(receive) = &stream {
+                receive(status, &chunk);
+            }
             let count = chunk.len().min(limit - body.len());
             body.extend_from_slice(&chunk[..count]);
             if count < chunk.len() {
                 truncated = true;
-                break;
+                // Continue live delivery after the retained body fills up.
+                if stream.is_none() {
+                    break;
+                }
             }
         }
         Ok(Response {

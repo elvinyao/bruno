@@ -7,6 +7,7 @@ mod query;
 mod response;
 mod runner;
 mod sidebar;
+mod sse;
 mod theme;
 mod workspace;
 

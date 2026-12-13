@@ -59,6 +59,8 @@ pub struct Request {
     pub max_redirects: usize,
     /// Maximum decoded bytes retained. Check Response::truncated.
     pub max_response_bytes: usize,
+    /// Receives the status once with an empty slice, then each decoded SSE chunk.
+    pub on_sse: Option<crate::StreamObserver>,
     pub cancel: CancellationToken,
 }
 
@@ -77,6 +79,7 @@ impl Default for Request {
             forward_authorization: true,
             max_redirects: 10,
             max_response_bytes: 16 * 1024 * 1024,
+            on_sse: None,
             cancel: CancellationToken::new(),
         }
     }

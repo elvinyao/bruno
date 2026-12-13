@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 #[derive(Clone)]
 pub struct Engine {
     client: Client,
+    pub on_sse: Option<bruno_http::StreamObserver>,
     session: Arc<Mutex<Variables>>,
 }
 
@@ -108,6 +109,7 @@ impl Engine {
     pub fn new() -> Result<Self> {
         Ok(Self {
             client: Client::try_new()?,
+            on_sse: None,
             session: Default::default(),
         })
     }
@@ -186,6 +188,8 @@ impl Engine {
             Ok::<_, anyhow::Error>((wire, state, log, scripts))
         })
         .await??;
+        let mut wire = wire;
+        wire.on_sse.clone_from(&self.on_sse);
         let response = self.client.execute(wire).await?;
         let (reply, log, state) = tokio::task::spawn_blocking(move || {
             if response.truncated {
@@ -444,6 +448,60 @@ mod tests {
             assert_eq!(Document::open(&path)?.request, file.request);
             assert!(create(&path, &request).is_err());
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn event_stream_is_live_before_close_and_scripts_get_the_original_body() -> Result<()> {
+        use std::time::Duration;
+        use tokio::sync::oneshot;
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+        let url = format!("http://{}/events", listener.local_addr()?);
+        let (release, wait) = oneshot::channel();
+        let (seen, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await?;
+            let mut lines = BufReader::new(&mut socket).lines();
+            while lines
+                .next_line()
+                .await?
+                .is_some_and(|line| !line.is_empty())
+            {}
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nConnection: close\r\n\r\ndata: Hello\n\n").await?;
+            wait.await?;
+            socket.write_all(b"data: from\n\ndata: SSE\n\n").await?;
+            Ok::<_, anyhow::Error>(())
+        });
+        let mut engine = Engine::new()?;
+        engine.on_sse = Some(Arc::new(move |status, bytes| {
+            let _ = seen.send((status, bytes.to_vec()));
+        }));
+        let req = Request {
+            url,
+            post_script: "bru.setVar('sseBody', res.getBody());".into(),
+            tests: r#"test("raw body", () => {
+                expect(res.headers["content-type"]).to.include("text/event-stream");
+                expect(bru.getVar("sseBody")).to.equal("data: Hello\n\ndata: from\n\ndata: SSE\n\n");
+            });"#.into(),
+            ..Default::default()
+        };
+        let client =
+            tokio::spawn(async move { engine.send(req, None, None, Selection::default()).await });
+        let mut partial = Vec::new();
+        while !partial.ends_with(b"\n\n") {
+            let (status, bytes) = tokio::time::timeout(Duration::from_secs(3), events.recv())
+                .await?
+                .context("stream closed prematurely")?;
+            assert_eq!(status, 200);
+            partial.extend_from_slice(&bytes);
+        }
+        assert_eq!(partial, b"data: Hello\n\n");
+        assert!(!client.is_finished());
+        release.send(()).unwrap();
+        server.await??;
+        let response = client.await??;
+        assert!(!response.failed, "{}", response.report);
+        assert!(response.report.contains("PASS  raw body"));
         Ok(())
     }
 

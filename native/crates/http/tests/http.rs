@@ -340,6 +340,41 @@ async fn limits_apply_to_chunked_and_decompressed_bytes() {
 }
 
 #[tokio::test]
+async fn sse_keeps_streaming_past_body_limit_until_cancelled() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut req = get(&format!("http://{}", listener.local_addr().unwrap()));
+    let cancel = req.cancel.clone();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    req.max_response_bytes = 1;
+    req.on_sse = Some(std::sync::Arc::new(move |_, chunk| {
+        tx.send(chunk.to_vec()).unwrap();
+    }));
+    let task = tokio::spawn(async move { Client::new().execute(req).await });
+    let (mut stream, _) = listener.accept().await.unwrap();
+    capture(&mut stream).await;
+    stream
+        .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        assert!(rx.recv().await.unwrap().is_empty());
+        for event in ["data: hello\n\n", "data: world\n\n"] {
+            stream.write_all(event.as_bytes()).await.unwrap();
+            let mut bytes = Vec::new();
+            while bytes.len() < event.len() {
+                bytes.extend(rx.recv().await.unwrap());
+            }
+            assert_eq!(bytes, event.as_bytes());
+        }
+        cancel.cancel();
+        assert!(matches!(task.await.unwrap(), Err(Error::Cancelled)));
+        assert_eq!(stream.read(&mut [0]).await.unwrap(), 0);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn cancellation_interrupts_a_pending_body_read() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let req = get(&format!("http://{}", listener.local_addr().unwrap()));

@@ -4,6 +4,7 @@ use crate::{
     response::{Reply, Viewer},
     runner::Runner,
     sidebar::{Action, Sidebar},
+    sse::Stream,
     theme::*,
     workspace::{Preferences, Selection, Tree},
 };
@@ -24,6 +25,7 @@ struct Tab {
     dirty: bool,
     section: Section,
     viewer: Viewer,
+    stream: Stream,
     reply: Option<Result<Reply>>,
     running: Option<(u64, JoinHandle<()>)>,
 }
@@ -48,6 +50,7 @@ impl Tab {
             dirty: false,
             section: Section::Params,
             viewer: Viewer::default(),
+            stream: Stream::default(),
             reply: None,
             running: None,
         }
@@ -60,6 +63,9 @@ impl Tab {
     }
     fn render_reply(&mut self, ui: &mut Ui) {
         ui.set_min_height(ui.available_height());
+        if self.stream.show(ui, self.running.is_some()) {
+            return;
+        }
         if self.running.is_some() {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -267,6 +273,7 @@ impl App {
                         tab.id == tab_id && tab.running.as_ref().is_some_and(|(id, _)| *id == job)
                     }) {
                         tab.reply = Some(result);
+                        tab.stream = Stream::default();
                         tab.viewer = Viewer::default();
                         tab.running = None;
                     }
@@ -288,6 +295,7 @@ impl App {
                 task.abort();
             }
             tab.reply = None;
+            tab.stream = Stream::default();
             tab.viewer = Viewer::default();
         }
         Ok(())
@@ -388,16 +396,22 @@ impl App {
         });
         Ok(())
     }
-    fn send(&mut self, ctx: &egui::Context) {
+    fn send(&mut self, ctx: &egui::Context, resend: bool) {
         let job = self.next();
         let tab = &mut self.tabs[self.active];
         if let Some((_, handle)) = tab.running.take() {
             handle.abort();
-            return;
+            if !resend {
+                tab.stream.stop();
+                return;
+            }
         }
         let tx = self.tx.clone();
         let ctx = ctx.clone();
-        let engine = self.engine.clone();
+        let mut engine = self.engine.clone();
+        tab.stream = Stream::default();
+        tab.reply = None;
+        engine.on_sse = Some(tab.stream.observer(ctx.clone()));
         let req = tab.request.clone();
         let path = tab.path().map(Path::to_owned);
         let selection = self.selection.clone();
@@ -599,7 +613,7 @@ impl App {
             })
             .inner;
         if send {
-            self.send(ui.ctx());
+            self.send(ui.ctx(), false);
         }
     }
     fn shortcuts(&mut self, ctx: &egui::Context) {
@@ -614,7 +628,7 @@ impl App {
                     self.error = Some(format!("{e:#}"));
                 }
             } else if pressed(Key::Enter) {
-                self.send(ctx);
+                self.send(ctx, self.tabs[self.active].stream.started());
             } else if pressed(Key::W) {
                 self.confirm(ctx, Confirm::Close(self.active));
             }
