@@ -27,6 +27,7 @@ struct Tab {
     dirty: bool,
     section: Section,
     graphql: GraphqlPanel,
+    oauth: crate::oauth2::Panel,
     viewer: Viewer,
     stream: Stream,
     reply: Option<Result<Reply>>,
@@ -54,6 +55,7 @@ impl Tab {
             dirty: false,
             section: Section::Params,
             graphql: GraphqlPanel::default(),
+            oauth: Default::default(),
             viewer: Viewer::default(),
             stream: Stream::default(),
             reply: None,
@@ -317,6 +319,7 @@ impl App {
             tab.reply = None;
             tab.stream = Stream::default();
             tab.graphql = GraphqlPanel::default();
+            tab.oauth = Default::default();
             tab.viewer = Viewer::default();
         }
         Ok(())
@@ -654,15 +657,27 @@ impl App {
                 CentralPanel::default()
                     .frame(Frame::new())
                     .show_inside(ui, |ui| {
-                        tab.dirty |= editor::editor(
+                        let mut oauth = crate::oauth2::Controls {
+                            panel: &mut tab.oauth,
+                            runtime: &self.runtime,
+                            engine: &self.engine,
+                            root: self.root.as_deref(),
+                            path: tab.file.as_ref().map(|(path, _)| path.as_path()),
+                            selection: &self.selection,
+                        };
+                        let changed = editor::editor(
                             ui,
                             &mut tab.request,
                             &mut tab.section,
                             &mut tab.uploads,
-                            self.root.as_deref(),
+                            &mut oauth,
                             &mut tab.graphql,
                             tab.running.is_some(),
                         );
+                        if changed && matches!(tab.section, Section::Vars | Section::Auth) {
+                            tab.oauth = Default::default();
+                        }
+                        tab.dirty |= changed;
                     });
                 send
             })

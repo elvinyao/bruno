@@ -3,6 +3,7 @@
 //! in the semantic tree and are covered by the final equality check.
 use super::*;
 use serde_yaml_ng::{Mapping, Value};
+mod oauth2;
 mod patch;
 mod upload;
 
@@ -73,6 +74,9 @@ fn auth(v: &Value, default: &str) -> Result<(String, Vec<Field>)> {
     } else {
         scalar(v, default)?
     };
+    if mode == "oauth2" {
+        return Ok((mode, oauth2::read(v)?));
+    }
     let mut fields = vec![];
     if let Some(mapping) = v.as_mapping() {
         for (key, val) in mapping {
@@ -362,7 +366,12 @@ fn set_auth(http: &mut Value, old: &Request, new: &Request) -> Result<()> {
     if old.auth_type != new.auth_type {
         let mut known = auth_keys(&old.auth_type).to_vec();
         known.extend(["type", "mode"]);
-        if value.is_mapping() && !simple(value, &known) {
+        let understood = if old.auth_type == "oauth2" {
+            oauth2::known_only(value)
+        } else {
+            simple(value, &known)
+        };
+        if value.is_mapping() && !understood {
             return Err(Unsupported("switching auth with extra metadata"));
         }
         match new.auth_type.as_str() {
@@ -379,6 +388,9 @@ fn set_auth(http: &mut Value, old: &Request, new: &Request) -> Result<()> {
                 http["auth"]["type"] = mode.into();
             }
         }
+    }
+    if new.auth_type == "oauth2" {
+        return oauth2::write(&mut http["auth"], &old.auth, &new.auth);
     }
     let map = http["auth"]
         .as_mapping_mut()

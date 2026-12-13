@@ -97,13 +97,13 @@ pub(crate) fn code(ui: &mut Ui, text: &mut String, hint: &str) -> bool {
     .inner
 }
 
-fn auth_panel(ui: &mut Ui, req: &mut Request) -> bool {
+fn auth_panel(ui: &mut Ui, req: &mut Request, oauth: &mut crate::oauth2::Controls<'_>) -> bool {
     let mut changed = false;
     let before = req.auth_type.clone();
     ComboBox::from_id_salt("authorization")
         .selected_text(&before)
         .show_ui(ui, |ui| {
-            for mode in ["none", "inherit", "basic", "bearer", "apikey"] {
+            for mode in ["none", "inherit", "basic", "bearer", "apikey", "oauth2"] {
                 changed |= ui
                     .selectable_value(&mut req.auth_type, mode.into(), mode)
                     .changed();
@@ -128,6 +128,12 @@ fn auth_panel(ui: &mut Ui, req: &mut Request) -> bool {
                 enabled: true,
             })
             .collect();
+        if req.auth_type == "oauth2" {
+            req.auth = crate::oauth2::defaults();
+        }
+    }
+    if matches!(req.auth_type.as_str(), "oauth2" | "inherit") {
+        return oauth.show(ui, req) || changed;
     }
     Grid::new("auth").show(ui, |ui| {
         for field in &mut req.auth {
@@ -163,7 +169,7 @@ pub fn editor(
     req: &mut Request,
     selected: &mut Section,
     uploads: &mut crate::uploads::Uploads,
-    root: Option<&std::path::Path>,
+    oauth: &mut crate::oauth2::Controls<'_>,
     graphql: &mut crate::graphql::Panel,
     running: bool,
 ) -> bool {
@@ -251,7 +257,7 @@ pub fn editor(
                         changed || path_changed
                     }
                     Headers => table(ui, &mut req.headers),
-                    Auth => auth_panel(ui, req),
+                    Auth => auth_panel(ui, req, oauth),
                     Vars => table(ui, &mut req.vars),
                     Settings => {
                         let settings = &mut req.settings;
@@ -282,7 +288,7 @@ pub fn editor(
                         false
                     }
                     Body if req.body_type == "formUrlEncoded" => table(ui, &mut req.form),
-                    Body if matches!(req.body_type.as_str(), "multipartForm" | "file") => uploads.editor(ui, req, root),
+                    Body if matches!(req.body_type.as_str(), "multipartForm" | "file") => uploads.editor(ui, req, oauth.root),
                     Body => code(ui, &mut req.body, "Request body"),
                     Pre => code(
                         ui,

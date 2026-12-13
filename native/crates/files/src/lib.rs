@@ -316,7 +316,15 @@ impl Document {
         if input != self.source {
             output.insert(0, '\u{feff}');
         }
-        if parse(&self.path, &output)? != self.request {
+        let mut reloaded = parse(&self.path, &output)?;
+        if reloaded.auth_type == "oauth2" {
+            // Nested OpenCollection mappings group credentials and placement
+            // independently of the order in which the editor added fields.
+            reloaded
+                .auth
+                .sort_by_key(|field| self.request.auth.iter().position(|f| f.name == field.name));
+        }
+        if reloaded != self.request {
             return Err(Unsupported("edit would change the request on reload"));
         }
         Ok(output)
@@ -399,6 +407,26 @@ fn auth_keys(mode: &str) -> &'static [&'static str] {
         "bearer" => &["token"],
         "basic" => &["username", "password"],
         "apikey" => &["key", "value", "placement"],
+        "oauth2" => &[
+            "grant_type",
+            "authorization_url",
+            "access_token_url",
+            "refresh_token_url",
+            "callback_url",
+            "client_id",
+            "client_secret",
+            "credentials_placement",
+            "scope",
+            "state",
+            "pkce",
+            "credentials_id",
+            "token_source",
+            "token_placement",
+            "token_header_prefix",
+            "token_query_key",
+            "auto_fetch_token",
+            "auto_refresh_token",
+        ],
         _ => &[],
     }
 }

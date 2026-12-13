@@ -16,6 +16,7 @@ pub struct Engine {
     client: Client,
     pub on_sse: Option<bruno_http::StreamObserver>,
     session: Arc<Mutex<Variables>>,
+    tokens: crate::oauth2::Tokens,
 }
 
 #[derive(Default)]
@@ -157,6 +158,7 @@ impl Engine {
             on_sse: None,
             uploads: Default::default(),
             session: Default::default(),
+            tokens: Default::default(),
         })
     }
 
@@ -170,22 +172,30 @@ impl Engine {
         selection: Selection,
     ) -> Result<Schema> {
         let session = self.session.clone();
+        let tokens = self.tokens.clone();
         let wire = tokio::task::spawn_blocking(move || {
             let mut state = State {
                 url: req.url.clone(),
                 ..Default::default()
             };
             let mut wire = transport(&req);
-            load_scopes(
+            let scopes = load_scopes(
                 root.as_deref(),
                 path.as_deref(),
-                selection,
+                &selection,
                 &req,
                 &mut state,
-                &mut wire,
             )?;
             session.lock().unwrap().apply(&mut state);
             wire.vars = variables(&state);
+            wire.auth = resolve_auth(
+                &tokens,
+                &req,
+                &scopes,
+                &wire.vars,
+                root.as_deref(),
+                &selection,
+            )?;
             wire.url = state.url;
             wire.headers = state.headers;
             wire.method = "POST".into();
@@ -201,6 +211,25 @@ impl Engine {
         tokio::task::spawn_blocking(move || Schema::parse(response.status, &response.body)).await?
     }
 
+    /// Resolve the same scope and session variables as Send, without running scripts.
+    pub fn review_oauth(
+        &self,
+        req: &Request,
+        root: Option<&Path>,
+        path: Option<&Path>,
+        selection: Selection,
+    ) -> Result<crate::oauth2::Account> {
+        let mut state = State::default();
+        let scopes = load_scopes(root, path, &selection, req, &mut state)?;
+        let (kind, fields) = effective_auth(req, &scopes);
+        if kind != "oauth2" {
+            bail!("No OAuth 2.0 settings in this request or its parent scopes");
+        }
+        self.session.lock().unwrap().apply(&mut state);
+        self.tokens
+            .account(fields, &variables(&state), root, &selection)
+    }
+
     pub async fn send(
         &self,
         req: Request,
@@ -210,6 +239,7 @@ impl Engine {
     ) -> Result<Reply> {
         let session = self.session.clone();
         let uploads = self.uploads.clone();
+        let tokens = self.tokens.clone();
         let (wire, mut state, mut log, scripts) = tokio::task::spawn_blocking(move || {
             let mut state = State {
                 url: req.url.clone(),
@@ -234,10 +264,9 @@ impl Engine {
             let scopes = load_scopes(
                 root.as_deref(),
                 path.as_deref(),
-                selection,
+                &selection,
                 &req,
                 &mut state,
-                &mut wire,
             )?;
             session.lock().unwrap().apply(&mut state);
             for scope in &scopes {
@@ -249,6 +278,14 @@ impl Engine {
             wire.body = state.body.clone();
             wire.headers = state.headers.clone();
             wire.vars = variables(&state);
+            wire.auth = resolve_auth(
+                &tokens,
+                &req,
+                &scopes,
+                &wire.vars,
+                root.as_deref(),
+                &selection,
+            )?;
             wire.body_kind = match req.body_type.as_str() {
                 "graphql" => {
                     let kind = graphql::prepare(&mut wire)?;
@@ -368,6 +405,22 @@ pub fn create(path: &Path, req: &Request) -> Result<Document> {
     Ok(Document::create(path, req.clone())?)
 }
 
+fn resolve_auth(
+    tokens: &crate::oauth2::Tokens,
+    req: &Request,
+    scopes: &[bruno_files::Scope],
+    vars: &BTreeMap<String, String>,
+    root: Option<&Path>,
+    selection: &Selection,
+) -> Result<bruno_http::Auth> {
+    let (kind, fields) = effective_auth(req, scopes);
+    if kind == "oauth2" {
+        tokens.account(fields, vars, root, selection)?.placement()
+    } else {
+        auth(kind, fields)
+    }
+}
+
 fn auth(kind: &str, fields: &[Field]) -> Result<bruno_http::Auth> {
     use bruno_http::{ApiKeyLocation, Auth};
     let value = |name: &str| {
@@ -402,13 +455,28 @@ fn overlay_headers(base: &mut Vec<(String, String)>, fields: &[Field]) {
     base.extend(pairs(fields));
 }
 
+fn effective_auth<'a>(
+    req: &'a Request,
+    scopes: &'a [bruno_files::Scope],
+) -> (&'a str, &'a [Field]) {
+    if req.auth_type == "inherit" {
+        if let Some(scope) = scopes
+            .iter()
+            .rev()
+            .find(|s| !matches!(s.auth_type.as_str(), "" | "inherit"))
+        {
+            return (&scope.auth_type, &scope.auth);
+        }
+    }
+    (&req.auth_type, &req.auth)
+}
+
 fn load_scopes(
     root: Option<&Path>,
     path: Option<&Path>,
-    selection: Selection,
+    selection: &Selection,
     req: &Request,
     state: &mut State,
-    wire: &mut bruno_http::Request,
 ) -> Result<Vec<bruno_files::Scope>> {
     let mut scopes = Vec::new();
     let mut collection_layer = false;
@@ -426,7 +494,7 @@ fn load_scopes(
         } else {
             scopes.push(bruno_files::read_collection(root)?);
         }
-        if let Some(name) = selection.environment {
+        if let Some(name) = selection.environment.as_deref() {
             if Path::new(&name).file_name() != Some(name.as_ref()) {
                 bail!("Invalid environment name")
             }
@@ -445,17 +513,6 @@ fn load_scopes(
             }
         }
     }
-    let mut chosen = (&req.auth_type, &req.auth);
-    if req.auth_type == "inherit" {
-        if let Some(scope) = scopes
-            .iter()
-            .rev()
-            .find(|s| !matches!(s.auth_type.as_str(), "" | "inherit"))
-        {
-            chosen = (&scope.auth_type, &scope.auth);
-        }
-    }
-    wire.auth = auth(chosen.0, chosen.1)?;
     for (index, scope) in scopes.iter().enumerate() {
         overlay_headers(&mut state.headers, &scope.headers);
         if index == 0 && collection_layer {

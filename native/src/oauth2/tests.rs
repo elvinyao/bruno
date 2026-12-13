@@ -1,0 +1,359 @@
+use super::*;
+use crate::engine::Engine;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use bruno_files::Request;
+use std::fs;
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    net::TcpListener,
+    time::timeout,
+};
+
+struct Captured {
+    first_line: String,
+    headers: BTreeMap<String, String>,
+    form: BTreeMap<String, String>,
+}
+
+async fn respond(listener: &TcpListener, status: u16, body: &str) -> Result<Captured> {
+    let (socket, _) = timeout(Duration::from_secs(5), listener.accept()).await??;
+    let mut reader = BufReader::new(socket);
+    let mut first_line = String::new();
+    reader.read_line(&mut first_line).await?;
+    let mut headers = BTreeMap::new();
+    loop {
+        let mut line = String::new();
+        reader.read_line(&mut line).await?;
+        if line.trim().is_empty() {
+            break;
+        }
+        let (name, value) = line.split_once(':').unwrap();
+        headers.insert(name.to_ascii_lowercase(), value.trim().to_owned());
+    }
+    let len = headers
+        .get("content-length")
+        .map_or(0, |v| v.parse().unwrap());
+    let mut bytes = vec![0; len];
+    reader.read_exact(&mut bytes).await?;
+    let form = url::form_urlencoded::parse(&bytes).into_owned().collect();
+    let response=format!("HTTP/1.1 {status} Response\r\nContent-Length: {}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{body}",body.len());
+    reader.get_mut().write_all(response.as_bytes()).await?;
+    Ok(Captured {
+        first_line,
+        headers,
+        form,
+    })
+}
+
+#[tokio::test]
+async fn inherited_client_credentials_refresh_and_placement() -> Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}", listener.local_addr()?);
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    fs::create_dir(root.join("api"))?;
+    fs::write(root.join("collection.bru"), "auth {\n  mode: basic\n}\n")?;
+    fs::write(
+        root.join("api/folder.yml"),
+        r#"request:
+  auth:
+    type: oauth2
+    flow: client_credentials
+    accessTokenUrl: "{{base}}/token"
+    refreshTokenUrl: "{{base}}/rotate"
+    credentials:
+      clientId: synthetic
+      clientSecret: "{{process.env.TEST_CLIENT}}"
+      placement: body
+    scope: read write
+    tokenConfig:
+      id: test
+      placement:
+        header: Custom
+      source: access_token
+    settings:
+      autoFetchToken: true
+      autoRefreshToken: true
+"#,
+    )?;
+    fs::write(root.join(".env"), "TEST_CLIENT=dummy\n")?;
+    let path = root.join("api/request.bru");
+    let mut req = Request {
+        auth_type: "inherit".into(),
+        url: format!("{base}/resource"),
+        ..Default::default()
+    };
+    req.vars.push(Field {
+        name: "base".into(),
+        value: base,
+        enabled: true,
+    });
+    let engine = Engine::new()?;
+    let send = |req: Request| {
+        engine.send(
+            req,
+            Some(root.to_owned()),
+            Some(path.clone()),
+            Selection::default(),
+        )
+    };
+    let account = engine.review_oauth(&req, Some(root), Some(&path), Selection::default())?;
+    assert!(send(req.clone()).await.is_err());
+    let (issued, received) = tokio::join!(
+        account.fetch(|_| panic!("client credentials must not open a browser")),
+        respond(
+            &listener,
+            200,
+            r#"{"access_token":"first","refresh_token":"r1","expires_in":"0"}"#
+        )
+    );
+    issued?;
+    let received = received?;
+    assert_eq!(received.first_line.trim(), "POST /token HTTP/1.1");
+    assert_eq!(received.form["scope"], "read write");
+    assert_eq!(received.form["grant_type"], "client_credentials");
+    assert_eq!(received.form["client_id"], "synthetic");
+    assert_eq!(received.form["client_secret"], "dummy");
+    assert!(send(req.clone()).await.is_err());
+    for (expected, body) in [
+        (
+            "r1",
+            r#"{"access_token":"next","refresh_token":"r2","expires_in":3600}"#,
+        ),
+        ("r2", r#"{"access_token":"updated"}"#),
+    ] {
+        let (result, received) = tokio::join!(account.refresh(), respond(&listener, 200, body));
+        result?;
+        let received = received?;
+        assert_eq!(received.first_line.trim(), "POST /rotate HTTP/1.1");
+        assert_eq!(received.form["grant_type"], "refresh_token");
+        assert_eq!(received.form["refresh_token"], expected);
+    }
+    let (result, received) = tokio::join!(
+        account.refresh(),
+        respond(&listener, 400, "sensitive error payload")
+    );
+    assert!(!format!("{:#}", result.unwrap_err()).contains("sensitive"));
+    assert_eq!(received?.form["refresh_token"], "r2");
+    let (result, received) = tokio::join!(send(req.clone()), respond(&listener, 200, "{}"));
+    assert_eq!(result?.status, 200);
+    assert_eq!(received?.headers["authorization"], "Custom updated");
+    req.auth_type = "none".into();
+    assert!(engine
+        .review_oauth(&req, Some(root), Some(&path), Selection::default())
+        .is_err());
+    let (reply, received) = tokio::join!(send(req), respond(&listener, 200, "{}"));
+    reply?;
+    assert!(!received?.headers.contains_key("authorization"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn authorization_code_pkce_via_loopback_and_id_token_query() -> Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}", listener.local_addr()?);
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    fs::write(
+        root.join("collection.bru"),
+        r#"auth {
+  mode: oauth2
+}
+
+auth:oauth2 {
+  grant_type: authorization_code
+  authorization_url: {{provider}}/authorize?prompt=consent
+  access_token_url: {{provider}}/token
+  callback_url: http://127.0.0.1:0/return
+  client_id: desktop
+  client_secret: dummy
+  credentials_placement: basic_auth_header
+  scope: openid offline_access
+  pkce: true
+  token_placement: url
+  token_query_key: session
+  token_source: id_token
+}
+"#,
+    )?;
+    let req = Request {
+        url: format!("{base}/resource?session=replace&keep=1"),
+        vars: vec![Field {
+            name: "provider".into(),
+            value: base,
+            enabled: true,
+        }],
+        auth_type: "inherit".into(),
+        ..Default::default()
+    };
+    let engine = Engine::new()?;
+    let account = engine.review_oauth(&req, Some(root), None, Selection::default())?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let fetch = account.fetch(move |url| {
+        tx.send(url.clone()).unwrap();
+        Ok(())
+    });
+    let browser = async {
+        let url = rx.await?;
+        let args: BTreeMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(args["client_id"], "desktop");
+        assert_eq!(args["prompt"], "consent");
+        assert_eq!(args["response_type"], "code");
+        assert_eq!(args["scope"], "openid offline_access");
+        assert_eq!(args["code_challenge_method"], "S256");
+        assert!(!args.contains_key("client_secret"));
+        assert!(args["state"].len() >= 32);
+        let redirect = &args["redirect_uri"];
+        assert_eq!(
+            reqwest::get(format!("{redirect}?state=wrong&code=test"))
+                .await?
+                .status(),
+            400
+        );
+        let valid = format!("{redirect}?state={}&code=synthetic%2Bcode", args["state"]);
+        assert_eq!(
+            reqwest::get(valid.replace("/return", "/other"))
+                .await?
+                .status(),
+            400
+        );
+        assert_eq!(reqwest::get(&valid).await?.status(), 200);
+        let captured = respond(
+            &listener,
+            200,
+            r#"{"access_token":"opaque","id_token":"test+value"}"#,
+        )
+        .await?;
+        assert_eq!(
+            captured.headers["authorization"],
+            "Basic ZGVza3RvcDpkdW1teQ=="
+        );
+        assert!(!captured.form.contains_key("client_secret"));
+        assert_eq!(captured.form["grant_type"], "authorization_code");
+        assert_eq!(captured.form["code"], "synthetic+code");
+        assert_eq!(&captured.form["redirect_uri"], redirect);
+        let verifier = &captured.form["code_verifier"];
+        assert_eq!(verifier.len(), 43);
+        assert_eq!(
+            URL_SAFE_NO_PAD.encode(digest(&SHA256, verifier.as_bytes())),
+            args["code_challenge"]
+        );
+        Ok::<_, anyhow::Error>(())
+    };
+    timeout(Duration::from_secs(8), async {
+        tokio::try_join!(fetch, browser)
+    })
+    .await??;
+    let (sent, captured) = tokio::join!(
+        engine.send(req, Some(root.to_owned()), None, Selection::default()),
+        respond(&listener, 200, "{}")
+    );
+    sent?;
+    let captured = captured?;
+    assert!(!captured.headers.contains_key("authorization"));
+    let target = captured.first_line.split_whitespace().nth(1).unwrap();
+    assert!(target.contains("keep=1"));
+    assert!(target.contains("session=test%2Bvalue"));
+    assert_eq!(target.matches("session=").count(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn declined_or_cancelled_browser_flow_releases_listener_and_slot() -> Result<()> {
+    let fields = [
+        ("grant_type", "authorization_code"),
+        ("client_id", "desktop"),
+        ("authorization_url", "http://127.0.0.1:1234/auth"),
+        ("access_token_url", "http://127.0.0.1:1234/token"),
+        ("state", "synthetic"),
+    ]
+    .map(|(name, value)| Field {
+        name: name.into(),
+        value: value.into(),
+        enabled: true,
+    });
+    let account = Arc::new(Tokens::default().account(
+        &fields,
+        &BTreeMap::new(),
+        None,
+        &Selection::default(),
+    )?);
+    for cancel in [true, false] {
+        let current = account.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async move {
+            current
+                .fetch(move |url| {
+                    let args: BTreeMap<_, _> = url.query_pairs().into_owned().collect();
+                    tx.send(args).unwrap();
+                    Ok(())
+                })
+                .await
+        });
+        let args = rx.await?;
+        assert_eq!(args["state"], "synthetic");
+        assert!(account.lock().is_err());
+        let redirect = Url::parse(&args["redirect_uri"])?;
+        if cancel {
+            task.abort();
+            assert!(task.await.unwrap_err().is_cancelled());
+        } else {
+            let denied = format!("{redirect}?state=synthetic&error=access_denied");
+            assert_eq!(reqwest::get(denied).await?.status(), 400);
+            let err = timeout(Duration::from_secs(2), task).await??.unwrap_err();
+            assert!(err.to_string().contains("declined"));
+        }
+        assert!(account.lock()?.is_none());
+        assert!(
+            tokio::net::TcpStream::connect(("127.0.0.1", redirect.port().unwrap()))
+                .await
+                .is_err()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn token_scope_and_error_handling() -> Result<()> {
+    let tokens = Tokens::default();
+    let mut fields = defaults();
+    fields.extend([
+        Field {
+            name: "client_id".into(),
+            value: "desktop".into(),
+            enabled: true,
+        },
+        Field {
+            name: "access_token_url".into(),
+            value: "https://issuer.example.test/token".into(),
+            enabled: true,
+        },
+    ]);
+    let vars = BTreeMap::new();
+    let account = tokens.account(&fields, &vars, None, &Selection::default())?;
+    *account.lock()? = Some(Token::parse(br#"{"access_token":"test"}"#, None)?);
+    assert!(
+        matches!(account.placement()?,Auth::ApiKey {name,value,..} if name=="Authorization" && value=="Bearer test")
+    );
+    let selected = Selection {
+        environment: Some("other.yml".into()),
+        ..Default::default()
+    };
+    assert!(tokens
+        .account(&fields, &vars, None, &selected)?
+        .placement()
+        .is_err());
+    fields.push(Field {
+        name: "scope".into(),
+        value: "other".into(),
+        enabled: true,
+    });
+    assert!(tokens
+        .account(&fields, &vars, None, &Selection::default())?
+        .placement()
+        .is_err());
+    assert!(Token::parse(br#"{"access_token":"test","expires_in":"bad"}"#, None).is_err());
+    assert!(endpoint("http://issuer.example.test/token").is_err());
+    assert!(endpoint("https://user:dummy@issuer.example.test/token").is_err());
+    Ok(())
+}

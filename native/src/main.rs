@@ -4,6 +4,7 @@ mod app;
 mod editor;
 mod engine;
 mod graphql;
+mod oauth2;
 mod query;
 mod response;
 mod runner;
