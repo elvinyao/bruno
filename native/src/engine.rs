@@ -440,7 +440,7 @@ fn resolve_auth(
     }
 }
 
-fn auth(kind: &str, fields: &[Field]) -> Result<bruno_http::Auth> {
+pub(crate) fn auth(kind: &str, fields: &[Field]) -> Result<bruno_http::Auth> {
     use bruno_http::{ApiKeyLocation, Auth};
     let value = |name: &str| {
         fields

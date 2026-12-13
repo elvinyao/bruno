@@ -18,11 +18,21 @@ pub(super) struct Collection {
 impl Collection {
     pub fn resolve(&self, request: &mut Request) -> Result<()> {
         let mut vars = BTreeMap::new();
+        let mut auth = crate::engine::auth(&request.auth, &request.auth_fields)?;
         if let Some(root) = &self.root {
             let scopes = match &self.path {
                 Some(path) => bruno_files::read_inheritance(root, path)?,
                 None => vec![bruno_files::read_collection(root)?],
             };
+            if request.auth == "inherit" {
+                if let Some(scope) = scopes
+                    .iter()
+                    .rev()
+                    .find(|s| !matches!(s.auth_type.as_str(), "" | "inherit"))
+                {
+                    auth = crate::engine::auth(&scope.auth_type, &scope.auth)?;
+                }
+            }
             let mut metadata = Vec::new();
             for scope in scopes {
                 for field in scope.vars.into_iter().filter(|f| f.enabled) {
@@ -73,6 +83,7 @@ impl Collection {
             row.name = interpolate(&row.name, &vars);
             row.value = interpolate(&row.value, &vars);
         }
+        authorize(&mut request.metadata, auth, &vars)?;
         request.vars = vars;
         Ok(())
     }
@@ -155,6 +166,35 @@ impl Collection {
     }
 }
 
+fn authorize(
+    metadata: &mut Vec<Row>,
+    auth: bruno_http::Auth,
+    vars: &BTreeMap<String, String>,
+) -> Result<()> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use bruno_http::{ApiKeyLocation, Auth};
+    let resolve = |s: &str| interpolate(s, vars);
+    let (name,value) = match auth {
+        Auth::None => return Ok(()),
+        Auth::Bearer(token) => ("authorization".into(),format!("Bearer {}",resolve(&token))),
+        Auth::Basic {username,password} => {
+            let encoded = STANDARD.encode(format!("{}:{}",resolve(&username),resolve(&password)));
+            ("authorization".into(),format!("Basic {encoded}"))
+        }
+        Auth::ApiKey {name,value,location:ApiKeyLocation::Header} => (resolve(&name),resolve(&value)),
+        _ => anyhow::bail!("gRPC supports Basic, Bearer and header API keys. Use metadata for other authorization."),
+    };
+    merge(
+        metadata,
+        vec![Row {
+            name,
+            value,
+            ..Default::default()
+        }],
+    );
+    Ok(())
+}
+
 fn merge(metadata: &mut Vec<Row>, layer: Vec<Row>) {
     metadata.retain(|row| {
         !layer
@@ -207,5 +247,30 @@ fn reads_environment_and_imports_from_collection() -> Result<()> {
     assert_eq!(req.url, "grpc://localhost:1234");
     assert_eq!(req.metadata[0].value, "42");
     assert_eq!(collection.compile("", "")?[0].path, "/Api/Ping");
+    Ok(())
+}
+
+#[test]
+fn resolves_saved_and_inherited_authorization_for_grpc() -> Result<()> {
+    use super::Document;
+    let dir = tempfile::tempdir()?;
+    fs::write(
+        dir.path().join("collection.bru"),
+        "auth {\n  mode: bearer\n}\n\nauth:bearer {\n  token: {{value}}\n}\n",
+    )?;
+    for (name,src,expected) in [
+        ("inherit.bru", "meta {\n  type: grpc\n}\n\ngrpc {\n  auth: inherit\n}\n", "Bearer example"),
+        ("direct.bru", "meta {\n  type: grpc\n}\n\ngrpc {\n  auth: basic\n}\n\nauth:basic {\n  username: a\n  password: b\n}\n", "Basic YTpi"),
+        ("direct.yml","info:\n  type: grpc\ngrpc:\n  auth:\n    type: bearer\n    token: '{{value}}'\n","Bearer example")
+    ] {
+        let path = dir.path().join(name);
+        fs::write(&path,src)?;
+        let mut req = Document::open(&path)?.request;
+        req.vars.insert("value".into(),"example".into());
+        req.metadata.push(Row{name:"Authorization".into(),value:"old".into(),..Default::default()});
+        Collection{root:Some(dir.path().into()),path:Some(path),..Default::default()}.resolve(&mut req)?;
+        assert_eq!(req.metadata.len(),1);
+        assert_eq!(req.metadata[0].value,expected);
+    }
     Ok(())
 }

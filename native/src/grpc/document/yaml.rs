@@ -89,6 +89,17 @@ pub(super) fn parse(text: &str) -> Result<Request> {
         metadata: rows(&grpc["metadata"], false)?,
         messages: rows(&grpc["message"], true)?,
         vars,
+        auth_fields: ["token", "username", "password", "key", "value", "placement"]
+            .into_iter()
+            .filter(|&name| !auth[name].is_null())
+            .map(|name| {
+                Ok(bruno_files::Field {
+                    name: name.into(),
+                    value: string(&auth[name])?,
+                    enabled: true,
+                })
+            })
+            .collect::<Result<_>>()?,
         auth: if auth.is_mapping() {
             string(&auth["type"])?
         } else {

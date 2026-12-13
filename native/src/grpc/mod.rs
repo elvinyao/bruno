@@ -477,11 +477,8 @@ impl Workspace {
                 ui.weak("Load a proto file or use Reflect to choose a method.");
             }
             let request = &self.doc.request;
-            if request.scripts || !matches!(request.auth.as_str(), "" | "none") {
-                ui.colored_label(
-                    ACCENT,
-                    "Auth and scripts are skipped. Set authorization in metadata.",
-                );
+            if request.scripts {
+                ui.colored_label(ACCENT, "Scripts are skipped.");
             }
         });
     }

@@ -42,6 +42,7 @@ pub(super) struct Request {
     pub messages: Vec<Row>,
     pub vars: BTreeMap<String, String>,
     pub auth: String,
+    pub auth_fields: Vec<bruno_files::Field>,
     pub scripts: bool,
 }
 

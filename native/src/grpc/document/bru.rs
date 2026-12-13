@@ -108,6 +108,16 @@ pub(super) fn parse(text: &str) -> Result<Request> {
             .any(|b| b.name.starts_with("script:") || b.name == "tests"),
         ..Default::default()
     };
+    if let Some(body) = get(&format!("auth:{}", req.auth)) {
+        req.auth_fields = rows(body)?
+            .into_iter()
+            .map(|r| bruno_files::Field {
+                name: r.name,
+                value: r.value,
+                enabled: !r.disabled,
+            })
+            .collect();
+    }
     for block in blocks {
         match block.name {
             "metadata" => req.metadata.extend(rows(block.body)?),
