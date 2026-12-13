@@ -147,18 +147,13 @@ fn table(ui: &mut Ui, rows: &mut Vec<Field>, descriptions: bool) -> TableEdit {
     edit_result
 }
 
-pub(crate) fn variables(
-    ui: &mut Ui,
-    pre: &mut Vec<Field>,
-    post: &mut Vec<Field>,
-    descriptions: bool,
-) -> bool {
+pub(crate) fn variables(ui: &mut Ui, pre: &mut Vec<Field>, post: &mut Vec<Field>) -> bool {
     let mut changed = false;
     for (title, fields) in [("Pre Request", pre), ("Post Response", post)] {
         ui.push_id(title, |ui| {
             ui.weak(title);
             ui.add_space(5.);
-            changed |= table(ui, fields, descriptions).changed();
+            changed |= table(ui, fields, true).changed();
         });
         ui.add_space(12.);
     }
@@ -505,7 +500,7 @@ pub fn editor(
                     }
                     Headers => headers(ui, &mut req.headers),
                     Auth => auth_panel(ui, req, oauth, false),
-                    Vars => variables(ui, &mut req.vars, &mut req.post_vars, false),
+                    Vars => variables(ui, &mut req.vars, &mut req.post_vars),
                     Settings => {
                         let settings = &mut req.settings;
                         let mut changed = false;

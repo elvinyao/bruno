@@ -205,6 +205,7 @@ pub struct App {
     settings: collection::Editor,
     collection_auth: auth_editor::Editor,
     env_editor: env_editor::Editor,
+    viewed_environment: Option<String>,
     system_key: String,
     monitor: environment::Monitor,
     manager: Option<crate::dotenv::Manager>,
@@ -252,6 +253,7 @@ impl App {
             settings: Default::default(),
             collection_auth: Default::default(),
             env_editor: Default::default(),
+            viewed_environment: None,
             system_key: String::new(),
             monitor: Default::default(),
             manager: None,
@@ -521,6 +523,7 @@ impl App {
         self.settings = Default::default();
         self.collection_auth = Default::default();
         self.env_editor = Default::default();
+        self.viewed_environment = None;
         self.system_key.clear();
         self.ws = Default::default();
         self.grpc = Default::default();

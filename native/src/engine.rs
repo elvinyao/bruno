@@ -701,6 +701,50 @@ mod tests {
     }
 
     #[test]
+    fn invalid_response_variable_reports_its_name_and_preserves_valid_values() -> Result<()> {
+        let mut state = State {
+            response: r#"{"name":"ping"}"#.into(),
+            ..Default::default()
+        };
+        state.env.insert("prefix".into(), "qa".into());
+        let req = Request {
+            post_vars: vec![
+                Field {
+                    name: "broken".into(),
+                    value: "res.body.".into(),
+                    ..Default::default()
+                },
+                Field {
+                    name: "result".into(),
+                    value: "prefix + '-' + res.body.name".into(),
+                    ..Default::default()
+                },
+                Field {
+                    name: "ignored".into(),
+                    value: "invalid(".into(),
+                    enabled: false,
+                    ..Default::default()
+                },
+            ],
+            post_script: "bru.setVar('after', bru.getVar('result'));".into(),
+            ..Default::default()
+        };
+        let mut log = Log::default();
+        for (script, phase) in response_scripts(req, vec![], None)? {
+            log.run(&mut state, &script, phase)?;
+        }
+        assert!(log.failed);
+        assert!(
+            log.text.contains("FAIL  Post Response variable broken"),
+            "{}",
+            log.text
+        );
+        assert!(!log.text.contains("ignored"));
+        assert_eq!(state.vars["after"], "qa-ping");
+        Ok(())
+    }
+
+    #[test]
     fn inherited_scripts_finish_before_assertions_and_tests() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let request = Request {

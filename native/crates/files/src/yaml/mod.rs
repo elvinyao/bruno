@@ -349,7 +349,7 @@ pub(super) fn request(text: &str) -> Result<Request> {
         body,
         auth_type,
         auth,
-        vars: fields(&runtime["variables"])?,
+        vars: described_fields(&runtime["variables"])?,
         post_vars: actions::read(&runtime["actions"])?,
         pre_script,
         post_script,

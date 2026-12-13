@@ -87,7 +87,7 @@ impl Editor {
         ui.push_id(id, |ui| {
             ScrollArea::vertical().show(ui, |ui| match section {
                 Section::Headers => editor::headers(ui, &mut scope.headers),
-                Section::Vars => editor::variables(ui, &mut scope.vars, &mut scope.post_vars, true),
+                Section::Vars => editor::variables(ui, &mut scope.vars, &mut scope.post_vars),
                 Section::Script if self.post => {
                     editor::code(ui, &mut scope.post_script, "Post Response")
                 }

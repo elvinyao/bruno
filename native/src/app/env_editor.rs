@@ -1,5 +1,5 @@
 //! Inline editor for the collection's Environments section.
-use crate::theme::{primary, Icon, ACCENT, RED};
+use crate::theme::{bold, primary, Icon, ACCENT, RED};
 use bruno_files::{EnvironmentDocument, Field};
 use eframe::egui::{self, Grid, ScrollArea, TextEdit, Ui};
 use std::path::{Path, PathBuf};
@@ -28,8 +28,12 @@ pub(super) struct Editor {
 }
 
 impl Editor {
+    pub(super) fn can_browse(&self) -> bool {
+        !self.dirty() && self.action == Action::Edit
+    }
+
     pub(super) fn refresh(&mut self) {
-        if !self.dirty() && self.action == Action::Edit {
+        if self.can_browse() {
             *self = Self::default();
         }
     }
@@ -211,7 +215,12 @@ impl Editor {
             let dirty = self.dirty();
             ui.horizontal_wrapped(|ui| {
                 if let Some(name) = &self.filename {
-                    ui.strong(name);
+                    let title = Path::new(name)
+                        .file_stem()
+                        .unwrap_or_default()
+                        .to_string_lossy();
+                    ui.label(egui::RichText::new(title).font(bold(17.)))
+                        .on_hover_text(name);
                     if dirty {
                         ui.colored_label(ACCENT, "Unsaved");
                     }
@@ -363,7 +372,7 @@ fn variables(
 ) -> Option<usize> {
     let mut remove = None;
     let mut inheritance_error = None;
-    let width = (ui.available_width() - 130.).max(410.);
+    let width = (ui.available_width() - 168.).max(360.);
     ScrollArea::horizontal()
         .id_salt("env-scroll")
         .show(ui, |ui| {
@@ -371,16 +380,24 @@ fn variables(
                 .striped(true)
                 .spacing([8., 6.])
                 .show(ui, |ui| {
-                    for label in ["On", "Name", "Value", "Description", "Source"] {
-                        ui.weak(label);
+                    ui.weak("On");
+                    for (label, fraction) in
+                        [("Name", 0.25), ("Value", 0.45), ("Description", 0.30)]
+                    {
+                        ui.vertical(|ui| {
+                            ui.set_width(width * fraction);
+                            ui.weak(label);
+                        });
                     }
+                    ui.weak("Source");
                     ui.end_row();
                     for (index, field) in doc.variables_mut() {
-                        ui.checkbox(&mut field.enabled, "")
+                        ui.add(egui::Checkbox::without_text(&mut field.enabled))
                             .on_hover_text("Enable variable");
                         ui.add(TextEdit::singleline(&mut field.name).desired_width(width * 0.25));
                         cell(ui, &mut field.value, width * 0.45);
                         cell(ui, &mut field.description, width * 0.30);
+                        ui.weak("Local");
                         if Icon::Trash.button(ui, "Remove variable").clicked() {
                             remove = Some(index);
                         }
@@ -423,11 +440,16 @@ fn variables(
 }
 
 fn inherited_cell(ui: &mut Ui, text: &str, width: f32) {
-    ui.add_sized(
-        [width, 22.],
-        egui::Label::new(egui::RichText::new(text).weak()).truncate(),
-    )
-    .on_hover_text(text);
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, 22.),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_width(width);
+            ui.add_space(3.);
+            ui.add(egui::Label::new(egui::RichText::new(text).weak()).truncate())
+                .on_hover_text(text);
+        },
+    );
 }
 
 fn cell(ui: &mut Ui, text: &mut String, width: f32) {

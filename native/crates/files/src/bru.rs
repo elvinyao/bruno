@@ -305,12 +305,14 @@ impl<'a> Bru<'a> {
     fn rows(&self, name: &str) -> Result<Vec<Row>> {
         let described = matches!(
             name,
-            "headers" | "params:query" | "params:path" | "query" | "vars" | "vars:post-response"
+            "headers"
+                | "params:query"
+                | "params:path"
+                | "query"
+                | "vars"
+                | "vars:pre-request"
+                | "vars:post-response"
         );
-        self.parse_rows(name, described)
-    }
-
-    fn parse_rows(&self, name: &str, described: bool) -> Result<Vec<Row>> {
         let upload = matches!(name, "body:multipart-form" | "body:file");
         let mut description = Description::Missing;
         let mut description_text = String::new();
@@ -723,11 +725,7 @@ pub(super) fn scope(text: &str) -> Result<Scope> {
     Ok(Scope {
         docs: file.content("docs").unwrap_or_default(),
         post_vars: file.fields("vars:post-response")?,
-        vars: file
-            .parse_rows("vars:pre-request", true)?
-            .into_iter()
-            .map(|r| r.field)
-            .collect(),
+        vars: file.fields("vars:pre-request")?,
         headers: file.fields("headers")?,
         auth: file.auth(&auth_type)?,
         auth_type,
@@ -746,9 +744,7 @@ pub(super) fn edit_collection_settings(text: &str, old: &Scope, new: &Scope) -> 
         ("vars:post-response", &old.post_vars, &new.post_vars),
     ] {
         if before != after {
-            let rows = file.parse_rows(name, true)?;
-            let (keep, extra) = align(before, after);
-            file.edit_rows(&mut edits, name, rows, keep, extra)?;
+            file.set_fields(&mut edits, name, after)?;
         }
     }
     for (name, before, after) in [

@@ -1,4 +1,5 @@
 use super::*;
+mod environments;
 mod settings;
 pub(super) use settings::Editor;
 
@@ -85,120 +86,68 @@ impl App {
             }
             return;
         }
-        let workspace = self.workspace_root().map(Path::to_owned);
+        if self.collection_section == Environments {
+            self.environments(ui);
+            return;
+        }
         let tree = &self.sidebar.tree;
         let scope = &tree.scope;
-        let previous = self.selection.clone();
         let mut manage = false;
-        let mut env_saved = false;
         if let Some(message) = &tree.scope_error {
             ui.colored_label(RED, message);
         }
         ScrollArea::vertical()
             .id_salt(("collection", self.collection_section))
-            .show(ui, |ui| match self.collection_section {
-                Overview => {
-                    let left = (ui.available_width() * 0.37).max(240.);
-                    ui.horizontal_top(|ui| {
-                        ui.vertical(|ui| {
-                            ui.set_width(left);
-                            heading(ui, Icon::Box, &tree.title);
-                            info(ui, Icon::Folder, BLUE, "Location", |ui| {
-                                ui.weak(root.display().to_string());
-                            });
-                            info(ui, Icon::World, GREEN, "Environments", |ui| {
-                                let count = tree.environments.len();
-                                if ui
-                                    .link(format!("{count} collection environments"))
-                                    .clicked()
-                                {
-                                    self.collection_section = Environments;
-                                }
-                                if ui.link("Manage .env files").clicked() {
-                                    manage = true;
-                                }
-                            });
-                            info(
-                                ui,
-                                Icon::Send,
-                                Color32::from_rgb(140, 69, 180),
-                                "Requests",
-                                |ui| {
-                                    let count = tree.rows.iter().filter(|r| !r.directory).count();
-                                    let noun = if count == 1 { "request" } else { "requests" };
-                                    ui.weak(format!("{count} {noun} in collection"));
-                                },
-                            );
-                            info(ui, Icon::ShieldCheck, ACCENT, "Auth", |ui| {
-                                ui.weak(auth_label(scope));
-                            });
+            .show(ui, |ui| {
+                let left = (ui.available_width() * 0.37).max(240.);
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(left);
+                        heading(ui, Icon::Box, &tree.title);
+                        info(ui, Icon::Folder, BLUE, "Location", |ui| {
+                            ui.weak(root.display().to_string());
                         });
-                        ui.add_space(20.);
-                        ui.vertical(|ui| {
-                            heading(ui, Icon::Terminal, "Documentation");
-                            if ui.link("Edit documentation").clicked() {
-                                self.settings.editing_docs = true;
+                        info(ui, Icon::World, GREEN, "Environments", |ui| {
+                            let count = tree.environments.len();
+                            if ui
+                                .link(format!("{count} collection environments"))
+                                .clicked()
+                            {
+                                self.collection_section = Environments;
                             }
-                            if scope.docs.trim().is_empty() {
-                                ui.weak("No collection documentation yet.");
-                            } else {
-                                documentation(ui, &scope.docs);
+                            if ui.link("Manage .env files").clicked() {
+                                manage = true;
                             }
+                        });
+                        info(
+                            ui,
+                            Icon::Send,
+                            Color32::from_rgb(140, 69, 180),
+                            "Requests",
+                            |ui| {
+                                let count = tree.rows.iter().filter(|r| !r.directory).count();
+                                let noun = if count == 1 { "request" } else { "requests" };
+                                ui.weak(format!("{count} {noun} in collection"));
+                            },
+                        );
+                        info(ui, Icon::ShieldCheck, ACCENT, "Auth", |ui| {
+                            ui.weak(auth_label(scope));
                         });
                     });
-                }
-                Headers | Vars | Auth | Script | Tests => unreachable!(),
-                Environments => {
-                    heading(ui, Icon::World, "Collection environments");
-                    ui.selectable_value(&mut self.selection.environment, None, "No Environment");
-                    for name in &tree.environments {
-                        ui.selectable_value(
-                            &mut self.selection.environment,
-                            Some(name.clone()),
-                            name,
-                        );
-                    }
-                    env_saved = self.env_editor.show(ui, root, &mut self.selection.environment, is_yaml_collection(root));
-                    ui.add_space(18.);
-                    heading(ui, Icon::Key, ".ENV FILES");
-                    for name in &tree.dotenv {
-                        ui.horizontal(|ui| {
-                            ui.label(name);
-                            if self.selection.dotenv.as_deref().unwrap_or(".env") == name {
-                                ui.colored_label(GREEN, "In use");
-                            } else if ui.link("Use").clicked() {
-                                self.selection.dotenv = (name != ".env").then(|| name.clone());
-                            }
-                        });
-                    }
-                    manage = ui.link("Manage .env files").clicked();
-                    if let Some(dir) = &workspace {
-                        ui.add_space(18.);
-                        heading(ui, Icon::Folder, "Workspace .env");
-                        ui.weak(dir.display().to_string());
-                        if ui.link("Edit workspace .env").clicked() {
-                            match crate::dotenv::Manager::workspace(root) {
-                                Ok(manager) => self.manager = Some(manager),
-                                Err(err) => self.error = Some(err.to_string()),
-                            }
+                    ui.add_space(20.);
+                    ui.vertical(|ui| {
+                        heading(ui, Icon::Terminal, "Documentation");
+                        if ui.link("Edit documentation").clicked() {
+                            self.settings.editing_docs = true;
                         }
-                    }
-                    ui.add_space(18.);
-                    heading(ui, Icon::Terminal, "System variables");
-                    ui.weak("Share names with this collection. Collection and workspace .env values take precedence.");
-                    system_variables(ui, &mut self.system_key, &mut self.selection.system_keys);
-                }
+                        if scope.docs.trim().is_empty() {
+                            ui.weak("No collection documentation yet.");
+                        } else {
+                            documentation(ui, &scope.docs);
+                        }
+                    });
+                });
             });
-        if env_saved {
-            if previous == self.selection {
-                if let Err(error) = self.reset_session() {
-                    self.error = Some(error.to_string());
-                }
-            }
-            self.monitor = Default::default();
-            self.after_save(ui.ctx(), Ok(()));
-        }
-        self.apply_selection(previous);
         if manage {
             self.manage_env();
         }
