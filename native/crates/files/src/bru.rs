@@ -1,0 +1,639 @@
+//! Bruno v2 ends a block at a closing brace in column zero. Neither JSON nor
+//! JavaScript needs brace counting. All source ranges refer to the input.
+use super::*;
+
+const METHODS: &[&str] = &[
+    "get", "post", "put", "delete", "patch", "options", "head", "trace", "connect",
+];
+
+struct Block<'a> {
+    name: &'a str,
+    start: usize,
+    inner: Range<usize>,
+}
+struct Bru<'a> {
+    text: &'a str,
+    blocks: Vec<Block<'a>>,
+    nl: &'static str,
+    parent: Option<String>,
+    secrets: Vec<String>,
+}
+struct Row {
+    field: Field,
+    line: Range<usize>,
+    key: Range<usize>,
+    value: Range<usize>,
+    annotated: bool,
+}
+
+fn comment(s: &str) -> bool {
+    s.starts_with('#') || s.starts_with("//")
+}
+
+fn outdent(text: &str, pad: &str) -> String {
+    text.split('\n')
+        .map(|line| {
+            let line = line.trim_end_matches('\r');
+            line.strip_prefix(pad).unwrap_or(line)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn encode_value(value: &str, nl: &str) -> Result<String> {
+    if value.contains('\r') || value.starts_with("'''") {
+        return Err(Unsupported("Bruno scalar delimiter or carriage return"));
+    }
+    if !value.contains('\n') {
+        return Ok(value.to_owned());
+    }
+    if value.contains("'''") {
+        return Err(Unsupported("embedded triple quote delimiter"));
+    }
+    Ok(format!(
+        "'''{nl}    {}{nl}  '''",
+        value.replace('\n', &format!("{nl}    "))
+    ))
+}
+
+fn encode_key(f: &Field) -> Result<String> {
+    if f.name.contains(['\n', '\r']) || f.name.starts_with('~') {
+        return Err(Unsupported("invalid Bruno field name"));
+    }
+    let name = if f.name.contains([':', '"', '{', '}', ' ', '\t']) || comment(&f.name) {
+        format!("\"{}\"", f.name.replace('"', "\\\""))
+    } else {
+        f.name.clone()
+    };
+    Ok(if f.enabled { name } else { format!("~{name}") })
+}
+
+fn pair(line: &str) -> Result<(&str, &str, String, bool)> {
+    let enabled = !line.starts_with('~');
+    let raw = line.strip_prefix('~').unwrap_or(line);
+    let (key, value) = if let Some(quoted) = raw.strip_prefix('"') {
+        let mut end = 0;
+        loop {
+            let idx = end
+                + quoted[end..]
+                    .find('"')
+                    .ok_or(Invalid("unterminated quoted key"))?;
+            end = idx + 1;
+            if !quoted[..idx].ends_with('\\') {
+                break;
+            }
+        }
+        let tail = quoted[end..].trim_start();
+        (
+            &quoted[..end - 1],
+            tail.strip_prefix(':').ok_or(Invalid("expected colon"))?,
+        )
+    } else {
+        raw.split_once(':').ok_or(Invalid("expected key: value"))?
+    };
+    let key_source = line[..line.len() - value.len() - 1].trim_end();
+    let name = if raw.starts_with('"') {
+        key.replace("\\\"", "\"")
+    } else {
+        key.trim_end().to_owned()
+    };
+    Ok((key_source, value.trim_start(), name, enabled))
+}
+
+impl<'a> Bru<'a> {
+    fn parse(text: &'a str) -> Result<Self> {
+        let mut blocks = vec![];
+        let mut parent = None;
+        let mut secrets = vec![];
+        let mut lines = text.split_inclusive('\n');
+        let mut pos = 0;
+        while let Some(line) = lines.next() {
+            let start = pos;
+            pos += line.len();
+            let line = line.trim();
+            if line.is_empty() || comment(line) {
+                continue;
+            }
+            if line.starts_with("color:") {
+                continue;
+            }
+            if let Some(name) = line.strip_prefix("extends:") {
+                if parent.replace(name.trim().to_owned()).is_some() {
+                    return Err(Unsupported("multiple environment parents"));
+                }
+                continue;
+            }
+            if line.starts_with("extends [") {
+                return Err(Unsupported("environment parent lists"));
+            }
+            let (name, close) = if let Some(name) = line.strip_suffix('{') {
+                (name.trim_end(), "}")
+            } else if let Some(name) = line.strip_suffix('[') {
+                (name.trim_end(), "]")
+            } else {
+                return Err(Invalid("expected Bruno block"));
+            };
+            if name.is_empty() || name.contains(char::is_whitespace) {
+                return Err(Invalid("invalid block header"));
+            }
+            let inner_start = pos;
+            let end = loop {
+                let l = lines.next().ok_or(Invalid("unterminated Bruno block"))?;
+                let offset = pos;
+                pos += l.len();
+                if l.trim_end() == close {
+                    break offset;
+                }
+            };
+            if name == "vars:secret" {
+                for key in text[inner_start..end]
+                    .lines()
+                    .flat_map(|line| line.split(','))
+                    .map(str::trim)
+                {
+                    if !key.is_empty() && !key.starts_with(['~', '@']) {
+                        secrets.push(key.to_owned());
+                    }
+                }
+            }
+            if close == "}" {
+                blocks.push(Block {
+                    name,
+                    start: start + text[start..].len() - text[start..].trim_start().len(),
+                    inner: inner_start..end,
+                });
+            }
+        }
+        Ok(Self {
+            text,
+            blocks,
+            nl: newline(text),
+            parent,
+            secrets,
+        })
+    }
+
+    fn block(&self, name: &str) -> Result<Option<&Block<'a>>> {
+        let mut matches = self.blocks.iter().filter(|b| b.name == name);
+        let first = matches.next();
+        if matches.next().is_some() {
+            return Err(Unsupported("duplicate Bruno block"));
+        }
+        Ok(first)
+    }
+
+    fn http(&self) -> Result<&Block<'a>> {
+        let mut blocks = self
+            .blocks
+            .iter()
+            .filter(|b| METHODS.contains(&b.name) || b.name == "http");
+        let first = blocks
+            .next()
+            .ok_or(Unsupported("expected an HTTP request"))?;
+        if blocks.next().is_some() {
+            return Err(Unsupported("multiple HTTP blocks"));
+        }
+        Ok(first)
+    }
+
+    fn content(&self, name: &str) -> Result<String> {
+        let Some(b) = self.block(name)? else {
+            return Ok(String::new());
+        };
+        let text = &self.text[b.inner.clone()];
+        Ok(outdent(text.strip_suffix('\n').unwrap_or(text), "  "))
+    }
+
+    fn rows(&self, name: &str) -> Result<Vec<Row>> {
+        let mut rows = vec![];
+        let Some(block) = self.block(name)? else {
+            return Ok(rows);
+        };
+        let mut pos = block.inner.start;
+        let mut annotated = false;
+        let mut lines = self.text[block.inner.clone()].split_inclusive('\n');
+        while let Some(l) = lines.next() {
+            let start = pos;
+            pos += l.len();
+            let line = l.trim();
+            if line.is_empty() || comment(line) {
+                continue;
+            }
+            // Decorators are independent lines, whereas @local: value is a variable.
+            if line.starts_with('@')
+                && !line
+                    .split_once(':')
+                    .is_some_and(|(key, _)| !key.contains('('))
+            {
+                annotated = true;
+                if line.matches("'''").count() == 1 {
+                    loop {
+                        let l = lines.next().ok_or(Invalid("unterminated annotation"))?;
+                        pos += l.len();
+                        if l.contains("'''") {
+                            break;
+                        }
+                    }
+                }
+                continue;
+            }
+            let key_start = start + l.len() - l.trim_start().len();
+            let (key, raw, name, enabled) = pair(line)?;
+            let val_start = if raw.is_empty() {
+                start + l.trim_end_matches(['\r', '\n']).len()
+            } else {
+                key_start + line.len() - raw.len()
+            };
+            let (value, val_end) = if raw == "'''" || raw == "[" {
+                let delimiter = if raw == "[" { "]" } else { "'''" };
+                let until = pos;
+                let end = loop {
+                    let l = lines
+                        .next()
+                        .ok_or(Invalid("unterminated multiline value"))?;
+                    let end = pos;
+                    pos += l.len();
+                    if l.trim_start().starts_with(delimiter) {
+                        break end;
+                    }
+                };
+                let inner = &self.text[until..end];
+                (
+                    outdent(inner.strip_suffix('\n').unwrap_or(inner), "    "),
+                    end + self.text[end..pos].trim_end().len(),
+                )
+            } else {
+                (raw.to_owned(), val_start + raw.len())
+            };
+            rows.push(Row {
+                field: Field {
+                    name,
+                    value,
+                    enabled,
+                },
+                line: start..pos,
+                key: key_start..key_start + key.len(),
+                value: val_start..val_end,
+                annotated,
+            });
+            annotated = false;
+        }
+        if annotated {
+            return Err(Invalid("annotation without field"));
+        }
+        Ok(rows)
+    }
+
+    fn fields(&self, name: &str) -> Result<Vec<Field>> {
+        Ok(self.rows(name)?.into_iter().map(|r| r.field).collect())
+    }
+
+    fn scalar(&self, block: &str, key: &str, default: &str) -> Result<String> {
+        let mut rows = self
+            .rows(block)?
+            .into_iter()
+            .filter(|r| r.field.name == key);
+        let first = rows.next();
+        if rows.next().is_some() {
+            return Err(Unsupported("duplicate scalar"));
+        }
+        Ok(first
+            .map(|r| r.field.value)
+            .unwrap_or_else(|| default.to_owned()))
+    }
+
+    fn query(&self) -> Result<&'static str> {
+        if self.block("query")?.is_some() {
+            if self.block("params:query")?.is_some() {
+                return Err(Unsupported("mixed legacy and current query blocks"));
+            }
+            return Ok("query");
+        }
+        Ok("params:query")
+    }
+
+    fn body_block(&self, mode: &str) -> Result<String> {
+        let name = format!("body:{mode}");
+        if mode == "json" && self.block(&name)?.is_none() && self.block("body")?.is_some() {
+            return Ok("body".into());
+        }
+        Ok(name)
+    }
+
+    fn auth(&self, mode: &str) -> Result<Vec<Field>> {
+        let keys = auth_keys(mode);
+        if keys.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut fields = self.fields(&format!("auth:{mode}"))?;
+        fields.retain(|f| keys.contains(&f.name.as_str()));
+        for f in &mut fields {
+            if f.name == "placement" && f.value == "queryparams" {
+                f.value = "query".into();
+            }
+        }
+        Ok(fields)
+    }
+
+    fn append(&self, edits: &mut Vec<Edit>, name: &str, content: String) {
+        let pos = self.text.len();
+        let nl = self.nl;
+        let prefix = if self.text.ends_with('\n') {
+            nl.to_owned()
+        } else {
+            nl.repeat(2)
+        };
+        edits.push((pos..pos, format!("{prefix}{name} {{{nl}{content}}}{nl}")));
+    }
+
+    fn set(&self, edits: &mut Vec<Edit>, block: &str, key: &str, new: &str) -> Result<()> {
+        let value = encode_value(new, self.nl)?;
+        if let Some(row) = self.rows(block)?.into_iter().find(|r| r.field.name == key) {
+            edits.push((row.value, value));
+        } else {
+            let line = format!("  {key}: {value}{}", self.nl);
+            if let Some(b) = self.block(block)? {
+                let pos = b.inner.end;
+                edits.push((pos..pos, line));
+            } else {
+                self.append(edits, block, line);
+            }
+        }
+        Ok(())
+    }
+
+    fn set_text(&self, edits: &mut Vec<Edit>, name: &str, value: &str) -> Result<()> {
+        let content = value
+            .split('\n')
+            .map(|line| format!("  {line}{}", self.nl))
+            .collect();
+        if let Some(b) = self.block(name)? {
+            edits.push((b.inner.clone(), content));
+        } else {
+            self.append(edits, name, content);
+        }
+        Ok(())
+    }
+
+    fn set_fields(&self, edits: &mut Vec<Edit>, name: &str, fields: &[Field]) -> Result<()> {
+        let rows = self.rows(name)?;
+        let old: Vec<_> = rows.iter().map(|r| r.field.clone()).collect();
+        let (keep, extra) = align(&old, fields);
+        for (row, field) in rows.into_iter().zip(keep) {
+            let Some(field) = field else {
+                if row.annotated {
+                    return Err(Unsupported("deleting an annotated field"));
+                }
+                edits.push((row.line, String::new()));
+                continue;
+            };
+            if field.name != row.field.name || field.enabled != row.field.enabled {
+                if row.annotated && field.name != row.field.name {
+                    return Err(Unsupported("reordering annotated fields"));
+                }
+                edits.push((row.key, encode_key(field)?));
+            }
+            if field.value != row.field.value {
+                edits.push((row.value, encode_value(&field.value, self.nl)?));
+            }
+        }
+        if !extra.is_empty() {
+            let mut added = String::new();
+            for field in extra {
+                added.push_str(&format!(
+                    "  {}: {}{}",
+                    encode_key(field)?,
+                    encode_value(&field.value, self.nl)?,
+                    self.nl
+                ));
+            }
+            if let Some(b) = self.block(name)? {
+                let pos = b.inner.end;
+                edits.push((pos..pos, added));
+            } else {
+                self.append(edits, name, added);
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn request(text: &str) -> Result<Request> {
+    let file = Bru::parse(text)?;
+    if file.scalar("meta", "type", "http")? != "http" {
+        return Err(Unsupported("expected HTTP meta.type"));
+    }
+    let http = file.http()?.name;
+    let method = if http == "http" {
+        file.scalar(http, "method", "")?
+    } else {
+        http.into()
+    };
+    if method.is_empty() {
+        return Err(Invalid("missing HTTP method"));
+    }
+    let body_type = file.scalar(http, "body", "none")?;
+    let body = if raw(&body_type) {
+        file.content(&file.body_block(&body_type)?)?
+    } else {
+        String::new()
+    };
+    let auth_type = file.scalar(http, "auth", "none")?;
+    Ok(Request {
+        settings: Settings::read(|key| file.scalar("settings", key, ""))?,
+        name: file.scalar("meta", "name", "")?,
+        method: method.to_ascii_uppercase(),
+        url: file.scalar(http, "url", "")?,
+        headers: file.fields("headers")?,
+        params: file.fields(file.query()?)?,
+        path_params: file.fields("params:path")?,
+        assertions: file.fields("assert")?,
+        form: if body_type == "formUrlEncoded" {
+            file.fields("body:form-urlencoded")?
+        } else {
+            vec![]
+        },
+        body_type,
+        body,
+        auth: file.auth(&auth_type)?,
+        auth_type,
+        vars: file.fields("vars:pre-request")?,
+        pre_script: file.content("script:pre-request")?,
+        post_script: file.content("script:post-response")?,
+        tests: file.content("tests")?,
+    })
+}
+
+pub(super) fn environment(text: &str) -> Result<scope::Environment> {
+    let file = Bru::parse(text)?;
+    Ok(scope::Environment {
+        fields: file.fields("vars")?,
+        parent: file.parent,
+        secrets: file.secrets,
+    })
+}
+
+pub(super) fn scope(text: &str) -> Result<Scope> {
+    let file = Bru::parse(text)?;
+    let auth_type = file.scalar("auth", "mode", "inherit")?;
+    Ok(Scope {
+        vars: file.fields("vars:pre-request")?,
+        headers: file.fields("headers")?,
+        auth: file.auth(&auth_type)?,
+        auth_type,
+        pre_script: file.content("script:pre-request")?,
+        post_script: file.content("script:post-response")?,
+        tests: file.content("tests")?,
+    })
+}
+
+pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
+    let file = Bru::parse(text)?;
+    let http = file.http()?;
+    let mut edits = vec![];
+    if old.settings != new.settings {
+        let mut fields = file.fields("settings")?;
+        let before = &old.settings;
+        let after = &new.settings;
+        for (key, changed, value) in [
+            (
+                "timeout",
+                before.timeout_ms != after.timeout_ms,
+                after.timeout_ms.to_string(),
+            ),
+            (
+                "maxRedirects",
+                before.max_redirects != after.max_redirects,
+                after.max_redirects.to_string(),
+            ),
+            (
+                "followRedirects",
+                before.follow_redirects != after.follow_redirects,
+                after.follow_redirects.to_string(),
+            ),
+            (
+                "forwardAuthorizationHeader",
+                before.forward_authorization != after.forward_authorization,
+                after.forward_authorization.to_string(),
+            ),
+        ] {
+            if !changed {
+                continue;
+            }
+            if let Some(item) = fields.iter_mut().find(|f| f.name == key) {
+                item.value = value;
+            } else {
+                fields.push(Field {
+                    name: key.into(),
+                    value,
+                    enabled: true,
+                });
+            }
+        }
+        file.set_fields(&mut edits, "settings", &fields)?;
+    }
+    if old.name != new.name {
+        file.set(&mut edits, "meta", "name", &new.name)?;
+    }
+    if old.method != new.method {
+        let lower = new.method.to_ascii_lowercase();
+        if http.name == "http" || !METHODS.contains(&lower.as_str()) {
+            if http.name != "http" {
+                if file
+                    .rows(http.name)?
+                    .iter()
+                    .any(|r| r.field.name == "method")
+                {
+                    return Err(Unsupported("conflicting method field"));
+                }
+                edits.push((http.start..http.start + http.name.len(), "http".into()));
+            }
+            file.set(&mut edits, http.name, "method", &new.method)?;
+        } else {
+            edits.push((http.start..http.start + http.name.len(), lower));
+        }
+    }
+    for (key, before, after) in [
+        ("url", &old.url, &new.url),
+        ("body", &old.body_type, &new.body_type),
+        ("auth", &old.auth_type, &new.auth_type),
+    ] {
+        if before != after {
+            file.set(&mut edits, http.name, key, after)?;
+        }
+    }
+    for (name, before, after) in [
+        ("headers", &old.headers, &new.headers),
+        (file.query()?, &old.params, &new.params),
+        ("params:path", &old.path_params, &new.path_params),
+        ("vars:pre-request", &old.vars, &new.vars),
+        ("assert", &old.assertions, &new.assertions),
+    ] {
+        if before != after {
+            file.set_fields(&mut edits, name, after)?;
+        }
+    }
+    for (name, before, after) in [
+        ("script:pre-request", &old.pre_script, &new.pre_script),
+        ("script:post-response", &old.post_script, &new.post_script),
+        ("tests", &old.tests, &new.tests),
+    ] {
+        if before != after {
+            file.set_text(&mut edits, name, after)?;
+        }
+    }
+    if new.body_type == "formUrlEncoded" && (old.body_type != new.body_type || old.form != new.form)
+    {
+        let block = "body:form-urlencoded";
+        if old.body_type != new.body_type
+            && file.block(block)?.is_some()
+            && file.fields(block)? != new.form
+        {
+            return Err(Unsupported("would overwrite a stored inactive form"));
+        }
+        file.set_fields(&mut edits, block, &new.form)?;
+    }
+    if raw(&new.body_type) && (old.body_type != new.body_type || old.body != new.body) {
+        let block = file.body_block(&new.body_type)?;
+        if old.body_type != new.body_type
+            && file.block(&block)?.is_some()
+            && file.content(&block)? != new.body
+        {
+            return Err(Unsupported("would overwrite a stored inactive body"));
+        }
+        file.set_text(&mut edits, &block, &new.body)?;
+    }
+    if (old.auth_type != new.auth_type || old.auth != new.auth)
+        && !auth_keys(&new.auth_type).is_empty()
+    {
+        let block = format!("auth:{}", new.auth_type);
+        if old.auth_type != new.auth_type
+            && file.block(&block)?.is_some()
+            && file.auth(&new.auth_type)? != new.auth
+        {
+            return Err(Unsupported(
+                "would overwrite stored inactive authentication",
+            ));
+        }
+        let mut fields = new.auth.clone();
+        for f in &mut fields {
+            if f.name == "placement" && f.value == "query" {
+                f.value = "queryparams".into();
+            }
+        }
+        if file
+            .fields(&block)?
+            .iter()
+            .any(|f| !auth_keys(&new.auth_type).contains(&f.name.as_str()))
+        {
+            for f in &fields {
+                if !file.fields(&block)?.contains(f) {
+                    file.set(&mut edits, &block, &f.name, &f.value)?;
+                }
+            }
+        } else {
+            file.set_fields(&mut edits, &block, &fields)?;
+        }
+    }
+    apply(text, edits)
+}

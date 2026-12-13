@@ -1,0 +1,246 @@
+//! Native HTTP client for Bruno. Run on a Tokio runtime with I/O and time enabled.
+//!
+//! A Client is a session. Its clones share pooled connections and in-memory cookies.
+//! Create a new client for a separate session. HTTP error statuses are responses.
+//!
+//! ```no_run
+//! # async fn send() -> Result<(), bruno_http::Error> {
+//! use bruno_http::{Client, Request};
+//! let client = Client::try_new()?;
+//! let request = Request {
+//!     url: "{{base}}/items".into(),
+//!     vars: [("base".into(), "https://example.org".into())].into(),
+//!     ..Request::default()
+//! };
+//! let cancel = request.cancel.clone(); // hand to the UI for cancel.cancel()
+//! let response = client.execute(request).await?;
+//! assert!(!response.truncated);
+//! # Ok(())
+//! # }
+//! ```
+
+mod interpolate;
+mod request;
+
+pub use interpolate::interpolate;
+pub use request::{ApiKeyLocation, Auth, BodyKind, Request};
+pub use tokio_util::sync::CancellationToken;
+
+use reqwest::header::{
+    ACCEPT, ACCEPT_ENCODING, ACCEPT_LANGUAGE, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE,
+    LOCATION, TRANSFER_ENCODING, USER_AGENT,
+};
+use reqwest::{Method, StatusCode, Url};
+use std::time::{Duration, Instant};
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("request cancelled")]
+    Cancelled,
+    #[error("request timed out")]
+    Timeout,
+    #[error("expected an absolute HTTP(S) URL without embedded credentials")]
+    InvalidUrl,
+    #[error("invalid HTTP method")]
+    InvalidMethod,
+    #[error("invalid request header")]
+    InvalidHeader,
+    #[error("invalid redirect location")]
+    InvalidRedirect,
+    #[error("redirect limit exceeded")]
+    TooManyRedirects,
+    #[error("HTTP request could not be replayed")]
+    CannotReplay,
+    #[error(transparent)]
+    Http(reqwest::Error),
+}
+
+impl From<reqwest::Error> for Error {
+    fn from(err: reqwest::Error) -> Self {
+        if err.is_timeout() {
+            Self::Timeout
+        } else {
+            // A URL can contain query credentials. Keep it out of error messages.
+            Self::Http(err.without_url())
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Response {
+    pub status: u16,
+    /// Repeated values are preserved. Non-UTF-8 bytes use lossy conversion.
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+    /// Time from execution start through reading the retained body.
+    pub elapsed: Duration,
+    /// The actual final URL, potentially including query credentials.
+    pub final_url: String,
+    pub redirects: usize,
+    /// True only when at least one decoded byte exceeded the requested cap.
+    pub truncated: bool,
+}
+
+#[derive(Clone)]
+pub struct Client {
+    inner: reqwest::Client,
+}
+
+impl Default for Client {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Client {
+    /// Creates an isolated session. Panics if TLS initialization fails.
+    /// Use try_new to handle initialization failures explicitly.
+    pub fn new() -> Self {
+        Self::try_new().expect("HTTP client initialization failed")
+    }
+
+    pub fn try_new() -> Result<Self, Error> {
+        let inner = reqwest::Client::builder()
+            .cookie_store(true)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
+        Ok(Self { inner })
+    }
+
+    /// Cancel using a clone of request.cancel, or drop the returned future.
+    pub async fn execute(&self, request: Request) -> Result<Response, Error> {
+        let started = Instant::now();
+        let cancel = request.cancel.clone();
+        let timeout = request.timeout;
+        let send = self.send(request, started);
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err(Error::Cancelled),
+            _ = tokio::time::sleep(timeout), if !timeout.is_zero() => Err(Error::Timeout),
+            result = send => result,
+        }
+    }
+
+    async fn send(&self, request: Request, started: Instant) -> Result<Response, Error> {
+        let max_redirects = request.max_redirects;
+        let forward_authorization = request.forward_authorization;
+        let limit = request.max_response_bytes;
+        let mut outgoing = request.build(&self.inner)?;
+        drop(request);
+        let mut redirects = 0;
+        let mut incoming = loop {
+            // All body modes use replayable in-memory bytes. Keep the template
+            // separate so reqwest can select fresh cookies for every destination.
+            let next = outgoing.try_clone().ok_or(Error::CannotReplay)?;
+            let response = self.inner.execute(next).await?;
+            if max_redirects == 0 {
+                break response;
+            }
+            let Some(target) = redirect_target(&response)? else {
+                break response;
+            };
+            if redirects >= max_redirects {
+                return Err(Error::TooManyRedirects);
+            }
+            follow(&mut outgoing, response.status(), target);
+            if !forward_authorization {
+                outgoing
+                    .headers_mut()
+                    .remove(reqwest::header::AUTHORIZATION);
+            }
+            redirects += 1;
+        };
+
+        let status = incoming.status().as_u16();
+        let final_url = incoming.url().to_string();
+        let headers = incoming
+            .headers()
+            .iter()
+            .map(|(name, value)| {
+                (
+                    name.to_string(),
+                    String::from_utf8_lossy(value.as_bytes()).into_owned(),
+                )
+            })
+            .collect();
+
+        // Bound even the initial reservation independently of untrusted Content-Length.
+        let initial = incoming.content_length().unwrap_or(0).min(1024 * 1024) as usize;
+        let mut body = Vec::with_capacity(initial.min(limit));
+        let mut truncated = false;
+        while let Some(chunk) = incoming.chunk().await? {
+            let count = chunk.len().min(limit - body.len());
+            body.extend_from_slice(&chunk[..count]);
+            if count < chunk.len() {
+                truncated = true;
+                break;
+            }
+        }
+        Ok(Response {
+            status,
+            headers,
+            body,
+            elapsed: started.elapsed(),
+            final_url,
+            redirects,
+            truncated,
+        })
+    }
+}
+
+fn redirect_target(response: &reqwest::Response) -> Result<Option<Url>, Error> {
+    if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+        return Ok(None);
+    }
+    let Some(location) = response.headers().get(LOCATION) else {
+        return Ok(None);
+    };
+    let location = location.to_str().map_err(|_| Error::InvalidRedirect)?;
+    let url = response
+        .url()
+        .join(location)
+        .map_err(|_| Error::InvalidRedirect)?;
+    request::validate_url(&url).map_err(|_| Error::InvalidRedirect)?;
+    Ok(Some(url))
+}
+
+fn follow(request: &mut reqwest::Request, status: StatusCode, target: Url) {
+    let to_get = match status.as_u16() {
+        301 | 302 => request.method() == Method::POST,
+        303 => request.method() != Method::HEAD,
+        _ => false,
+    };
+    if to_get {
+        *request.method_mut() = Method::GET;
+        *request.body_mut() = None;
+        for name in [
+            CONTENT_TYPE,
+            CONTENT_LENGTH,
+            CONTENT_ENCODING,
+            TRANSFER_ENCODING,
+        ] {
+            request.headers_mut().remove(name);
+        }
+    }
+    if request.url().origin() != target.origin() {
+        // Only carry presentation/body metadata across origins. Custom header
+        // names can hold credentials, even when supplied directly by the editor.
+        let mut safe = reqwest::header::HeaderMap::new();
+        for name in [
+            ACCEPT,
+            ACCEPT_ENCODING,
+            ACCEPT_LANGUAGE,
+            USER_AGENT,
+            CONTENT_TYPE,
+            CONTENT_ENCODING,
+        ] {
+            for value in request.headers().get_all(&name) {
+                if !value.is_sensitive() {
+                    safe.append(name.clone(), value.clone());
+                }
+            }
+        }
+        *request.headers_mut() = safe;
+    }
+    *request.url_mut() = target;
+}

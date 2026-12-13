@@ -1,0 +1,236 @@
+//! Collection-scoped source control using the system Git executable.
+//!
+//! Retain one panel per open collection. Call [GitPanel::refresh] when the
+//! collection changes externally and [GitPanel::show] in the active tab.
+#![forbid(unsafe_code)]
+
+mod git;
+mod status;
+mod ui;
+
+#[cfg(test)]
+#[path = "../tests/git/mod.rs"]
+mod tests;
+
+use std::{
+    path::{Path, PathBuf},
+    sync::{mpsc, Arc},
+    thread,
+    time::Duration,
+};
+
+use git::{Action, Repo, Result};
+use status::{File, Status};
+
+struct Job {
+    switching: bool,
+    label: &'static str,
+    result: mpsc::Receiver<Report>,
+}
+
+struct Report {
+    status: Result<Arc<Status>>,
+    notice: Option<Result<&'static str>>,
+    selection: Option<File>,
+    preview: Result<Vec<String>>,
+    committed: bool,
+    switched: bool,
+}
+
+impl Report {
+    fn work(
+        root: &Path,
+        action: Action,
+        previous: Option<Arc<Status>>,
+        selected: Option<File>,
+    ) -> Self {
+        let repo = Repo::open(root);
+        let mut notice = None;
+        let mut committed = false;
+        let mut switched = false;
+        let mut selection = selected;
+        let status = repo.as_ref().map_err(|e| *e).and_then(|repo| {
+            match &action {
+                Action::Refresh => {}
+                Action::Preview(file) => {
+                    selection = Some(file.clone());
+                    return previous.ok_or("Refresh to load changes.");
+                }
+                _ => {
+                    let result = repo.change(previous.as_deref().ok_or("Refresh first.")?, &action);
+                    committed = result.is_ok() && matches!(action, Action::Commit(_));
+                    switched = result.is_ok() && matches!(action, Action::Switch { .. });
+                    if let Action::Toggle(file) = &action {
+                        selection = Some(file.clone());
+                    }
+                    notice = Some(result);
+                }
+            }
+            repo.status().map(Arc::new)
+        });
+
+        selection = selection.and_then(|old| {
+            let files = &status.as_ref().ok()?.files;
+            files
+                .iter()
+                .find(|f| f.path == old.path && f.area == old.area)
+                .or_else(|| files.iter().find(|f| f.path == old.path))
+                .cloned()
+        });
+        let preview = match (&repo, &selection) {
+            (Ok(repo), Some(file)) => repo.diff(file).map(|diff| {
+                diff.lines()
+                    .map(|line| {
+                        if line.len() > 4096 {
+                            let mut short: String = line.chars().take(1024).collect();
+                            short.push_str(" …");
+                            short
+                        } else {
+                            line.to_owned()
+                        }
+                    })
+                    .collect()
+            }),
+            _ => Ok(Vec::new()),
+        };
+        Self {
+            status,
+            notice,
+            selection,
+            preview,
+            committed,
+            switched,
+        }
+    }
+}
+
+/// An asynchronous Git view scoped to a single collection directory.
+pub struct GitPanel {
+    root: PathBuf,
+    status: Option<Arc<Status>>,
+    selection: Option<File>,
+    preview: Result<Vec<String>>,
+    notice: Option<Result<&'static str>>,
+    job: Option<Job>,
+    refresh_pending: bool,
+    message: String,
+    branch_name: String,
+    pub has_drafts: bool,
+    switched: bool,
+}
+
+impl GitPanel {
+    /// Start discovering the collection's repository in the background.
+    pub fn new(root: PathBuf) -> Self {
+        let mut panel = Self {
+            root,
+            status: None,
+            selection: None,
+            preview: Ok(Vec::new()),
+            notice: None,
+            job: None,
+            refresh_pending: false,
+            message: String::new(),
+            branch_name: String::new(),
+            has_drafts: false,
+            switched: false,
+        };
+        panel.refresh();
+        panel
+    }
+
+    /// Coalesce refresh requests received while a command is in flight.
+    pub fn refresh(&mut self) {
+        if self.job.is_some() {
+            self.refresh_pending = true;
+        } else {
+            self.start(Action::Refresh);
+        }
+    }
+
+    pub fn switching(&self) -> bool {
+        self.job.as_ref().is_some_and(|job| job.switching)
+    }
+
+    /// Returns true once when a checkout has changed the collection on disk.
+    pub fn show(&mut self, ui: &mut egui::Ui) -> bool {
+        self.poll();
+        if let Some(action) = self.render(ui) {
+            self.start(action);
+        }
+        if self.job.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_millis(40));
+        }
+        std::mem::take(&mut self.switched)
+    }
+
+    fn start(&mut self, action: Action) {
+        if self.job.is_some() {
+            return;
+        }
+        self.notice = None;
+        let root = self.root.clone();
+        let status = self.status.clone();
+        let selected = self.selection.clone();
+        let label = action.label();
+        let switching = matches!(action, Action::Switch { .. });
+        if switching && self.has_drafts {
+            self.notice = Some(Err(
+                "Save or close edited requests before switching branches.",
+            ));
+            return;
+        }
+        let (sender, result) = mpsc::channel();
+        let worker = thread::Builder::new()
+            .name("bruno-git".into())
+            .spawn(move || {
+                let report = Report::work(&root, action, status, selected);
+                let _ = sender.send(report);
+            });
+        if worker.is_ok() {
+            self.job = Some(Job {
+                label,
+                result,
+                switching,
+            });
+        } else {
+            self.notice = Some(Err("Could not start a Git worker."));
+        }
+    }
+
+    fn poll(&mut self) {
+        let Some(job) = &self.job else { return };
+        match job.result.try_recv() {
+            Ok(report) => {
+                if report.committed {
+                    self.message.clear();
+                }
+                if report.switched {
+                    self.switched = true;
+                    self.branch_name.clear();
+                }
+                self.selection = report.selection;
+                self.preview = report.preview;
+                self.notice = report.notice;
+                self.status = match report.status {
+                    Ok(status) => Some(status),
+                    Err(e) => {
+                        self.notice = Some(Err(e));
+                        None
+                    }
+                };
+            }
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.status = None;
+                self.notice = Some(Err("Git worker stopped. Refresh to retry."));
+            }
+        }
+        self.job = None;
+        if std::mem::take(&mut self.refresh_pending) {
+            let notice = self.notice;
+            self.refresh();
+            self.notice = notice;
+        }
+    }
+}

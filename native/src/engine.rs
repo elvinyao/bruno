@@ -1,0 +1,546 @@
+use crate::response::{Body, Reply};
+use crate::workspace::Selection;
+use anyhow::{bail, Context, Result};
+use bruno_files::{Document, Field, Request};
+use bruno_http::{BodyKind, Client};
+use bruno_script::State;
+use std::collections::BTreeMap;
+use std::fmt::Write;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+#[derive(Clone)]
+pub struct Engine {
+    client: Client,
+    session: Arc<Mutex<Variables>>,
+}
+
+#[derive(Default)]
+struct Variables {
+    runtime: BTreeMap<String, String>,
+    environment: BTreeMap<String, Option<String>>,
+}
+
+impl Variables {
+    fn apply(&self, state: &mut State) {
+        state.vars.extend(self.runtime.clone());
+        for (name, value) in &self.environment {
+            if let Some(value) = value {
+                state.env.insert(name.clone(), value.clone());
+            } else {
+                state.env.remove(name);
+            }
+        }
+    }
+
+    // Merge only the keys this execution touched. Other tabs may have
+    // completed requests while this one was in flight.
+    fn commit(&mut self, log: &Log, state: &State) {
+        for name in &log.changed_vars {
+            if name.starts_with("process.env.") {
+                continue;
+            }
+            if let Some(value) = state.vars.get(name) {
+                self.runtime.insert(name.clone(), value.clone());
+            } else {
+                self.runtime.remove(name);
+            }
+        }
+        for name in &log.changed_env {
+            self.environment
+                .insert(name.clone(), state.env.get(name).cloned());
+        }
+    }
+}
+
+#[derive(Default)]
+struct Log {
+    text: String,
+    failed: bool,
+    changed_vars: Vec<String>,
+    changed_env: Vec<String>,
+}
+
+impl Log {
+    fn run(&mut self, state: &mut State, script: &str, phase: &str) -> Result<()> {
+        if script.trim().is_empty() {
+            return Ok(());
+        }
+        let report = bruno_script::run(state, script).with_context(|| format!("{phase} script"))?;
+        self.failed |= report.failed() > 0;
+        writeln!(
+            self.text,
+            "{phase}    {} passed    {} failed",
+            report.passed(),
+            report.failed()
+        )?;
+        self.changed_vars.extend(report.changed_vars);
+        self.changed_env.extend(report.changed_env);
+        for line in report.logs {
+            writeln!(self.text, "{line}")?;
+        }
+        for test in report.tests {
+            let status = if test.passed { "PASS" } else { "FAIL" };
+            writeln!(
+                self.text,
+                "{status}  {}  {}",
+                test.name,
+                test.error.unwrap_or_default()
+            )?;
+        }
+        Ok(())
+    }
+    fn fail(&mut self, error: impl std::fmt::Display) {
+        self.failed = true;
+        let _ = writeln!(self.text, "{error:#}");
+    }
+}
+
+fn pairs(fields: &[Field]) -> Vec<(String, String)> {
+    fields
+        .iter()
+        .filter(|x| x.enabled && !x.name.trim().is_empty())
+        .map(|x| (x.name.clone(), x.value.clone()))
+        .collect()
+}
+
+impl Engine {
+    pub fn new() -> Result<Self> {
+        Ok(Self {
+            client: Client::try_new()?,
+            session: Default::default(),
+        })
+    }
+
+    pub async fn send(
+        &self,
+        req: Request,
+        root: Option<PathBuf>,
+        path: Option<PathBuf>,
+        selection: Selection,
+    ) -> Result<Reply> {
+        let session = self.session.clone();
+        let (wire, mut state, mut log, scripts) = tokio::task::spawn_blocking(move || {
+            let mut state = State {
+                url: req.url.clone(),
+                method: req.method.clone(),
+                body: if matches!(req.body_type.as_str(), "none" | "formUrlEncoded") {
+                    String::new()
+                } else {
+                    req.body.clone()
+                },
+                ..Default::default()
+            };
+            let mut log = Log::default();
+            let mut wire = bruno_http::Request {
+                timeout: std::time::Duration::from_millis(req.settings.timeout_ms),
+                max_redirects: if req.settings.follow_redirects {
+                    req.settings.max_redirects
+                } else {
+                    0
+                },
+                forward_authorization: req.settings.forward_authorization,
+                ..Default::default()
+            };
+            let scopes = load_scopes(
+                root.as_deref(),
+                path.as_deref(),
+                selection,
+                &req,
+                &mut state,
+                &mut wire,
+            )?;
+            session.lock().unwrap().apply(&mut state);
+            for scope in &scopes {
+                log.run(&mut state, &scope.pre_script, "Inherited pre-request")?;
+            }
+            log.run(&mut state, &req.pre_script, "Pre-request")?;
+            wire.url = state.url.clone();
+            wire.method = state.method.clone();
+            wire.body = state.body.clone();
+            wire.headers = state.headers.clone();
+            wire.vars = state.env.clone();
+            wire.vars.extend(state.vars.clone());
+            wire.body_kind = match req.body_type.as_str() {
+                "json" => BodyKind::Json,
+                "none" | "" | "text" => BodyKind::Text,
+                "formUrlEncoded" => BodyKind::Form(pairs(&req.form)),
+                "xml" | "sparql" => {
+                    if !wire
+                        .headers
+                        .iter()
+                        .any(|(k, _)| k.eq_ignore_ascii_case("Content-Type"))
+                    {
+                        let mime = if req.body_type == "xml" {
+                            "application/xml"
+                        } else {
+                            "application/sparql-query"
+                        };
+                        wire.headers.push(("Content-Type".into(), mime.into()));
+                    }
+                    BodyKind::Text
+                }
+                other => bail!("Unsupported request body format: {other}"),
+            };
+            let scripts = response_scripts(req, scopes, root.as_deref())?;
+            Ok::<_, anyhow::Error>((wire, state, log, scripts))
+        })
+        .await??;
+        let response = self.client.execute(wire).await?;
+        let (reply, log, state) = tokio::task::spawn_blocking(move || {
+            if response.truncated {
+                log.fail("Response truncated at 16 MiB. Scripts and tests skipped.");
+            } else if !scripts.is_empty() {
+                state.status = response.status;
+                state.elapsed_ms = response.elapsed.as_millis() as u64;
+                state.response_headers = response.headers.clone();
+                state.response = String::from_utf8_lossy(&response.body).into_owned();
+                state.url = response.final_url;
+                for (script, phase) in scripts {
+                    if let Err(error) = log.run(&mut state, &script, phase) {
+                        log.fail(error);
+                    }
+                }
+            }
+            let reply = Reply {
+                status: response.status,
+                elapsed: response.elapsed,
+                headers: response.headers,
+                view: Arc::new(Body::new(&response.body)),
+                raw: response.body,
+                report: std::mem::take(&mut log.text),
+                failed: log.failed,
+            };
+            (reply, log, state)
+        })
+        .await?;
+        self.session.lock().unwrap().commit(&log, &state);
+        Ok(reply)
+    }
+}
+
+type Script = (String, &'static str);
+
+fn response_scripts(
+    req: Request,
+    scopes: Vec<bruno_files::Scope>,
+    root: Option<&Path>,
+) -> Result<Vec<Script>> {
+    let mut sequential = false;
+    if let Some(config) = root.map(|r| r.join("bruno.json")).filter(|p| p.is_file()) {
+        let settings: serde_json::Value =
+            serde_json::from_reader(std::fs::File::open(config)?).context("Invalid bruno.json")?;
+        sequential = settings["scripts"]["flow"] == "sequential";
+    }
+    let mut post = Vec::new();
+    let mut tests = Vec::new();
+    for scope in scopes {
+        post.push((scope.post_script, "Inherited post-response"));
+        tests.push((scope.tests, "Inherited tests"));
+    }
+    post.push((req.post_script, "Post-response"));
+    tests.push((req.tests, "Tests"));
+    if !sequential {
+        post.reverse();
+        tests.reverse();
+    }
+    let assertions = pairs(&req.assertions);
+    if !assertions.is_empty() {
+        let data = serde_json::to_string(&assertions)?;
+        let runner = include_str!("assertions.js");
+        post.push((format!("{runner}\ncheckAssertions({data});"), "Assertions"));
+    }
+    post.extend(tests);
+    post.retain(|(script, _)| !script.trim().is_empty());
+    Ok(post)
+}
+
+pub fn create(path: &Path, req: &Request) -> Result<Document> {
+    Ok(Document::create(path, req.clone())?)
+}
+
+fn auth(kind: &str, fields: &[Field]) -> Result<bruno_http::Auth> {
+    use bruno_http::{ApiKeyLocation, Auth};
+    let value = |name: &str| {
+        fields
+            .iter()
+            .find(|f| f.enabled && f.name == name)
+            .map(|f| f.value.clone())
+            .unwrap_or_default()
+    };
+    Ok(match kind {
+        "" | "none" | "inherit" => Auth::None,
+        "basic" => Auth::Basic {
+            username: value("username"),
+            password: value("password"),
+        },
+        "bearer" => Auth::Bearer(value("token")),
+        "apikey" | "apiKey" => Auth::ApiKey {
+            name: value("key"),
+            value: value("value"),
+            location: match value("placement").as_str() {
+                "queryparams" | "query" => ApiKeyLocation::Query,
+                "header" | "headers" | "" => ApiKeyLocation::Header,
+                _ => bail!("Unsupported API key placement"),
+            },
+        },
+        _ => bail!("Unsupported authorization: {kind}"),
+    })
+}
+
+fn overlay_headers(base: &mut Vec<(String, String)>, fields: &[Field]) {
+    base.retain(|(name, _)| !fields.iter().any(|f| f.name.eq_ignore_ascii_case(name)));
+    base.extend(pairs(fields));
+}
+
+fn load_scopes(
+    root: Option<&Path>,
+    path: Option<&Path>,
+    selection: Selection,
+    req: &Request,
+    state: &mut State,
+    wire: &mut bruno_http::Request,
+) -> Result<Vec<bruno_files::Scope>> {
+    let mut scopes = Vec::new();
+    if let Some(root) = root {
+        if let Some(path) = path {
+            scopes = bruno_files::read_inheritance(root, path)?;
+        } else {
+            scopes.push(bruno_files::read_collection(root)?);
+        }
+        if let Some(name) = selection.environment {
+            if Path::new(&name).file_name() != Some(name.as_ref()) {
+                bail!("Invalid environment name")
+            }
+            let env_path = root.join("environments").join(name);
+            let fields = bruno_files::read_environment(&env_path)?;
+            state.env.extend(pairs(&fields));
+        }
+        let dotenv = selection.dotenv.as_deref().unwrap_or(".env");
+        if selection.dotenv.is_some() || root.join(dotenv).try_exists()? {
+            let fields = bruno_files::read_active_dotenv(root, dotenv)?;
+            for (key, value) in pairs(&fields) {
+                state.vars.insert(format!("process.env.{key}"), value);
+            }
+        }
+    }
+    let mut chosen = (&req.auth_type, &req.auth);
+    if req.auth_type == "inherit" {
+        if let Some(scope) = scopes
+            .iter()
+            .rev()
+            .find(|s| !matches!(s.auth_type.as_str(), "" | "inherit"))
+        {
+            chosen = (&scope.auth_type, &scope.auth);
+        }
+    }
+    wire.auth = auth(chosen.0, chosen.1)?;
+    for scope in &scopes {
+        overlay_headers(&mut state.headers, &scope.headers);
+        state.vars.extend(pairs(&scope.vars));
+    }
+    overlay_headers(&mut state.headers, &req.headers);
+    state.vars.extend(pairs(&req.vars));
+    for (name, value) in pairs(&req.path_params) {
+        let key = format!(":{name}");
+        let (url, tail) = state
+            .url
+            .split_at(state.url.find(['?', '#']).unwrap_or(state.url.len()));
+        let segments = url
+            .split('/')
+            .map(|s| if s == key { value.as_str() } else { s })
+            .collect::<Vec<_>>();
+        state.url = format!("{}{tail}", segments.join("/"));
+    }
+    Ok(scopes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::TcpListener;
+
+    #[test]
+    fn inherited_scripts_finish_before_assertions_and_tests() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let request = Request {
+            post_script: "bru.setVar('order', 'request');".into(),
+            tests: "test('timing', () => expect(res.getResponseTime()).to.be.at.least(900));"
+                .into(),
+            assertions: vec![
+                Field {
+                    name: "res.status".into(),
+                    value: "eq 200".into(),
+                    enabled: true,
+                },
+                Field {
+                    name: "res.body.id".into(),
+                    value: "eq 7".into(),
+                    enabled: true,
+                },
+                Field {
+                    name: "res.status".into(),
+                    value: "eq 500".into(),
+                    enabled: false,
+                },
+            ],
+            ..Default::default()
+        };
+        let scope = bruno_files::Scope {
+            post_script: "bru.setVar('order', 'collection');".into(),
+            tests: "test('order', () => expect(bru.getVar('order')).to.equal('collection'));"
+                .into(),
+            ..Default::default()
+        };
+        let scripts = response_scripts(request.clone(), vec![scope.clone()], Some(dir.path()))?;
+        let mut state = State {
+            status: 200,
+            elapsed_ms: 1000,
+            response: r#"{"id":7}"#.into(),
+            ..Default::default()
+        };
+        let mut log = Log::default();
+        for (script, phase) in &scripts {
+            log.run(&mut state, script, phase)?;
+        }
+        assert!(!log.failed, "{}", log.text);
+        assert_eq!(log.text.matches("PASS  ").count(), 4);
+        state.status = 400;
+        log.run(&mut state, &scripts[2].0, "Assertions")?;
+        assert!(log.failed);
+        fs::write(
+            dir.path().join("bruno.json"),
+            r#"{"scripts":{"flow":"sequential"}}"#,
+        )?;
+        let scripts = response_scripts(request, vec![scope], Some(dir.path()))?;
+        assert_eq!(scripts[0].1, "Inherited post-response");
+        assert_eq!(scripts[3].1, "Inherited tests");
+        Ok(())
+    }
+
+    #[test]
+    fn create_and_edit_form_in_both_formats() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        for format in ["bru", "yml"] {
+            let path = dir.path().join(format!("form.{format}"));
+            let field = Field {
+                name: "tag".into(),
+                value: "one".into(),
+                enabled: true,
+            };
+            let request = Request {
+                name: "Form".into(),
+                url: "{{base}}/form".into(),
+                method: "POST".into(),
+                body_type: "formUrlEncoded".into(),
+                form: vec![field.clone(), field],
+                ..Default::default()
+            };
+            let mut file = create(&path, &request)?;
+            file.request.form[1].value = "two".into();
+            file.save()?;
+            assert_eq!(Document::open(&path)?.request, file.request);
+            assert!(create(&path, &request).is_err());
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn collection_to_wire_and_back() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+        fs::create_dir(root.join("environments"))?;
+        fs::write(
+            root.join("environments/Local.bru"),
+            format!("vars {{\n  base: http://{}\n}}\n", listener.local_addr()?),
+        )?;
+        fs::write(root.join(".env"), "USER=default\nOTHER=hidden\n")?;
+        fs::write(root.join(".env.alice"), "USER=alice\n")?;
+        fs::write(
+            root.join("collection.bru"),
+            "auth {\n  mode: bearer\n}\n\nauth:bearer {\n  token: {{process.env.USER}}\n}\n",
+        )?;
+        let file = root.join("ping.bru");
+        let request = Request {
+            name: "ping".into(),
+            url: "{{base}}/ping?a=1".into(),
+            auth_type: "inherit".into(),
+            pre_script:
+                r#"bru.setVar("phase","prepared"); req.setHeader("X-Phase",bru.getVar("phase"));"#
+                    .into(),
+            post_script: r#"bru.setVar("value",res.getBody().name);"#.into(),
+            tests: r#"test("response", () => {
+  expect(res.status).to.equal(200);
+  expect(bru.getVar("value")).to.equal("pong");
+  expect(bru.getVar("process.env.OTHER")).to.be.undefined;
+});"#
+                .into(),
+            ..Default::default()
+        };
+        let mut doc = create(&file, &request)?;
+        crate::query::on_open(&mut doc.request);
+        doc.request.params[0].value = "42".into();
+        crate::query::from_table(&mut doc.request);
+        doc.save()?;
+        let doc = Document::open(&file)?;
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await?;
+            let mut lines = BufReader::new(&mut socket).lines();
+            let mut received = String::new();
+            while let Some(line) = lines.next_line().await? {
+                if line.is_empty() {
+                    break;
+                }
+                writeln!(received, "{line}")?;
+            }
+            let body = r#"{"name":"pong"}"#;
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()
+            );
+            socket.write_all(reply.as_bytes()).await?;
+            Ok::<_, anyhow::Error>(received)
+        });
+        let selection = Selection {
+            environment: Some("Local.bru".into()),
+            dotenv: Some(".env.alice".into()),
+        };
+        let engine = Engine::new()?;
+        let reply = engine
+            .send(
+                doc.request.clone(),
+                Some(root.into()),
+                Some(file.clone()),
+                selection.clone(),
+            )
+            .await?;
+        let received = server.await??;
+        assert!(
+            received.starts_with("GET /ping?a=42 HTTP/1.1\n"),
+            "{received}"
+        );
+        assert!(
+            received
+                .to_lowercase()
+                .contains("authorization: bearer alice"),
+            "{received}"
+        );
+        assert!(received.to_lowercase().contains("x-phase: prepared"));
+        assert!(!reply.failed, "{}", reply.report);
+        assert!(reply.report.contains("PASS  response"), "{}", reply.report);
+        let mut next = State::default();
+        engine.session.lock().unwrap().apply(&mut next);
+        assert_eq!(next.vars["value"], "pong");
+        assert!(!next.vars.contains_key("process.env.USER"));
+        fs::remove_file(root.join(".env.alice"))?;
+        let err = engine
+            .send(doc.request, Some(root.into()), Some(file), selection)
+            .await
+            .err()
+            .context("unexpected success")?;
+        assert!(err.downcast_ref::<bruno_files::Error>().is_some(), "{err}");
+        Ok(())
+    }
+}

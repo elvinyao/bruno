@@ -1,0 +1,28 @@
+[package]
+name = "bruno-native"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace]
+resolver = "2"
+
+[dependencies]
+bruno-files = { path = "crates/files" }
+bruno-git = { path = "crates/git" }
+bruno-script = { path = "crates/script" }
+bruno-http = { path = "crates/http" }
+eframe = { version = "0.32.3", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
+rfd = "0.15"
+serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+directories = "6"
+tokio = { version = "1", features = ["rt-multi-thread", "time", "macros"] }
+anyhow = "1"
+tempfile = "3"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["io-util", "net"] }
+
+[profile.release]
+strip = true

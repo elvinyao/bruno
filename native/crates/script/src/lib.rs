@@ -1,0 +1,228 @@
+//! Run one Bruno pre-request, post-response or test script per call.
+//!
+//! Each call has a fresh QuickJS heap, no module loader and no host I/O.
+//! Provide only data the script may read. Scripts can change the outgoing
+//! request and write to logs. The in-process limits are cooperative, not an
+//! OS isolation boundary. Call from a worker thread in a desktop application.
+//!
+//! ```
+//! use bruno_script::{run, State};
+//! let mut state = State { status: 200, response: r#"{"id":7}"#.into(), ..State::default() };
+//! let report = run(&mut state, r#"
+//!     bru.setVar("id", res("id"));
+//!     test("success", () => expect(res.status).to.equal(200));
+//! "#)?;
+//! assert_eq!(report.passed(), 1);
+//! assert_eq!(state.vars["id"], "7");
+//! # Ok::<(), bruno_script::Error>(())
+//! ```
+
+use rquickjs::{CatchResultExt, CaughtError, Context, Ctx, Function, Runtime};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fmt;
+use std::io::{self, Write};
+use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+const TIMEOUT: Duration = Duration::from_secs(1);
+const HEAP_BYTES: usize = 64 * 1024 * 1024;
+const STACK_BYTES: usize = 512 * 1024;
+const SCRIPT_BYTES: usize = 256 * 1024;
+const STATE_BYTES: usize = 8 * 1024 * 1024;
+
+/// Data explicitly shared with one script. Supply the response after HTTP I/O.
+/// Strings stay strings across runs. Other variable values become JSON text.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct State {
+    pub method: String,
+    pub url: String,
+    pub body: String,
+    pub headers: Vec<(String, String)>,
+    pub vars: BTreeMap<String, String>,
+    pub env: BTreeMap<String, String>,
+    pub status: u16,
+    pub elapsed_ms: u64,
+    pub response: String,
+    pub response_headers: Vec<(String, String)>,
+}
+
+/// Results in test registration order, including failed assertions.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct Report {
+    pub logs: Vec<String>,
+    pub tests: Vec<TestResult>,
+    /// Explicit writes only, so callers can share runtime values across
+    /// requests without retaining variables read from a particular file.
+    pub changed_vars: Vec<String>,
+    pub changed_env: Vec<String>,
+}
+
+impl Report {
+    pub fn passed(&self) -> usize {
+        self.tests.iter().filter(|test| test.passed).count()
+    }
+
+    pub fn failed(&self) -> usize {
+        self.tests.len() - self.passed()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct TestResult {
+    pub name: String,
+    pub passed: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    Timeout,
+    Limit(&'static str),
+    Script(String),
+    Engine(String),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Timeout => f.write_str("script timed out"),
+            Self::Limit(reason) => f.write_str(reason),
+            Self::Script(message) | Self::Engine(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<rquickjs::Error> for Error {
+    fn from(error: rquickjs::Error) -> Self {
+        Self::Engine(error.to_string())
+    }
+}
+
+// Only these fields may be written back. Deserialize the entire result before
+// mutating any caller data, even when the script fails during serialization.
+#[derive(Deserialize)]
+struct Output {
+    method: String,
+    url: String,
+    body: String,
+    headers: Vec<(String, String)>,
+    vars: BTreeMap<String, String>,
+    env: BTreeMap<String, String>,
+    response: String,
+    report: Report,
+}
+
+#[derive(Default)]
+struct Input(Vec<u8>);
+
+impl Write for Input {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() > STATE_BYTES - self.0.len() {
+            return Err(io::Error::other("state too large"));
+        }
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Executes a script synchronously, draining local promise jobs (including
+/// async tests). Use the same state across phases. On Err nothing is committed.
+/// A failed test is a report entry and does not prevent other tests or writes.
+///
+/// Limits per call: 256 KiB source, 8 MiB serialized input, 64 MiB QuickJS heap,
+/// 16 MiB serialized output, 512 KiB JS stack, one second of wall time checked
+/// at engine interrupts and job boundaries. Heap and stack exhaustion surface
+/// as JavaScript errors. Up to 1,000 log lines and 1,000 tests are recorded.
+pub fn run(state: &mut State, script: &str) -> Result<Report, Error> {
+    if script.len() > SCRIPT_BYTES {
+        return Err(Error::Limit("script exceeds 256 KiB"));
+    }
+    if script.trim().is_empty() {
+        return Ok(Report::default());
+    }
+    let mut input = Input::default();
+    serde_json::to_writer(&mut input, state).map_err(|_| Error::Limit("state exceeds 8 MiB"))?;
+
+    let runtime = Runtime::new()?;
+    runtime.set_memory_limit(HEAP_BYTES);
+    runtime.set_max_stack_size(STACK_BYTES);
+    let deadline = Instant::now() + TIMEOUT;
+    runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline)));
+
+    // A rejected promise may gain a handler later in the same turn.
+    let unhandled = Arc::new(AtomicIsize::new(0));
+    let count = unhandled.clone();
+    runtime.set_host_promise_rejection_tracker(Some(Box::new(move |_, _, _, handled| {
+        count.fetch_add(if handled { -1 } else { 1 }, Ordering::Relaxed);
+    })));
+
+    let context = Context::full(&runtime)?;
+    let result = context.with(|ctx| {
+        execute(&ctx, input.0, script, deadline)
+            .catch(&ctx)
+            .map_err(|err| match err {
+                CaughtError::Error(rquickjs::Error::WouldBlock) => {
+                    Error::Script("script promise did not settle".into())
+                }
+                CaughtError::Value(value) => {
+                    let message = value
+                        .as_string()
+                        .and_then(|s| s.to_string().ok())
+                        .or_else(|| value.as_object()?.get::<_, String>("message").ok())
+                        .unwrap_or_else(|| format!("script threw a {} value", value.type_of()));
+                    Error::Script(message)
+                }
+                _ => Error::Script(err.to_string()),
+            })
+    });
+    if Instant::now() >= deadline {
+        return Err(Error::Timeout);
+    }
+    let json = result?;
+    if unhandled.load(Ordering::Relaxed) > 0 {
+        return Err(Error::Script("unhandled promise rejection".into()));
+    }
+    if json.len() > STATE_BYTES * 2 {
+        return Err(Error::Limit("script output exceeds 16 MiB"));
+    }
+    let output: Output = serde_json::from_str(&json)
+        .map_err(|e| Error::Engine(format!("invalid script output: {e}")))?;
+    state.method = output.method;
+    state.url = output.url;
+    state.body = output.body;
+    state.headers = output.headers;
+    state.vars = output.vars;
+    state.env = output.env;
+    state.response = output.response;
+    Ok(output.report)
+}
+
+fn execute(
+    ctx: &Ctx<'_>,
+    input: Vec<u8>,
+    script: &str,
+    deadline: Instant,
+) -> rquickjs::Result<String> {
+    let install: Function = ctx.eval(include_str!("runtime.js"))?;
+    let expect: Function = ctx.eval(include_str!("expect.js"))?;
+    // State is data, never interpolated into executable source. Only the host
+    // retains the closure which serializes the updated state and test report.
+    let finish: Function = install.call((ctx.json_parse(input)?, expect))?;
+    let main = ctx.eval_promise(script)?;
+    // A script may leave async tests outstanding after its own promise resolves.
+    while ctx.execute_pending_job() {
+        if Instant::now() >= deadline {
+            return Err(rquickjs::Error::WouldBlock);
+        }
+    }
+    main.result::<()>().ok_or(rquickjs::Error::WouldBlock)??;
+    finish.call(())
+}

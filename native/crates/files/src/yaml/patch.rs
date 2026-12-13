@@ -1,0 +1,265 @@
+//! Tree-sitter supplies byte offsets only. All key matching is by the decoded
+//! mapping order, with a second full semantic parse after applying the edits.
+use super::*;
+use tree_sitter::{Node, Parser};
+
+const UNSUPPORTED: Error = Unsupported("unsupported YAML syntax for this edit");
+
+fn children(node: Node<'_>) -> Vec<Node<'_>> {
+    node.named_children(&mut node.walk())
+        .filter(|n| n.kind() != "comment")
+        .collect()
+}
+
+fn unwrap_node(mut node: Node<'_>) -> Result<Node<'_>> {
+    while matches!(
+        node.kind(),
+        "stream" | "document" | "block_node" | "flow_node" | "block_sequence_item"
+    ) {
+        let nodes = children(node);
+        let [child] = nodes.as_slice() else {
+            return Err(UNSUPPORTED);
+        };
+        node = *child;
+    }
+    Ok(node)
+}
+
+fn flow(v: &Value) -> Result<String> {
+    serde_json::to_string(v).map_err(|_| UNSUPPORTED)
+}
+
+struct Patch<'a> {
+    text: &'a str,
+    nl: &'static str,
+    edits: Vec<Edit>,
+}
+
+impl Patch<'_> {
+    // The grammar can include the final line break or trailing comments in
+    // block containers. Leave the separating newline outside replacements.
+    fn span(&self, node: Node<'_>) -> Range<usize> {
+        let start = node.start_byte();
+        let width = self.text[node.byte_range()]
+            .trim_end_matches(['\r', '\n'])
+            .len();
+        start..start + width
+    }
+
+    fn lines(&self, node: Node<'_>) -> Range<usize> {
+        let span = self.span(node);
+        let start = self.text[..span.start].rfind('\n').map_or(0, |n| n + 1);
+        let end = self.text[span.end..]
+            .find('\n')
+            .map_or(self.text.len(), |n| span.end + n + 1);
+        start..end
+    }
+
+    fn delete(&mut self, node: Node<'_>) -> Result<()> {
+        let span = self.lines(node);
+        if self.text[span.clone()].contains('#')
+            || !self.text[span.start..node.start_byte()].trim().is_empty()
+        {
+            return Err(Unsupported("deleting YAML with comments or shared lines"));
+        }
+        self.edits.push((span, String::new()));
+        Ok(())
+    }
+
+    fn append(&mut self, node: Node<'_>, added: Value) -> Result<()> {
+        let end = self.lines(node).end;
+        let indent = " ".repeat(node.start_position().column);
+        let block = serde_yaml_ng::to_string(&added).map_err(|_| UNSUPPORTED)?;
+        let mut out = String::new();
+        if !self.text[..end].ends_with('\n') {
+            out.push_str(self.nl);
+        }
+        for line in block.lines() {
+            out.push_str(&indent);
+            out.push_str(line);
+            out.push_str(self.nl);
+        }
+        self.edits.push((end..end, out));
+        Ok(())
+    }
+
+    fn mapping(&mut self, node: Node<'_>, a: &Mapping, b: &Mapping) -> Result<()> {
+        let pairs = children(node);
+        if pairs.len() != a.len() {
+            return Err(UNSUPPORTED);
+        }
+        for (pair, (key, old)) in pairs.into_iter().zip(a) {
+            let Some(new) = b.get(key) else {
+                if node.kind() != "block_mapping" {
+                    return Err(UNSUPPORTED);
+                }
+                self.delete(pair)?;
+                continue;
+            };
+            if old == new {
+                continue;
+            }
+            if let Some(value) = pair.child_by_field_name("value") {
+                self.change(value, old, new)?;
+            } else if old.is_null() && self.text[pair.byte_range()].ends_with(':') {
+                let pos = pair.end_byte();
+                self.edits.push((pos..pos, format!(" {}", flow(new)?)));
+            } else {
+                return Err(UNSUPPORTED);
+            }
+        }
+        let extra: Mapping = b
+            .iter()
+            .filter(|(k, _)| !a.contains_key(*k))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        if !extra.is_empty() {
+            if node.kind() == "flow_mapping" {
+                let pos = node.end_byte() - 1;
+                let values = flow(&Value::Mapping(extra))?;
+                let prefix = if a.is_empty() { "" } else { ", " };
+                self.edits.push((
+                    pos..pos,
+                    format!("{prefix}{}", &values[1..values.len() - 1]),
+                ));
+            } else {
+                self.append(node, Value::Mapping(extra))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn sequence(&mut self, node: Node<'_>, a: &[Value], b: &[Value]) -> Result<()> {
+        let items = children(node);
+        if items.len() != a.len() {
+            return Err(UNSUPPORTED);
+        }
+        if b.is_empty() || a.is_empty() {
+            let span = self.span(node);
+            if self.text[span.clone()].contains('#') {
+                return Err(UNSUPPORTED);
+            }
+            // A dash can sit flush with the mapping key. A flow value on
+            // that same line of indentation needs a deeper indent.
+            let mut replacement = flow(&Value::Sequence(b.to_vec()))?;
+            if node.kind() == "block_sequence" {
+                replacement.insert_str(0, "  ");
+            }
+            self.edits.push((span, replacement));
+            return Ok(());
+        }
+        let mut j = 0;
+        let mut removed_start = None;
+        let mut previous_end = node.start_byte() + 1;
+        let inline = node.kind() == "flow_sequence";
+        for (i, item) in items.into_iter().enumerate() {
+            if a.len() - i > b.len() - j
+                && b.get(j).is_none_or(|v| {
+                    a[i]["name"] != v["name"]
+                        || a[i]["type"] != v["type"]
+                        || (a[i] != *v && a.get(i + 1) == Some(v))
+                })
+            {
+                if inline {
+                    removed_start.get_or_insert(item.start_byte());
+                } else {
+                    self.delete(item)?;
+                }
+            } else {
+                if let Some(start) = removed_start.take() {
+                    self.delete_inline(start..item.start_byte())?;
+                }
+                self.change(item, &a[i], &b[j])?;
+                previous_end = item.end_byte();
+                j += 1;
+            }
+        }
+        if removed_start.is_some() {
+            self.delete_inline(previous_end..node.end_byte() - 1)?;
+        }
+        if j < b.len() {
+            if inline {
+                let end = node.end_byte() - 1;
+                let extra = b[j..].iter().map(flow).collect::<Result<Vec<_>>>()?;
+                self.edits
+                    .push((end..end, format!(", {}", extra.join(", "))));
+            } else {
+                self.append(node, Value::Sequence(b[j..].to_vec()))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn delete_inline(&mut self, span: Range<usize>) -> Result<()> {
+        if self.text[span.clone()].contains('#') {
+            return Err(Unsupported("deleting inline YAML with comments"));
+        }
+        self.edits.push((span, String::new()));
+        Ok(())
+    }
+
+    fn change(&mut self, node: Node<'_>, a: &Value, b: &Value) -> Result<()> {
+        if a == b {
+            return Ok(());
+        }
+        let node = unwrap_node(node)?;
+        match (a, b) {
+            (Value::Mapping(a), Value::Mapping(b))
+                if matches!(node.kind(), "block_mapping" | "flow_mapping") =>
+            {
+                self.mapping(node, a, b)
+            }
+            (Value::Sequence(a), Value::Sequence(b))
+                if matches!(node.kind(), "block_sequence" | "flow_sequence") =>
+            {
+                self.sequence(node, a, b)
+            }
+            _ => {
+                let span = self.span(node);
+                let src = &self.text[span.clone()];
+                let mut out = flow(b)?;
+                if node.kind() == "block_scalar" {
+                    let first = src.lines().next().unwrap_or("");
+                    let suffix = first.trim_start_matches(|c: char| !c.is_whitespace());
+                    if let Some(value) = b
+                        .as_str()
+                        .filter(|s| !s.is_empty() && !s.ends_with('\n') && !s.contains('\r'))
+                    {
+                        let start = self.lines(node).start;
+                        let col = self.text[start..span.start]
+                            .bytes()
+                            .take_while(|&c| c == b' ')
+                            .count();
+                        let pad = " ".repeat(col + 2);
+                        let sep = format!("{}{pad}", self.nl);
+                        out = format!("|2-{suffix}{sep}{}", value.replace('\n', &sep));
+                    } else {
+                        out.push_str(suffix);
+                    }
+                } else if (a.is_mapping() || a.is_sequence()) && src.contains('#') {
+                    return Err(Unsupported("replacing YAML with comments"));
+                }
+                self.edits.push((span, out));
+                Ok(())
+            }
+        }
+    }
+}
+
+pub(super) fn render(text: &str, original: &Value, desired: &Value) -> Result<String> {
+    let mut parser = Parser::new();
+    parser
+        .set_language(&tree_sitter_yaml::LANGUAGE.into())
+        .map_err(|_| UNSUPPORTED)?;
+    let tree = parser.parse(text, None).ok_or(UNSUPPORTED)?;
+    if tree.root_node().has_error() {
+        return Err(UNSUPPORTED);
+    }
+    let mut patch = Patch {
+        text,
+        nl: newline(text),
+        edits: vec![],
+    };
+    patch.change(tree.root_node(), original, desired)?;
+    apply(text, patch.edits)
+}

@@ -1,0 +1,460 @@
+use egui::{
+    vec2, Align, Align2, Button, Color32, FontId, Label, Layout, Rect, RichText, ScrollArea, Sense,
+    Stroke, TextEdit, Ui, UiBuilder,
+};
+
+use crate::{
+    git::Action,
+    status::{Area, File, Status},
+    GitPanel,
+};
+
+const BG: Color32 = Color32::from_rgb(24, 26, 31);
+const SIDEBAR: Color32 = Color32::from_rgb(29, 31, 37);
+const LINE: Color32 = Color32::from_rgb(49, 53, 61);
+const MUTED: Color32 = Color32::from_rgb(154, 162, 177);
+const INK: Color32 = Color32::from_rgb(221, 225, 232);
+const ACCENT: Color32 = Color32::from_rgb(251, 148, 70);
+const GREEN: Color32 = Color32::from_rgb(134, 212, 165);
+const RED: Color32 = Color32::from_rgb(246, 144, 142);
+
+fn pane(ui: &mut Ui, rect: Rect, id: &str) -> Ui {
+    let mut child = ui.new_child(
+        UiBuilder::new()
+            .id_salt(id)
+            .max_rect(rect)
+            .layout(Layout::top_down(Align::Min)),
+    );
+    child.set_clip_rect(rect.intersect(ui.clip_rect()));
+    child
+}
+
+fn caption(ui: &mut Ui, label: &str) {
+    ui.add(Label::new(RichText::new(label).size(12.).color(MUTED)).truncate())
+        .on_hover_text(label);
+}
+
+impl GitPanel {
+    pub(super) fn render(&mut self, ui: &mut Ui) -> Option<Action> {
+        let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+        if rect.width() < 80. || rect.height() < 60. {
+            return None;
+        }
+        let mut body = ui.new_child(
+            UiBuilder::new()
+                .id_salt(("git", &self.root))
+                .max_rect(rect)
+                .layout(Layout::top_down(Align::Min)),
+        );
+        body.visuals_mut().override_text_color = Some(INK);
+        body.visuals_mut().selection.bg_fill = Color32::from_rgb(103, 66, 44);
+        body.painter().rect_filled(rect, 0, BG);
+        let busy = self.job.is_some();
+        let status = self.status.clone();
+        let mut action = None;
+        let mut bar = rect;
+        bar.max.y = rect.top() + 46.;
+        let mut header = pane(&mut body, bar.shrink2(vec2(12., 8.)), "toolbar");
+        header.horizontal_centered(|ui| {
+            if bar.width() > 440. {
+                ui.label(RichText::new("Source Control").strong().size(15.));
+                ui.separator();
+            }
+            ui.add_enabled_ui(!busy, |ui| {
+                if let Some(status) = &status {
+                    if let Some(cmd) = self.branch_menu(ui, status) {
+                        action = Some(cmd);
+                    }
+                }
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.add_enabled(!busy, Button::new("Refresh")).clicked() {
+                    action = Some(Action::Refresh);
+                }
+                if let Some(status) = &status {
+                    if let Some(remote) = &status.upstream {
+                        if ui
+                            .add_enabled(!busy, Button::new("Fetch"))
+                            .on_hover_text(format!("Fetch {remote}"))
+                            .clicked()
+                        {
+                            action = Some(Action::Fetch);
+                        }
+                        if bar.width() > 560. {
+                            let counts = status.divergence.as_deref().unwrap_or("gone");
+                            caption(ui, &format!("{remote}   {counts}"));
+                        }
+                    }
+                }
+            });
+        });
+        let mut footer = rect;
+        footer.min.y = rect.bottom() - 30.;
+        let mut foot = pane(&mut body, footer.shrink2(vec2(12., 4.)), "feedback");
+        foot.horizontal_centered(|ui| {
+            if let Some(job) = &self.job {
+                ui.add(egui::Spinner::new().size(13.).color(ACCENT));
+                caption(ui, job.label);
+            } else if let Some(notice) = self.notice {
+                let (color, text) = match notice {
+                    Ok(text) => (GREEN, text),
+                    Err(text) => (RED, text),
+                };
+                ui.add(Label::new(RichText::new(text).color(color)).truncate())
+                    .on_hover_text(text);
+            } else {
+                caption(ui, &self.root.to_string_lossy());
+            }
+        });
+        for y in [bar.bottom(), footer.top()] {
+            body.painter()
+                .hline(rect.x_range(), y, Stroke::new(1_f32, LINE));
+        }
+        let content = Rect::from_min_max(bar.left_bottom() + vec2(0., 1.), footer.right_top());
+        if content.height() < 50. {
+            return action;
+        }
+        let Some(status) = &status else {
+            let text = if busy {
+                "Reading repository…"
+            } else {
+                "Git unavailable"
+            };
+            body.painter().text(
+                content.center(),
+                Align2::CENTER_CENTER,
+                text,
+                FontId::proportional(15.),
+                MUTED,
+            );
+            return action;
+        };
+        let compact = content.width() < 620.;
+        let show_list = !compact || self.selection.is_none();
+        let mut preview = content;
+        if show_list {
+            let mut sidebar = content;
+            if !compact {
+                sidebar.max.x = sidebar.left() + (content.width() * 0.32).clamp(260., 380.);
+                preview.min.x = sidebar.right() + 1.;
+                body.painter()
+                    .vline(sidebar.right(), sidebar.y_range(), Stroke::new(1_f32, LINE));
+            }
+            body.painter().rect_filled(sidebar, 0, SIDEBAR);
+            let mut left = pane(&mut body, sidebar.shrink(12.), "sidebar");
+            if let Some(cmd) = self.changes(&mut left, status) {
+                action = Some(cmd);
+            }
+        }
+        if !compact || !show_list {
+            let mut right = pane(&mut body, preview.shrink(12.), "preview");
+            if let Some(cmd) = self.diff_pane(&mut right, compact, !busy) {
+                action = Some(cmd);
+            }
+        }
+        action
+    }
+
+    fn branch_menu(&mut self, ui: &mut Ui, status: &Status) -> Option<Action> {
+        let mut action = None;
+        let name = if status.branch == "(detached)" {
+            format!("Detached · {}", &status.oid[..status.oid.len().min(8)])
+        } else {
+            status.branch.clone()
+        };
+        let mut short: String = name.chars().take(18).collect();
+        if short != name {
+            short.push('…');
+        }
+        let (icon, _) = ui.allocate_exact_size(vec2(13., 18.), Sense::hover());
+        let stroke = Stroke::new(1.4_f32, ACCENT);
+        let a = icon.min + vec2(3., 3.);
+        let b = a + vec2(0., 12.);
+        let c = a + vec2(8., 2.);
+        ui.painter().line_segment([a, b], stroke);
+        ui.painter().line_segment([c, b - vec2(0., 3.)], stroke);
+        for center in [a, b, c] {
+            ui.painter().circle(center, 2., BG, stroke);
+        }
+        ui.menu_button(short, |ui| {
+            ui.set_min_width(212.);
+            if self.has_drafts {
+                ui.label("Save or close edited requests before switching branches.");
+                return;
+            }
+            if let Some(reason) = status.switch_guard() {
+                ui.label(reason);
+                return;
+            }
+            ui.horizontal(|ui| {
+                ui.add(
+                    TextEdit::singleline(&mut self.branch_name)
+                        .desired_width(150.)
+                        .hint_text("New branch"),
+                );
+                if ui
+                    .add_enabled(!self.branch_name.trim().is_empty(), Button::new("Create"))
+                    .clicked()
+                {
+                    action = Some(Action::Switch {
+                        name: self.branch_name.trim().to_owned(),
+                        create: true,
+                    });
+                    ui.close();
+                }
+            });
+            ui.separator();
+            ScrollArea::vertical().max_height(240.).show(ui, |ui| {
+                for branch in &status.branches {
+                    if ui
+                        .selectable_label(branch == &status.branch, branch)
+                        .clicked()
+                    {
+                        if branch != &status.branch {
+                            action = Some(Action::Switch {
+                                name: branch.clone(),
+                                create: false,
+                            });
+                        }
+                        ui.close();
+                    }
+                }
+            });
+        })
+        .response
+        .on_hover_text(name);
+        action
+    }
+
+    fn changes(&mut self, ui: &mut Ui, status: &Status) -> Option<Action> {
+        let mut action = None;
+        let ready = self.job.is_none();
+        let title = self.root.file_name().unwrap_or_default().to_string_lossy();
+        ui.add(Label::new(RichText::new(title).strong()).truncate());
+        ui.add_space(4.);
+        ScrollArea::vertical()
+            .id_salt("commit-message")
+            .max_height(80.)
+            .show(ui, |ui| {
+                ui.add_enabled(
+                    ready,
+                    TextEdit::multiline(&mut self.message)
+                        .desired_width(f32::INFINITY)
+                        .desired_rows(2)
+                        .hint_text("Commit message")
+                        .char_limit(8192),
+                );
+            });
+        let guard = status.commit_guard();
+        let can_commit = ready && guard.is_none() && !self.message.trim().is_empty();
+        let button = Button::new(RichText::new("Commit staged").strong().color(BG))
+            .fill(if can_commit { ACCENT } else { MUTED })
+            .min_size(vec2(ui.available_width(), 27.));
+        if ui.add_enabled(can_commit, button).clicked() {
+            action = Some(Action::Commit(self.message.clone()));
+        }
+        if status.outside > 0 {
+            ui.colored_label(
+                ACCENT,
+                format!("{} staged outside this collection", status.outside),
+            );
+        }
+        if status.operation || status.conflicts > 0 {
+            ui.colored_label(RED, guard.unwrap_or_default());
+        }
+        ui.add_space(4.);
+        ui.separator();
+        if status.files.is_empty() {
+            ui.add_space(10.);
+            caption(ui, "No collection changes");
+            return action;
+        }
+        let selected = self.selection.as_ref();
+        let mut start = 0;
+        let groups = [Area::Conflict, Area::Staged, Area::Working].map(|area| {
+            let end = status.files.partition_point(|f| f.area <= area);
+            let group = (area, &status.files[start..end]);
+            start = end;
+            group
+        });
+        let rows =
+            status.files.len() + groups.iter().filter(|(_, files)| !files.is_empty()).count();
+        ui.spacing_mut().item_spacing.y = 1.;
+        ScrollArea::vertical()
+            .id_salt("changes")
+            .show_rows(ui, 26., rows, |ui, visible| {
+                let mut offset = 0;
+                for (area, files) in groups {
+                    if files.is_empty() {
+                        continue;
+                    }
+                    if visible.contains(&offset) {
+                        let (rect, _) =
+                            ui.allocate_exact_size(vec2(ui.available_width(), 26.), Sense::hover());
+                        ui.painter().text(
+                            rect.left_center(),
+                            Align2::LEFT_CENTER,
+                            format!("{}   {}", area.label(), files.len()),
+                            FontId::proportional(12.),
+                            MUTED,
+                        );
+                    }
+                    offset += 1;
+                    let from = visible.start.saturating_sub(offset).min(files.len());
+                    let to = visible.end.saturating_sub(offset).min(files.len());
+                    for file in &files[from..to] {
+                        if let Some(cmd) = file_row(ui, file, selected == Some(file), ready) {
+                            action = Some(cmd);
+                        }
+                    }
+                    offset += files.len();
+                }
+            });
+        action
+    }
+
+    fn diff_pane(&mut self, ui: &mut Ui, compact: bool, ready: bool) -> Option<Action> {
+        let mut action = None;
+        let Some(file) = &self.selection else {
+            ui.painter().text(
+                ui.max_rect().center(),
+                Align2::CENTER_CENTER,
+                "Select a file to inspect changes",
+                FontId::proportional(14.),
+                MUTED,
+            );
+            return None;
+        };
+        let mut back = false;
+        ui.horizontal(|ui| {
+            if compact && ui.add_enabled(ready, Button::new("Back")).clicked() {
+                back = true;
+            }
+            if let Some(label) = toggle_label(file) {
+                if ui.add_enabled(ready, Button::new(label)).clicked() {
+                    action = Some(Action::Toggle(file.clone()));
+                }
+            }
+            caption(ui, file.area.label());
+            ui.add(Label::new(RichText::new(&file.path).strong()).truncate())
+                .on_hover_text(&file.path);
+        });
+        ui.add_space(6.);
+        ui.separator();
+        match &self.preview {
+            Err(reason) => {
+                ui.colored_label(RED, *reason);
+            }
+            Ok(lines) if lines.is_empty() => caption(ui, "No text changes"),
+            Ok(lines) => {
+                ui.spacing_mut().item_spacing.y = 0.;
+                ScrollArea::both()
+                    .id_salt((&file.path, file.area.label()))
+                    .auto_shrink([false, false])
+                    .show_rows(ui, 20., lines.len(), |ui, range| {
+                        for line in &lines[range] {
+                            let (fg, bg) = if line.starts_with("+++")
+                                || line.starts_with("---")
+                                || line.starts_with("diff ")
+                                || line.starts_with("index ")
+                            {
+                                (MUTED, BG)
+                            } else if line.starts_with('+') {
+                                (GREEN, Color32::from_rgb(28, 51, 43))
+                            } else if line.starts_with('-') {
+                                (RED, Color32::from_rgb(58, 35, 41))
+                            } else if line.starts_with("@@") {
+                                (
+                                    Color32::from_rgb(145, 183, 235),
+                                    Color32::from_rgb(32, 42, 58),
+                                )
+                            } else {
+                                (INK, BG)
+                            };
+                            let galley = ui.painter().layout_no_wrap(
+                                line.clone(),
+                                FontId::monospace(12.5),
+                                fg,
+                            );
+                            let width = ui.available_width().max(galley.size().x + 18.);
+                            let (rect, _) =
+                                ui.allocate_exact_size(vec2(width, 20.), Sense::hover());
+                            ui.painter().rect_filled(rect, 0, bg);
+                            ui.painter().galley(
+                                rect.left_center() + vec2(8., -galley.size().y / 2.),
+                                galley,
+                                fg,
+                            );
+                        }
+                    });
+            }
+        }
+        if back {
+            self.selection = None;
+            self.preview = Ok(Vec::new());
+        }
+        action
+    }
+}
+
+fn toggle_label(file: &File) -> Option<&'static str> {
+    match file.area {
+        Area::Working => Some("Stage"),
+        Area::Staged => Some("Unstage"),
+        Area::Conflict => None,
+    }
+}
+
+fn file_row(ui: &mut Ui, file: &File, selected: bool, ready: bool) -> Option<Action> {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 26.), Sense::click());
+    let color = match file.kind {
+        '?' | 'A' => GREEN,
+        'D' | 'U' => RED,
+        _ => ACCENT,
+    };
+    if selected || response.hovered() {
+        let fill = if selected {
+            Color32::from_rgb(65, 49, 43)
+        } else {
+            LINE
+        };
+        ui.painter().rect_filled(rect, 4, fill);
+    }
+    ui.painter().text(
+        rect.left_center() + vec2(7., 0.),
+        Align2::LEFT_CENTER,
+        file.kind,
+        FontId::monospace(13.),
+        color,
+    );
+    let clip = rect.shrink2(vec2(26., 0.)).intersect(ui.clip_rect());
+    let display = file.path.replace(['\n', '\r', '\t'], " ");
+    ui.painter().with_clip_rect(clip).text(
+        clip.left_center(),
+        Align2::LEFT_CENTER,
+        display,
+        FontId::proportional(13.),
+        INK,
+    );
+    if let Some(label) = toggle_label(file) {
+        let button = Rect::from_center_size(rect.right_center() - vec2(13., 0.), vec2(23., 22.));
+        let toggle = ui
+            .interact(button, response.id.with("toggle"), Sense::click())
+            .on_hover_text(label);
+        let center = button.center();
+        let stroke = Stroke::new(1.5_f32, if toggle.hovered() { ACCENT } else { MUTED });
+        ui.painter()
+            .hline(center.x - 5. ..=center.x + 5., center.y, stroke);
+        if file.area == Area::Working {
+            ui.painter()
+                .vline(center.x, center.y - 5. ..=center.y + 5., stroke);
+        }
+        if ready && toggle.clicked() {
+            return Some(Action::Toggle(file.clone()));
+        }
+    }
+    if ready && response.on_hover_text(&file.path).clicked() {
+        return Some(Action::Preview(file.clone()));
+    }
+    None
+}

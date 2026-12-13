@@ -1,0 +1,30 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod app;
+mod editor;
+mod engine;
+mod query;
+mod response;
+mod runner;
+mod sidebar;
+mod theme;
+mod workspace;
+
+use eframe::egui;
+
+fn main() -> eframe::Result {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1240., 810.])
+            .with_min_inner_size([940., 620.]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Bruno Native",
+        options,
+        Box::new(|cc| {
+            theme::install(&cc.egui_ctx);
+            Ok(Box::new(app::App::new(&cc.egui_ctx)?))
+        }),
+    )
+}

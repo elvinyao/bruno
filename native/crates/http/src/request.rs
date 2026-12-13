@@ -1,0 +1,215 @@
+use crate::interpolate::{interpolate, interpolate_json, interpolate_url};
+use crate::{CancellationToken, Error};
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue, AUTHORIZATION, CONTENT_TYPE};
+use reqwest::{Method, Url};
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+#[derive(Clone, Default)]
+pub enum BodyKind {
+    #[default]
+    Text,
+    /// Interpolate quoted strings with JSON escaping and unquoted values verbatim.
+    /// Raw editor contents are sent without parsing or reformatting.
+    Json,
+    /// Replaces the raw body with URL-encoded fields, preserving duplicate keys.
+    Form(Vec<(String, String)>),
+}
+
+#[derive(Clone, Copy)]
+pub enum ApiKeyLocation {
+    Header,
+    Query,
+}
+
+#[derive(Clone, Default)]
+pub enum Auth {
+    #[default]
+    None,
+    Basic {
+        username: String,
+        password: String,
+    },
+    Bearer(String),
+    ApiKey {
+        name: String,
+        value: String,
+        location: ApiKeyLocation,
+    },
+}
+
+/// A single execution. Clones share the cancellation token. Use a fresh token
+/// when reusing a cancelled template.
+#[derive(Clone)]
+pub struct Request {
+    pub method: String,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    /// Additional query fields, appended to the URL's existing query.
+    pub params: Vec<(String, String)>,
+    pub vars: BTreeMap<String, String>,
+    pub body: String,
+    pub body_kind: BodyKind,
+    pub auth: Auth,
+    /// Total time including the final body. Zero disables the deadline.
+    pub timeout: Duration,
+    /// Whether to retain authorization when redirecting within an origin.
+    pub forward_authorization: bool,
+    /// Zero returns the first redirect response to the caller.
+    pub max_redirects: usize,
+    /// Maximum decoded bytes retained. Check Response::truncated.
+    pub max_response_bytes: usize,
+    pub cancel: CancellationToken,
+}
+
+impl Default for Request {
+    fn default() -> Self {
+        Self {
+            method: "GET".into(),
+            url: String::new(),
+            headers: Vec::new(),
+            params: Vec::new(),
+            vars: BTreeMap::new(),
+            body: String::new(),
+            body_kind: BodyKind::Text,
+            auth: Auth::None,
+            timeout: Duration::from_secs(30),
+            forward_authorization: true,
+            max_redirects: 10,
+            max_response_bytes: 16 * 1024 * 1024,
+            cancel: CancellationToken::new(),
+        }
+    }
+}
+
+fn header_name(name: &str) -> Result<HeaderName, Error> {
+    HeaderName::from_bytes(name.as_bytes()).map_err(|_| Error::InvalidHeader)
+}
+
+fn header_value(value: &str) -> Result<HeaderValue, Error> {
+    HeaderValue::from_str(value).map_err(|_| Error::InvalidHeader)
+}
+
+pub(crate) fn validate_url(url: &Url) -> Result<(), Error> {
+    if matches!(url.scheme(), "http" | "https")
+        && url.has_host()
+        && url.username().is_empty()
+        && url.password().is_none()
+    {
+        Ok(())
+    } else {
+        Err(Error::InvalidUrl)
+    }
+}
+
+impl Request {
+    fn resolve(&self, text: &str) -> String {
+        interpolate(text, &self.vars)
+    }
+
+    fn fields(&self, pairs: &[(String, String)]) -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(k, v)| (self.resolve(k), self.resolve(v)))
+            .collect()
+    }
+
+    pub(crate) fn build(&self, client: &reqwest::Client) -> Result<reqwest::Request, Error> {
+        let method = Method::from_bytes(self.method.trim().to_ascii_uppercase().as_bytes())
+            .map_err(|_| Error::InvalidMethod)?;
+        let mut url = Url::parse(interpolate_url(&self.url, &self.vars).trim())
+            .map_err(|_| Error::InvalidUrl)?;
+        validate_url(&url)?;
+        if !self.params.is_empty() {
+            url.query_pairs_mut()
+                .extend_pairs(self.fields(&self.params));
+        }
+        if let Auth::ApiKey {
+            name,
+            value,
+            location: ApiKeyLocation::Query,
+        } = &self.auth
+        {
+            set_query_key(&mut url, &self.resolve(name), &self.resolve(value));
+        }
+        let mut builder = client.request(method, url);
+
+        let mut headers = HeaderMap::new();
+        for (name, value) in &self.headers {
+            headers
+                .try_append(
+                    header_name(&self.resolve(name))?,
+                    header_value(&self.resolve(value))?,
+                )
+                .map_err(|_| Error::InvalidHeader)?;
+        }
+
+        match &self.auth {
+            Auth::None
+            | Auth::ApiKey {
+                location: ApiKeyLocation::Query,
+                ..
+            } => {}
+            Auth::Basic { username, password } => {
+                headers.remove(AUTHORIZATION);
+                builder = builder.basic_auth(self.resolve(username), Some(self.resolve(password)));
+            }
+            Auth::Bearer(token) => {
+                headers.remove(AUTHORIZATION);
+                builder = builder.bearer_auth(self.resolve(token));
+            }
+            Auth::ApiKey {
+                name,
+                value,
+                location: ApiKeyLocation::Header,
+            } => {
+                let mut value = header_value(&self.resolve(value))?;
+                value.set_sensitive(true);
+                headers
+                    .try_insert(header_name(&self.resolve(name))?, value)
+                    .map_err(|_| Error::InvalidHeader)?;
+            }
+        }
+
+        let has_type = headers.contains_key(CONTENT_TYPE);
+        builder = builder.headers(headers);
+        match &self.body_kind {
+            BodyKind::Form(fields) => builder = builder.form(&self.fields(fields)),
+            BodyKind::Json => {
+                if !has_type {
+                    builder = builder.header(CONTENT_TYPE, "application/json");
+                }
+                builder = builder.body(interpolate_json(&self.body, &self.vars));
+            }
+            BodyKind::Text if !self.body.is_empty() => {
+                if !has_type {
+                    builder = builder.header(CONTENT_TYPE, "text/plain; charset=utf-8");
+                }
+                builder = builder.body(self.resolve(&self.body));
+            }
+            BodyKind::Text => {}
+        }
+        Ok(builder.build()?)
+    }
+}
+
+// URLSearchParams.set semantics: replace the first matching field and remove
+// further duplicates. Leave unrelated repeated fields in their original order.
+fn set_query_key(url: &mut Url, name: &str, value: &str) {
+    if !url.query_pairs().any(|(key, _)| key == name) {
+        url.query_pairs_mut().append_pair(name, value);
+        return;
+    }
+    let original = url.clone();
+    let mut pairs = url.query_pairs_mut();
+    pairs.clear();
+    let mut replaced = false;
+    for (key, old) in original.query_pairs() {
+        if key != name {
+            pairs.append_pair(&key, &old);
+        } else if !replaced {
+            pairs.append_pair(name, value);
+            replaced = true;
+        }
+    }
+}

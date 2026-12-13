@@ -1,0 +1,472 @@
+//! Compute the desired semantic changes separately from source edits. Only
+//! supported fields are projected to the public model. Unknown nodes remain
+//! in the semantic tree and are covered by the final equality check.
+use super::*;
+use serde_yaml_ng::{Mapping, Value};
+mod patch;
+
+fn load(s: &str) -> Result<Value> {
+    serde_yaml_ng::from_str(s).map_err(|e| {
+        let loc = e.location();
+        Error::Yaml {
+            line: loc.as_ref().map_or(0, |v| v.line()),
+            column: loc.as_ref().map_or(0, |v| v.column()),
+        }
+    })
+}
+
+fn scalar(v: &Value, default: &str) -> Result<String> {
+    Ok(match v {
+        Value::Null => default.into(),
+        Value::Bool(b) => b.to_string(),
+        Value::Number(n) => n.to_string(),
+        Value::String(s) => s.clone(),
+        _ => return Err(Unsupported("expected a YAML scalar")),
+    })
+}
+
+fn list(v: &Value) -> Result<&[Value]> {
+    match v {
+        Value::Null => Ok(&[]),
+        Value::Sequence(rows) if rows.iter().all(Value::is_mapping) => Ok(rows),
+        _ => Err(Unsupported("expected a YAML list of mappings")),
+    }
+}
+
+fn read_field(row: &Value) -> Result<Field> {
+    let value = &row["value"];
+    let value = if value.is_mapping() {
+        value
+            .get("data")
+            .ok_or(Unsupported("unknown typed value"))?
+    } else {
+        value
+    };
+    Ok(Field {
+        name: scalar(&row["name"], "")?,
+        value: scalar(value, "")?,
+        enabled: row["disabled"] != true,
+    })
+}
+
+fn fields(v: &Value) -> Result<Vec<Field>> {
+    list(v)?.iter().map(read_field).collect()
+}
+
+fn scripts(node: &Value) -> Result<[String; 3]> {
+    let mut found = [None, None, None];
+    for row in list(&node["scripts"])? {
+        if let Some(i) = SCRIPTS.iter().position(|&k| row["type"] == k) {
+            if found[i].replace(scalar(&row["code"], "")?).is_some() {
+                return Err(Unsupported("duplicate YAML script type"));
+            }
+        }
+    }
+    Ok(found.map(Option::unwrap_or_default))
+}
+const SCRIPTS: [&str; 3] = ["before-request", "after-response", "tests"];
+
+fn auth(v: &Value, default: &str) -> Result<(String, Vec<Field>)> {
+    let mode = if v.is_mapping() {
+        scalar(v.get("type").unwrap_or(&v["mode"]), default)?
+    } else {
+        scalar(v, default)?
+    };
+    let mut fields = vec![];
+    if let Some(mapping) = v.as_mapping() {
+        for (key, val) in mapping {
+            if let Some(k) = key.as_str().filter(|k| auth_keys(&mode).contains(k)) {
+                fields.push(Field {
+                    name: k.into(),
+                    value: scalar(val, "")?,
+                    enabled: true,
+                });
+            }
+        }
+    }
+    Ok((mode, fields))
+}
+
+pub(super) fn environment(text: &str) -> Result<scope::Environment> {
+    let root = load(text)?;
+    if !root.is_mapping() {
+        return Err(Invalid("expected YAML environment"));
+    }
+    let mut env = scope::Environment::default();
+    if !root["extends"].is_null() {
+        env.parent = Some(scalar(&root["extends"], "")?);
+    }
+    for row in list(&root["variables"])? {
+        if row["secret"] != true {
+            env.fields.push(read_field(row)?);
+        } else if row["disabled"] != true {
+            env.secrets.push(scalar(&row["name"], "")?);
+        }
+    }
+    Ok(env)
+}
+
+pub(super) fn scope(text: &str) -> Result<Scope> {
+    let root = load(text)?;
+    let request = &root["request"];
+    let [pre_script, post_script, tests] = scripts(request)?;
+    let (auth_type, auth) = auth(&request["auth"], "inherit")?;
+    Ok(Scope {
+        headers: fields(&request["headers"])?,
+        vars: fields(&request["variables"])?,
+        auth_type,
+        auth,
+        pre_script,
+        post_script,
+        tests,
+    })
+}
+
+pub(super) fn request(text: &str) -> Result<Request> {
+    let root = load(text)?;
+    let info = &root["info"];
+    let http = &root["http"];
+    let runtime = &root["runtime"];
+    if !http.is_mapping() || scalar(&info["type"], "http")? != "http" {
+        return Err(Unsupported("expected OpenCollection HTTP request"));
+    }
+    for v in [info, runtime, &http["body"], &root["settings"]] {
+        if !(v.is_mapping() || v.is_null()) {
+            return Err(Unsupported("expected YAML mapping"));
+        }
+    }
+    let method = scalar(&http["method"], "")?.to_ascii_uppercase();
+    if method.is_empty() {
+        return Err(Invalid("missing HTTP method"));
+    }
+    let mut params = vec![];
+    let mut path_params = vec![];
+    for row in list(&http["params"])? {
+        match scalar(&row["type"], "query")?.as_str() {
+            "query" => params.push(read_field(row)?),
+            "path" => path_params.push(read_field(row)?),
+            _ => return Err(Unsupported("unknown parameter type")),
+        }
+    }
+    let mut body_type = scalar(&http["body"]["type"], "none")?;
+    let form = if body_type == "form-urlencoded" {
+        body_type = "formUrlEncoded".into();
+        fields(&http["body"]["data"])?
+    } else {
+        vec![]
+    };
+    let mut assertions = Vec::new();
+    for row in list(&runtime["assertions"])? {
+        let operator = scalar(&row["operator"], "")?;
+        let expected = scalar(&row["value"], "")?;
+        assertions.push(Field {
+            name: scalar(&row["expression"], "")?,
+            value: format!("{operator} {expected}").trim_end().into(),
+            enabled: row["disabled"] != true,
+        });
+    }
+    let body = if raw(&body_type) {
+        scalar(&http["body"]["data"], "")?
+    } else {
+        String::new()
+    };
+    let [pre_script, post_script, tests] = scripts(runtime)?;
+    let (auth_type, auth) = auth(&http["auth"], "none")?;
+    Ok(Request {
+        settings: Settings::read(|key| scalar(&root["settings"][key], ""))?,
+        name: scalar(&info["name"], "")?,
+        method,
+        url: scalar(&http["url"], "")?,
+        headers: fields(&http["headers"])?,
+        params,
+        path_params,
+        assertions,
+        form,
+        body_type,
+        body,
+        auth_type,
+        auth,
+        vars: fields(&runtime["variables"])?,
+        pre_script,
+        post_script,
+        tests,
+    })
+}
+
+fn simple(row: &Value, keys: &[&str]) -> bool {
+    row.as_mapping().is_some_and(|map| {
+        map.iter().all(|(k, v)| {
+            k.as_str().is_some_and(|s| keys.contains(&s)) && !v.is_mapping() && !v.is_sequence()
+        })
+    })
+}
+
+fn set_field(row: &mut Value, f: &Field) -> Result<()> {
+    let before = read_field(row)?;
+    if before.name != f.name {
+        if !simple(row, &["type", "name", "value", "disabled"]) {
+            return Err(Unsupported("renaming a field with metadata"));
+        }
+        row["name"] = f.name.clone().into();
+    }
+    if before.value != f.value {
+        if row["value"].is_mapping() {
+            row["value"]["data"] = f.value.clone().into();
+        } else {
+            row["value"] = f.value.clone().into();
+        }
+    }
+    if before.enabled != f.enabled {
+        row["disabled"] = (!f.enabled).into();
+    }
+    Ok(())
+}
+
+// Query and path rows can be interleaved. Keep the other kind at its original
+// position even when a query row is removed.
+fn set_fields(node: &mut Value, kind: Option<&str>, old: &[Field], new: &[Field]) -> Result<()> {
+    if old == new {
+        return Ok(());
+    }
+    let (keep, extra) = align(old, new);
+    let mut keep = keep.into_iter();
+    let mut rows = vec![];
+    for mut row in list(node)?.iter().cloned() {
+        if kind.is_some_and(|k| (k == "path") != (row["type"] == "path")) {
+            rows.push(row);
+            continue;
+        }
+        match keep.next().ok_or(Invalid("inconsistent field list"))? {
+            Some(f) => {
+                set_field(&mut row, f)?;
+                rows.push(row);
+            }
+            None if !simple(&row, &["type", "name", "value", "disabled"]) => {
+                return Err(Unsupported("deleting a field with metadata"))
+            }
+            None => {}
+        }
+    }
+    for f in extra {
+        let mut row = Value::Mapping(Mapping::new());
+        row["name"] = f.name.clone().into();
+        row["value"] = f.value.clone().into();
+        if let Some(k) = kind {
+            row["type"] = k.into();
+        }
+        if !f.enabled {
+            row["disabled"] = true.into();
+        }
+        rows.push(row);
+    }
+    *node = Value::Sequence(rows);
+    Ok(())
+}
+
+fn set_assertion(row: &mut Value, field: &Field) -> Result<()> {
+    let (operator, expected) = field.value.split_once(' ').unwrap_or((&field.value, ""));
+    row["expression"] = field.name.clone().into();
+    row["operator"] = operator.into();
+    if scalar(&row["value"], "")? != expected || row["value"].is_null() {
+        row["value"] = expected.into();
+    }
+    let enabled = row["disabled"] != true;
+    if enabled != field.enabled {
+        row["disabled"] = (!field.enabled).into();
+    }
+    Ok(())
+}
+
+fn set_assertions(node: &mut Value, old: &[Field], new: &[Field]) -> Result<()> {
+    let (keep, extra) = align(old, new);
+    let mut rows = Vec::with_capacity(new.len());
+    for ((row, original), field) in list(node)?.iter().zip(old).zip(keep) {
+        if field == Some(original) {
+            rows.push(row.clone());
+            continue;
+        }
+        if field.is_none_or(|f| row["expression"] != f.name)
+            && !simple(row, &["expression", "operator", "value", "disabled"])
+        {
+            return Err(Unsupported(
+                "deleting or renaming an assertion with metadata",
+            ));
+        }
+        if let Some(field) = field {
+            let mut updated = row.clone();
+            set_assertion(&mut updated, field)?;
+            rows.push(updated);
+        }
+    }
+    for field in extra {
+        let mut row = Value::Mapping(Mapping::new());
+        set_assertion(&mut row, field)?;
+        rows.push(row);
+    }
+    *node = Value::Sequence(rows);
+    Ok(())
+}
+
+fn set_auth(http: &mut Value, old: &Request, new: &Request) -> Result<()> {
+    if old.auth_type == new.auth_type && old.auth == new.auth {
+        return Ok(());
+    }
+    let value = &http["auth"];
+    if old.auth_type != new.auth_type {
+        let mut known = auth_keys(&old.auth_type).to_vec();
+        known.extend(["type", "mode"]);
+        if value.is_mapping() && !simple(value, &known) {
+            return Err(Unsupported("switching auth with extra metadata"));
+        }
+        match new.auth_type.as_str() {
+            "none" => {
+                http.as_mapping_mut().unwrap().remove("auth");
+                return Ok(());
+            }
+            "inherit" => {
+                http["auth"] = "inherit".into();
+                return Ok(());
+            }
+            mode => {
+                http["auth"] = Value::Null;
+                http["auth"]["type"] = mode.into();
+            }
+        }
+    }
+    let map = http["auth"]
+        .as_mapping_mut()
+        .ok_or(Invalid("expected auth mapping"))?;
+    for f in &old.auth {
+        if !new.auth.iter().any(|field| field.name == f.name) {
+            map.remove(f.name.as_str());
+        }
+    }
+    for f in &new.auth {
+        if !old.auth.contains(f) || old.auth_type != new.auth_type {
+            map.insert(f.name.clone().into(), f.value.clone().into());
+        }
+    }
+    Ok(())
+}
+
+fn update(root: &mut Value, old: &Request, new: &Request) -> Result<()> {
+    let before = &old.settings;
+    let after = &new.settings;
+    if before.timeout_ms != after.timeout_ms {
+        root["settings"]["timeout"] = after.timeout_ms.into();
+    }
+    if before.max_redirects != after.max_redirects {
+        root["settings"]["maxRedirects"] = (after.max_redirects as u64).into();
+    }
+    if before.follow_redirects != after.follow_redirects {
+        root["settings"]["followRedirects"] = after.follow_redirects.into();
+    }
+    if before.forward_authorization != after.forward_authorization {
+        root["settings"]["forwardAuthorizationHeader"] = after.forward_authorization.into();
+    }
+    if old.name != new.name {
+        root["info"]["name"] = new.name.clone().into();
+    }
+    let http = &mut root["http"];
+    if old.method != new.method {
+        http["method"] = new.method.clone().into();
+    }
+    if old.url != new.url {
+        http["url"] = new.url.clone().into();
+    }
+    if old.headers != new.headers {
+        set_fields(&mut http["headers"], None, &old.headers, &new.headers)?;
+    }
+    if old.params != new.params || old.path_params != new.path_params {
+        set_fields(&mut http["params"], Some("query"), &old.params, &new.params)?;
+        set_fields(
+            &mut http["params"],
+            Some("path"),
+            &old.path_params,
+            &new.path_params,
+        )?;
+    }
+    if new.body_type == "formUrlEncoded" {
+        if old.body_type != new.body_type {
+            http["body"]["type"] = "form-urlencoded".into();
+            http["body"]["data"] = Value::Sequence(vec![]);
+        }
+        if old.form != new.form {
+            set_fields(&mut http["body"]["data"], None, &old.form, &new.form)?;
+        }
+    } else if old.body != new.body || old.body_type != new.body_type {
+        if old.body_type == "formUrlEncoded" {
+            return Err(Unsupported(
+                "replacing a structured form with a different body",
+            ));
+        }
+        if new.body_type == "none" {
+            if !simple(&http["body"], &["type", "data"]) {
+                return Err(Unsupported("removing body with metadata"));
+            }
+            http.as_mapping_mut().unwrap().remove("body");
+        } else {
+            if old.body_type != new.body_type {
+                http["body"]["type"] = new.body_type.clone().into();
+            }
+            if old.body != new.body || http["body"]["data"].is_null() {
+                http["body"]["data"] = new.body.clone().into();
+            }
+        }
+    }
+    set_auth(http, old, new)?;
+    if old.assertions != new.assertions {
+        set_assertions(
+            &mut root["runtime"]["assertions"],
+            &old.assertions,
+            &new.assertions,
+        )?;
+    }
+    if old.vars != new.vars {
+        set_fields(
+            &mut root["runtime"]["variables"],
+            None,
+            &old.vars,
+            &new.vars,
+        )?;
+    }
+    for (i, (before, after)) in [
+        (&old.pre_script, &new.pre_script),
+        (&old.post_script, &new.post_script),
+        (&old.tests, &new.tests),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if before == after {
+            continue;
+        }
+        let node = &mut root["runtime"]["scripts"];
+        if node.is_null() {
+            *node = Value::Sequence(vec![]);
+        }
+        let rows = node
+            .as_sequence_mut()
+            .ok_or(Invalid("expected scripts list"))?;
+        if let Some(row) = rows.iter_mut().find(|r| r["type"] == SCRIPTS[i]) {
+            row["code"] = after.clone().into();
+        } else {
+            let mut row = Value::Mapping(Mapping::new());
+            row["type"] = SCRIPTS[i].into();
+            row["code"] = after.clone().into();
+            rows.push(row);
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
+    let original = load(text)?;
+    let mut desired = original.clone();
+    update(&mut desired, old, new)?;
+    let out = patch::render(text, &original, &desired)?;
+    if load(&out)? != desired {
+        return Err(Unsupported("YAML edit would change other data"));
+    }
+    Ok(out)
+}

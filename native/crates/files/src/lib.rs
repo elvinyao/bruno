@@ -1,0 +1,454 @@
+//! UTF-8 Bruno v2 and OpenCollection HTTP files. The URL, query rows and
+//! path rows are independent, as stored on disk. Save both URL and query
+//! rows when the editor synchronizes them. Body and script strings use LF.
+//! Reading a file never expands variables or executes scripts.
+mod bru;
+mod scope;
+mod yaml;
+
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use tempfile::NamedTempFile;
+
+pub use scope::{
+    read_active_dotenv, read_collection, read_dotenv, read_environment, read_inheritance,
+    read_scope, Scope,
+};
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error("the file changed or was removed since opening")]
+    Stale,
+    #[error("invalid file or input: {0}")]
+    Invalid(&'static str),
+    #[error("unsupported: {0}")]
+    Unsupported(&'static str),
+    #[error("invalid YAML at line {line}, column {column}")]
+    Yaml { line: usize, column: usize },
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+use Error::{Invalid, Unsupported};
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Field {
+    pub name: String,
+    pub value: String,
+    pub enabled: bool,
+}
+
+impl Default for Field {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            value: String::new(),
+            enabled: true,
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Settings {
+    pub timeout_ms: u64,
+    pub follow_redirects: bool,
+    pub max_redirects: usize,
+    pub forward_authorization: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            timeout_ms: 0,
+            follow_redirects: true,
+            max_redirects: 5,
+            forward_authorization: true,
+        }
+    }
+}
+
+impl Settings {
+    fn read(get: impl Fn(&str) -> Result<String>) -> Result<Self> {
+        let mut settings = Self::default();
+        for (key, value) in [
+            ("followRedirects", &mut settings.follow_redirects),
+            (
+                "forwardAuthorizationHeader",
+                &mut settings.forward_authorization,
+            ),
+        ] {
+            let text = get(key)?;
+            if !text.is_empty() {
+                *value = text
+                    .parse()
+                    .map_err(|_| Invalid("expected a boolean redirect setting"))?;
+            }
+        }
+        let timeout = get("timeout")?;
+        if !timeout.is_empty() {
+            settings.timeout_ms = timeout
+                .parse()
+                .map_err(|_| Invalid("expected a timeout in milliseconds"))?;
+        }
+        let redirects = get("maxRedirects")?;
+        if !redirects.is_empty() {
+            settings.max_redirects = redirects
+                .parse()
+                .map_err(|_| Invalid("expected a redirect limit"))?;
+        }
+        Ok(settings)
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Request {
+    pub settings: Settings,
+    pub name: String,
+    pub method: String,
+    pub url: String,
+    pub headers: Vec<Field>,
+    pub params: Vec<Field>,
+    pub path_params: Vec<Field>,
+    pub assertions: Vec<Field>,
+    pub form: Vec<Field>,
+    /// none, json, xml, text, sparql or formUrlEncoded. Other modes are opaque.
+    pub body_type: String,
+    pub body: String,
+    pub pre_script: String,
+    pub post_script: String,
+    pub tests: String,
+    /// none, inherit, bearer, basic, apikey or a preserved opaque mode.
+    pub auth_type: String,
+    /// bearer: token. basic: username/password. apikey: key/value/placement
+    /// (header or query). Only the active mode is exposed.
+    pub auth: Vec<Field>,
+    /// Literal pre-request values. Typed data is exposed as text.
+    pub vars: Vec<Field>,
+}
+
+impl Default for Request {
+    fn default() -> Self {
+        Self {
+            settings: Settings::default(),
+            name: String::new(),
+            method: "GET".into(),
+            url: String::new(),
+            body_type: "none".into(),
+            auth_type: "none".into(),
+            headers: vec![],
+            params: vec![],
+            path_params: vec![],
+            assertions: vec![],
+            form: vec![],
+            auth: vec![],
+            vars: vec![],
+            body: String::new(),
+            pre_script: String::new(),
+            post_script: String::new(),
+            tests: String::new(),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Document {
+    pub request: Request,
+    path: PathBuf,
+    source: String,
+    original: Request,
+}
+
+#[derive(Clone, Copy)]
+enum Format {
+    Bru,
+    Yaml,
+}
+
+fn format(path: &Path) -> Result<Format> {
+    match path
+        .extension()
+        .and_then(|v| v.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("bru") => Ok(Format::Bru),
+        Some("yaml" | "yml") => Ok(Format::Yaml),
+        _ => Err(Unsupported("expected a .bru, .yml or .yaml file")),
+    }
+}
+
+fn regular(path: &Path) -> Result<fs::Metadata> {
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.is_file() {
+        return Err(Unsupported("expected a regular file, not a symlink"));
+    }
+    Ok(meta)
+}
+
+fn read(path: &Path) -> Result<String> {
+    regular(path)?;
+    Ok(fs::read_to_string(path)?)
+}
+
+fn strip_bom(s: &str) -> &str {
+    s.strip_prefix('\u{feff}').unwrap_or(s)
+}
+
+fn parse(path: &Path, source: &str) -> Result<Request> {
+    let source = strip_bom(source);
+    match format(path)? {
+        Format::Bru => bru::request(source),
+        Format::Yaml => yaml::request(source),
+    }
+}
+
+impl Document {
+    pub fn open(path: &Path) -> Result<Self> {
+        let path = std::path::absolute(path)?;
+        let source = read(&path)?;
+        let request = parse(&path, &source)?;
+        Ok(Self {
+            path,
+            source,
+            original: request.clone(),
+            request,
+        })
+    }
+
+    /// Atomically create a new request without replacing an existing path.
+    pub fn create(path: &Path, request: Request) -> Result<Self> {
+        let path = std::path::absolute(path)?;
+        let source = match format(&path)? {
+            Format::Bru => concat!(
+                "meta {\n  name: \n  type: http\n  seq: 1\n}\n\n",
+                "get {\n  url: \n  body: none\n  auth: none\n}\n"
+            ),
+            Format::Yaml => {
+                "info:\n  name: ''\n  type: http\n  seq: 1\n\nhttp:\n  method: GET\n  url: ''\n"
+            }
+        }
+        .to_owned();
+        let mut doc = Self {
+            path,
+            source,
+            original: Request::default(),
+            request,
+        };
+        let source = doc.render()?;
+        let temp = doc.stage(&source)?;
+        temp.persist_noclobber(&doc.path).map_err(|e| e.error)?;
+        doc.source = source;
+        doc.original = doc.request.clone();
+        Ok(doc)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+    pub fn is_dirty(&self) -> bool {
+        self.original != self.request
+    }
+
+    /// Preview changes. Check both the representation and semantic round trip
+    /// before allowing any write to the destination.
+    pub fn render(&self) -> Result<String> {
+        if !self.is_dirty() {
+            return Ok(self.source.clone());
+        }
+        validate(&self.original, &self.request)?;
+        let input = strip_bom(&self.source);
+        let mut output = match format(&self.path)? {
+            Format::Bru => bru::edit(input, &self.original, &self.request)?,
+            Format::Yaml => yaml::edit(input, &self.original, &self.request)?,
+        };
+        if input != self.source {
+            output.insert(0, '\u{feff}');
+        }
+        if parse(&self.path, &output)? != self.request {
+            return Err(Unsupported("edit would change the request on reload"));
+        }
+        Ok(output)
+    }
+
+    fn parent(&self) -> &Path {
+        self.path.parent().expect("absolute file path")
+    }
+
+    fn stage(&self, source: &str) -> Result<NamedTempFile> {
+        let mut tmp = NamedTempFile::new_in(self.parent())?;
+        tmp.write_all(source.as_bytes())?;
+        tmp.as_file().sync_all()?;
+        Ok(tmp)
+    }
+
+    /// Compare bytes under a cooperative lock immediately before atomic rename.
+    /// A non-cooperating writer can still race the check and rename.
+    pub fn save(&mut self) -> Result<()> {
+        let output = self.render()?;
+        let staged = if self.is_dirty() {
+            Some(self.stage(&output)?)
+        } else {
+            None
+        };
+        #[cfg(unix)]
+        let _lock = {
+            let dir = File::open(self.parent())?;
+            dir.lock()?;
+            dir
+        };
+        let meta = regular(&self.path).map_err(stale_if_gone)?;
+        #[cfg(windows)]
+        let disk = {
+            use std::io::Read;
+            let mut file = File::open(&self.path)?;
+            file.lock()?;
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes)?;
+            let handle = same_file::Handle::from_file(file)?;
+            if handle != same_file::Handle::from_path(&self.path)? {
+                return Err(Error::Stale);
+            }
+            (bytes, handle)
+        };
+        #[cfg(not(windows))]
+        let disk = (
+            fs::read(&self.path).map_err(|e| stale_if_gone(e.into()))?,
+            (),
+        );
+        if disk.0 != self.source.as_bytes() {
+            return Err(Error::Stale);
+        }
+        if let Some(temp) = staged {
+            if meta.permissions().readonly() {
+                return Err(io::Error::from(io::ErrorKind::PermissionDenied).into());
+            }
+            temp.as_file().set_permissions(meta.permissions())?;
+            temp.persist(&self.path).map_err(|e| e.error)?;
+            self.source = output;
+            self.original = self.request.clone();
+        }
+        Ok(())
+    }
+}
+
+fn stale_if_gone(e: Error) -> Error {
+    match e {
+        Error::Io(ref err) if err.kind() == io::ErrorKind::NotFound => Error::Stale,
+        other => other,
+    }
+}
+
+fn raw(mode: &str) -> bool {
+    matches!(mode, "json" | "text" | "xml" | "sparql")
+}
+
+fn auth_keys(mode: &str) -> &'static [&'static str] {
+    match mode {
+        "bearer" => &["token"],
+        "basic" => &["username", "password"],
+        "apikey" => &["key", "value", "placement"],
+        _ => &[],
+    }
+}
+
+fn validate(old: &Request, new: &Request) -> Result<()> {
+    if old.method != new.method
+        && (new.method.is_empty()
+            || !new
+                .method
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-'))
+    {
+        return Err(Invalid("use an uppercase HTTP method"));
+    }
+    if old.assertions != new.assertions
+        && new
+            .assertions
+            .iter()
+            .any(|field| field.name.trim().is_empty() || field.value.trim().is_empty())
+    {
+        return Err(Invalid("each assertion needs an expression and condition"));
+    }
+    if old.body_type != new.body_type || old.body != new.body || old.form != new.form {
+        for mode in [&old.body_type, &new.body_type] {
+            if !raw(mode) && !matches!(mode.as_str(), "none" | "formUrlEncoded") {
+                return Err(Unsupported("editing structured bodies"));
+            }
+        }
+        if new.body_type == "none" && !new.body.is_empty() {
+            return Err(Invalid("select a body type first"));
+        }
+    }
+    if old.auth_type != new.auth_type || old.auth != new.auth {
+        for mode in [&old.auth_type, &new.auth_type] {
+            if auth_keys(mode).is_empty() && mode != "none" && mode != "inherit" {
+                return Err(Unsupported("editing this authentication mode"));
+            }
+        }
+        let keys = auth_keys(&new.auth_type);
+        if new
+            .auth
+            .iter()
+            .any(|f| !f.enabled || !keys.contains(&f.name.as_str()))
+        {
+            return Err(Invalid("unknown or disabled authentication field"));
+        }
+    }
+    Ok(())
+}
+
+fn newline(s: &str) -> &'static str {
+    if s.split_once('\n')
+        .is_some_and(|(line, _)| line.ends_with('\r'))
+    {
+        "\r\n"
+    } else {
+        "\n"
+    }
+}
+
+type Edit = (Range<usize>, String);
+
+fn apply(input: &str, mut edits: Vec<Edit>) -> Result<String> {
+    edits.sort_by_key(|(span, _)| (span.start, span.end));
+    let mut output = String::with_capacity(input.len());
+    let mut cursor = 0;
+    for (span, replacement) in edits {
+        output.push_str(
+            input
+                .get(cursor..span.start)
+                .ok_or(Unsupported("overlapping edits"))?,
+        );
+        output.push_str(&replacement);
+        cursor = span.end;
+    }
+    output.push_str(
+        input
+            .get(cursor..)
+            .ok_or(Unsupported("invalid source span"))?,
+    );
+    Ok(output)
+}
+
+// Keep surviving rows in their original slots when a row is deleted, so
+// descriptions, comments and disabled flags stay with the intended entry.
+fn align<'a>(old: &[Field], new: &'a [Field]) -> (Vec<Option<&'a Field>>, &'a [Field]) {
+    let mut keep = vec![];
+    let mut next = 0;
+    for (i, item) in old.iter().enumerate() {
+        if old.len() - i > new.len() - next
+            && new.get(next).is_none_or(|field| {
+                field.name != item.name || (field != item && old.get(i + 1) == Some(field))
+            })
+        {
+            keep.push(None);
+        } else {
+            keep.push(Some(&new[next]));
+            next += 1;
+        }
+    }
+    (keep, &new[next..])
+}
