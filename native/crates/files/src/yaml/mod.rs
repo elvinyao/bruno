@@ -3,6 +3,7 @@
 //! in the semantic tree and are covered by the final equality check.
 use super::*;
 use serde_yaml_ng::{Mapping, Value};
+mod actions;
 mod oauth2;
 mod patch;
 mod upload;
@@ -67,7 +68,7 @@ fn described_field(row: &Value) -> Result<Field> {
     Ok(field)
 }
 
-fn headers(v: &Value) -> Result<Vec<Field>> {
+fn described_fields(v: &Value) -> Result<Vec<Field>> {
     list(v)?.iter().map(described_field).collect()
 }
 
@@ -217,8 +218,9 @@ pub(super) fn scope(text: &str) -> Result<Scope> {
             .or_else(|| root["docs"]["content"].as_str())
             .unwrap_or_default()
             .into(),
-        headers: headers(&request["headers"])?,
-        vars: fields(&request["variables"])?,
+        headers: described_fields(&request["headers"])?,
+        vars: described_fields(&request["variables"])?,
+        post_vars: actions::read(&request["actions"])?,
         auth_type,
         auth,
         pre_script,
@@ -335,7 +337,7 @@ pub(super) fn request(text: &str) -> Result<Request> {
         name: scalar(&info["name"], "")?,
         method,
         url: scalar(&http["url"], "")?,
-        headers: headers(&http["headers"])?,
+        headers: described_fields(&http["headers"])?,
         params,
         path_params,
         assertions,
@@ -348,6 +350,7 @@ pub(super) fn request(text: &str) -> Result<Request> {
         auth_type,
         auth,
         vars: fields(&runtime["variables"])?,
+        post_vars: actions::read(&runtime["actions"])?,
         pre_script,
         post_script,
         tests,
@@ -657,6 +660,13 @@ fn update(root: &mut Value, old: &Request, new: &Request) -> Result<()> {
             &new.assertions,
         )?;
     }
+    if old.post_vars != new.post_vars {
+        actions::write(
+            &mut root["runtime"]["actions"],
+            &old.post_vars,
+            &new.post_vars,
+        )?;
+    }
     if old.vars != new.vars {
         set_fields(
             &mut root["runtime"]["variables"],
@@ -665,18 +675,23 @@ fn update(root: &mut Value, old: &Request, new: &Request) -> Result<()> {
             &new.vars,
         )?;
     }
-    for (i, (before, after)) in [
-        (&old.pre_script, &new.pre_script),
-        (&old.post_script, &new.post_script),
-        (&old.tests, &new.tests),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    set_scripts(
+        root,
+        "runtime",
+        [
+            (&old.pre_script, &new.pre_script),
+            (&old.post_script, &new.post_script),
+            (&old.tests, &new.tests),
+        ],
+    )
+}
+
+fn set_scripts(root: &mut Value, section: &str, changes: [(&str, &str); 3]) -> Result<()> {
+    for (i, (before, after)) in changes.into_iter().enumerate() {
         if before == after {
             continue;
         }
-        let node = &mut root["runtime"]["scripts"];
+        let node = &mut root[section]["scripts"];
         if node.is_null() {
             *node = Value::Sequence(vec![]);
         }
@@ -684,24 +699,95 @@ fn update(root: &mut Value, old: &Request, new: &Request) -> Result<()> {
             .as_sequence_mut()
             .ok_or(Invalid("expected scripts list"))?;
         if let Some(row) = rows.iter_mut().find(|r| r["type"] == SCRIPTS[i]) {
-            row["code"] = after.clone().into();
+            row["code"] = after.into();
         } else {
             let mut row = Value::Mapping(Mapping::new());
             row["type"] = SCRIPTS[i].into();
-            row["code"] = after.clone().into();
+            row["code"] = after.into();
             rows.push(row);
         }
     }
     Ok(())
 }
 
-pub(super) fn edit_collection_auth(text: &str, old: &Request, new: &Request) -> Result<String> {
+fn collection_mapping(text: &str) -> Result<Value> {
     let original = load(text)?;
     if !original.is_mapping()
         || !(original["request"].is_mapping() || original["request"].is_null())
     {
         return Err(Invalid("expected an OpenCollection mapping"));
     }
+    Ok(original)
+}
+
+pub(super) fn edit_collection_settings(text: &str, old: &Scope, new: &Scope) -> Result<String> {
+    // The source patcher needs a mapping node even in a newly touched file.
+    let initialized;
+    let text = if text
+        .lines()
+        .all(|line| line.trim().is_empty() || line.trim_start().starts_with('#'))
+    {
+        let nl = newline(text);
+        let separator = if text.is_empty() || text.ends_with('\n') {
+            ""
+        } else {
+            nl
+        };
+        initialized = format!("{text}{separator}{{}}{nl}");
+        &initialized
+    } else {
+        text
+    };
+    let original = collection_mapping(text)?;
+    let mut desired = original.clone();
+    for (key, before, after) in [
+        ("headers", &old.headers, &new.headers),
+        ("variables", &old.vars, &new.vars),
+    ] {
+        if before != after {
+            set_fields(&mut desired["request"][key], None, before, after)?;
+        }
+    }
+    if old.post_vars != new.post_vars {
+        actions::write(
+            &mut desired["request"]["actions"],
+            &old.post_vars,
+            &new.post_vars,
+        )?;
+    }
+    set_scripts(
+        &mut desired,
+        "request",
+        [
+            (&old.pre_script, &new.pre_script),
+            (&old.post_script, &new.post_script),
+            (&old.tests, &new.tests),
+        ],
+    )?;
+    if old.docs != new.docs {
+        let docs = &mut desired["docs"];
+        if docs.is_null() {
+            docs["type"] = "text/markdown".into();
+        }
+        let content = if docs.is_mapping() {
+            &mut docs["content"]
+        } else {
+            docs
+        };
+        if !content.is_null() && !content.is_string() {
+            return Err(Unsupported("non-text collection documentation"));
+        }
+        *content = new.docs.clone().into();
+    }
+    let output = patch::render(text, &original, &desired, None, None)?;
+    if load(&output)? != desired {
+        return Err(Unsupported("collection edit would change other YAML data"));
+    }
+    Ok(output)
+}
+
+pub(super) fn edit_collection_auth(text: &str, old: &Request, new: &Request) -> Result<String> {
+    let original = collection_mapping(text)?;
     let mut desired = original.clone();
     // Scalar auth (e.g. "auth: bearer") has no field map yet.
     if old.auth_type == new.auth_type && desired["request"]["auth"].is_string() {

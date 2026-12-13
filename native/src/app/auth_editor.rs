@@ -130,6 +130,7 @@ impl App {
             .collection_auth
             .show(ui, root, &self.runtime, &self.engine, &self.selection)
         {
+            self.settings.scanned(root);
             if let Err(err) = self.reset_session() {
                 self.error = Some(err.to_string());
             }

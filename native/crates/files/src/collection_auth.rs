@@ -7,7 +7,7 @@ pub struct CollectionAuth {
     exists: bool,
 }
 
-fn location(root: &Path) -> Result<Option<PathBuf>> {
+pub(super) fn location(root: &Path) -> Result<Option<PathBuf>> {
     let mut found = None;
     for name in [
         "collection.bru",
@@ -25,11 +25,26 @@ fn location(root: &Path) -> Result<Option<PathBuf>> {
     Ok(found)
 }
 
+pub(super) fn create(path: &Path, output: &str) -> Result<()> {
+    stage(path, output)?.persist_noclobber(path).map_err(|e| {
+        if e.error.kind() == io::ErrorKind::AlreadyExists {
+            Error::Stale
+        } else {
+            Error::Io(e.error)
+        }
+    })?;
+    Ok(())
+}
+
+pub(super) fn parse_scope(path: &Path, text: &str) -> Result<Scope> {
+    match format(path)? {
+        Format::Bru => bru::scope(strip_bom(text)),
+        Format::Yaml => yaml::scope(strip_bom(text)),
+    }
+}
+
 fn projection(path: &Path, text: &str) -> Result<Request> {
-    let scope = match format(path)? {
-        Format::Bru => bru::scope(strip_bom(text))?,
-        Format::Yaml => yaml::scope(strip_bom(text))?,
-    };
+    let scope = parse_scope(path, text)?;
     // A collection has no parent from which to inherit.
     let mode = match scope.auth_type.as_str() {
         "" | "inherit" => "none".into(),
@@ -107,15 +122,7 @@ impl CollectionAuth {
         if self.exists {
             return doc.save_rendered(output);
         }
-        stage(&doc.path, &output)?
-            .persist_noclobber(&doc.path)
-            .map_err(|e| {
-                if e.error.kind() == io::ErrorKind::AlreadyExists {
-                    Error::Stale
-                } else {
-                    Error::Io(e.error)
-                }
-            })?;
+        create(&doc.path, &output)?;
         self.exists = true;
         doc.source = output;
         doc.original = doc.request.clone();

@@ -303,11 +303,15 @@ impl<'a> Bru<'a> {
     }
 
     fn rows(&self, name: &str) -> Result<Vec<Row>> {
-        let upload = matches!(name, "body:multipart-form" | "body:file");
         let described = matches!(
             name,
-            "headers" | "params:query" | "params:path" | "query" | "vars"
+            "headers" | "params:query" | "params:path" | "query" | "vars" | "vars:post-response"
         );
+        self.parse_rows(name, described)
+    }
+
+    fn parse_rows(&self, name: &str, described: bool) -> Result<Vec<Row>> {
+        let upload = matches!(name, "body:multipart-form" | "body:file");
         let mut description = Description::Missing;
         let mut description_text = String::new();
         let mut rows = vec![];
@@ -664,6 +668,7 @@ pub(super) fn request(text: &str) -> Result<Request> {
         auth: file.auth(&auth_type)?,
         auth_type,
         vars: file.fields("vars:pre-request")?,
+        post_vars: file.fields("vars:post-response")?,
         pre_script: file.content("script:pre-request")?,
         post_script: file.content("script:post-response")?,
         tests: file.content("tests")?,
@@ -717,7 +722,12 @@ pub(super) fn scope(text: &str) -> Result<Scope> {
     let auth_type = file.scalar("auth", "mode", "inherit")?;
     Ok(Scope {
         docs: file.content("docs").unwrap_or_default(),
-        vars: file.fields("vars:pre-request")?,
+        post_vars: file.fields("vars:post-response")?,
+        vars: file
+            .parse_rows("vars:pre-request", true)?
+            .into_iter()
+            .map(|r| r.field)
+            .collect(),
         headers: file.fields("headers")?,
         auth: file.auth(&auth_type)?,
         auth_type,
@@ -725,6 +735,33 @@ pub(super) fn scope(text: &str) -> Result<Scope> {
         post_script: file.content("script:post-response")?,
         tests: file.content("tests")?,
     })
+}
+
+pub(super) fn edit_collection_settings(text: &str, old: &Scope, new: &Scope) -> Result<String> {
+    let file = Bru::parse(text)?;
+    let mut edits = Vec::new();
+    for (name, before, after) in [
+        ("headers", &old.headers, &new.headers),
+        ("vars:pre-request", &old.vars, &new.vars),
+        ("vars:post-response", &old.post_vars, &new.post_vars),
+    ] {
+        if before != after {
+            let rows = file.parse_rows(name, true)?;
+            let (keep, extra) = align(before, after);
+            file.edit_rows(&mut edits, name, rows, keep, extra)?;
+        }
+    }
+    for (name, before, after) in [
+        ("script:pre-request", &old.pre_script, &new.pre_script),
+        ("script:post-response", &old.post_script, &new.post_script),
+        ("tests", &old.tests, &new.tests),
+        ("docs", &old.docs, &new.docs),
+    ] {
+        if before != after {
+            file.set_text(&mut edits, name, after)?;
+        }
+    }
+    apply(text, edits)
 }
 
 pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
@@ -847,6 +884,7 @@ pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
         (file.query()?, &old.params, &new.params),
         ("params:path", &old.path_params, &new.path_params),
         ("vars:pre-request", &old.vars, &new.vars),
+        ("vars:post-response", &old.post_vars, &new.post_vars),
         ("assert", &old.assertions, &new.assertions),
     ] {
         if before != after {

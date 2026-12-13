@@ -4,12 +4,14 @@
 //! Reading a file never expands variables or executes scripts.
 mod bru;
 mod collection_auth;
+mod collection_settings;
 mod environment;
 mod oauth1;
 mod scope;
 mod yaml;
 
 pub use collection_auth::CollectionAuth;
+pub use collection_settings::CollectionSettings;
 pub use environment::EnvironmentDocument;
 pub use oauth1::OAUTH1_FIELDS;
 use std::fs::{self, File};
@@ -185,6 +187,7 @@ pub struct Request {
     pub auth: Vec<Field>,
     /// Literal pre-request values. Typed data is exposed as text.
     pub vars: Vec<Field>,
+    pub post_vars: Vec<Field>,
 }
 
 impl Default for Request {
@@ -206,6 +209,7 @@ impl Default for Request {
             graphql: Graphql::default(),
             auth: vec![],
             vars: vec![],
+            post_vars: vec![],
             body: String::new(),
             pre_script: String::new(),
             post_script: String::new(),

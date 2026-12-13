@@ -393,6 +393,11 @@ fn response_scripts(
             serde_json::from_reader(std::fs::File::open(config)?).context("Invalid bruno.json")?;
         sequential = settings["scripts"]["flow"] == "sequential";
     }
+    let variables: Vec<_> = scopes
+        .iter()
+        .flat_map(|scope| pairs(&scope.post_vars))
+        .chain(pairs(&req.post_vars))
+        .collect();
     let mut post = Vec::new();
     let mut tests = Vec::new();
     for scope in scopes {
@@ -404,6 +409,17 @@ fn response_scripts(
     if !sequential {
         post.reverse();
         tests.reverse();
+    }
+    if !variables.is_empty() {
+        let data = serde_json::to_string(&variables)?;
+        let runner = include_str!("post_vars.js");
+        post.insert(
+            0,
+            (
+                format!("{runner}\nsetResponseVariables({data});"),
+                "Post Response variables",
+            ),
+        );
     }
     let assertions = pairs(&req.assertions);
     if !assertions.is_empty() {
@@ -922,9 +938,28 @@ info:
             root.join("collection.bru"),
             "auth {\n  mode: bearer\n}\n\nauth:bearer {\n  token: {{process.env.USER}}\n}\n",
         )?;
+        let mut settings = bruno_files::CollectionSettings::open(root)?;
+        let scope = settings.scope_mut();
+        let field = |name: &str, value: &str| Field {
+            name: name.into(),
+            value: value.into(),
+            ..Default::default()
+        };
+        scope.headers.push(field("X-Project", "{{project}}"));
+        scope.vars.push(field("project", "demo"));
+        scope.pre_script = "req.setHeader('X-Inherited', 'yes');".into();
+        scope
+            .post_vars
+            .push(field("fromCollection", "res.body.name"));
+        scope.post_vars.push(field("override", "'wrong'"));
+        scope.post_script = "bru.setVar('after', bru.getVar('fromCollection'));".into();
+        scope.tests =
+            "test('inherited', () => expect(bru.getVar('override')).to.equal('pong'));".into();
+        settings.save()?;
         let file = root.join("ping.bru");
         let request = Request {
             name: "ping".into(),
+            post_vars: vec![field("override", "res('name')")],
             url: "{{base}}/ping?a=1".into(),
             auth_type: "inherit".into(),
             pre_script:
@@ -980,8 +1015,10 @@ info:
             )
             .await?;
         fs::remove_file(root.join(".env.alice"))?;
+        let mut second = doc.request;
+        second.headers.push(field("X-Previous", "{{after}}"));
         let missing = engine
-            .send(doc.request, Some(root.into()), Some(file), selection)
+            .send(second, Some(root.into()), Some(file), selection)
             .await?;
         let (received, after_removal) = server.await??;
         assert!(!missing.failed, "{}", missing.report);
@@ -1000,6 +1037,13 @@ info:
             "{received}"
         );
         assert!(received.to_lowercase().contains("x-phase: prepared"));
+        assert!(
+            received.to_lowercase().contains("x-project: demo"),
+            "{received}"
+        );
+        assert!(received.to_lowercase().contains("x-inherited: yes"));
+        assert!(after_removal.to_lowercase().contains("x-previous: pong"));
+        assert!(reply.report.contains("PASS  inherited"), "{}", reply.report);
         assert!(!reply.failed, "{}", reply.report);
         assert!(reply.report.contains("PASS  response"), "{}", reply.report);
         let mut next = State::default();

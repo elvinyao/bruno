@@ -7,6 +7,7 @@ use std::collections::HashSet;
 pub struct Scope {
     pub docs: String,
     pub vars: Vec<Field>,
+    pub post_vars: Vec<Field>,
     pub headers: Vec<Field>,
     pub auth_type: String,
     pub auth: Vec<Field>,

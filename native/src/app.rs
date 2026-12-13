@@ -202,6 +202,7 @@ pub struct App {
     hide_sidebar: bool,
     stacked: bool,
     collection_section: collection::Section,
+    settings: collection::Editor,
     collection_auth: auth_editor::Editor,
     env_editor: env_editor::Editor,
     system_key: String,
@@ -248,6 +249,7 @@ impl App {
             hide_sidebar: false,
             stacked: false,
             collection_section: Default::default(),
+            settings: Default::default(),
             collection_auth: Default::default(),
             env_editor: Default::default(),
             system_key: String::new(),
@@ -359,6 +361,7 @@ impl App {
                     match result {
                         Ok(tree) => {
                             self.collection_auth.scanned(&path);
+                            self.settings.scanned(&path);
                             if self.root.as_ref() != Some(&path) {
                                 if let Err(e) = self.reset_session() {
                                     self.error = Some(e.to_string());
@@ -506,6 +509,7 @@ impl App {
         self.manager
             .as_ref()
             .is_some_and(crate::dotenv::Manager::dirty)
+            || self.settings.dirty()
             || self.collection_auth.dirty()
             || self.env_editor.dirty()
             || self.ws.is_dirty()
@@ -514,6 +518,7 @@ impl App {
     }
 
     fn clear_tabs(&mut self) {
+        self.settings = Default::default();
         self.collection_auth = Default::default();
         self.env_editor = Default::default();
         self.system_key.clear();

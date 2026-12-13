@@ -1,4 +1,6 @@
 use super::*;
+mod settings;
+pub(super) use settings::Editor;
 
 #[derive(Default, Clone, Copy, Hash, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) enum Section {
@@ -26,6 +28,8 @@ impl App {
             return;
         };
 
+        let scope = self.settings.scope().unwrap_or(&self.sidebar.tree.scope);
+        let count = |rows: &[bruno_files::Field]| rows.iter().filter(|f| f.enabled).count();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 18.;
             for (section, title) in [
@@ -37,14 +41,48 @@ impl App {
                 (Tests, "Tests"),
                 (Environments, "Environments"),
             ] {
-                if tab(ui, title, section == self.collection_section).clicked() {
+                let n = match section {
+                    Headers => count(&scope.headers),
+                    Vars => count(&scope.vars) + count(&scope.post_vars),
+                    _ => 0,
+                };
+                let label = if n > 0 {
+                    format!("{title}  {n}")
+                } else {
+                    title.to_owned()
+                };
+                if tab(ui, &label, section == self.collection_section).clicked() {
                     self.collection_section = section;
                 }
             }
         });
         ui.add_space(12.);
         if self.collection_section == Auth {
-            self.collection_auth_ui(ui);
+            if self.settings.dirty() {
+                ui.colored_label(
+                    ACCENT,
+                    "Save or discard the collection draft before editing authentication.",
+                );
+            } else {
+                self.collection_auth_ui(ui);
+            }
+            return;
+        }
+        if !matches!(self.collection_section, Overview | Environments)
+            || (self.collection_section == Overview && self.settings.editing_docs)
+        {
+            if self.collection_auth.dirty() {
+                ui.colored_label(
+                    ACCENT,
+                    "Save or discard authentication changes in Auth first.",
+                );
+            } else if self.settings.show(ui, root, self.collection_section) {
+                self.collection_auth.scanned(root);
+                if let Err(err) = self.reset_session() {
+                    self.error = Some(err.to_string());
+                }
+                self.after_save(ui.ctx(), Ok(()));
+            }
             return;
         }
         let workspace = self.workspace_root().map(Path::to_owned);
@@ -98,6 +136,9 @@ impl App {
                         ui.add_space(20.);
                         ui.vertical(|ui| {
                             heading(ui, Icon::Terminal, "Documentation");
+                            if ui.link("Edit documentation").clicked() {
+                                self.settings.editing_docs = true;
+                            }
                             if scope.docs.trim().is_empty() {
                                 ui.weak("No collection documentation yet.");
                             } else {
@@ -106,15 +147,7 @@ impl App {
                         });
                     });
                 }
-                Headers => fields(ui, &scope.headers, "No collection headers"),
-                Vars => fields(ui, &scope.vars, "No collection variables"),
-                Auth => unreachable!(),
-                Script => {
-                    script(ui, "Pre Request", &scope.pre_script);
-                    ui.add_space(18.);
-                    script(ui, "Post Response", &scope.post_script);
-                }
-                Tests => script(ui, "Tests", &scope.tests),
+                Headers | Vars | Auth | Script | Tests => unreachable!(),
                 Environments => {
                     heading(ui, Icon::World, "Collection environments");
                     ui.selectable_value(&mut self.selection.environment, None, "No Environment");
@@ -238,42 +271,6 @@ fn info(ui: &mut Ui, icon: Icon, color: Color32, label: &str, content: impl FnOn
         });
     });
     ui.add_space(16.);
-}
-
-fn fields(ui: &mut Ui, rows: &[bruno_files::Field], empty: &str) {
-    if rows.is_empty() {
-        ui.weak(empty);
-        return;
-    }
-    Grid::new("collection-fields")
-        .striped(true)
-        .spacing([18., 10.])
-        .show(ui, |ui| {
-            for label in ["Name", "Value", "Description"] {
-                ui.weak(label);
-            }
-            ui.end_row();
-            for field in rows {
-                let name = RichText::new(&field.name);
-                ui.label(if field.enabled {
-                    name
-                } else {
-                    name.strikethrough()
-                });
-                ui.label(&field.value);
-                ui.weak(&field.description);
-                ui.end_row();
-            }
-        });
-}
-
-fn script(ui: &mut Ui, title: &str, text: &str) {
-    ui.label(RichText::new(title).font(bold(13.)));
-    if text.is_empty() {
-        ui.weak("No script");
-    } else {
-        ui.monospace(text);
-    }
 }
 
 fn documentation(ui: &mut Ui, docs: &str) {

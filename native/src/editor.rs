@@ -147,6 +147,29 @@ fn table(ui: &mut Ui, rows: &mut Vec<Field>, descriptions: bool) -> TableEdit {
     edit_result
 }
 
+pub(crate) fn variables(
+    ui: &mut Ui,
+    pre: &mut Vec<Field>,
+    post: &mut Vec<Field>,
+    descriptions: bool,
+) -> bool {
+    let mut changed = false;
+    for (title, fields) in [("Pre Request", pre), ("Post Response", post)] {
+        ui.push_id(title, |ui| {
+            ui.weak(title);
+            ui.add_space(5.);
+            changed |= table(ui, fields, descriptions).changed();
+        });
+        ui.add_space(12.);
+    }
+    changed
+}
+
+pub(crate) fn headers(ui: &mut Ui, rows: &mut Vec<Field>) -> bool {
+    let edited = table(ui, rows, true).changed();
+    bulk(ui, rows) || edited
+}
+
 fn bulk(ui: &mut Ui, rows: &mut Vec<Field>) -> bool {
     let id = ui.id().with("bulk");
     let mut changed = false;
@@ -480,12 +503,9 @@ pub fn editor(
                         }).inner;
                         query.changed() || path_changed
                     }
-                    Headers => {
-                        let edited = table(ui, &mut req.headers, true).changed();
-                        bulk(ui, &mut req.headers) || edited
-                    }
+                    Headers => headers(ui, &mut req.headers),
                     Auth => auth_panel(ui, req, oauth, false),
-                    Vars => table(ui, &mut req.vars, false).changed(),
+                    Vars => variables(ui, &mut req.vars, &mut req.post_vars, false),
                     Settings => {
                         let settings = &mut req.settings;
                         let mut changed = false;
