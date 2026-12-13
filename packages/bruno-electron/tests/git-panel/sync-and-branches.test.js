@@ -148,6 +148,11 @@ describe('git-panel branches, remotes and init', () => {
     expect(git(a, ['rev-parse', '--symbolic-full-name', '@{u}'])).toBe('refs/remotes/other/main');
     await checkoutBranch(a, { name: 'origin/main', remote: true });
     expect(git(a, ['rev-parse', '--symbolic-full-name', '@{u}'])).toBe('refs/remotes/origin/main');
+    const { local } = await listBranches(a);
+    const tracking = local.filter((branch) => branch.upstreamRef === 'refs/remotes/other/main');
+    expect(tracking.map((branch) => branch.name)).toEqual(['mirror-main']);
+    await checkoutBranch(a, { ...options, localName: tracking[0].name });
+    expect(git(a, ['branch', '--show-current'])).toBe('mirror-main');
   });
 
   test('create, list and checkout a remote branch', async () => {

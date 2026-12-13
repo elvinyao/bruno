@@ -98,7 +98,10 @@ const GitPanelContent = ({ targetPath }) => {
       message: `Discard changes to ${paths.length} file${paths.length === 1 ? '' : 's'}? Untracked files are deleted. This cannot be undone.`
     }, () => confirmDrafts('Discarding', () => run('discard', { paths })));
 
-  const commitDisabledReason = status.operation ? `Finish the ${status.operation} with the button above` : null;
+  const hasConflicts = groups.conflicts.length > 0 || status.conflictsOutsideScope > 0;
+  const commitDisabledReason = status.operation
+    ? `Finish the ${status.operation} with the button above`
+    : hasConflicts ? 'Resolve all conflicts before committing' : null;
 
   return (
     <>
@@ -114,15 +117,13 @@ const GitPanelContent = ({ targetPath }) => {
         onOpenTokens={() => setOpenModal('tokens')}
       />
       {errorBanner}
-      {status.operation && (
-        <OperationBanner
-          operation={status.operation}
-          conflictCount={groups.conflicts.length}
-          conflictsOutsideScope={status.conflictsOutsideScope}
-          busyAction={busyAction}
-          run={run}
-        />
-      )}
+      <OperationBanner
+        operation={status.operation}
+        conflictCount={groups.conflicts.length}
+        conflictsOutsideScope={status.conflictsOutsideScope}
+        busyAction={busyAction}
+        run={run}
+      />
       <div className="git-body flex flex-1 min-h-0">
         <div className="git-sidebar flex flex-col overflow-auto">
           <CommitBox

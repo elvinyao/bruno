@@ -67,7 +67,13 @@ const ChangeList = ({ groups, scope, selected, onSelect, onStage, onUnstage, onD
   const paths = (files) => files.map((file) => file.path);
 
   if (!conflicts.length && !staged.length && !changes.length) {
-    return <StyledWrapper><div className="empty px-3 py-4" data-testid="git-no-changes">No changes</div></StyledWrapper>;
+    return (
+      <StyledWrapper>
+        <div className="empty px-3 py-4" data-testid="git-no-changes">
+          {scope === '.' ? 'No changes' : 'No changes in this folder'}
+        </div>
+      </StyledWrapper>
+    );
   }
 
   return (

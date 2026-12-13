@@ -106,6 +106,16 @@ describe('git-panel conflicts', () => {
     expect(await getPanelStatus(b)).toMatchObject({ conflictsOutsideScope: 0 });
   });
 
+  test('a stash can leave only outside conflicts with no merge or rebase in progress', async () => {
+    writeFile(b, 'README.md', 'stashed');
+    await stashPush(collectionB, { repoWide: true });
+    writeFile(b, 'README.md', 'committed');
+    commitAll(b, 'outside change');
+    const [stashed] = await listStashes(collectionB);
+    await expect(stashPop(collectionB, { index: 0, hash: stashed.hash })).rejects.toThrow(/CONFLICT/);
+    expect(await getPanelStatus(collectionB)).toMatchObject({ operation: null, files: [], conflictsOutsideScope: 1 });
+  });
+
   test('binary conflicts reject text edits and preserve the chosen bytes', async () => {
     const file = 'collection/binary.dat';
     const incoming = Buffer.from([0, 3, 255]);

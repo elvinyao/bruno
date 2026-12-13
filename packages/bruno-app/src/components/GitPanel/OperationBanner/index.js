@@ -5,6 +5,14 @@ import StyledWrapper from './StyledWrapper';
 
 const OperationBanner = ({ operation, conflictCount, conflictsOutsideScope, busyAction, run }) => {
   const [confirmAbort, setConfirmAbort] = useState(false);
+  if (!operation) {
+    if (!conflictsOutsideScope) return null;
+    return (
+      <StyledWrapper className="px-4 py-2 text-sm" role="alert" data-testid="git-outside-conflicts">
+        Resolve {conflictsOutsideScope} conflicted file{conflictsOutsideScope === 1 ? '' : 's'} outside this folder before committing.
+      </StyledWrapper>
+    );
+  }
   const label = operation === 'rebase' ? 'Rebase in progress' : 'Merge in progress';
 
   return (

@@ -5,6 +5,7 @@ import Modal from 'components/Modal';
 import Portal from 'components/Portal';
 import ActionIcon from 'ui/ActionIcon';
 import Button from 'ui/Button';
+import Select from 'ui/Select';
 import TextInput from 'ui/TextInput';
 import useGitQuery from '../useGitQuery';
 import ConfirmModal from 'components/MockServer/MockConfirmModal';
@@ -16,6 +17,8 @@ const BranchesModal = ({ targetPath, status, busyAction, run, confirmDrafts, onC
   const [branchToDelete, setBranchToDelete] = useState(null);
 
   const [trackingBranch, setTrackingBranch] = useState(null);
+  const choosingExisting = trackingBranch?.matches.length > 0;
+  const localNameTaken = trackingBranch && !choosingExisting && branches.local.some((branch) => branch.name === trackingBranch.localName.trim());
 
   const switchBranch = async ({ action, name, stashFirst, remote, localName }) => {
     if (stashFirst) {
@@ -41,10 +44,14 @@ const BranchesModal = ({ targetPath, status, busyAction, run, confirmDrafts, onC
     });
 
   const checkoutRemote = (name) => {
+    const matches = branches.local.filter((branch) => branch.upstreamRef === `refs/remotes/${name}`).map((branch) => branch.name);
+    if (matches.length === 1) {
+      requestSwitch('checkout', name, true, matches[0]);
+      return;
+    }
     const localName = name.slice(name.indexOf('/') + 1);
-    const existing = branches.local.find((branch) => branch.name === localName);
-    if (existing && existing.upstream !== name) {
-      setTrackingBranch({ name, localName: '' });
+    if (matches.length > 1 || branches.local.some((branch) => branch.name === localName)) {
+      setTrackingBranch({ name, localName: '', matches });
       return;
     }
     requestSwitch('checkout', name, true, localName);
@@ -124,9 +131,9 @@ const BranchesModal = ({ targetPath, status, busyAction, run, confirmDrafts, onC
 
       {trackingBranch && (
         <ConfirmModal
-          title={`Track ${trackingBranch.name}`}
-          confirmText="Create and switch"
-          confirmDisabled={!trackingBranch.localName.trim() || branches.local.some((branch) => branch.name === trackingBranch.localName.trim())}
+          title={`Check out ${trackingBranch.name}`}
+          confirmText={choosingExisting ? 'Switch' : 'Create and switch'}
+          confirmDisabled={!trackingBranch.localName.trim() || localNameTaken}
           dataTestId="git-track-remote"
           onClose={() => setTrackingBranch(null)}
           onConfirm={() => {
@@ -134,12 +141,23 @@ const BranchesModal = ({ targetPath, status, busyAction, run, confirmDrafts, onC
             requestSwitch('checkout', trackingBranch.name, true, trackingBranch.localName.trim());
           }}
         >
-          <TextInput
-            label="Local branch name already in use. Choose a new name."
-            value={trackingBranch.localName}
-            onChange={(event) => setTrackingBranch({ ...trackingBranch, localName: event.target.value })}
-            data-testid="git-tracking-branch-name"
-          />
+          {choosingExisting ? (
+            <Select
+              label="Choose a local branch tracking this remote branch"
+              data={trackingBranch.matches}
+              value={trackingBranch.localName}
+              allowDeselect={false}
+              onChange={(localName) => setTrackingBranch({ ...trackingBranch, localName })}
+              data-testid="git-tracking-branch-select"
+            />
+          ) : (
+            <TextInput
+              label="Local branch name already in use. Choose a new name."
+              value={trackingBranch.localName}
+              onChange={(event) => setTrackingBranch({ ...trackingBranch, localName: event.target.value })}
+              data-testid="git-tracking-branch-name"
+            />
+          )}
         </ConfirmModal>
       )}
 

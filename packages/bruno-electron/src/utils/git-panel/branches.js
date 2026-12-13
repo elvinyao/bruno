@@ -20,16 +20,21 @@ const listBranches = async (targetPath) => {
   try {
     const output = await git.raw([
       'for-each-ref',
-      '--format=%(refname)%00%(upstream:short)%00%(upstream:track,nobracket)',
+      '--format=%(refname)%00%(upstream:short)%00%(upstream)%00%(upstream:track,nobracket)',
       'refs/heads',
       'refs/remotes'
     ]);
     const local = [];
     const remote = [];
     output.split(/\r\n|\r|\n/).filter(Boolean).forEach((line) => {
-      const [refname, upstream, track] = line.split('\0');
+      const [refname, upstream, upstreamRef, track] = line.split('\0');
       if (refname.startsWith('refs/heads/')) {
-        local.push({ name: refname.slice('refs/heads/'.length), upstream: upstream || null, ...parseTrack(track || '') });
+        local.push({
+          name: refname.slice('refs/heads/'.length),
+          upstream: upstream || null,
+          upstreamRef: upstreamRef || null,
+          ...parseTrack(track || '')
+        });
       } else if (!refname.endsWith('/HEAD')) {
         remote.push(refname.slice('refs/remotes/'.length));
       }
