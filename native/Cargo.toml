@@ -1,6 +1,6 @@
 [package]
 name = "bruno-native"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 
@@ -27,6 +27,19 @@ base64 = "0.22"
 ring = "0.17"
 anyhow = "1"
 tempfile = "3"
+
+tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
+futures-util = { version = "0.3", features = ["sink"] }
+tree-sitter = "0.25.10"
+tree-sitter-yaml = "0.7.2"
+protox = "0.9"
+prost-reflect = { version = "0.16", features = ["serde"] }
+tonic = { version = "0.14", default-features = false, features = ["channel", "tls-ring", "tls-native-roots", "gzip"] }
+tokio-stream = "0.1"
+http = "1"
+
+[dev-dependencies]
+h2 = "0.4"
 
 [profile.release]
 strip = true

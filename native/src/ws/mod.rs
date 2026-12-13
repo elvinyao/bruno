@@ -1,0 +1,444 @@
+mod document;
+use crate::app::FileAction;
+pub(crate) use document::Document;
+#[cfg(test)]
+mod tests;
+mod transport;
+
+use crate::{theme::*, workspace::Selection};
+use bruno_files::Field;
+use document::{Payload, Request};
+use eframe::egui::*;
+use std::{path::Path, sync::Arc};
+use tokio::runtime::Runtime;
+use transport::{Direction, Event as SocketEvent, History, Session, State, HISTORY_SIZE};
+
+enum Action {
+    New,
+    Open(Box<Document>),
+}
+
+#[derive(Default)]
+pub struct Workspace {
+    pub(crate) doc: Document,
+    pub(crate) file_action: Option<FileAction>,
+    session: Option<Session>,
+    headers: bool,
+    pending: Option<Action>,
+    error: Option<String>,
+    detail: Option<Arc<SocketEvent>>,
+    revision: u64,
+}
+
+impl Workspace {
+    pub fn open(&mut self, doc: Box<Document>) {
+        self.request_action(Action::Open(doc));
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.doc.dirty()
+    }
+
+    /// Also call this when the selected collection or environment changes
+    /// while another panel is visible.
+    pub fn reset_session(&mut self) {
+        self.session = None;
+        self.detail = None;
+        self.error = None;
+    }
+
+    fn request_action(&mut self, action: Action) {
+        if self.is_dirty() {
+            self.pending = Some(action);
+        } else {
+            self.perform(action);
+        }
+    }
+
+    fn perform(&mut self, action: Action) {
+        let doc = match action {
+            Action::New => Document::default(),
+            Action::Open(doc) => *doc,
+        };
+        self.reset_session();
+        self.doc = doc;
+        self.headers = false;
+        self.revision += 1;
+    }
+
+    fn save(&mut self, root: Option<&Path>) {
+        let path = self.doc.path.clone().or_else(|| {
+            let yaml = root.is_some_and(|p| {
+                p.join("opencollection.yml").exists() || p.join("opencollection.yaml").exists()
+            });
+            let ext = if yaml { "yml" } else { "bru" };
+            let name = self
+                .doc
+                .request
+                .name
+                .replace(['/', '\\', ':', '<', '>', '"', '|', '?', '*'], "-");
+            let mut path = dialog(root)
+                .set_file_name(format!("{name}.{ext}"))
+                .save_file()?;
+            if path.extension().is_none() {
+                path.set_extension(ext);
+            }
+            Some(path)
+        });
+        if let Some(path) = path {
+            self.file_action = Some(FileAction::Save(path));
+        }
+    }
+
+    pub fn show(&mut self, ui: &mut Ui, rt: &Runtime, root: Option<&Path>, selection: &Selection) {
+        ui.push_id(("ws", self.revision), |ui| {
+            self.draw(ui, rt, root, selection);
+        });
+        if self.pending.is_some() {
+            Modal::new(Id::new("ws-discard")).show(ui.ctx(), |ui| {
+                ui.heading("Discard WebSocket changes?");
+                ui.horizontal(|ui| {
+                    if ui.button("Keep editing").clicked() {
+                        self.pending = None;
+                    }
+                    if ui.button("Discard").clicked() {
+                        if let Some(action) = self.pending.take() {
+                            self.perform(action);
+                        }
+                    }
+                });
+            });
+        }
+    }
+
+    fn draw(&mut self, ui: &mut Ui, rt: &Runtime, root: Option<&Path>, selection: &Selection) {
+        let shortcut = |key| {
+            self.pending.is_none() && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, key))
+        };
+        let save = shortcut(Key::S);
+        let execute = shortcut(Key::Enter);
+        ui.horizontal(|ui| {
+            if ui.button("+ New").clicked() {
+                self.request_action(Action::New);
+            }
+            if ui.button("Open…").clicked() {
+                if let Some(path) = dialog(root).pick_file() {
+                    self.file_action = Some(FileAction::Open(path));
+                }
+            }
+            ui.add(
+                TextEdit::singleline(&mut self.doc.request.name)
+                    .hint_text("Request name")
+                    .desired_width(176.),
+            );
+            if ui.button("Save").clicked() || save {
+                self.save(root);
+            }
+            if self.is_dirty() {
+                ui.colored_label(ACCENT, "Edited");
+            }
+            if let Some(path) = &self.doc.path {
+                ui.add(
+                    Label::new(
+                        RichText::new(path.file_name().unwrap_or_default().to_string_lossy())
+                            .color(MUTED),
+                    )
+                    .truncate(),
+                )
+                .on_hover_text(path.display().to_string());
+            }
+        });
+
+        let history = self.session.as_ref().map(Session::snapshot);
+        let state = history.as_ref().map_or(State::Closed, |h| h.state);
+        let idle = state == State::Closed;
+        let connected = state == State::Connected;
+        ui.horizontal(|ui| {
+            let (label, color, button) = match state {
+                State::Closed => ("Offline", MUTED, "Connect"),
+                State::Connecting => ("Connecting", ACCENT, "Cancel"),
+                State::Connected => ("Connected", GREEN, "Disconnect"),
+                State::Closing => ("Closing", MUTED, "Closing"),
+            };
+            ui.colored_label(color, label);
+            let width = (ui.available_width() - 121.).max(80.);
+            ui.add_enabled(
+                idle,
+                TextEdit::singleline(&mut self.doc.request.url)
+                    .desired_width(width)
+                    .font(TextStyle::Monospace)
+                    .hint_text("ws:// or wss://{{host}}"),
+            );
+            if idle {
+                if primary(ui, button).clicked() || execute {
+                    self.reset_session();
+                    self.session = Some(Session::start(
+                        rt,
+                        ui.ctx(),
+                        &self.doc.request,
+                        root,
+                        self.doc.path.as_deref(),
+                        selection,
+                    ));
+                }
+            } else if ui
+                .add_enabled(state != State::Closing, Button::new(button))
+                .clicked()
+            {
+                if let Some(session) = &self.session {
+                    session.disconnect();
+                }
+            }
+        });
+        if let Some(error) = self.error.clone() {
+            ui.horizontal_wrapped(|ui| {
+                if ui.small_button("Dismiss").clicked() {
+                    self.error = None;
+                }
+                ui.colored_label(RED, error);
+            });
+        }
+
+        let height = ui.available_height();
+        TopBottomPanel::bottom("ws-events")
+            .resizable(true)
+            .default_height(height * 0.46)
+            .height_range(110.0..=(height - 158.).max(110.))
+            .frame(Frame::new().fill(BG).inner_margin(6))
+            .show_inside(ui, |ui| self.events(ui, history.as_ref()));
+        CentralPanel::default()
+            .frame(Frame::new())
+            .show_inside(ui, |ui| {
+                let req = &mut self.doc.request;
+                ui.horizontal(|ui| {
+                    if tab(ui, "Message", !self.headers).clicked() {
+                        self.headers = false;
+                    }
+                    if tab(
+                        ui,
+                        &format!("Headers · {}", req.headers.len()),
+                        self.headers,
+                    )
+                    .clicked()
+                    {
+                        self.headers = true;
+                    }
+                    if !self.headers {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let send = ui.add_enabled_ui(connected, |ui| primary(ui, "Send")).inner;
+                            if connected && (send.clicked() || execute) {
+                                if let Some(session) = &self.session {
+                                    self.error = session
+                                        .send(&req.messages[req.selected])
+                                        .err()
+                                        .map(|e| e.to_string());
+                                }
+                            }
+                        });
+                    }
+                });
+                if self.headers {
+                    if !idle {
+                        ui.colored_label(MUTED, "Disconnect to edit handshake headers.");
+                    }
+                    ui.add_enabled_ui(idle, |ui| {
+                        ScrollArea::vertical()
+                            .id_salt("ws-headers")
+                            .show(ui, |ui| headers(ui, &mut req.headers));
+                    });
+                } else {
+                    composer(ui, req);
+                }
+            });
+        if let Some(event) = &self.detail {
+            let mut open = true;
+            Window::new("Event preview")
+                .open(&mut open)
+                .default_size([530., 300.])
+                .show(ui.ctx(), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(&event.label);
+                        if ui.button("Copy preview").clicked() {
+                            ui.ctx().copy_text(event.text.clone());
+                        }
+                    });
+                    ScrollArea::both().show(ui, |ui| {
+                        ui.monospace(&event.text);
+                    });
+                });
+            if !open {
+                self.detail = None;
+            }
+        }
+    }
+
+    fn events(&mut self, ui: &mut Ui, history: Option<&History>) {
+        ui.horizontal(|ui| {
+            section(ui, "EVENTS");
+            let count = history.map_or(0, |h| h.events.len());
+            ui.colored_label(MUTED, format!("{count} / {HISTORY_SIZE}"));
+            if let Some(history) = history {
+                if history.removed > 0 {
+                    ui.colored_label(MUTED, format!("{} older removed", history.removed));
+                }
+                if ui.small_button("Clear").clicked() {
+                    if let Some(session) = &self.session {
+                        session.clear();
+                    }
+                    self.detail = None;
+                }
+            }
+        });
+        let Some(history) = history else { return };
+        ScrollArea::vertical().stick_to_bottom(true).show_rows(
+            ui,
+            26.,
+            history.events.len(),
+            |ui, rows| {
+                for i in rows {
+                    let event = &history.events[i];
+                    let (kind, color) = match event.direction {
+                        Direction::In => ("RECV", GREEN),
+                        Direction::Out => ("SENT", BLUE),
+                        Direction::Info => ("INFO", MUTED),
+                        Direction::Error => ("ERROR", RED),
+                    };
+                    ui.horizontal(|ui| {
+                        ui.monospace(format!("{:7.2}s", event.elapsed.as_secs_f32()));
+                        ui.colored_label(color, kind);
+                        if !event.label.is_empty() {
+                            ui.colored_label(MUTED, &event.label);
+                        }
+                        let text = event
+                            .text
+                            .chars()
+                            .take(180)
+                            .collect::<String>()
+                            .replace(['\n', '\r'], " ");
+                        if ui
+                            .add(
+                                Label::new(
+                                    RichText::new(if text.is_empty() { "(empty)" } else { &text })
+                                        .monospace(),
+                                )
+                                .truncate()
+                                .sense(Sense::click()),
+                            )
+                            .on_hover_text("View event · up to 8 KiB")
+                            .clicked()
+                        {
+                            self.detail = Some(event.clone());
+                        }
+                    });
+                }
+            },
+        );
+    }
+}
+
+fn dialog(root: Option<&Path>) -> rfd::FileDialog {
+    let dialog = rfd::FileDialog::new().add_filter("WebSocket request", &["bru", "yml", "yaml"]);
+    if let Some(root) = root {
+        dialog.set_directory(root)
+    } else {
+        dialog
+    }
+}
+
+fn headers(ui: &mut Ui, headers: &mut Vec<Field>) {
+    let mut remove = None;
+    for (i, h) in headers.iter_mut().enumerate() {
+        ui.push_id(i, |ui| {
+            ui.horizontal(|ui| {
+                let width = (ui.available_width() - 84.).max(150.);
+                ui.checkbox(&mut h.enabled, "");
+                ui.add(
+                    TextEdit::singleline(&mut h.name)
+                        .desired_width(width * 0.36)
+                        .hint_text("Header"),
+                );
+                ui.add(
+                    TextEdit::singleline(&mut h.value)
+                        .desired_width(width * 0.64)
+                        .hint_text("Value or {{variable}}"),
+                );
+                if ui
+                    .small_button("×")
+                    .on_hover_text("Remove header")
+                    .clicked()
+                {
+                    remove = Some(i);
+                }
+            })
+        });
+    }
+    if let Some(i) = remove {
+        headers.remove(i);
+    }
+    if ui.button("+ Header").clicked() {
+        headers.push(Field::default());
+    }
+}
+
+fn composer(ui: &mut Ui, req: &mut Request) {
+    ui.horizontal_wrapped(|ui| {
+        ComboBox::from_id_salt("ws-message")
+            .selected_text(format!("{} / {}", req.selected + 1, req.messages.len()))
+            .show_ui(ui, |ui| {
+                for (i, p) in req.messages.iter().enumerate() {
+                    ui.selectable_value(&mut req.selected, i, format!("{}  {}", i + 1, p.name));
+                }
+            });
+        if ui.small_button("+").on_hover_text("Add message").clicked() {
+            req.selected = req.messages.len();
+            req.messages.push(Payload {
+                name: format!("message {}", req.selected + 1),
+                ..Default::default()
+            });
+        }
+        if ui
+            .add_enabled(req.messages.len() > 1, Button::new("−").small())
+            .on_hover_text("Remove message")
+            .clicked()
+        {
+            req.messages.remove(req.selected);
+            req.selected = req.selected.min(req.messages.len() - 1);
+        }
+        let msg = &mut req.messages[req.selected];
+        ui.push_id(req.selected, |ui| {
+            ui.add(
+                TextEdit::singleline(&mut msg.name)
+                    .desired_width(145.)
+                    .hint_text("Message name"),
+            );
+        });
+        ComboBox::from_id_salt("ws-kind")
+            .selected_text(&msg.kind)
+            .show_ui(ui, |ui| {
+                for kind in ["text", "json", "xml", "binary"] {
+                    ui.selectable_value(&mut msg.kind, kind.to_owned(), kind);
+                }
+            });
+        if msg.kind == "binary" {
+            ui.colored_label(MUTED, "Base64");
+        }
+    });
+    let msg = &mut req.messages[req.selected];
+    let hint = if msg.kind == "binary" {
+        "Base64 bytes, e.g. AAH/"
+    } else {
+        "Message or {{variable}}"
+    };
+    let size = ui.available_size();
+    ScrollArea::vertical()
+        .id_salt(("ws-body", req.selected))
+        .show(ui, |ui| {
+            ui.add(
+                TextEdit::multiline(&mut msg.data)
+                    .code_editor()
+                    .desired_width(f32::INFINITY)
+                    .min_size(vec2(0., (size.y - 10.).max(56.)))
+                    .hint_text(hint),
+            );
+        });
+}

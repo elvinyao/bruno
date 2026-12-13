@@ -1,0 +1,163 @@
+use anyhow::{bail, ensure, Context, Result};
+use bruno_files::Field;
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
+use tempfile::NamedTempFile;
+
+mod bru;
+mod yaml;
+
+#[derive(Clone, PartialEq, Debug)]
+pub(super) struct Payload {
+    pub name: String,
+    pub kind: String,
+    pub data: String,
+}
+
+impl Default for Payload {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            kind: "text".into(),
+            data: String::new(),
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub(super) struct Request {
+    pub name: String,
+    pub url: String,
+    pub headers: Vec<Field>,
+    pub vars: Vec<Field>,
+    pub messages: Vec<Payload>,
+    pub selected: usize,
+}
+
+impl Default for Request {
+    fn default() -> Self {
+        Self {
+            name: "Untitled WebSocket".into(),
+            url: String::new(),
+            headers: Vec::new(),
+            vars: Vec::new(),
+            messages: vec![Payload::default()],
+            selected: 0,
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Document {
+    pub(super) request: Request,
+    original: Request,
+    pub path: Option<PathBuf>,
+    source: String,
+}
+
+fn is_yaml(path: &Path) -> Result<bool> {
+    match path.extension().and_then(|s| s.to_str()) {
+        Some("bru") => Ok(false),
+        Some("yml" | "yaml") => Ok(true),
+        _ => bail!("Choose a .bru, .yml or .yaml file"),
+    }
+}
+
+fn parse(path: &Path, source: &str) -> Result<Request> {
+    let source = source.trim_start_matches('\u{feff}');
+    let mut request = if is_yaml(path)? {
+        yaml::parse(source)?
+    } else {
+        bru::parse(source)?
+    };
+    if request.messages.is_empty() {
+        request.messages.push(Payload::default());
+    }
+    Ok(request)
+}
+
+fn regular_file(path: &Path) -> Result<fs::Metadata> {
+    let meta = fs::symlink_metadata(path)?;
+    ensure!(meta.is_file(), "Expected a regular request file");
+    Ok(meta)
+}
+
+impl Document {
+    pub fn open(path: &Path) -> Result<Self> {
+        regular_file(path)?;
+        let source = fs::read_to_string(path)?;
+        let request = parse(path, &source)?;
+        Ok(Self {
+            original: request.clone(),
+            request,
+            path: Some(path.to_owned()),
+            source,
+        })
+    }
+
+    pub fn dirty(&self) -> bool {
+        self.original != self.request
+    }
+
+    pub fn save(&mut self, path: &Path) -> Result<()> {
+        let create = self.path.is_none();
+        ensure!(
+            create || self.path.as_deref() == Some(path),
+            "Request path changed"
+        );
+        if !create && !self.dirty() {
+            return Ok(());
+        }
+        let req = &self.request;
+        ensure!(!req.name.trim().is_empty(), "Enter a request name");
+        ensure!(
+            req.headers.iter().all(|h| !h.name.trim().is_empty()),
+            "Enter a name for each header"
+        );
+        let source = self.source.trim_start_matches('\u{feff}');
+        let mut output = if is_yaml(path)? {
+            yaml::render(source, &self.original, req)?
+        } else {
+            bru::render(source, &self.original, req)?
+        };
+        if self.source.starts_with('\u{feff}') {
+            output.insert(0, '\u{feff}');
+        }
+        ensure!(
+            parse(path, &output)? == *req,
+            "Edit would change the request on reload"
+        );
+
+        let mut tmp = NamedTempFile::new_in(path.parent().context("Missing parent directory")?)?;
+        tmp.write_all(output.as_bytes())?;
+        tmp.as_file().sync_all()?;
+        if create {
+            tmp.persist_noclobber(path)
+                .map_err(|e| e.error)
+                .context("Could not create WebSocket request")?;
+        } else {
+            // Coordinate with other native editors and recheck after staging.
+            #[cfg(unix)]
+            let _lock = {
+                let dir = fs::File::open(path.parent().unwrap())?;
+                dir.lock()?;
+                dir
+            };
+            let meta = regular_file(path)?;
+            ensure!(!meta.permissions().readonly(), "File is read-only");
+            ensure!(
+                fs::read(path)? == self.source.as_bytes(),
+                "File changed on disk. Reopen before saving."
+            );
+            tmp.as_file().set_permissions(meta.permissions())?;
+            tmp.persist(path).map_err(|e| e.error)?;
+        }
+        self.original = req.clone();
+        self.source = output;
+        self.path = Some(path.to_owned());
+        Ok(())
+    }
+}

@@ -4,6 +4,7 @@ mod app;
 mod editor;
 mod engine;
 mod graphql;
+mod grpc;
 mod network;
 mod oauth2;
 mod query;
@@ -14,6 +15,7 @@ mod sse;
 mod theme;
 mod uploads;
 mod workspace;
+mod ws;
 
 use eframe::egui;
 

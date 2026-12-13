@@ -104,9 +104,45 @@ impl Tab {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Requests,
+    WebSocket,
+    Grpc,
+    Git,
+}
+
+pub(crate) enum FileAction {
+    Open(PathBuf),
+    Save(PathBuf),
+}
+
+enum Opened {
+    Request(Box<Document>),
+    WebSocket(Box<crate::ws::Document>),
+    Grpc(Box<crate::grpc::Document>),
+}
+
+impl Opened {
+    fn read(path: &Path) -> Result<Self> {
+        match Document::open(path) {
+            Ok(doc) => Ok(Self::Request(Box::new(doc))),
+            Err(bruno_files::Error::WebSocket) => {
+                Ok(Self::WebSocket(Box::new(crate::ws::Document::open(path)?)))
+            }
+            Err(bruno_files::Error::Grpc) => {
+                Ok(Self::Grpc(Box::new(crate::grpc::Document::open(path)?)))
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+
 enum Event {
     Scan(u64, PathBuf, Result<Tree>),
-    Opened(PathBuf, Result<Box<Document>>),
+    Opened(PathBuf, Result<Opened>),
+    SocketSaved(Result<Box<crate::ws::Document>>),
+    GrpcSaved(Result<Box<crate::grpc::Document>>),
     Saved(u64, Result<Box<Document>>),
     Response(u64, u64, Result<Reply>),
     Schema(u64, u64, String, Result<Schema>),
@@ -131,7 +167,9 @@ pub struct App {
     selection: Selection,
     sidebar: Sidebar,
     git: Option<GitPanel>,
-    show_git: bool,
+    page: Page,
+    ws: crate::ws::Workspace,
+    grpc: crate::grpc::Workspace,
     runner: Option<Runner>,
     network: Option<crate::network::Editor>,
     scan: Option<u64>,
@@ -161,7 +199,9 @@ impl App {
             selection: Selection::default(),
             sidebar: Sidebar::default(),
             git: None,
-            show_git: false,
+            page: Page::Requests,
+            ws: Default::default(),
+            grpc: Default::default(),
             runner: None,
             network: None,
             scan: None,
@@ -236,7 +276,7 @@ impl App {
                                     self.error = Some(e.to_string());
                                     continue;
                                 }
-                                if self.root.is_some() || self.tabs.iter().any(|tab| tab.dirty) {
+                                if self.root.is_some() || self.has_drafts() {
                                     self.clear_tabs();
                                 }
                                 self.sidebar = Sidebar::default();
@@ -248,7 +288,7 @@ impl App {
                                     .unwrap_or_default();
                                 self.root = Some(path);
                                 self.git = None;
-                                self.show_git = false;
+
                                 self.store();
                             }
                             self.sidebar.replace(tree);
@@ -259,28 +299,38 @@ impl App {
                 Event::Opened(path, result) => {
                     self.file_pending = false;
                     match result {
-                        Ok(doc) => self.open_document(path, *doc),
+                        Ok(Opened::Request(doc)) => {
+                            self.page = Page::Requests;
+                            self.open_document(path, *doc);
+                        }
+                        Ok(Opened::WebSocket(doc)) => {
+                            self.page = Page::WebSocket;
+                            self.ws.open(doc);
+                        }
+                        Ok(Opened::Grpc(doc)) => {
+                            self.page = Page::Grpc;
+                            self.grpc.open(*doc);
+                        }
                         Err(error) => self.error = Some(format!("{} — {error:#}", path.display())),
                     }
                 }
+                Event::SocketSaved(result) => {
+                    let saved = result.map(|doc| self.ws.doc = *doc);
+                    self.after_save(ctx, saved);
+                }
+                Event::GrpcSaved(result) => {
+                    let saved = result.map(|doc| self.grpc.doc = *doc);
+                    self.after_save(ctx, saved);
+                }
                 Event::Saved(id, result) => {
-                    self.file_pending = false;
-                    match result {
-                        Ok(doc) => {
-                            if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
-                                tab.request.name.clone_from(&doc.request.name);
-                                tab.file = Some((doc.path().to_owned(), *doc));
-                                tab.dirty = false;
-                            }
-                            if let Some(root) = self.root.clone() {
-                                self.scan(ctx, root);
-                            }
-                            if let Some(git) = &mut self.git {
-                                git.refresh();
-                            }
+                    let saved = result.map(|doc| {
+                        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
+                            tab.request.name.clone_from(&doc.request.name);
+                            tab.file = Some((doc.path().to_owned(), *doc));
+                            tab.dirty = false;
                         }
-                        Err(error) => self.error = Some(format!("Save failed — {error:#}")),
-                    }
+                    });
+                    self.after_save(ctx, saved);
                 }
                 Event::Schema(tab_id, job, url, result) => {
                     if let Some(tab) = self.tabs.iter_mut().find(|tab| {
@@ -306,7 +356,52 @@ impl App {
             }
         }
     }
+    fn after_save(&mut self, ctx: &egui::Context, saved: Result<()>) {
+        self.file_pending = false;
+        if let Err(error) = saved {
+            self.error = Some(format!("Save failed — {error:#}"));
+            return;
+        }
+        if let Some(root) = self.root.clone() {
+            self.scan(ctx, root);
+        }
+        if let Some(git) = &mut self.git {
+            git.refresh();
+        }
+    }
+
+    fn protocol_file(&mut self, ctx: &egui::Context, action: FileAction) {
+        let path = match action {
+            FileAction::Open(path) => return self.open(ctx, &path),
+            FileAction::Save(path) => path,
+        };
+        let ctx = ctx.clone();
+        let tx = self.tx.clone();
+        self.file_pending = true;
+        let finish = move |event| {
+            let _ = tx.send(event);
+            ctx.request_repaint();
+        };
+        if self.page == Page::WebSocket {
+            let mut doc = self.ws.doc.clone();
+            self.runtime.spawn_blocking(move || {
+                finish(Event::SocketSaved(doc.save(&path).map(|_| Box::new(doc))));
+            });
+        } else {
+            let mut doc = self.grpc.doc.clone();
+            self.runtime.spawn_blocking(move || {
+                finish(Event::GrpcSaved(doc.save(&path).map(|_| Box::new(doc))));
+            });
+        }
+    }
+
+    fn has_drafts(&self) -> bool {
+        self.ws.is_dirty() || self.grpc.dirty() || self.tabs.iter().any(|tab| tab.dirty)
+    }
+
     fn clear_tabs(&mut self) {
+        self.ws = Default::default();
+        self.grpc = Default::default();
         self.tabs.clear();
         self.new_tab();
     }
@@ -314,6 +409,8 @@ impl App {
     // A different dotenv may identify another account on the same host.
     fn reset_session(&mut self) -> Result<()> {
         self.engine = Engine::new()?;
+        self.ws.reset_session();
+        self.grpc.reset_call();
         for tab in &mut self.tabs {
             if let Some((_, task)) = tab.running.take() {
                 task.abort();
@@ -330,12 +427,12 @@ impl App {
         let id = self.next();
         self.tabs.push(Tab::new(id));
         self.active = self.tabs.len() - 1;
-        self.show_git = false;
+        self.page = Page::Requests;
     }
     fn open(&mut self, ctx: &egui::Context, path: &Path) {
-        self.show_git = false;
         let path = path.canonicalize().unwrap_or_else(|_| path.to_owned());
         if let Some(i) = self.tabs.iter().position(|t| t.path() == Some(&path)) {
+            self.page = Page::Requests;
             self.active = i;
             return;
         }
@@ -343,7 +440,7 @@ impl App {
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         self.runtime.spawn_blocking(move || {
-            let result = Document::open(&path).map(Box::new).map_err(Into::into);
+            let result = Opened::read(&path);
             let _ = tx.send(Event::Opened(path, result));
             ctx.request_repaint();
         });
@@ -491,7 +588,7 @@ impl App {
     fn confirm(&mut self, ctx: &egui::Context, action: Confirm) {
         let dirty = match action {
             Confirm::Close(i) => self.tabs[i].dirty,
-            _ => self.tabs.iter().any(|t| t.dirty),
+            _ => self.has_drafts(),
         };
         if dirty {
             self.confirm = Some(action)
@@ -522,15 +619,21 @@ impl App {
                 ui.spinner();
             }
             ui.separator();
-            if tab(ui, "Requests", !self.show_git).clicked() {
-                self.show_git = false;
+            for (page, label) in [
+                (Page::Requests, "Requests"),
+                (Page::WebSocket, "WebSocket"),
+                (Page::Grpc, "gRPC"),
+            ] {
+                if tab(ui, label, self.page == page).clicked() {
+                    self.page = page;
+                }
             }
             if let Some(root) = &self.root {
                 if ui.button("Runner").clicked() {
                     self.runner = Some(Runner::new(root, &self.sidebar.tree, &self.selection));
                 }
-                if tab(ui, "Git", self.show_git).clicked() && !self.show_git {
-                    self.show_git = true;
+                if tab(ui, "Git", self.page == Page::Git).clicked() && self.page != Page::Git {
+                    self.page = Page::Git;
                     if let Some(panel) = &mut self.git {
                         panel.refresh();
                     } else {
@@ -546,7 +649,7 @@ impl App {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let tab = &self.tabs[self.active];
-                if !self.show_git {
+                if self.page == Page::Requests {
                     if ui.add_enabled(tab.dirty, Button::new("Save")).clicked() {
                         if let Err(e) = self.save(ui.ctx()) {
                             self.error = Some(format!("{e:#}"));
@@ -625,13 +728,30 @@ impl App {
         }
     }
     fn content(&mut self, ui: &mut Ui) {
-        if self.show_git {
+        if self.page == Page::WebSocket {
+            self.ws
+                .show(ui, &self.runtime, self.root.as_deref(), &self.selection);
+            if let Some(action) = self.ws.file_action.take() {
+                self.protocol_file(ui.ctx(), action);
+            }
+            return;
+        }
+        if self.page == Page::Grpc {
+            self.grpc
+                .show(ui, &self.runtime, self.root.as_deref(), &self.selection);
+            if let Some(action) = self.grpc.file_action.take() {
+                self.protocol_file(ui.ctx(), action);
+            }
+            return;
+        }
+        if self.page == Page::Git {
+            let dirty = self.has_drafts();
             if let Some(git) = &mut self.git {
-                git.has_drafts = self.tabs.iter().any(|tab| tab.dirty);
+                git.has_drafts = dirty;
                 if git.show(ui) {
                     self.selection.modules = false;
                     self.clear_tabs();
-                    self.show_git = true;
+                    self.page = Page::Git;
                     if let Err(error) = self.reset_session() {
                         self.error = Some(error.to_string());
                     }
@@ -701,7 +821,7 @@ impl App {
             self.choose(ctx);
         } else if pressed(Key::N) {
             self.new_tab();
-        } else if !self.show_git {
+        } else if self.page == Page::Requests {
             if pressed(Key::S) && self.tabs[self.active].dirty {
                 if let Err(e) = self.save(ctx) {
                     self.error = Some(format!("{e:#}"));
@@ -728,7 +848,7 @@ impl eframe::App for App {
         if ctx.input(|i| i.viewport().close_requested())
             && !self.quitting
             && !self.file_pending
-            && self.tabs.iter().any(|t| t.dirty)
+            && self.has_drafts()
         {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.confirm = Some(Confirm::Quit);
@@ -771,7 +891,7 @@ impl eframe::App for App {
         if self.file_pending {
             return;
         }
-        if !self.show_git {
+        if self.page != Page::Git {
             SidePanel::left("files")
                 .resizable(true)
                 .default_width(236.)
