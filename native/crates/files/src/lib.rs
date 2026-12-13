@@ -16,7 +16,7 @@ use tempfile::NamedTempFile;
 
 pub use scope::{
     read_active_dotenv, read_collection, read_dotenv, read_environment, read_inheritance,
-    read_scope, Scope,
+    read_scope, valid_dotenv_name, Scope,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -50,6 +50,8 @@ fn check_protocol(kind: &str) -> Result<()> {
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Field {
+    /// Bruno description on request headers, query or path parameters.
+    pub description: String,
     pub name: String,
     pub value: String,
     pub enabled: bool,
@@ -58,6 +60,7 @@ pub struct Field {
 impl Default for Field {
     fn default() -> Self {
         Self {
+            description: String::new(),
             name: String::new(),
             value: String::new(),
             enabled: true,

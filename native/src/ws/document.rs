@@ -71,6 +71,7 @@ impl Request {
         self.auth = auth_keys(mode)
             .iter()
             .map(|&name| Field {
+                description: String::new(),
                 name: name.into(),
                 value: if name == "placement" {
                     "header".into()

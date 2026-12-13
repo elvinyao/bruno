@@ -554,14 +554,10 @@ fn load_scopes(
             let fields = bruno_files::read_environment(&env_path)?;
             state.env.extend(pairs(&fields));
         }
-        let dotenv = selection.dotenv.as_deref().unwrap_or(".env");
-        if selection.dotenv.is_some() || root.join(dotenv).try_exists()? {
-            let fields = bruno_files::read_active_dotenv(root, dotenv)?;
-            for (key, value) in pairs(&fields) {
-                let name = format!("process.env.{key}");
-                state.vars.insert(name.clone(), value.clone());
-                local.insert(name, value);
-            }
+        for (key, value) in pairs(&selection.dotenv_fields(root)?) {
+            let name = format!("process.env.{key}");
+            state.vars.insert(name.clone(), value.clone());
+            local.insert(name, value);
         }
     }
     for (index, scope) in scopes.iter().enumerate() {
@@ -682,16 +678,19 @@ mod tests {
                 .into(),
             assertions: vec![
                 Field {
+                    description: String::new(),
                     name: "res.status".into(),
                     value: "eq 200".into(),
                     enabled: true,
                 },
                 Field {
+                    description: String::new(),
                     name: "res.body.id".into(),
                     value: "eq 7".into(),
                     enabled: true,
                 },
                 Field {
+                    description: String::new(),
                     name: "res.status".into(),
                     value: "eq 500".into(),
                     enabled: false,
@@ -737,6 +736,7 @@ mod tests {
         for format in ["bru", "yml"] {
             let path = dir.path().join(format!("form.{format}"));
             let field = Field {
+                description: String::new(),
                 name: "tag".into(),
                 value: "one".into(),
                 enabled: true,
@@ -851,7 +851,7 @@ mod tests {
         crate::query::from_table(&mut doc.request);
         doc.save()?;
         let doc = Document::open(&file)?;
-        let server = tokio::spawn(async move {
+        async fn receive(listener: &TcpListener) -> Result<String> {
             let (mut socket, _) = listener.accept().await?;
             let mut lines = BufReader::new(&mut socket).lines();
             let mut received = String::new();
@@ -867,6 +867,9 @@ mod tests {
             );
             socket.write_all(reply.as_bytes()).await?;
             Ok::<_, anyhow::Error>(received)
+        }
+        let server = tokio::spawn(async move {
+            Ok::<_, anyhow::Error>((receive(&listener).await?, receive(&listener).await?))
         });
         let selection = Selection {
             environment: Some("Local.bru".into()),
@@ -882,7 +885,16 @@ mod tests {
                 selection.clone(),
             )
             .await?;
-        let received = server.await??;
+        fs::remove_file(root.join(".env.alice"))?;
+        let missing = engine
+            .send(doc.request, Some(root.into()), Some(file), selection)
+            .await?;
+        let (received, after_removal) = server.await??;
+        assert!(!missing.failed, "{}", missing.report);
+        assert!(
+            after_removal.contains("Bearer {{process.env.USER}}"),
+            "{after_removal}"
+        );
         assert!(
             received.starts_with("GET /ping?a=42 HTTP/1.1\n"),
             "{received}"
@@ -900,13 +912,6 @@ mod tests {
         engine.session.lock().unwrap().apply(&mut next);
         assert_eq!(next.vars["value"], "pong");
         assert!(!next.vars.contains_key("process.env.USER"));
-        fs::remove_file(root.join(".env.alice"))?;
-        let err = engine
-            .send(doc.request, Some(root.into()), Some(file), selection)
-            .await
-            .err()
-            .context("unexpected success")?;
-        assert!(err.downcast_ref::<bruno_files::Error>().is_some(), "{err}");
         Ok(())
     }
 }

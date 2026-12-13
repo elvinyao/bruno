@@ -211,6 +211,7 @@ impl Panel {
 
 fn field(key: &str, value: &str) -> Field {
     Field {
+        description: String::new(),
         name: key.into(),
         value: value.into(),
         enabled: true,

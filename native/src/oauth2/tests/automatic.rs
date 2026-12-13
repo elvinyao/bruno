@@ -10,6 +10,7 @@ fn request(base: &str, grant: &str, extra: &[(&str, &str)]) -> Request {
     .into_iter()
     .chain(extra.iter().copied())
     .map(|(name, value)| Field {
+        description: String::new(),
         name: name.into(),
         value: value.into(),
         enabled: true,

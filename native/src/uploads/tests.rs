@@ -62,6 +62,7 @@ async fn roundtrip_to_loopback_and_replay_uploads() -> Result<()> {
                 url: format!("http://{}/upload", listener.local_addr()?),
                 body_type: mode.into(),
                 vars: vec![Field {
+                    description: String::new(),
                     name: "title".into(),
                     value: "冬".into(),
                     enabled: true,
@@ -72,6 +73,7 @@ async fn roundtrip_to_loopback_and_replay_uploads() -> Result<()> {
                 request.binary = vec![binary("ignored", false), binary("first.bin", true)];
             } else {
                 request.headers.push(Field {
+                    description: String::new(),
                     name: "Content-Type".into(),
                     value: "multipart/form-data; boundary=stale".into(),
                     enabled: true,

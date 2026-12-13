@@ -8,6 +8,7 @@ pub(super) fn panel(ui: &mut Ui, fields: &mut Vec<Field>) -> bool {
     Grid::new("oauth1").show(ui, |ui| {
         for &name in OAUTH1_FIELDS {
             let mut missing = Field {
+                description: String::new(),
                 name: name.into(),
                 ..Default::default()
             };

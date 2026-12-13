@@ -10,6 +10,29 @@ fn split_url(url: &str) -> (&str, Option<&str>, &str) {
     }
 }
 
+// URL and bulk edits carry no descriptions. Match duplicate names in order,
+// preferring an exact value when a user removes one of two duplicate keys.
+pub fn preserve_descriptions(previous: &[Field], edits: &mut [Field]) {
+    let mut by_name = std::collections::HashMap::<&str, Vec<&Field>>::new();
+    for field in previous.iter().filter(|field| field.enabled) {
+        by_name.entry(&field.name).or_default().push(field);
+    }
+    for field in edits {
+        if let Some(rows) = by_name
+            .get_mut(field.name.as_str())
+            .filter(|rows| !rows.is_empty())
+        {
+            let index = rows
+                .iter()
+                .position(|old| old.value == field.value)
+                .unwrap_or(0);
+            field
+                .description
+                .clone_from(&rows.remove(index).description);
+        }
+    }
+}
+
 pub fn from_url(req: &mut Request) {
     let (_, query, _) = split_url(&req.url);
     let mut rows = Vec::new();
@@ -20,11 +43,13 @@ pub fn from_url(req: &mut Request) {
     {
         let (name, value) = part.split_once('=').unwrap_or((part, ""));
         rows.push(Field {
+            description: String::new(),
             name: name.into(),
             value: value.into(),
             enabled: true,
         });
     }
+    preserve_descriptions(&req.params, &mut rows);
     rows.extend(req.params.drain(..).filter(|row| !row.enabled));
     req.params = rows;
 }
@@ -70,6 +95,21 @@ pub fn on_open(req: &mut Request) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn descriptions_survive_url_edits() {
+        let mut req = Request {
+            url: "https://example.org?a=1&a=2&b=old".into(),
+            ..Default::default()
+        };
+        from_url(&mut req);
+        req.params[1].description = "second".into();
+        req.params[2].description = "third".into();
+        req.url = "https://example.org?a=2&b=new".into();
+        from_url(&mut req);
+        assert_eq!(req.params[0].description, "second");
+        assert_eq!(req.params[1].description, "third");
+    }
+
     #[test]
     fn duplicates_and_disabled_query_rows() {
         let mut req = Request {

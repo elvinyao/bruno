@@ -30,6 +30,7 @@ pub(super) fn read(node: &Value) -> Result<Vec<Field>> {
     let mut fields = vec![];
     let mut push = |name: &str, value: String| {
         fields.push(Field {
+            description: String::new(),
             name: name.into(),
             value,
             enabled: true,

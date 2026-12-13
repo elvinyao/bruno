@@ -370,11 +370,8 @@ impl Setup {
                     &root.join("environments").join(name),
                 )?));
             }
-            let filename = self.selection.dotenv.as_deref().unwrap_or(".env");
-            if self.selection.dotenv.is_some() || root.join(filename).try_exists()? {
-                for (name, value) in pairs(&bruno_files::read_active_dotenv(root, filename)?) {
-                    state.vars.insert(format!("process.env.{name}"), value);
-                }
+            for (name, value) in pairs(&self.selection.dotenv_fields(root)?) {
+                state.vars.insert(format!("process.env.{name}"), value);
             }
             scopes = match self.path.as_deref() {
                 Some(path) => bruno_files::read_inheritance(root, path)?,

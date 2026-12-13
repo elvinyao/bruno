@@ -85,16 +85,15 @@ impl Collection {
                     state.env.insert(field.name, field.value);
                 }
             }
-            let dotenv = self.selection.dotenv.as_deref().unwrap_or(".env");
-            if self.selection.dotenv.is_some() || root.join(dotenv).try_exists()? {
-                for field in bruno_files::read_active_dotenv(root, dotenv)?
-                    .into_iter()
-                    .filter(|f| f.enabled)
-                {
-                    state
-                        .vars
-                        .insert(format!("process.env.{}", field.name), field.value);
-                }
+            for field in self
+                .selection
+                .dotenv_fields(root)?
+                .into_iter()
+                .filter(|f| f.enabled)
+            {
+                state
+                    .vars
+                    .insert(format!("process.env.{}", field.name), field.value);
             }
         }
         Ok(state)

@@ -9,14 +9,14 @@ use crate::{
     GitPanel,
 };
 
-const BG: Color32 = Color32::from_rgb(24, 26, 31);
-const SIDEBAR: Color32 = Color32::from_rgb(29, 31, 37);
-const LINE: Color32 = Color32::from_rgb(49, 53, 61);
-const MUTED: Color32 = Color32::from_rgb(154, 162, 177);
-const INK: Color32 = Color32::from_rgb(221, 225, 232);
-const ACCENT: Color32 = Color32::from_rgb(251, 148, 70);
-const GREEN: Color32 = Color32::from_rgb(134, 212, 165);
-const RED: Color32 = Color32::from_rgb(246, 144, 142);
+const BG: Color32 = Color32::from_rgb(255, 255, 255);
+const SIDEBAR: Color32 = Color32::from_rgb(248, 248, 248);
+const LINE: Color32 = Color32::from_rgb(230, 230, 230);
+const MUTED: Color32 = Color32::from_rgb(116, 116, 116);
+const INK: Color32 = Color32::from_rgb(51, 51, 51);
+const ACCENT: Color32 = Color32::from_rgb(184, 93, 9);
+const GREEN: Color32 = Color32::from_rgb(0, 120, 54);
+const RED: Color32 = Color32::from_rgb(180, 35, 44);
 
 fn pane(ui: &mut Ui, rect: Rect, id: &str) -> Ui {
     let mut child = ui.new_child(
@@ -47,7 +47,7 @@ impl GitPanel {
                 .layout(Layout::top_down(Align::Min)),
         );
         body.visuals_mut().override_text_color = Some(INK);
-        body.visuals_mut().selection.bg_fill = Color32::from_rgb(103, 66, 44);
+        body.visuals_mut().selection.bg_fill = Color32::from_rgb(234, 240, 251);
         body.painter().rect_filled(rect, 0, BG);
         let busy = self.job.is_some();
         let status = self.status.clone();
@@ -360,13 +360,13 @@ impl GitPanel {
                             {
                                 (MUTED, BG)
                             } else if line.starts_with('+') {
-                                (GREEN, Color32::from_rgb(28, 51, 43))
+                                (GREEN, Color32::from_rgb(228, 248, 233))
                             } else if line.starts_with('-') {
-                                (RED, Color32::from_rgb(58, 35, 41))
+                                (RED, Color32::from_rgb(255, 235, 236))
                             } else if line.starts_with("@@") {
                                 (
-                                    Color32::from_rgb(145, 183, 235),
-                                    Color32::from_rgb(32, 42, 58),
+                                    Color32::from_rgb(28, 88, 175),
+                                    Color32::from_rgb(233, 241, 254),
                                 )
                             } else {
                                 (INK, BG)
@@ -414,7 +414,7 @@ fn file_row(ui: &mut Ui, file: &File, selected: bool, ready: bool) -> Option<Act
     };
     if selected || response.hovered() {
         let fill = if selected {
-            Color32::from_rgb(65, 49, 43)
+            Color32::from_rgb(247, 237, 224)
         } else {
             LINE
         };

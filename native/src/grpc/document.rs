@@ -69,6 +69,7 @@ impl Request {
         self.auth_fields = auth_keys(mode)
             .iter()
             .map(|&name| bruno_files::Field {
+                description: String::new(),
                 name: name.into(),
                 value: if name == "placement" {
                     "header".into()
@@ -86,6 +87,7 @@ impl Request {
             field.enabled = true;
         } else {
             self.auth_fields.push(bruno_files::Field {
+                description: String::new(),
                 name: name.into(),
                 value,
                 enabled: true,

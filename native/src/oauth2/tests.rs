@@ -85,6 +85,7 @@ async fn inherited_client_credentials_refresh_and_placement() -> Result<()> {
         ..Default::default()
     };
     req.vars.push(Field {
+        description: String::new(),
         name: "base".into(),
         value: base,
         enabled: true,
@@ -180,6 +181,7 @@ auth:oauth2 {
     let req = Request {
         url: format!("{base}/resource?session=replace&keep=1"),
         vars: vec![Field {
+            description: String::new(),
             name: "provider".into(),
             value: base,
             enabled: true,
@@ -269,6 +271,7 @@ async fn declined_or_cancelled_browser_flow_releases_listener_and_slot() -> Resu
         ("state", "synthetic"),
     ]
     .map(|(name, value)| Field {
+        description: String::new(),
         name: name.into(),
         value: value.into(),
         enabled: true,
@@ -320,11 +323,13 @@ async fn token_scope_and_error_handling() -> Result<()> {
     let mut fields = defaults();
     fields.extend([
         Field {
+            description: String::new(),
             name: "client_id".into(),
             value: "desktop".into(),
             enabled: true,
         },
         Field {
+            description: String::new(),
             name: "access_token_url".into(),
             value: "https://issuer.example.test/token".into(),
             enabled: true,
@@ -345,6 +350,7 @@ async fn token_scope_and_error_handling() -> Result<()> {
         .lock()?
         .is_none());
     fields.push(Field {
+        description: String::new(),
         name: "scope".into(),
         value: "other".into(),
         enabled: true,
@@ -377,12 +383,14 @@ async fn password_grant_roundtrip_and_runner_scope() -> Result<()> {
         ]
         .into_iter()
         .map(|(name, value)| Field {
+            description: String::new(),
             name: name.into(),
             value: value.into(),
             enabled: true,
         })
         .collect(),
         vars: vec![Field {
+            description: String::new(),
             name: "test_value".into(),
             value: "example+&".into(),
             enabled: true,

@@ -87,6 +87,7 @@ fn multipart_field(part: &MultipartField) -> Result<Field> {
         }
     };
     Ok(Field {
+        description: String::new(),
         name: part.name.clone(),
         enabled: part.enabled,
         value: with_type(value, &part.content_type)?,
@@ -126,6 +127,7 @@ pub(super) fn edit(
                 };
                 let name = original.get(slot).map_or("file", |f| f.name.as_str());
                 fields.push(Field {
+                    description: String::new(),
                     name: name.into(),
                     enabled: item.selected,
                     value: with_type(format!("@file({})", item.file_path), &item.content_type)?,

@@ -45,6 +45,7 @@ fn read_field(row: &Value) -> Result<Field> {
         value
     };
     Ok(Field {
+        description: String::new(),
         name: scalar(&row["name"], "")?,
         value: scalar(value, "")?,
         enabled: row["disabled"] != true,
@@ -53,6 +54,39 @@ fn read_field(row: &Value) -> Result<Field> {
 
 fn fields(v: &Value) -> Result<Vec<Field>> {
     list(v)?.iter().map(read_field).collect()
+}
+
+fn described_field(row: &Value) -> Result<Field> {
+    let mut field = read_field(row)?;
+    let description = &row["description"];
+    field.description = description
+        .as_str()
+        .or_else(|| description["content"].as_str())
+        .unwrap_or_default()
+        .to_owned();
+    Ok(field)
+}
+
+fn headers(v: &Value) -> Result<Vec<Field>> {
+    list(v)?.iter().map(described_field).collect()
+}
+
+// Keep the original representation, including format and extension keys on
+// rich descriptions. Empty strings preserve comments on the existing key.
+fn set_description(row: &mut Value, text: &str) -> Result<()> {
+    let description = &mut row["description"];
+    let target = if description.is_mapping() {
+        description
+            .get_mut("content")
+            .ok_or(Unsupported("unknown description object"))?
+    } else {
+        description
+    };
+    if !target.is_null() && !target.is_string() {
+        return Err(Unsupported("non-text description"));
+    }
+    *target = text.to_owned().into();
+    Ok(())
 }
 
 fn scripts(node: &Value) -> Result<[String; 3]> {
@@ -82,6 +116,7 @@ fn auth(v: &Value, default: &str) -> Result<(String, Vec<Field>)> {
         for (key, val) in mapping {
             if let Some(k) = key.as_str().filter(|k| auth_keys(&mode).contains(k)) {
                 fields.push(Field {
+                    description: String::new(),
                     name: k.into(),
                     value: if mode == "oauth1" && k == "privateKey" && val.is_mapping() {
                         oauth1::read_key(val)?
@@ -121,7 +156,12 @@ pub(super) fn scope(text: &str) -> Result<Scope> {
     let [pre_script, post_script, tests] = scripts(request)?;
     let (auth_type, auth) = auth(&request["auth"], "inherit")?;
     Ok(Scope {
-        headers: fields(&request["headers"])?,
+        docs: root["docs"]
+            .as_str()
+            .or_else(|| root["docs"]["content"].as_str())
+            .unwrap_or_default()
+            .into(),
+        headers: headers(&request["headers"])?,
         vars: fields(&request["variables"])?,
         auth_type,
         auth,
@@ -181,8 +221,8 @@ pub(super) fn request(text: &str) -> Result<Request> {
     let mut path_params = vec![];
     for row in list(&http["params"])? {
         match scalar(&row["type"], "query")?.as_str() {
-            "query" => params.push(read_field(row)?),
-            "path" => path_params.push(read_field(row)?),
+            "query" => params.push(described_field(row)?),
+            "path" => path_params.push(described_field(row)?),
             _ => return Err(Unsupported("unknown parameter type")),
         }
     }
@@ -212,6 +252,7 @@ pub(super) fn request(text: &str) -> Result<Request> {
         let operator = scalar(&row["operator"], "")?;
         let expected = scalar(&row["value"], "")?;
         assertions.push(Field {
+            description: String::new(),
             name: scalar(&row["expression"], "")?,
             value: format!("{operator} {expected}").trim_end().into(),
             enabled: row["disabled"] != true,
@@ -229,7 +270,7 @@ pub(super) fn request(text: &str) -> Result<Request> {
         name: scalar(&info["name"], "")?,
         method,
         url: scalar(&http["url"], "")?,
-        headers: fields(&http["headers"])?,
+        headers: headers(&http["headers"])?,
         params,
         path_params,
         assertions,
@@ -284,16 +325,20 @@ fn set_fields(node: &mut Value, kind: Option<&str>, old: &[Field], new: &[Field]
         return Ok(());
     }
     let (keep, extra) = align(old, new);
-    let mut keep = keep.into_iter();
+    let mut keep = old.iter().zip(keep);
     let mut rows = vec![];
     for mut row in list(node)?.iter().cloned() {
         if kind.is_some_and(|k| (k == "path") != (row["type"] == "path")) {
             rows.push(row);
             continue;
         }
-        match keep.next().ok_or(Invalid("inconsistent field list"))? {
+        let (before, retained) = keep.next().ok_or(Invalid("inconsistent field list"))?;
+        match retained {
             Some(f) => {
                 set_field(&mut row, f)?;
+                if before.description != f.description {
+                    set_description(&mut row, &f.description)?;
+                }
                 rows.push(row);
             }
             None if !simple(&row, &["type", "name", "value", "disabled"]) => {
@@ -308,6 +353,9 @@ fn set_fields(node: &mut Value, kind: Option<&str>, old: &[Field], new: &[Field]
         row["value"] = f.value.clone().into();
         if let Some(k) = kind {
             row["type"] = k.into();
+        }
+        if !f.description.is_empty() {
+            set_description(&mut row, &f.description)?;
         }
         if !f.enabled {
             row["disabled"] = true.into();

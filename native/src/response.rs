@@ -120,7 +120,7 @@ impl Body {
                     rect,
                     0,
                     if pos == cursor {
-                        Color32::from_rgb(99, 67, 33)
+                        Color32::from_rgb(255, 239, 179)
                     } else {
                         LIFT
                     },
@@ -181,7 +181,8 @@ impl Viewer {
         });
     }
     pub fn show(&mut self, ui: &mut Ui, reply: &Reply) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.;
             for (i, title) in ["Body", "Headers", "Tests & log"].iter().enumerate() {
                 if tab(ui, title, self.section == i).clicked() {
                     self.section = i
@@ -190,7 +191,7 @@ impl Viewer {
             if reply.failed {
                 ui.colored_label(RED, "Failed");
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.horizontal(|ui| {
                 ui.label(format!("{:.1} KiB", reply.raw.len() as f64 / 1024.));
                 ui.separator();
                 ui.label(format!("{} ms", reply.elapsed.as_millis()));

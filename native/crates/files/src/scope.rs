@@ -5,6 +5,7 @@ use std::collections::HashSet;
 /// and script order. No script is executed by this library.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Scope {
+    pub docs: String,
     pub vars: Vec<Field>,
     pub headers: Vec<Field>,
     pub auth_type: String,
@@ -127,15 +128,20 @@ pub fn read_environment(path: &Path) -> Result<Vec<Field>> {
     Ok(result)
 }
 
-/// Read just the caller's selected .env or .env.* file under root.
-pub fn read_active_dotenv(root: &Path, filename: &str) -> Result<Vec<Field>> {
-    if filename != ".env"
-        && !filename.strip_prefix(".env.").is_some_and(|s| {
+pub fn valid_dotenv_name(filename: &str) -> bool {
+    filename == ".env"
+        || filename.strip_prefix(".env.").is_some_and(|s| {
             !s.is_empty()
+                // Win32 strips trailing periods, potentially opening a different file.
+                && !(cfg!(windows) && s.ends_with('.'))
                 && s.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
         })
-    {
+}
+
+/// Read just the caller's selected .env or .env.* file under root.
+pub fn read_active_dotenv(root: &Path, filename: &str) -> Result<Vec<Field>> {
+    if !valid_dotenv_name(filename) {
         return Err(Invalid("invalid dotenv filename"));
     }
     read_dotenv(&root.join(filename))
@@ -210,6 +216,7 @@ pub fn read_dotenv(path: &Path) -> Result<Vec<Field>> {
             f.value = value;
         } else {
             fields.push(Field {
+                description: String::new(),
                 name: key.into(),
                 value,
                 enabled: true,

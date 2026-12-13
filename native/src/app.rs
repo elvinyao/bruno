@@ -1,3 +1,6 @@
+mod chrome;
+mod collection;
+mod environment;
 use crate::{
     editor::{self, Section},
     engine::{self, Engine},
@@ -70,6 +73,7 @@ impl Tab {
     }
     fn render_reply(&mut self, ui: &mut Ui) {
         ui.set_min_height(ui.available_height());
+        ui.set_min_width(ui.available_width());
         if self.stream.show(ui, self.running.is_some()) {
             return;
         }
@@ -82,17 +86,48 @@ impl Tab {
         }
         match &self.reply {
             None => {
-                ui.add_space(4.);
-                section(ui, "RESPONSE");
-                ui.add_space(ui.available_height() * 0.28);
-                ui.vertical_centered(|ui| {
-                    ui.colored_label(MUTED, "Send a request to view its response");
-                    ui.weak(if cfg!(target_os = "macos") {
-                        "Cmd + Enter"
-                    } else {
-                        "Ctrl + Enter"
-                    });
-                });
+                let area = ui.available_rect_before_wrap();
+                let center = area.center();
+                Icon::Send.paint(
+                    ui,
+                    center - vec2(0., area.height().min(480.) * 0.22),
+                    area.height().min(550.) * 0.26,
+                    EDGE,
+                );
+                let modifier = if cfg!(target_os = "macos") {
+                    "Cmd"
+                } else {
+                    "Ctrl"
+                };
+                for (i, (label, key)) in [
+                    ("Send Request", "Enter"),
+                    ("New Request", "N"),
+                    ("Edit Environments", "E"),
+                ]
+                .iter()
+                .enumerate()
+                {
+                    let p = center
+                        + vec2(
+                            0.,
+                            area.height().min(470.) * 0.025
+                                + i as f32 * area.height().min(500.) * 0.07,
+                        );
+                    ui.painter().text(
+                        p - vec2(8., 0.),
+                        Align2::RIGHT_CENTER,
+                        label,
+                        FontId::proportional(13.),
+                        INK,
+                    );
+                    ui.painter().text(
+                        p + vec2(8., 0.),
+                        Align2::LEFT_CENTER,
+                        format!("{modifier} + {key}"),
+                        FontId::proportional(13.),
+                        INK,
+                    );
+                }
             }
             Some(Err(e)) => {
                 ScrollArea::vertical().show(ui, |ui| {
@@ -106,6 +141,7 @@ impl Tab {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
+    Overview,
     Requests,
     WebSocket,
     Grpc,
@@ -139,6 +175,7 @@ impl Opened {
 }
 
 enum Event {
+    Files(u64, std::io::Result<environment::Files>),
     Scan(u64, PathBuf, Result<Tree>),
     Opened(PathBuf, Result<Opened>),
     SocketSaved(Result<Box<crate::ws::Document>>),
@@ -156,6 +193,12 @@ enum Confirm {
 }
 
 pub struct App {
+    logo: TextureHandle,
+    hide_sidebar: bool,
+    stacked: bool,
+    collection_section: collection::Section,
+    monitor: environment::Monitor,
+    manager: Option<crate::dotenv::Manager>,
     runtime: Runtime,
     engine: Engine,
     tx: Sender<Event>,
@@ -188,6 +231,16 @@ impl App {
             .enable_all()
             .build()?;
         let mut app = Self {
+            logo: ctx.load_texture(
+                "Bruno",
+                ColorImage::from_rgba_unmultiplied([64, 64], LOGO),
+                TextureOptions::LINEAR,
+            ),
+            hide_sidebar: false,
+            stacked: false,
+            collection_section: Default::default(),
+            monitor: Default::default(),
+            manager: None,
             runtime,
             engine: Engine::new()?,
             tx,
@@ -268,6 +321,7 @@ impl App {
     fn receive(&mut self, ctx: &egui::Context) {
         while let Ok(event) = self.rx.try_recv() {
             match event {
+                Event::Files(id, result) => self.files_changed(id, result),
                 Event::Scan(id, path, result) if self.scan == Some(id) => {
                     self.scan = None;
                     match result {
@@ -289,9 +343,17 @@ impl App {
                                     .unwrap_or_default();
                                 self.root = Some(path);
                                 self.git = None;
-
+                                self.collection_section = Default::default();
+                                if self.tabs.len() == 1
+                                    && self.tabs[0].empty()
+                                    && self.page == Page::Requests
+                                {
+                                    self.page = Page::Overview;
+                                }
+                                self.monitor = Default::default();
                                 self.store();
                             }
+                            self.monitor.last = None;
                             self.sidebar.replace(tree);
                         }
                         Err(e) => self.error = Some(format!("{e:#}")),
@@ -401,7 +463,12 @@ impl App {
     }
 
     fn has_drafts(&self) -> bool {
-        self.ws.is_dirty() || self.grpc.dirty() || self.tabs.iter().any(|tab| tab.dirty)
+        self.manager
+            .as_ref()
+            .is_some_and(crate::dotenv::Manager::dirty)
+            || self.ws.is_dirty()
+            || self.grpc.dirty()
+            || self.tabs.iter().any(|tab| tab.dirty)
     }
 
     fn clear_tabs(&mut self) {
@@ -414,6 +481,7 @@ impl App {
     // A different dotenv may identify another account on the same host.
     fn reset_session(&mut self) -> Result<()> {
         self.engine = Engine::new()?;
+        self.runner = None;
         self.ws.reset_session();
         self.grpc.reset_call();
         for tab in &mut self.tabs {
@@ -617,141 +685,30 @@ impl App {
             self.confirm(ctx, Confirm::Switch(path));
         }
     }
-    fn toolbar(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            mark(ui);
-            ui.label(RichText::new("Bruno").size(19.).strong());
-            ui.add_space(16.);
-            if ui.button("Open collection").clicked() {
-                self.choose(ui.ctx());
-            }
-            if ui.button("+  New").clicked() {
-                self.new_tab();
-            }
-            if self.scan.is_some() {
-                ui.spinner();
-            }
-            ui.separator();
-            for (page, label) in [
-                (Page::Requests, "Requests"),
-                (Page::WebSocket, "WebSocket"),
-                (Page::Grpc, "gRPC"),
-            ] {
-                if tab(ui, label, self.page == page).clicked() {
-                    self.page = page;
-                }
-            }
-            if let Some(root) = &self.root {
-                if ui.button("Runner").clicked() {
-                    self.file_pending = true;
-                    let mut runner = Runner::new(root, &self.sidebar.tree, &self.selection);
-                    let tx = self.tx.clone();
-                    let ctx = ui.ctx().clone();
-                    self.runtime.spawn_blocking(move || {
-                        runner.check_protocols();
-                        let _ = tx.send(Event::Runner(runner));
-                        ctx.request_repaint();
-                    });
-                }
-                if tab(ui, "Git", self.page == Page::Git).clicked() && self.page != Page::Git {
-                    self.page = Page::Git;
-                    if let Some(panel) = &mut self.git {
-                        panel.refresh();
-                    } else {
-                        self.git = Some(GitPanel::new(root.clone()));
-                    }
-                }
-            }
-            if ui.button("Network").clicked() {
-                match crate::network::Editor::new(self.root.as_deref()) {
-                    Ok(editor) => self.network = Some(editor),
-                    Err(error) => self.error = Some(error.to_string()),
-                }
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let tab = &self.tabs[self.active];
-                if self.page == Page::Requests {
-                    if ui.add_enabled(tab.dirty, Button::new("Save")).clicked() {
-                        if let Err(e) = self.save(ui.ctx()) {
-                            self.error = Some(format!("{e:#}"));
-                        }
-                    } else if tab.dirty {
-                        ui.colored_label(ACCENT, "Edited");
-                    }
-                }
-            });
-        });
-    }
     fn side(&mut self, ui: &mut Ui) {
-        let Some(root) = self.root.as_ref() else {
-            section(ui, "COLLECTIONS");
-            ui.add_space(10.);
-            ui.colored_label(
-                MUTED,
-                "Open a Bruno folder to browse its requests and environments.",
-            );
-            if ui.button("Choose folder…").clicked() {
-                self.choose(ui.ctx());
-            }
-            return;
-        };
-        let previous = self.selection.clone();
         let current = match self.page {
             Page::WebSocket => self.ws.doc.path.as_deref(),
             Page::Grpc => self.grpc.doc.path.as_deref(),
-            _ => self.tabs[self.active].path(),
+            Page::Requests => self.tabs[self.active].path(),
+            _ => None,
         };
-        let action = self.sidebar.draw(ui, root, &mut self.selection, current);
-        match action {
+        match self.sidebar.draw(ui, self.root.as_deref(), current) {
             Some(Action::Open(path)) => self.open(ui.ctx(), &path),
-            Some(Action::Refresh) => self.scan(ui.ctx(), root.clone()),
             Some(Action::New) => self.new_tab(),
-            None => {}
-        }
-        if self.selection != previous {
-            match self.reset_session() {
-                Ok(()) => self.store(),
-                Err(error) => {
-                    self.selection = previous;
-                    self.error = Some(error.to_string());
+            Some(Action::Refresh) => {
+                if let Some(root) = &self.root {
+                    self.scan(ui.ctx(), root.clone());
                 }
             }
-        }
-    }
-    fn strip(&mut self, ui: &mut Ui) {
-        let mut close = None;
-        ScrollArea::horizontal().id_salt("strip").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                for (i, t) in self.tabs.iter().enumerate() {
-                    ui.push_id(t.id, |ui| {
-                        let title = format!(
-                            "{}  {}{}",
-                            t.request.method,
-                            t.request.name,
-                            if t.dirty { "  •" } else { "" }
-                        );
-                        let r = tab(ui, &title, self.active == i);
-                        if r.clicked() {
-                            self.active = i;
-                        }
-                        if r.middle_clicked()
-                            || ui
-                                .small_button("×")
-                                .on_hover_text("Close request")
-                                .clicked()
-                        {
-                            close = Some(i);
-                        }
-                    });
-                    ui.separator();
-                }
-            });
-        });
-        if let Some(i) = close {
-            self.confirm(ui.ctx(), Confirm::Close(i));
+            Some(Action::Choose) => self.choose(ui.ctx()),
+            None => {}
         }
     }
     fn content(&mut self, ui: &mut Ui) {
+        if self.page == Page::Overview {
+            self.overview(ui);
+            return;
+        }
         if self.page == Page::WebSocket {
             self.ws
                 .show(ui, &self.runtime, self.root.as_deref(), &self.selection);
@@ -786,28 +743,45 @@ impl App {
             }
             return;
         }
-        self.strip(ui);
-        ui.add_space(5.);
+
         let tab = &mut self.tabs[self.active];
+        let mut save = false;
         let send = ui
             .push_id(tab.id, |ui| {
                 let was_graphql = tab.request.body_type == "graphql";
-                let (edited, send) =
-                    editor::request_bar(ui, &mut tab.request, tab.running.is_some());
+                let (edited, send, clicked_save) =
+                    editor::request_bar(ui, &mut tab.request, tab.running.is_some(), tab.dirty);
+                save = clicked_save;
                 if !was_graphql && tab.request.body_type == "graphql" {
                     tab.section = Section::Body;
                 }
                 tab.dirty |= edited;
-                ui.add_space(4.);
+                ui.add_space(10.);
                 let height = ui.available_height();
-                TopBottomPanel::bottom("response-panel")
-                    .resizable(true)
-                    .default_height(height * 0.46)
-                    .height_range(118.0..=(height - 127.).max(118.))
-                    .frame(Frame::new().fill(BG).inner_margin(6))
-                    .show_inside(ui, |ui| tab.render_reply(ui));
+                let width = ui.available_width();
+                if self.stacked || width < 730. {
+                    TopBottomPanel::bottom("response-panel")
+                        .resizable(true)
+                        .default_height(height * 0.46)
+                        .height_range(118.0..=(height - 127.).max(118.))
+                        .frame(Frame::new().fill(BG).inner_margin(6))
+                        .show_inside(ui, |ui| tab.render_reply(ui));
+                } else {
+                    SidePanel::right("response-side")
+                        .resizable(true)
+                        .default_width(width * 0.54)
+                        .width_range(320.0..=(width - 335.))
+                        .frame(Frame::new().fill(BG).inner_margin(Margin {
+                            left: 16,
+                            ..Default::default()
+                        }))
+                        .show_inside(ui, |ui| tab.render_reply(ui));
+                }
                 CentralPanel::default()
-                    .frame(Frame::new())
+                    .frame(Frame::new().inner_margin(Margin {
+                        right: 22,
+                        ..Default::default()
+                    }))
                     .show_inside(ui, |ui| {
                         let mut oauth = crate::oauth2::Controls {
                             panel: &mut tab.oauth,
@@ -835,7 +809,11 @@ impl App {
             })
             .inner;
         let introspect = tab.graphql.take_fetch();
-        if send || introspect {
+        if save {
+            if let Err(err) = self.save(ui.ctx()) {
+                self.error = Some(format!("{err:#}"));
+            }
+        } else if send || introspect {
             self.send(ui.ctx(), false, introspect);
         }
     }
@@ -843,6 +821,11 @@ impl App {
         let pressed = |key| ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, key));
         if pressed(Key::O) {
             self.choose(ctx);
+        } else if pressed(Key::E) {
+            if self.root.is_some() {
+                self.page = Page::Overview;
+                self.collection_section = collection::Section::Environments;
+            }
         } else if pressed(Key::N) {
             self.new_tab();
         } else if self.page == Page::Requests {
@@ -866,6 +849,7 @@ fn is_yaml_collection(path: &Path) -> bool {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.receive(ctx);
+        self.check_files(ctx);
         if self.file_pending && ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         }
@@ -879,6 +863,7 @@ impl eframe::App for App {
         }
         let switching = self.git.as_ref().is_some_and(GitPanel::switching);
         if !switching
+            && self.manager.is_none()
             && self.runner.is_none()
             && self.network.is_none()
             && self.confirm.is_none()
@@ -895,8 +880,13 @@ impl eframe::App for App {
             });
             return;
         }
+        TopBottomPanel::bottom("status")
+            .frame(Frame::new().fill(RAIL))
+            .show(ctx, |ui| {
+                ui.add_enabled_ui(!switching, |ui| self.footer(ui));
+            });
         TopBottomPanel::top("toolbar")
-            .frame(Frame::new().fill(RAIL).inner_margin(10))
+            .frame(Frame::new().fill(RAIL))
             .show(ctx, |ui| {
                 ui.add_enabled_ui(!switching, |ui| self.toolbar(ui));
             });
@@ -915,20 +905,40 @@ impl eframe::App for App {
         if self.file_pending {
             return;
         }
-        if self.page != Page::Git {
+        if !self.hide_sidebar && self.page != Page::Git {
             SidePanel::left("files")
                 .resizable(true)
-                .default_width(236.)
-                .width_range(180.0..=310.0)
-                .frame(Frame::new().fill(RAIL).inner_margin(12))
+                .default_width(249.)
+                .width_range(208.0..=380.0)
+                .frame(Frame::new().fill(RAIL))
                 .show(ctx, |ui| self.side(ui));
         }
         if self.file_pending {
             return;
         }
+        let previous = self.selection.clone();
         CentralPanel::default()
-            .frame(Frame::new().fill(BG).inner_margin(12))
-            .show(ctx, |ui| self.content(ui));
+            .frame(Frame::new().fill(BG))
+            .show(ctx, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.;
+                ui.add_enabled_ui(!switching, |ui| {
+                    self.collection_bar(ui);
+                    self.strip(ui);
+                });
+                self.apply_selection(previous);
+                ui.spacing_mut().item_spacing.y = 6.;
+                Frame::new()
+                    .inner_margin(Margin::symmetric(16, 12))
+                    .show(ui, |ui| self.content(ui));
+            });
+        if let Some(manager) = &mut self.manager {
+            let previous = self.selection.clone();
+            if manager.show(ctx, &mut self.selection) {
+                self.manager = None;
+                self.monitor.last = None;
+            }
+            self.apply_selection(previous);
+        }
         if self.confirm.is_none()
             && self
                 .runner

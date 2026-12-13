@@ -19,50 +19,225 @@ pub enum Section {
     Settings,
 }
 
-fn table(ui: &mut Ui, rows: &mut Vec<Field>) -> bool {
-    let mut changed = false;
+#[derive(Default)]
+struct TableEdit {
+    data: bool,
+    description: bool,
+}
+
+impl TableEdit {
+    fn changed(&self) -> bool {
+        self.data || self.description
+    }
+}
+
+fn table(ui: &mut Ui, rows: &mut Vec<Field>, descriptions: bool) -> TableEdit {
+    let mut edit_result = TableEdit::default();
     let mut remove = None;
-    let width = (ui.available_width() - 78.).max(170.);
-    ui.horizontal(|ui| {
-        ui.add_space(24.);
-        ui.allocate_ui(vec2(width * 0.37, 20.), |ui| {
-            ui.set_min_width(width * 0.37);
-            section(ui, "NAME");
-        });
-        section(ui, "VALUE");
-    });
-    for (i, field) in rows.iter_mut().enumerate() {
-        ui.push_id(i, |ui| {
-            ui.horizontal(|ui| {
-                changed |= ui.checkbox(&mut field.enabled, "").changed();
-                changed |= ui
-                    .add(
-                        TextEdit::singleline(&mut field.name)
-                            .desired_width(width * 0.37 - 8.)
-                            .hint_text("Key"),
-                    )
+    let width = ui
+        .available_width()
+        .max(if descriptions { 324. } else { 265. });
+    let key_width = (width - 64.) * if descriptions { 0.23 } else { 0.4 };
+    let mut blank = Field::default();
+    let count = rows.len();
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        let (header, _) = ui.allocate_exact_size(vec2(width, 30.), Sense::hover());
+        let painter = ui.painter().clone();
+        painter.rect_filled(
+            header,
+            CornerRadius {
+                nw: 5,
+                ne: 5,
+                ..Default::default()
+            },
+            RAIL,
+        );
+        let key_x = header.left() + 30.;
+        let value_x = key_x + key_width;
+        let end = header.right() - 34.;
+        let description_x = if descriptions {
+            end - (width - 64.) * 0.32
+        } else {
+            end
+        };
+        let headings = [
+            (key_x, "Name"),
+            (value_x, "Value"),
+            (description_x, "Description"),
+        ];
+        for &(x, label) in &headings[..if descriptions { 3 } else { 2 }] {
+            painter.text(
+                pos2(x + 6., header.center().y),
+                Align2::LEFT_CENTER,
+                label,
+                FontId::proportional(13.),
+                MUTED,
+            );
+        }
+        let mut area = header;
+        for (i, field) in rows
+            .iter_mut()
+            .chain(std::iter::once(&mut blank))
+            .enumerate()
+        {
+            let (rect, _) = ui.allocate_exact_size(vec2(width, 34.), Sense::hover());
+            area = area.union(rect);
+            painter.hline(rect.x_range(), rect.top(), Stroke::new(1_f32, LIFT));
+            if i < count {
+                let checkbox =
+                    Rect::from_center_size(rect.left_center() + vec2(15., 0.), vec2(18., 20.));
+                edit_result.data |= ui
+                    .put(checkbox, Checkbox::without_text(&mut field.enabled))
                     .changed();
-                changed |= ui
-                    .add(
-                        TextEdit::singleline(&mut field.value)
-                            .desired_width(width * 0.63 - 8.)
-                            .hint_text("Value or {{variable}}"),
-                    )
-                    .changed();
-                if ui.small_button("×").on_hover_text("Remove row").clicked() {
+                let del =
+                    Rect::from_center_size(rect.right_center() - vec2(17., 0.), vec2(25., 26.));
+                let response = ui.interact(del, ui.id().with(("delete", i)), Sense::click());
+                Icon::Trash.paint(
+                    ui,
+                    del.center(),
+                    15.,
+                    if response.hovered() { RED } else { MUTED },
+                );
+                if response.on_hover_text("Remove row").clicked() {
                     remove = Some(i);
                 }
-            })
-        });
-    }
+            }
+            for (x, end, hint, value) in [
+                (key_x, value_x, "Name", &mut field.name),
+                (value_x, description_x, "Value", &mut field.value),
+                (description_x, end, "Description", &mut field.description),
+            ] {
+                if x >= end {
+                    continue;
+                }
+                let cell = Rect::from_x_y_ranges(x + 5. ..=end - 5., rect.y_range());
+                let edit = TextEdit::singleline(value)
+                    .id(ui.id().with((hint, i)))
+                    .frame(false)
+                    .margin(0.)
+                    .vertical_align(Align::Center)
+                    .hint_text(RichText::new(hint).color(Color32::from_gray(185)));
+                let response = ui.put(cell, edit);
+                if hint == "Description" {
+                    edit_result.description |= response.changed();
+                } else {
+                    edit_result.data |= response.changed();
+                }
+                if hint == "Description" && !value.is_empty() {
+                    response.on_hover_text(value.as_str());
+                }
+            }
+        }
+        if descriptions {
+            painter.vline(description_x, area.y_range(), Stroke::new(1_f32, LIFT));
+        }
+        for x in [value_x, end] {
+            painter.vline(x, area.y_range(), Stroke::new(1_f32, LIFT));
+        }
+        painter.rect_stroke(area, 6, Stroke::new(1_f32, LIFT), StrokeKind::Inside);
+    });
     if let Some(i) = remove {
         rows.remove(i);
-        changed = true;
+        edit_result.data = true;
     }
-    if ui.button("+  Add row").clicked() {
-        rows.push(Field::default());
-        changed = true;
+    if !blank.name.is_empty() || !blank.value.is_empty() || !blank.description.is_empty() {
+        rows.push(blank);
     }
+    edit_result
+}
+
+fn bulk(ui: &mut Ui, rows: &mut Vec<Field>) -> bool {
+    let id = ui.id().with("bulk");
+    let mut changed = false;
+    ui.allocate_ui_with_layout(
+        vec2(ui.available_width(), 24.),
+        Layout::right_to_left(Align::Center),
+        |ui| {
+            if ui
+                .link(RichText::new("Bulk Edit").size(12.).color(BLUE))
+                .clicked()
+            {
+                let text = rows
+                    .iter()
+                    .filter(|f| f.enabled)
+                    .map(|f| format!("{}: {}", f.name, f.value))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                ui.data_mut(|d| d.insert_temp(id, text));
+            }
+        },
+    );
+    let Some(mut text) = ui.data(|d| d.get_temp::<String>(id)) else {
+        return false;
+    };
+    let mut close = false;
+    let dialog = Modal::new(id).show(ui.ctx(), |ui| {
+        ui.set_width(435.);
+        ui.heading("Bulk Edit");
+        ui.weak("One enabled parameter per line. Disabled rows are kept.");
+        ui.add(
+            TextEdit::multiline(&mut text)
+                .code_editor()
+                .desired_width(f32::INFINITY)
+                .desired_rows(10)
+                .hint_text("name: value"),
+        );
+        let parsed: Option<Vec<Field>> = text
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| {
+                let (name, value) = l.split_once(':')?;
+                if name.trim().is_empty() {
+                    return None;
+                }
+                Some(Field {
+                    description: String::new(),
+                    name: name.trim().into(),
+                    value: value.strip_prefix(' ').unwrap_or(value).into(),
+                    enabled: true,
+                })
+            })
+            .collect();
+        if parsed.is_none() {
+            ui.colored_label(RED, "Enter a name and colon on each line.");
+        }
+        ui.horizontal(|ui| {
+            if ui.button("Cancel").clicked() {
+                close = true;
+            }
+            if ui
+                .add_enabled(parsed.is_some(), Button::new("Apply"))
+                .clicked()
+            {
+                if let Some(mut fields) = parsed {
+                    crate::query::preserve_descriptions(rows, &mut fields);
+                    let mut enabled = fields.into_iter();
+                    rows.retain_mut(|row| {
+                        if !row.enabled {
+                            return true;
+                        }
+                        if let Some(next) = enabled.next() {
+                            *row = next;
+                            true
+                        } else {
+                            false
+                        }
+                    });
+                    rows.extend(enabled);
+                    changed = true;
+                    close = true;
+                }
+            }
+        });
+    });
+    ui.data_mut(|d| {
+        if close || dialog.should_close() {
+            d.remove::<String>(id);
+        } else {
+            d.insert_temp(id, text);
+        }
+    });
     changed
 }
 
@@ -123,6 +298,7 @@ fn auth_panel(ui: &mut Ui, req: &mut Request, oauth: &mut crate::oauth2::Control
         req.auth = names
             .iter()
             .map(|&name| Field {
+                description: String::new(),
                 name: name.into(),
                 value: if name == "placement" {
                     "header".into()
@@ -181,39 +357,57 @@ pub fn editor(
     running: bool,
 ) -> bool {
     use Section::*;
-    ui.horizontal_wrapped(|ui| {
-        let tabs = [
-            (Params, "Params", req.params.len()),
-            (Headers, "Headers", req.headers.len()),
-            (Auth, "Auth", 0),
-            (
-                Body,
-                if req.body_type == "graphql" {
-                    "GraphQL"
-                } else {
-                    "Body"
-                },
-                0,
-            ),
-            (Vars, "Vars", 0),
-            (Pre, "Pre", 0),
-            (Post, "Post", 0),
-            (Assertions, "Assert", req.assertions.len()),
-            (Tests, "Tests", 0),
-            (Settings, "Settings", 0),
-        ];
-        for (s, title, count) in tabs {
-            let label = if count == 0 {
-                title.into()
+    let sections = [
+        (Params, "Params"),
+        (
+            Body,
+            if req.body_type == "graphql" {
+                "GraphQL"
             } else {
-                format!("{title}  {count}")
-            };
-            if tab(ui, &label, *selected == s).clicked() {
+                "Body"
+            },
+        ),
+        (Headers, "Headers"),
+        (Auth, "Auth"),
+        (Vars, "Vars"),
+        (Pre, "Script"),
+        (Assertions, "Assert"),
+        (Tests, "Tests"),
+        (Settings, "Settings"),
+    ];
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 18.;
+        let shown = if ui.available_width() >= 540. {
+            9
+        } else if ui.available_width() >= 350. {
+            6
+        } else {
+            4
+        };
+        for &(s, title) in &sections[..shown] {
+            if tab(ui, title, *selected == s || (s == Pre && *selected == Post)).clicked() {
                 *selected = s;
             }
         }
+        if shown < sections.len() {
+            let more = Icon::ChevronsRight.button(ui, "More request tabs");
+            Popup::menu(&more).width(140.).show(|ui| {
+                for &(s, title) in &sections[shown..] {
+                    ui.selectable_value(selected, s, title);
+                }
+            });
+            if let Some((_, title)) = sections[shown..].iter().find(|(s, _)| *s == *selected) {
+                ui.label(RichText::new(*title).color(ACCENT).size(12.));
+            }
+        }
     });
-    ui.separator();
+    ui.add_space(12.);
+    if matches!(selected, Pre | Post) {
+        ui.horizontal(|ui| {
+            ui.selectable_value(selected, Pre, "Pre Request");
+            ui.selectable_value(selected, Post, "Post Response");
+        });
+    }
     let mut edited = false;
     if *selected == Body {
         ui.horizontal_wrapped(|ui| {
@@ -251,21 +445,34 @@ pub fn editor(
             .show(ui, |ui| {
                 edited |= match selected {
                     Params => {
-                        section(ui, "QUERY");
-                        let changed = ui.push_id("query", |ui| table(ui, &mut req.params)).inner;
-                        if changed {
+                        ui.label(RichText::new("Query").color(MUTED).size(12.));
+                        ui.add_space(5.);
+                        let query = ui.push_id("query", |ui| {
+                            let mut edits = table(ui, &mut req.params, true);
+                            edits.data |= bulk(ui, &mut req.params);
+                            edits
+                        }).inner;
+                        if query.data {
                             crate::query::from_table(req);
                         }
-                        ui.separator();
-                        section(ui, "PATH");
-                        let path_changed = ui
-                            .push_id("path", |ui| table(ui, &mut req.path_params))
-                            .inner;
-                        changed || path_changed
+                        let path_changed = ui.push_id("path", |ui| {
+                            if req.path_params.is_empty() {
+                                CollapsingHeader::new("Path")
+                                    .show(ui, |ui| table(ui, &mut req.path_params, true).changed())
+                                    .body_returned.unwrap_or(false)
+                            } else {
+                                ui.label(RichText::new("Path").size(12.).color(MUTED));
+                                table(ui, &mut req.path_params, true).changed()
+                            }
+                        }).inner;
+                        query.changed() || path_changed
                     }
-                    Headers => table(ui, &mut req.headers),
+                    Headers => {
+                        let edited = table(ui, &mut req.headers, true).changed();
+                        bulk(ui, &mut req.headers) || edited
+                    }
                     Auth => auth_panel(ui, req, oauth),
-                    Vars => table(ui, &mut req.vars),
+                    Vars => table(ui, &mut req.vars, false).changed(),
                     Settings => {
                         let settings = &mut req.settings;
                         let mut changed = false;
@@ -288,13 +495,13 @@ pub fn editor(
                     }
                     Assertions => {
                         ui.weak("Enter a response expression and condition, e.g. res.status and eq 200.");
-                        table(ui, &mut req.assertions)
+                        table(ui, &mut req.assertions, false).changed()
                     }
                     Body if req.body_type == "none" => {
                         ui.weak("Select a format to add a request body.");
                         false
                     }
-                    Body if req.body_type == "formUrlEncoded" => table(ui, &mut req.form),
+                    Body if req.body_type == "formUrlEncoded" => table(ui, &mut req.form, false).changed(),
                     Body if matches!(req.body_type.as_str(), "multipartForm" | "file") => uploads.editor(ui, req, oauth.root),
                     Body => code(ui, &mut req.body, "Request body"),
                     Pre => code(
@@ -328,52 +535,68 @@ fn graphql_choice(ui: &mut Ui, req: &mut Request) -> bool {
     false
 }
 
-pub fn request_bar(ui: &mut Ui, req: &mut Request, running: bool) -> (bool, bool) {
+pub fn request_bar(
+    ui: &mut Ui,
+    req: &mut Request,
+    running: bool,
+    dirty: bool,
+) -> (bool, bool, bool) {
     let mut edited = false;
+    let mut save = false;
     let mut send = false;
     ui.horizontal(|ui| {
-        ui.spacing_mut().interact_size.y = 31.;
-        ComboBox::from_id_salt("method")
-            .width(90.)
-            .selected_text(
+        ui.set_height(34.);
+        ui.spacing_mut().item_spacing.x = 8.;
+        let area = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width() - 74., 34.));
+        ui.painter()
+            .rect_stroke(area, 6, Stroke::new(1_f32, EDGE), StrokeKind::Inside);
+        ui.add_space(10.);
+        let method = ui.add(
+            Label::new(
                 RichText::new(&req.method)
-                    .color(method_color(&req.method))
-                    .strong(),
+                    .size(12.)
+                    .color(method_color(&req.method)),
             )
-            .show_ui(ui, |ui| {
-                for method in ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] {
-                    if req.body_type == "graphql" && !matches!(method, "GET" | "POST") {
-                        continue;
-                    }
-                    edited |= ui
-                        .selectable_value(
-                            &mut req.method,
-                            method.into(),
-                            RichText::new(method).color(method_color(method)),
-                        )
-                        .changed();
+            .sense(Sense::click())
+            .selectable(false),
+        );
+        Popup::menu(&method).show(|ui| {
+            for method in ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] {
+                if req.body_type == "graphql" && !matches!(method, "GET" | "POST") {
+                    continue;
                 }
-                if req.body_type != "graphql" {
-                    ui.separator();
-                    edited |= graphql_choice(ui, req);
-                }
-            });
-        let width = ui.available_width() - 90.;
+                edited |= ui
+                    .selectable_value(
+                        &mut req.method,
+                        method.into(),
+                        RichText::new(method).color(method_color(method)),
+                    )
+                    .changed();
+            }
+            if req.body_type != "graphql" {
+                ui.separator();
+                edited |= graphql_choice(ui, req);
+            }
+        });
+        let width = ui.available_width() - 104.;
         let url = ui.add_sized(
             [width, 31.],
             TextEdit::singleline(&mut req.url)
                 .hint_text("https://api.example.com/users")
-                .font(TextStyle::Monospace)
+                .frame(false)
+                .margin(0.)
                 .vertical_align(Align::Center),
         );
         edited |= url.changed();
         if url.changed() {
             crate::query::from_url(req);
         }
+        let button = Icon::DeviceFloppy.button(ui, "Save request");
+        save = button.clicked() && (dirty || edited);
         send = primary(ui, if running { "Cancel" } else { "Send" })
             .on_hover_text("Ctrl / Cmd + Enter")
             .clicked()
             || (url.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
     });
-    (edited, send)
+    (edited, send, save)
 }

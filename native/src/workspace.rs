@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
     fs,
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -21,6 +21,20 @@ pub struct Selection {
     pub modules: bool,
     pub environment: Option<String>,
     pub dotenv: Option<String>,
+}
+
+impl Selection {
+    // A removed selection stays selected. Reload on every send so a restored
+    // file works immediately, regardless of the file list refresh interval.
+    pub fn dotenv_fields(&self, root: &Path) -> Result<Vec<bruno_files::Field>> {
+        let name = self.dotenv.as_deref().unwrap_or(".env");
+        match bruno_files::read_active_dotenv(root, name) {
+            Err(bruno_files::Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                Ok(Vec::new())
+            }
+            result => Ok(result?),
+        }
+    }
 }
 
 impl Preferences {
@@ -50,6 +64,9 @@ impl Preferences {
 
 #[derive(Default)]
 pub struct Tree {
+    pub scope: Box<bruno_files::Scope>,
+    pub scope_error: Option<String>,
+    pub title: String,
     pub rows: Vec<Row>,
     pub environments: Vec<String>,
     pub dotenv: Vec<String>,
@@ -59,11 +76,160 @@ pub struct Row {
     pub path: PathBuf,
     pub directory: bool,
     pub name: String,
+    pub title: String,
+    pub method: String,
     pub depth: usize,
     pub search: String,
 }
 
-fn is_request(path: &Path) -> bool {
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Info {
+    name: String,
+    seq: String,
+    #[serde(rename = "type")]
+    kind: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Http {
+    method: String,
+    body: Option<Body>,
+}
+
+#[derive(Deserialize)]
+struct Body {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Label {
+    info: Info,
+    http: Http,
+    graphql: Option<serde::de::IgnoredAny>,
+    grpc: Option<serde::de::IgnoredAny>,
+    #[serde(alias = "ws")]
+    websocket: Option<serde::de::IgnoredAny>,
+}
+
+impl Label {
+    fn method(&self) -> String {
+        let kind = self.info.kind.to_ascii_lowercase();
+        let body = self.http.body.as_ref().and_then(|b| b.kind.as_deref());
+        if matches!(kind.as_str(), "websocket" | "ws") || self.websocket.is_some() {
+            "WS".into()
+        } else if kind == "grpc" || self.grpc.is_some() {
+            "GRPC".into()
+        } else if kind == "graphql" || self.graphql.is_some() || body == Some("graphql") {
+            "GQL".into()
+        } else {
+            let method = self.http.method.trim();
+            if method.len() <= 32 && method.bytes().all(|c| c.is_ascii_graphic()) {
+                method.to_ascii_uppercase()
+            } else {
+                String::new()
+            }
+        }
+    }
+
+    // Only block headers and fields in meta and the transport block matter.
+    // Nested examples, scripts and JSON may contain their own method or name.
+    fn bru(text: &str) -> Self {
+        let mut label = Self::default();
+        let mut block = "";
+        for line in text.lines() {
+            if block.is_empty() {
+                let line = line.trim();
+                if line.starts_with('#') || line.starts_with("//") {
+                    continue;
+                }
+                let Some(header) = line.strip_suffix('{') else {
+                    continue;
+                };
+                block = header.trim_end();
+                match block {
+                    "get" | "post" | "put" | "patch" | "delete" | "head" | "options"
+                    | "connect" | "trace" => label.http.method = block.into(),
+                    "ws" | "websocket" | "grpc" | "graphql" => label.info.kind = block.into(),
+                    "meta" | "http" => {}
+                    _ => block = "skip",
+                }
+            } else if line.trim_end() == "}" {
+                if !label.info.name.is_empty()
+                    && (!label.http.method.is_empty()
+                        || matches!(
+                            label.info.kind.as_str(),
+                            "ws" | "websocket" | "grpc" | "graphql"
+                        ))
+                {
+                    break;
+                }
+                block = "";
+            } else if let Some((key, value)) = line.split_once(':') {
+                let value = value.trim();
+                match (block, key.trim()) {
+                    ("meta", "name") => label.info.name = value.into(),
+                    ("meta", "seq") => label.info.seq = value.into(),
+                    ("meta", "type") => label.info.kind = value.into(),
+                    ("http", "method") => label.http.method = value.into(),
+                    (_, "body") if block != "skip" && value == "graphql" => {
+                        label.info.kind = "graphql".into()
+                    }
+                    _ => {}
+                }
+            }
+        }
+        label
+    }
+
+    fn read(path: &Path) -> Option<Self> {
+        // Keep scan work bounded even for requests with large embedded bodies.
+        // A label failure must never hide a file or abort a sibling scan.
+        const LIMIT: usize = 32 * 1024;
+        let meta = fs::symlink_metadata(path).ok()?;
+        if !meta.is_file() {
+            return None;
+        }
+        let mut bytes = vec![0; meta.len().min(LIMIT as u64) as usize];
+        fs::File::open(path).ok()?.read_exact(&mut bytes).ok()?;
+        if meta.len() > LIMIT as u64 {
+            bytes.truncate(bytes.iter().rposition(|&b| b == b'\n')?);
+        }
+        let text = std::str::from_utf8(&bytes)
+            .ok()?
+            .trim_start_matches('\u{feff}');
+        match path.extension()?.to_str()? {
+            "bru" => Some(Self::bru(text)),
+            "json" => Some(Self {
+                info: serde_json::from_str(text).ok()?,
+                ..Self::default()
+            }),
+            _ => serde_yaml_ng::from_str(text).ok(),
+        }
+    }
+
+    fn scope(dir: &Path, names: &[&str]) -> Self {
+        names
+            .iter()
+            .filter_map(|name| Self::read(&dir.join(name)))
+            .find(|label| !label.info.name.trim().is_empty() || !label.info.seq.is_empty())
+            .unwrap_or_default()
+    }
+
+    fn title(&self, fallback: &str) -> String {
+        let title = self.info.name.trim();
+        if title.is_empty() || title.chars().any(char::is_control) {
+            fallback.to_owned()
+        } else {
+            title.to_owned()
+        }
+    }
+}
+
+pub(crate) fn is_request(path: &Path) -> bool {
     matches!(
         path.extension().and_then(|s| s.to_str()),
         Some("bru" | "yml" | "yaml")
@@ -73,9 +239,70 @@ fn is_request(path: &Path) -> bool {
     )
 }
 
+impl Row {
+    fn scan(
+        root: &Path,
+        path: PathBuf,
+        name: String,
+        directory: bool,
+        depth: usize,
+    ) -> Result<(Option<usize>, Self)> {
+        let label = if directory {
+            Label::scope(&path, &["folder.bru", "folder.yml", "folder.yaml"])
+        } else {
+            Label::read(&path).unwrap_or_default()
+        };
+        let seq = label.info.seq.parse::<usize>().ok().filter(|n| *n > 0);
+        let fallback = if directory {
+            &name
+        } else {
+            path.file_stem().and_then(|s| s.to_str()).unwrap_or(&name)
+        };
+        let title = label.title(fallback);
+        let method = if directory {
+            String::new()
+        } else {
+            label.method()
+        };
+        let search =
+            format!("{}\n{title}\n{method}", path.strip_prefix(root)?.display()).to_lowercase();
+        let row = Self {
+            path,
+            directory,
+            name,
+            title,
+            method,
+            depth,
+            search,
+        };
+        Ok((seq, row))
+    }
+}
+
 impl Tree {
     pub fn scan(root: &Path) -> Result<Self> {
-        let mut tree = Self::default();
+        let config = Label::scope(
+            root,
+            &[
+                "bruno.json",
+                "opencollection.yml",
+                "opencollection.yaml",
+                "collection.bru",
+            ],
+        );
+        let mut tree = Self {
+            title: config.title(
+                &root
+                    .file_name()
+                    .unwrap_or(root.as_os_str())
+                    .to_string_lossy(),
+            ),
+            ..Self::default()
+        };
+        match bruno_files::read_collection(root) {
+            Ok(scope) => tree.scope = Box::new(scope),
+            Err(error) => tree.scope_error = Some(error.to_string()),
+        }
         tree.visit(root, root, 0)?;
         tree.environments.sort();
         tree.dotenv.sort();
@@ -85,13 +312,14 @@ impl Tree {
         if depth > 64 {
             bail!("Collection exceeds 64 folder levels")
         }
-        let mut items = Vec::new();
+        let mut folders = Vec::new();
+        let mut files = Vec::new();
         for entry in fs::read_dir(dir).with_context(|| format!("Cannot read {}", dir.display()))? {
             let entry = entry?;
             let kind = entry.file_type()?;
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
-            if depth == 0 && kind.is_file() && (name == ".env" || name.starts_with(".env.")) {
+            if depth == 0 && kind.is_file() && bruno_files::valid_dotenv_name(&name) {
                 self.dotenv.push(name);
                 continue;
             }
@@ -111,27 +339,29 @@ impl Tree {
                 continue;
             }
             if kind.is_dir() || (kind.is_file() && is_request(&path)) {
-                items.push((!kind.is_dir(), name, path));
-            }
-        }
-        items.sort();
-        for (file, name, path) in items {
-            let index = self.rows.len();
-            let search = path.strip_prefix(root)?.to_string_lossy().to_lowercase();
-            self.rows.push(Row {
-                path: path.clone(),
-                directory: !file,
-                name,
-                depth,
-                search,
-            });
-            if !file {
-                self.visit(root, &path, depth + 1)?;
-                if self.rows.len() == index + 1 {
-                    self.rows.pop();
+                let (seq, row) = Row::scan(root, path, name, kind.is_dir(), depth)?;
+                if row.directory {
+                    folders.push((seq.unwrap_or_default(), row));
+                } else {
+                    // Bruno requests default to sequence 1. Preserve the original
+                    // filename order within a sequence, including in the runner.
+                    files.push((seq.unwrap_or(1), row));
                 }
             }
         }
+        for folder in ordered_folders(folders) {
+            let index = self.rows.len();
+            let path = folder.path.clone();
+            self.rows.push(folder);
+            self.visit(root, &path, depth + 1)?;
+            if self.rows.len() == index + 1 {
+                self.rows.pop();
+            }
+        }
+        files.sort_unstable_by(|(a, left), (b, right)| {
+            a.cmp(b).then_with(|| left.path.cmp(&right.path))
+        });
+        self.rows.extend(files.into_iter().map(|(_, row)| row));
         Ok(())
     }
 
@@ -156,9 +386,53 @@ impl Tree {
     }
 }
 
+// Bruno inserts sequenced folders into one-based slots in the alphabetical
+// list. Folders sharing a sequence occupy one slot. Merge in a single pass,
+// without allocating sparse slots for large sequence numbers.
+fn ordered_folders(mut folders: Vec<(usize, Row)>) -> Vec<Row> {
+    folders.sort_by_cached_key(|(seq, row)| (*seq, row.title.to_lowercase(), row.name.clone()));
+    let split = folders.partition_point(|(seq, _)| *seq == 0);
+    let numbered = folders.split_off(split);
+    let mut plain = folders.into_iter().map(|(_, row)| row);
+    let mut result = Vec::new();
+    let mut last = 0;
+    for (slot, row) in numbered {
+        if slot != last {
+            result.extend(plain.by_ref().take(slot - last - 1));
+            last = slot;
+        }
+        result.push(row);
+    }
+    result.extend(plain);
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn selected_dotenv_replaces_default_and_survives_removal() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let mut selection = Selection::default();
+        assert!(selection.dotenv_fields(root)?.is_empty());
+        fs::write(root.join(".env"), "SHARED=default")?;
+        assert_eq!(selection.dotenv_fields(root)?[0].name, "SHARED");
+        let picked = root.join(".env.alice");
+        fs::write(&picked, "USER=alice")?;
+        selection.dotenv = Some(".env.alice".into());
+        let fields = selection.dotenv_fields(root)?;
+        assert_eq!(fields.len(), 1);
+        assert_eq!(fields[0].value, "alice");
+        fs::remove_file(&picked)?;
+        assert!(selection.dotenv_fields(root)?.is_empty());
+        fs::write(picked, "USER=updated")?;
+        assert_eq!(selection.dotenv_fields(root)?[0].value, "updated");
+        selection.dotenv = Some("../.env.other".into());
+        assert!(selection.dotenv_fields(root).is_err());
+        Ok(())
+    }
+
     #[test]
     fn filter_visits_collapsed_requests_and_skips_metadata() -> Result<()> {
         let tmp = tempfile::tempdir()?;
@@ -182,6 +456,207 @@ mod tests {
         let closed = HashSet::from([root.join("api")]);
         assert_eq!(tree.visible("", &closed), [0]);
         assert_eq!(tree.visible("EXAMPLE", &closed), [1]);
+        Ok(())
+    }
+
+    #[test]
+    fn request_labels_and_sequences_use_metadata_without_renaming_paths() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        fs::write(
+            root.join("bruno.json"),
+            r#"{"version":"1","name":"Service API"}"#,
+        )?;
+        fs::write(root.join("z.bru"), "\u{feff}meta {\r\n  name: Users: create\r\n  type: http\r\n  seq: 1\r\n}\r\npost {\r\n  url: https://example.com\r\n}\r\n")?;
+        fs::write(root.join("a.yaml"), "info:\n  name: '报告 #1' # comment\n  type: http\n  seq: 10\nhttp:\n  method: patch\n  url: https://example.com\n")?;
+        fs::write(
+            root.join("b.bru"),
+            "meta {\n  name: Custom\n  seq: 2\n}\nhttp {\n  method: propfind\n}\n",
+        )?;
+        let tree = Tree::scan(root)?;
+        assert_eq!(tree.title, "Service API");
+        assert_eq!(
+            tree.rows
+                .iter()
+                .map(|row| (row.name.as_str(), row.title.as_str(), row.method.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("z.bru", "Users: create", "POST"),
+                ("b.bru", "Custom", "PROPFIND"),
+                ("a.yaml", "报告 #1", "PATCH"),
+            ]
+        );
+        assert_eq!(tree.rows[0].path, root.join("z.bru"));
+        assert_eq!(tree.visible("CREATE", &HashSet::new()), [0]);
+        assert_eq!(tree.visible("patch", &HashSet::new()), [2]);
+        assert_eq!(tree.visible("z.bru", &HashSet::new()), [0]);
+        Ok(())
+    }
+
+    #[test]
+    fn protocols_and_collection_title_in_both_formats() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        fs::write(
+            root.join("opencollection.yaml"),
+            "opencollection: '1.0.0'\ninfo:\n  name: My collection\n",
+        )?;
+        let cases = [
+            (
+                "1.bru",
+                "meta {\n  type: ws\n  name: Socket\n}\nws {\n  url: ws://localhost\n}\n",
+                "WS",
+            ),
+            (
+                "2.bru",
+                "meta {\n  type: graphql\n}\npost {\n  body: graphql\n}\n",
+                "GQL",
+            ),
+            ("3.bru", "grpc {\n  method: Call\n}\n", "GRPC"),
+            (
+                "4.yml",
+                "info: {name: Socket, type: websocket}\nwebsocket: {url: 'ws://localhost'}",
+                "WS",
+            ),
+            (
+                "5.yml",
+                "info: {name: Graph, type: graphql}\ngraphql: {}",
+                "GQL",
+            ),
+            ("6.yml", "info: {type: grpc}\ngrpc: {method: Call}", "GRPC"),
+            (
+                "7.yml",
+                "http: {method: POST, body: {type: graphql}}",
+                "GQL",
+            ),
+        ];
+        for (name, body, _) in cases {
+            fs::write(root.join(name), body)?;
+        }
+        let tree = Tree::scan(root)?;
+        assert_eq!(tree.title, "My collection");
+        assert_eq!(tree.rows.len(), cases.len());
+        for ((name, _, expected), row) in cases.into_iter().zip(tree.rows) {
+            assert_eq!(row.name, name);
+            assert_eq!(row.method, expected, "{name}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn folders_fill_sequence_slots_before_requests_and_keep_descendants_together() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        for (id, meta, body) in [
+            ("a", "folder.yml", "info: {name: Zebra}"),
+            ("b", "folder.bru", "meta {\n  name: Alpha\n}\n"),
+            ("c", "folder.yaml", "info: {name: Charlie, seq: 2}"),
+            ("d", "folder.bru", "meta {\n  name: Bravo\n  seq: 2\n}\n"),
+            ("e", "folder.yml", "info: {name: Delta, seq: 99999999}"),
+        ] {
+            let folder = root.join(id);
+            fs::create_dir(&folder)?;
+            fs::write(folder.join(meta), body)?;
+            fs::write(folder.join("request.bru"), "get {\n}\n")?;
+        }
+        fs::write(
+            root.join("first.bru"),
+            "meta {\n  name: Root item\n  seq: 1\n}\nget {\n}\n",
+        )?;
+        let tree = Tree::scan(root)?;
+        assert_eq!(tree.rows.len(), 11);
+        for (i, title) in ["Alpha", "Bravo", "Charlie", "Zebra", "Delta"]
+            .into_iter()
+            .enumerate()
+        {
+            let folder = &tree.rows[2 * i];
+            assert_eq!(folder.title, title);
+            assert!(folder.directory && folder.method.is_empty());
+            assert_eq!(tree.rows[2 * i + 1].path, folder.path.join("request.bru"));
+            assert_eq!(tree.rows[2 * i + 1].depth, 1);
+        }
+        assert_eq!(tree.rows[10].title, "Root item");
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_files_fall_back_and_large_bodies_do_not_hide_headers() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        fs::write(root.join("bruno.json"), "{")?;
+        fs::write(root.join("a.bru"), [0xff, 0xfe])?;
+        fs::write(root.join("b.yml"), "info: [broken")?;
+        fs::write(
+            root.join("c.bru"),
+            "meta {\n  name:  \n  seq: -10\n}\nexample {\n  name: fake\n  get {\n  }\n}\n",
+        )?;
+        fs::write(
+            root.join("d.bru"),
+            format!(
+                "meta {{\n  name: Large\n  seq: 1\n}}\nput {{\n}}\nbody:text {{\n  {}\n}}\n",
+                "大".repeat(100_000)
+            ),
+        )?;
+        let large_body = "x".repeat(100_000);
+        fs::write(
+            root.join("e.yml"),
+            format!("info: {{name: Second, seq: 2}}\nhttp:\n  method: POST\n  body:\n    type: text\n    data: |-\n      {large_body}"),
+        )?;
+        let tree = Tree::scan(root)?;
+        assert_eq!(tree.title, root.file_name().unwrap().to_string_lossy());
+        assert_eq!(
+            tree.rows
+                .iter()
+                .map(|r| (r.title.as_str(), r.method.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("a", ""),
+                ("b", ""),
+                ("c", ""),
+                ("Large", "PUT"),
+                ("Second", "POST"),
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn scan_attached_collection_fixtures() -> Result<()> {
+        let root = Path::new("crates/files/tests/fixtures").canonicalize()?;
+        let tree = Tree::scan(&root)?;
+        assert_eq!(tree.title, "bruno-yml-testbench");
+        let delayed = tree
+            .rows
+            .iter()
+            .find(|row| row.name == "delayed-body.yml")
+            .unwrap();
+        assert_eq!(delayed.title, "delayed body");
+        assert_eq!(delayed.method, "GET");
+        let create = tree
+            .rows
+            .iter()
+            .find(|row| row.name == "create-user.bru")
+            .unwrap();
+        assert_eq!(create.title, "create-user");
+        assert_eq!(create.method, "POST");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_config_and_requests_are_skipped() -> Result<()> {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().join("root");
+        fs::create_dir(&root)?;
+        let target = tmp.path().join("target");
+        fs::write(&target, r#"{"name":"external"}"#)?;
+        for name in ["bruno.json", "linked.bru"] {
+            symlink(&target, root.join(name))?;
+        }
+        let tree = Tree::scan(&root)?;
+        assert_eq!(tree.title, "root");
+        assert!(tree.rows.is_empty());
         Ok(())
     }
 }

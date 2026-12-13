@@ -418,6 +418,7 @@ fn auth_panel(ui: &mut Ui, req: &mut Request) {
         for &name in document::auth_keys(&req.auth_type) {
             ui.label(name);
             let mut missing = Field {
+                description: String::new(),
                 name: name.into(),
                 value: String::new(),
                 enabled: true,

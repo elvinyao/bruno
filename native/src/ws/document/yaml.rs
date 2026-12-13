@@ -26,6 +26,7 @@ fn fields(value: &Value) -> Result<Vec<Field>> {
         .map(|row| {
             let value = &row["value"];
             Ok(Field {
+                description: String::new(),
                 name: scalar(&row["name"])?,
                 value: scalar(value.get("data").unwrap_or(value))?,
                 enabled: row["disabled"] != true,
@@ -57,6 +58,7 @@ fn auth(node: &Value) -> Result<(String, Vec<Field>)> {
     let mut fields = Vec::new();
     for &key in auth_keys(mode) {
         fields.push(Field {
+            description: String::new(),
             name: key.into(),
             value: scalar(&node[key])?,
             enabled: true,

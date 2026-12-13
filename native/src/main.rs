@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod dotenv;
 mod editor;
 mod engine;
 mod graphql;
@@ -22,6 +23,11 @@ use eframe::egui;
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_icon(egui::IconData {
+                rgba: theme::LOGO.to_vec(),
+                width: 64,
+                height: 64,
+            })
             .with_inner_size([1240., 810.])
             .with_min_inner_size([940., 620.]),
         ..Default::default()

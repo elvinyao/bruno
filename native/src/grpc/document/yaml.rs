@@ -101,6 +101,7 @@ pub(super) fn parse(text: &str) -> Result<Request> {
             .filter(|&name| !auth[name].is_null())
             .map(|name| {
                 Ok(bruno_files::Field {
+                    description: String::new(),
                     name: name.into(),
                     value: string(&auth[name])?,
                     enabled: true,

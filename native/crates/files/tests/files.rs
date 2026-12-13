@@ -15,6 +15,7 @@ fn fixtures() -> &'static Path {
 }
 fn field(name: &str, value: &str) -> Field {
     Field {
+        description: String::new(),
         name: name.into(),
         value: value.into(),
         enabled: true,
@@ -135,6 +136,172 @@ fn new_bru_edit_and_no_clobber() {
     d.request.method = "GET".into();
     d.request.headers.clear();
     save(&mut d);
+}
+
+#[test]
+fn bru_description_edits_preserve_annotation_order_comments_and_crlf() {
+    let text = r#"get {
+  url: https://example.org
+}
+headers {
+  @example('keep')
+  @description('old')
+  # keep
+  @other
+  ~X-A: first
+  X-A: second
+}
+params:query {
+  @description("a: \"b\" \\c")
+  q: one
+}
+params:path {
+  @description('''path desc''')
+  @other
+  id: 42
+}
+"#
+    .replace('\n', "\r\n");
+    let (_dir, mut d) = doc("desc.bru", &text);
+    assert_eq!(d.request.headers[0].description, "old");
+    assert_eq!(d.request.headers[1].description, "");
+    assert_eq!(d.request.params[0].description, r#"a: "b" \c"#);
+    assert_eq!(d.request.path_params[0].description, "path desc");
+    assert_eq!(d.render().unwrap(), text);
+    d.request.headers[0].description = "new: 版本".into();
+    d.request.headers[1].description = r#"it's "x" \ ''' )"#.into();
+    d.request.params[0].description = "query".into();
+    d.request.path_params[0].description.clear();
+    let output = save(&mut d);
+    assert_eq!(
+        output,
+        text.replace("'old'", "\"new: 版本\"")
+            .replace(
+                "  X-A: second",
+                "  @description(\"it's \\\"x\\\" \\\\ ''' )\")\r\n  X-A: second"
+            )
+            .replace(r#""a: \"b\" \\c""#, "\"query\"")
+            .replace("  @description('''path desc''')\r\n", "")
+    );
+}
+
+#[test]
+fn bru_ambiguous_and_multiline_descriptions_are_preserved() {
+    let text = "get {\n  url: test\n}\nquery {\n  @description(first)\n  @description(second)\n  q: old\n  @description('''\n    line 1\n    line 2\n  ''')\n  next: 2\n}\n";
+    let (_dir, mut d) = doc("desc.bru", text);
+    assert_eq!(d.request.params[0].description, "first");
+    assert_eq!(d.request.params[1].description, "line 1\nline 2");
+    d.request.params[0].value = "new".into();
+    let output = save(&mut d);
+    assert_eq!(output, text.replace("q: old", "q: new"));
+    for i in 0..2 {
+        let mut reopened = Document::open(d.path()).unwrap();
+        reopened.request.params[i].description.clear();
+        assert!(matches!(reopened.save(), Err(Error::Unsupported(_))));
+        assert_eq!(fs::read_to_string(d.path()).unwrap(), output);
+    }
+    d.request.headers.push(Field {
+        description: "unsafe\ntext".into(),
+        ..field("X", "ok")
+    });
+    assert!(matches!(d.save(), Err(Error::Unsupported(_))));
+    assert_eq!(fs::read_to_string(d.path()).unwrap(), output);
+}
+
+#[test]
+fn yaml_description_edits_preserve_comments_and_nested_metadata() {
+    let text = r#"http:
+  method: GET
+  headers:
+    - name: X-Test
+      value: 'ok'
+      description: original # preserve
+      extension: {a: [1, 2]}
+  params:
+    - name: id
+      type: path
+      value: 42
+      description:
+        content: 'path desc' # keep
+        type: text/markdown
+    - name: q
+      value: 2 # query
+    - name: other
+      description: {unknown: xyz}
+"#;
+    let (_dir, mut d) = doc("desc.yml", text);
+    assert_eq!(d.request.headers[0].description, "original");
+    assert_eq!(d.request.path_params[0].description, "path desc");
+    assert_eq!(d.request.params[0].description, "");
+    assert_eq!(d.render().unwrap(), text);
+    d.request.headers[0].description.clear();
+    d.request.path_params[0].description = "path: #1".into();
+    d.request.params[0].description = "查询".into();
+    let output = save(&mut d);
+    for part in [
+        " # preserve",
+        "'ok'",
+        "extension: {a: [1, 2]}",
+        " # keep",
+        "type: text/markdown",
+        "value: 2 # query",
+        "description: {unknown: xyz}",
+    ] {
+        assert!(output.contains(part), "{output}");
+    }
+    d.request.params[1].description = "replace".into();
+    assert!(matches!(d.save(), Err(Error::Unsupported(_))));
+    assert_eq!(fs::read_to_string(d.path()).unwrap(), output);
+}
+
+#[test]
+fn yaml_flow_and_block_description_edits_keep_other_source_text() {
+    let text = r#"http:
+  method: GET
+  headers: [{name: X, value: '1', extra: 42}] # keep flow
+  params:
+    - name: q
+      description: |- # keep block
+        first
+        second
+      value: 'q'
+    - name: id
+      type: path
+      value: 42
+      description: [opaque]
+"#;
+    let (_dir, mut d) = doc("desc.yaml", text);
+    assert_eq!(d.request.params[0].description, "first\nsecond");
+    d.request.headers[0].description = "header".into();
+    d.request.params[0].description = "updated".into();
+    let output = save(&mut d);
+    assert!(output.contains("name: X, value: '1', extra: 42,"));
+    assert!(output.contains("}] # keep flow"));
+    assert!(output.contains("# keep block"));
+    assert!(output.contains("description: [opaque]"));
+    d.request.path_params[0].description = "unsafe".into();
+    assert!(matches!(d.save(), Err(Error::Unsupported(_))));
+    assert_eq!(fs::read_to_string(d.path()).unwrap(), output);
+}
+
+#[test]
+fn descriptions_on_new_rows_round_trip() {
+    for (name, text) in [
+        ("new.bru", "get {\n  url: x\n}\n"),
+        ("new.yml", "http:\n  method: GET\n"),
+    ] {
+        let (_dir, mut d) = doc(name, text);
+        let item = Field {
+            description: "user's id".into(),
+            ..field("id", "42")
+        };
+        d.request.headers.push(item.clone());
+        d.request.params.push(item.clone());
+        d.request.path_params.push(item);
+        save(&mut d);
+        d.request.path_params[0].description.clear();
+        save(&mut d);
+    }
 }
 
 #[test]
@@ -279,6 +446,25 @@ fn yaml_new_sections_toggle_and_empty_fields() {
     save(&mut d);
     d.request.auth_type = "none".into();
     save(&mut d);
+}
+
+#[test]
+fn collection_overview_loads_docs_from_both_formats() {
+    for (name, text) in [
+        ("collection.bru", "docs {\n  # Example\n  - first\n}\n"),
+        ("opencollection.yml", "docs: |-\n  # Example\n  - first\n"),
+        (
+            "opencollection.yaml",
+            "docs:\n  content: |-\n    # Example\n    - first\n",
+        ),
+    ] {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join(name), text).unwrap();
+        assert_eq!(
+            read_collection(dir.path()).unwrap().docs,
+            "# Example\n- first"
+        );
+    }
 }
 
 #[test]

@@ -25,6 +25,97 @@ struct Row {
     key: Range<usize>,
     value: Range<usize>,
     annotated: bool,
+    description: Description,
+}
+
+#[derive(Default)]
+enum Description {
+    #[default]
+    Missing,
+    Line(Range<usize>),
+    Protected,
+}
+
+fn description_block(text: &str) -> String {
+    if !text.contains('\n') {
+        return text.to_owned();
+    }
+    let text = text.replace("\r\n", "\n");
+    let text = text.strip_prefix('\n').unwrap_or(&text);
+    let text = text
+        .rsplit_once('\n')
+        .filter(|(_, end)| end.trim().is_empty())
+        .map_or(text, |(body, _)| body);
+    let indent = text
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| l.len() - l.trim_start_matches([' ', '\t']).len())
+        .min()
+        .unwrap_or(0);
+    let lines: Vec<_> = text
+        .split('\n')
+        .map(|l| {
+            if l.trim().is_empty() {
+                ""
+            } else {
+                &l[indent..]
+            }
+        })
+        .collect();
+    lines.join("\n")
+}
+
+fn double_quoted_description(text: &str) -> Option<String> {
+    let mut chars = text.strip_suffix('"')?.chars();
+    let mut decoded = String::new();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => return None,
+            '\\' => match chars.next()? {
+                'n' => decoded.push('\n'),
+                'r' => decoded.push('\r'),
+                't' => decoded.push('\t'),
+                c @ ('\\' | '"') => decoded.push(c),
+                c => {
+                    decoded.push('\\');
+                    decoded.push(c);
+                }
+            },
+            c => decoded.push(c),
+        }
+    }
+    Some(decoded)
+}
+
+fn parse_description(annotation: &str) -> Option<String> {
+    if annotation == "@description" {
+        return Some(String::new());
+    }
+    let arg = annotation
+        .strip_prefix("@description(")?
+        .strip_suffix(')')?;
+    if let Some(text) = arg.strip_prefix("'''") {
+        let text = text.strip_suffix("'''")?;
+        return Some(description_block(text));
+    }
+    if let Some(text) = arg.strip_prefix('\'') {
+        return text
+            .strip_suffix('\'')
+            .filter(|s| !s.contains('\''))
+            .map(str::to_owned);
+    }
+    if let Some(text) = arg.strip_prefix('"') {
+        return double_quoted_description(text);
+    }
+    (!arg.contains(')')).then(|| arg.to_owned())
+}
+
+fn description_line(text: &str) -> Result<String> {
+    if text.chars().any(|c| c.is_control() && c != '\t') {
+        return Err(Unsupported("Bruno descriptions must be single-line text"));
+    }
+    let escaped = text.replace('\\', "\\\\").replace('"', "\\\"");
+    Ok(format!("@description(\"{escaped}\")"))
 }
 
 fn comment(s: &str) -> bool {
@@ -207,6 +298,9 @@ impl<'a> Bru<'a> {
 
     fn rows(&self, name: &str) -> Result<Vec<Row>> {
         let upload = matches!(name, "body:multipart-form" | "body:file");
+        let described = matches!(name, "headers" | "params:query" | "params:path" | "query");
+        let mut description = Description::Missing;
+        let mut description_text = String::new();
         let mut rows = vec![];
         let Some(block) = self.block(name)? else {
             return Ok(rows);
@@ -228,13 +322,36 @@ impl<'a> Bru<'a> {
                     .is_some_and(|(key, _)| !key.contains('('))
             {
                 annotated = true;
-                if line.matches("'''").count() == 1 {
+                if line
+                    .split_once('(')
+                    .is_some_and(|(_, arg)| arg.starts_with("'''") && !arg[3..].contains("'''"))
+                {
                     loop {
                         let l = lines.next().ok_or(Invalid("unterminated annotation"))?;
                         pos += l.len();
                         if l.contains("'''") {
                             break;
                         }
+                    }
+                }
+                if described && (line == "@description" || line.starts_with("@description(")) {
+                    let annotation = self.text[start..pos].trim();
+                    // The fork displays the first description. Preserve ambiguous
+                    // or multiline annotations verbatim on unrelated edits.
+                    if !matches!(description, Description::Missing) {
+                        description = Description::Protected;
+                    } else if let Some(mut value) = parse_description(annotation) {
+                        if value.contains('\n') {
+                            value = value.replace("\\'\\'\\'", "'''").replace("\\\\'", "\\'");
+                        }
+                        description_text = value;
+                        description = if annotation.contains('\n') {
+                            Description::Protected
+                        } else {
+                            Description::Line(start..pos)
+                        };
+                    } else {
+                        description = Description::Protected;
                     }
                 }
                 continue;
@@ -275,6 +392,7 @@ impl<'a> Bru<'a> {
             };
             rows.push(Row {
                 field: Field {
+                    description: std::mem::take(&mut description_text),
                     name,
                     value,
                     enabled,
@@ -283,6 +401,7 @@ impl<'a> Bru<'a> {
                 key: key_start..key_start + key.len(),
                 value: val_start..val_end,
                 annotated,
+                description: std::mem::take(&mut description),
             });
             annotated = false;
         }
@@ -404,6 +523,27 @@ impl<'a> Bru<'a> {
                 edits.push((row.line, String::new()));
                 continue;
             };
+            if field.description != row.field.description {
+                let annotation = description_line(&field.description)?;
+                match row.description {
+                    Description::Missing => {
+                        let pos = row.line.start;
+                        let indent = &self.text[pos..row.key.start];
+                        edits.push((pos..pos, format!("{indent}{annotation}{}", self.nl)));
+                    }
+                    Description::Line(span) if field.description.is_empty() => {
+                        edits.push((span, String::new()));
+                    }
+                    Description::Line(span) => {
+                        let original = &self.text[span.clone()];
+                        let start = span.end - original.trim_start().len();
+                        edits.push((start..start + original.trim().len(), annotation));
+                    }
+                    Description::Protected => {
+                        return Err(Unsupported("ambiguous or multiline description annotation"))
+                    }
+                }
+            }
             if field.name != row.field.name || field.enabled != row.field.enabled {
                 if row.annotated && field.name != row.field.name {
                     return Err(Unsupported("reordering annotated fields"));
@@ -417,6 +557,13 @@ impl<'a> Bru<'a> {
         if !extra.is_empty() {
             let mut added = String::new();
             for field in extra {
+                if !field.description.is_empty() {
+                    added.push_str(&format!(
+                        "  {}{}",
+                        description_line(&field.description)?,
+                        self.nl
+                    ));
+                }
                 added.push_str(&format!(
                     "  {}: {}{}",
                     encode_key(field)?,
@@ -512,6 +659,7 @@ pub(super) fn scope(text: &str) -> Result<Scope> {
     let file = Bru::parse(text)?;
     let auth_type = file.scalar("auth", "mode", "inherit")?;
     Ok(Scope {
+        docs: file.content("docs").unwrap_or_default(),
         vars: file.fields("vars:pre-request")?,
         headers: file.fields("headers")?,
         auth: file.auth(&auth_type)?,
@@ -559,6 +707,7 @@ pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
                 item.value = value;
             } else {
                 fields.push(Field {
+                    description: String::new(),
                     name: key.into(),
                     value,
                     enabled: true,
