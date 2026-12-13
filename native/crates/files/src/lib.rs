@@ -418,6 +418,8 @@ fn auth_keys(mode: &str) -> &'static [&'static str] {
             "callback_url",
             "client_id",
             "client_secret",
+            "username",
+            "password",
             "credentials_placement",
             "scope",
             "state",

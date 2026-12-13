@@ -909,7 +909,7 @@ impl eframe::App for App {
             && self
                 .runner
                 .as_mut()
-                .is_some_and(|runner| runner.show(ctx, &self.runtime))
+                .is_some_and(|runner| runner.show(ctx, &self.runtime, &self.engine))
         {
             self.runner = None;
         }

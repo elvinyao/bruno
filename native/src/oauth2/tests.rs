@@ -357,3 +357,69 @@ fn token_scope_and_error_handling() -> Result<()> {
     assert!(endpoint("https://user:dummy@issuer.example.test/token").is_err());
     Ok(())
 }
+
+#[tokio::test]
+async fn password_grant_roundtrip_and_runner_scope() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}", listener.local_addr()?);
+    let engine = Engine::new()?;
+    let request = Request {
+        auth_type: "oauth2".into(),
+        url: format!("{base}/resource"),
+        auth: [
+            ("grant_type", "password"),
+            ("access_token_url", &format!("{base}/token")),
+            ("username", "test-user"),
+            ("password", "{{test_value}}"),
+        ]
+        .into_iter()
+        .map(|(name, value)| Field {
+            name: name.into(),
+            value: value.into(),
+            enabled: true,
+        })
+        .collect(),
+        vars: vec![Field {
+            name: "test_value".into(),
+            value: "example+&".into(),
+            enabled: true,
+        }],
+        ..Default::default()
+    };
+    for ext in ["bru", "yml"] {
+        let path = root.join(format!("resource.{ext}"));
+        bruno_files::Document::create(&path, request.clone())?;
+        let mut saved = bruno_files::Document::open(&path)?.request;
+        let account = engine.review_oauth(&saved, Some(root), Some(&path), Selection::default())?;
+        let (issued, captured) = tokio::join!(
+            account.fetch(|_| unreachable!()),
+            respond(&listener, 200, r#"{"access_token":"synthetic"}"#)
+        );
+        issued?;
+        let form = captured?.form;
+        assert_eq!(form["grant_type"], "password");
+        assert_eq!(form["username"], "test-user");
+        assert_eq!(form["password"], "example+&");
+        assert!(!form.contains_key("client_id"));
+        let run = engine.for_run()?;
+        let (result, captured) = tokio::join!(
+            run.send(
+                saved.clone(),
+                Some(root.into()),
+                Some(path.clone()),
+                Selection::default()
+            ),
+            respond(&listener, 200, "{}")
+        );
+        result?;
+        assert_eq!(captured?.headers["authorization"], "Bearer synthetic");
+        saved.vars[0].value = "another-account".into();
+        assert!(run
+            .review_oauth(&saved, Some(root), Some(&path), Selection::default())?
+            .placement()
+            .is_err());
+    }
+    Ok(())
+}

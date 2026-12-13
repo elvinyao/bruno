@@ -93,9 +93,9 @@ impl Runner {
         }
     }
 
-    fn start(&mut self, ctx: Context, runtime: &Runtime) -> Result<()> {
+    fn start(&mut self, ctx: Context, runtime: &Runtime, session: &Engine) -> Result<()> {
         // Each run starts with a fresh cookie jar and runtime variables.
-        let engine = Engine::new()?;
+        let engine = session.for_run()?;
         let root = self.root.clone();
         let selection = self.selection.clone();
         let mut queue = vec![];
@@ -138,7 +138,7 @@ impl Runner {
         }
     }
 
-    pub fn show(&mut self, ctx: &Context, runtime: &Runtime) -> bool {
+    pub fn show(&mut self, ctx: &Context, runtime: &Runtime, session: &Engine) -> bool {
         self.poll();
         let running = self.run.is_some();
         let mut close = false;
@@ -207,7 +207,7 @@ impl Runner {
                         .clicked()
                     {
                         self.error = self
-                            .start(ctx.clone(), runtime)
+                            .start(ctx.clone(), runtime, session)
                             .err()
                             .map(|e| e.to_string());
                     }
@@ -281,7 +281,7 @@ mod tests {
         for entry in &mut runner.entries {
             entry.enabled = true;
         }
-        runner.start(Context::default(), &runtime)?;
+        runner.start(Context::default(), &runtime, &Engine::new()?)?;
         let run = runner.run.as_ref().unwrap();
         let (index, first) = run.results.recv_timeout(Duration::from_secs(4))?;
         assert_eq!(index, 0);

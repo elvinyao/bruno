@@ -3,6 +3,8 @@ use super::*;
 
 const PATHS: &[(&str, &[&str])] = &[
     ("grant_type", &["flow"]),
+    ("username", &["resourceOwner", "username"]),
+    ("password", &["resourceOwner", "password"]),
     ("authorization_url", &["authorizationUrl"]),
     ("access_token_url", &["accessTokenUrl"]),
     ("refresh_token_url", &["refreshTokenUrl"]),
@@ -43,7 +45,11 @@ pub(super) fn read(node: &Value) -> Result<Vec<Field>> {
         if key == "pkce" && node["pkce"].is_mapping() {
             push(key, (node["pkce"]["disabled"] != true).to_string());
         } else if let Some(value) = path.iter().try_fold(node, |v, part| v.get(*part)) {
-            push(key, scalar(value, "")?);
+            let mut text = scalar(value, "")?;
+            if key == "grant_type" && text == "resource_owner_password_credentials" {
+                text = "password".into();
+            }
+            push(key, text);
         }
     }
     Ok(fields)
@@ -105,6 +111,9 @@ pub(super) fn write(node: &mut Value, old: &[Field], new: &[Field]) -> Result<()
             .ok_or(Invalid("expected OAuth mapping"))?;
         if let Some(field) = field {
             let value = match key {
+                "grant_type" if field.value == "password" => {
+                    Value::String("resource_owner_password_credentials".into())
+                }
                 "pkce" => Value::Bool(field.value == "false"),
                 "auto_fetch_token" | "auto_refresh_token" => Value::Bool(field.value == "true"),
                 _ => Value::String(field.value.clone()),

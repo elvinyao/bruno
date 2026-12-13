@@ -6,6 +6,7 @@
 //! settings after scripts. Select Get token or Sign in via browser first.
 //!
 //! - client_credentials sends scope and credentials as a form or Basic.
+//! - password exchanges resource owner credentials using the token endpoint.
 //! - authorization_code opens the system browser and waits up to 180s on
 //!   an HTTP loopback callback. Register e.g. http://127.0.0.1:9876/callback
 //!   or use port 0 for an ephemeral port. Blank state generates a nonce.
@@ -16,7 +17,7 @@
 //!   custom or empty prefix) or a URL query key (default access_token).
 //!
 //! Tokens are shared in memory by resolved credentials and scope until
-//! cleared or the session changes. The runner has its own empty session.
+//! cleared or the session changes. The runner reuses tokens for matching accounts.
 //! Auto-fetch/refresh flags are preserved but only Auth buttons contact
 //! providers. Other grants, custom callback schemes and additional
 //! parameter blocks are unsupported.
@@ -61,6 +62,7 @@ pub struct Account {
 struct Settings {
     network: bruno_http::Network,
     authorization: Option<Url>,
+    resource_owner: Option<(String, String)>,
     token: Url,
     refresh: Url,
     callback: String,
@@ -173,11 +175,23 @@ impl Tokens {
             "authorization_code" => {
                 Some(endpoint(get("authorization_url")).context("Authorization URL")?)
             }
-            "client_credentials" => None,
-            _ => bail!("Select OAuth client credentials or authorization code"),
+            "client_credentials" | "password" => None,
+            _ => bail!("Unsupported OAuth grant"),
+        };
+        let resource_owner = if get("grant_type") == "password" {
+            ensure!(
+                !get("username").is_empty() && !get("password").is_empty(),
+                "Resource owner username and password required"
+            );
+            Some((get("username").to_owned(), get("password").to_owned()))
+        } else {
+            None
         };
         ensure!(
-            !get("client_id").trim().is_empty(),
+            !get("client_id").trim().is_empty()
+                || (resource_owner.is_some()
+                    && get("client_secret").is_empty()
+                    && get("credentials_placement") != "basic_auth_header"),
             "OAuth client ID required"
         );
         let basic = match get("credentials_placement") {
@@ -213,6 +227,7 @@ impl Tokens {
         let settings = Settings {
             network: Default::default(),
             authorization,
+            resource_owner,
             token,
             refresh,
             placement,
@@ -239,6 +254,8 @@ impl Tokens {
             "callback_url",
             "client_id",
             "client_secret",
+            "username",
+            "password",
             "credentials_placement",
             "scope",
             "credentials_id",
@@ -314,7 +331,13 @@ impl Account {
                 form.push(("code_verifier", verifier));
             }
         } else {
-            form.push(("grant_type", "client_credentials".into()));
+            if let Some((username, password)) = &settings.resource_owner {
+                form.push(("grant_type", "password".into()));
+                form.push(("username", username.clone()));
+                form.push(("password", password.clone()));
+            } else {
+                form.push(("grant_type", "client_credentials".into()));
+            }
             if !settings.scope.is_empty() {
                 form.push(("scope", settings.scope.clone()));
             }
@@ -362,7 +385,7 @@ impl Settings {
             let encode =
                 |s: &str| url::form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>();
             request = request.basic_auth(encode(&self.client_id), Some(encode(&self.secret)));
-        } else {
+        } else if !self.client_id.is_empty() {
             form.push(("client_id", self.client_id.clone()));
             if !self.secret.is_empty() {
                 form.push(("client_secret", self.secret.clone()));

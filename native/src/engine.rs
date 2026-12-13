@@ -162,6 +162,13 @@ impl Engine {
         })
     }
 
+    pub fn for_run(&self) -> Result<Self> {
+        Ok(Self {
+            tokens: self.tokens.clone(),
+            ..Self::new()?
+        })
+    }
+
     // Schema discovery shares the active session and inherited auth. It
     // must not execute a request's mutation scripts, tests or assertions.
     pub async fn introspect(

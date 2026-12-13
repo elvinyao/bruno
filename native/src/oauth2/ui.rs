@@ -241,7 +241,7 @@ fn input(
     let mut text = value(fields, key, default).to_owned();
     ui.label(label);
     let changed = if options.is_empty() {
-        let mask = key == "client_secret" && !text.starts_with("{{");
+        let mask = matches!(key, "client_secret" | "password") && !text.starts_with("{{");
         ui.add(
             TextEdit::singleline(&mut text)
                 .desired_width(340.)
@@ -283,13 +283,18 @@ fn edit(ui: &mut Ui, fields: &mut Vec<Field>) -> bool {
                 "grant_type",
                 "Grant",
                 "",
-                &["client_credentials", "authorization_code"],
+                &["client_credentials", "authorization_code", "password"],
             );
             if changed {
                 fields.retain(|f| {
                     !matches!(
                         f.name.as_str(),
-                        "authorization_url" | "callback_url" | "state" | "pkce"
+                        "authorization_url"
+                            | "callback_url"
+                            | "state"
+                            | "pkce"
+                            | "username"
+                            | "password"
                     )
                 });
                 if value(fields, "grant_type", "") == "authorization_code" {
@@ -323,6 +328,10 @@ fn edit(ui: &mut Ui, fields: &mut Vec<Field>) -> bool {
                     &["true", "false"],
                 );
                 changed |= input(ui, fields, "state", "State (optional)", "", &[]);
+            }
+            if value(fields, "grant_type", "") == "password" {
+                changed |= input(ui, fields, "username", "Username", "", &[]);
+                changed |= input(ui, fields, "password", "Password", "", &[]);
             }
             for (key, label) in [
                 ("access_token_url", "Token URL"),
