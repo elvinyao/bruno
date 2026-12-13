@@ -4,7 +4,7 @@ use eframe::egui::*;
 
 mod oauth1;
 
-#[derive(Default, Copy, Clone, PartialEq, Eq, Hash)]
+#[derive(Default, Copy, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Section {
     #[default]
     Params,

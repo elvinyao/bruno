@@ -61,7 +61,8 @@ impl App {
                     saved.refresh();
                     saved
                 }
-                None => GitPanel::new(workspace),
+                None if at_collection => GitPanel::new(workspace),
+                None => GitPanel::new(root.clone()),
             };
             self.other_git = self.git.replace(next);
         }
@@ -329,10 +330,22 @@ impl App {
                             }
                         }
                     }
-                    if self.git.is_some()
-                        && request_tab(ui, "", "Git", self.page == Page::Git, false).0
-                    {
-                        self.show_git();
+                    if let Some(panel) = &self.git {
+                        let active = self.page == Page::Git;
+                        let (clicked, closed) = request_tab(ui, "", "Git", active, false);
+                        if closed && !panel.busy() && !panel.dialog_open() {
+                            self.git = None;
+                            self.other_git = None;
+                            if active {
+                                self.page = if self.tabs[self.active].empty() {
+                                    Page::Overview
+                                } else {
+                                    Page::Requests
+                                };
+                            }
+                        } else if clicked {
+                            self.show_git();
+                        }
                     }
                     ui.add_space(8.);
                     if Icon::Plus.button(ui, "New request").clicked() {
@@ -387,7 +400,12 @@ fn request_tab(
     }
     let p = rect.left_center() + vec2(10., 0.);
     if method.is_empty() {
-        Icon::Settings.paint(ui, p + vec2(7., 0.), 14., ACCENT);
+        let icon = if title == "Git" {
+            Icon::GitBranch
+        } else {
+            Icon::Settings
+        };
+        icon.paint(ui, p + vec2(7., 0.), 14., ACCENT);
     } else {
         painter.text(
             p,
@@ -397,7 +415,8 @@ fn request_tab(
             method_color(method),
         );
     }
-    let closable = !matches!(method, "" | "gRPC" | "WebSocket");
+    let closable =
+        !matches!(method, "" | "gRPC" | "WebSocket") || method.is_empty() && title == "Git";
     let show_close = closable && response.hovered();
     let end = rect.right() - if show_close || dirty { 19. } else { 6. };
     painter

@@ -1,6 +1,6 @@
 use super::*;
 
-#[derive(Default, Clone, Copy, Hash, PartialEq, Eq)]
+#[derive(Default, Clone, Copy, Hash, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) enum Section {
     #[default]
     Overview,

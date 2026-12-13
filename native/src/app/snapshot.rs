@@ -1,0 +1,222 @@
+use super::*;
+use std::collections::HashSet;
+
+// Store only collection-relative paths and view choices. Always reload the
+// documents on the scan worker, including after a Git worktree change.
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(crate) struct Snapshot {
+    requests: Vec<(PathBuf, Section)>,
+    active: Option<PathBuf>,
+    websocket: Option<PathBuf>,
+    grpc: Option<PathBuf>,
+    git_workspace: Option<bool>,
+    page: Page,
+    collection: collection::Section,
+    stacked: bool,
+    hide_sidebar: bool,
+}
+
+pub(super) struct Loaded {
+    view: Snapshot,
+    documents: Vec<(PathBuf, Opened, Option<Section>)>,
+    git_root: Option<PathBuf>,
+    error: Option<String>,
+}
+
+impl Snapshot {
+    pub(super) fn load(mut self, root: &Path, tree: &Tree, requested: Option<PathBuf>) -> Loaded {
+        let mut allowed: HashSet<_> = tree
+            .rows
+            .iter()
+            .filter(|row| !row.directory)
+            .map(|row| row.path.as_path())
+            .collect();
+        let mut documents = Vec::new();
+        let mut error = None;
+        let paths = self
+            .requests
+            .iter()
+            .map(|(path, section)| (path, Some(*section)))
+            .chain(
+                self.websocket
+                    .iter()
+                    .chain(&self.grpc)
+                    .map(|path| (path, None)),
+            );
+        for (relative, section) in paths {
+            if relative
+                .components()
+                .any(|part| !matches!(part, std::path::Component::Normal(_)))
+            {
+                continue;
+            }
+            let path = root.join(relative);
+            if requested.as_ref() == Some(&path) || !allowed.remove(path.as_path()) {
+                continue;
+            }
+            match Opened::read(&path) {
+                Ok(doc) => documents.push((path, doc, section)),
+                Err(err) => {
+                    error = Some(format!("Could not reopen {} — {err:#}", relative.display()))
+                }
+            }
+        }
+        if let Some(path) = requested {
+            match Opened::read(&path) {
+                Ok(doc) => {
+                    self.page = match &doc {
+                        Opened::Request(_) => {
+                            self.active = None;
+                            Page::Requests
+                        }
+                        Opened::WebSocket(_) => Page::WebSocket,
+                        Opened::Grpc(_) => Page::Grpc,
+                    };
+                    documents.push((path, doc, None));
+                }
+                Err(err) => error = Some(format!("{} — {err:#}", path.display())),
+            }
+        }
+        let git_root = self.git_workspace.map(|workspace| {
+            if workspace {
+                crate::workspace::workspace_dir(root).unwrap_or_else(|| root.to_owned())
+            } else {
+                root.to_owned()
+            }
+        });
+        Loaded {
+            view: self,
+            documents,
+            git_root,
+            error,
+        }
+    }
+}
+
+impl App {
+    pub(super) fn remember_tabs(&mut self) {
+        let Some(root) = &self.root else { return };
+        let relative = |p: &Path| p.strip_prefix(root).ok().map(Path::to_owned);
+        let view = Snapshot {
+            requests: self
+                .tabs
+                .iter()
+                .filter_map(|tab| Some((relative(tab.path()?)?, tab.section)))
+                .collect(),
+            active: self.tabs[self.active].path().and_then(relative),
+            websocket: self.ws.doc.path.as_deref().and_then(relative),
+            grpc: self.grpc.doc.path.as_deref().and_then(relative),
+            git_workspace: self.git.as_ref().map(|panel| panel.root() != root),
+            page: self.page,
+            collection: self.collection_section,
+            stacked: self.stacked,
+            hide_sidebar: self.hide_sidebar,
+        };
+        if self.prefs.tabs.get(root) != Some(&view) {
+            self.prefs.tabs.insert(root.clone(), view);
+            self.store();
+        }
+    }
+
+    pub(super) fn restore_tabs(&mut self, loaded: Loaded) {
+        let view = loaded.view;
+        self.stacked = view.stacked;
+        self.hide_sidebar = view.hide_sidebar;
+        self.collection_section = view.collection;
+        if self.git.is_none() {
+            self.git = loaded.git_root.map(GitPanel::new);
+        }
+        for (path, doc, section) in loaded.documents {
+            match doc {
+                Opened::Request(doc) => {
+                    self.open_document(path, *doc);
+                    if let Some(section) = section {
+                        self.tabs[self.active].section = section;
+                    }
+                }
+                Opened::WebSocket(doc) => self.ws.open(doc),
+                Opened::Grpc(doc) => self.grpc.open(*doc),
+            }
+        }
+        if let (Some(root), Some(active)) = (&self.root, view.active) {
+            let path = root.join(active);
+            if let Some(i) = self.tabs.iter().position(|tab| tab.path() == Some(&path)) {
+                self.active = i;
+            }
+        }
+        self.page = match view.page {
+            Page::Overview => Page::Overview,
+            Page::Git if self.git.is_some() => Page::Git,
+            Page::WebSocket if self.ws.doc.path.is_some() => Page::WebSocket,
+            Page::Grpc if self.grpc.doc.path.is_some() => Page::Grpc,
+            _ if !self.tabs[self.active].empty() => Page::Requests,
+            _ => Page::Overview,
+        };
+        if loaded.error.is_some() {
+            self.error = loaded.error;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn reopens_current_files_and_workspace_without_duplicating_tabs() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let workspace = tmp.path().canonicalize()?;
+        let root = workspace.join("api");
+        fs::create_dir(&root)?;
+        fs::write(
+            workspace.join("workspace.yml"),
+            "type: workspace\nname: Demo\ncollections: [{path: api}]",
+        )?;
+        let path = root.join("list.bru");
+        let mut doc = Document::create(
+            &path,
+            Request {
+                name: "List".into(),
+                url: "http://example.org/before".into(),
+                ..Default::default()
+            },
+        )?;
+        let mut prefs: Preferences = serde_json::from_str(r#"{"last":null}"#)?;
+        prefs.tabs.insert(
+            root.clone(),
+            Snapshot {
+                page: Page::Git,
+                git_workspace: Some(true),
+                active: Some("list.bru".into()),
+                requests: ["list.bru", "gone.bru", "../other.bru", "list.bru"]
+                    .into_iter()
+                    .map(|name| (name.into(), Section::Headers))
+                    .collect(),
+                ..Default::default()
+            },
+        );
+        let json = serde_json::to_string(&prefs)?;
+        assert!(!json.contains("example.org"));
+        let mut prefs: Preferences = serde_json::from_str(&json)?;
+        let snapshot = prefs.tabs.remove(&root).unwrap();
+        doc.request.url = "http://example.org/after".into();
+        doc.save()?;
+        let tree = Tree::scan(&root)?;
+        let loaded = snapshot.clone().load(&root, &tree, None);
+        assert_eq!(loaded.git_root.as_ref(), Some(&workspace));
+        assert!(loaded.view.page == Page::Git);
+        assert_eq!(loaded.documents.len(), 1);
+        let (_, Opened::Request(doc), Some(Section::Headers)) = &loaded.documents[0] else {
+            panic!("wrong tab")
+        };
+        assert_eq!(doc.request.url, "http://example.org/after");
+        fs::remove_file(workspace.join("workspace.yml"))?;
+        let selected = snapshot.load(&root, &tree, Some(path));
+        assert_eq!(selected.git_root.as_ref(), Some(&root));
+        assert_eq!(selected.documents.len(), 1);
+        assert!(selected.view.page == Page::Requests);
+        Ok(())
+    }
+}

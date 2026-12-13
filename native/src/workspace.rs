@@ -13,6 +13,8 @@ pub struct Preferences {
     pub last: Option<PathBuf>,
     #[serde(default)]
     pub selections: BTreeMap<PathBuf, Selection>,
+    #[serde(default)]
+    pub tabs: BTreeMap<PathBuf, crate::app::Snapshot>,
 }
 
 #[derive(Default, Clone, PartialEq, Eq, Serialize, Deserialize)]

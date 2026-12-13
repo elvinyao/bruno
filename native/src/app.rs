@@ -3,6 +3,7 @@ mod chrome;
 mod collection;
 mod env_editor;
 mod environment;
+mod snapshot;
 use crate::{
     editor::{self, Section},
     engine::{self, Engine},
@@ -18,6 +19,7 @@ use anyhow::{Context, Result};
 use bruno_files::{Document, Request};
 use bruno_git::GitPanel;
 use eframe::egui::{self, *};
+pub(crate) use snapshot::Snapshot;
 use std::{
     path::{Path, PathBuf},
     sync::mpsc::{self, Receiver, Sender},
@@ -141,8 +143,9 @@ impl Tab {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Page {
+    #[default]
     Overview,
     Requests,
     WebSocket,
@@ -178,7 +181,7 @@ impl Opened {
 
 enum Event {
     Files(u64, std::io::Result<environment::Files>),
-    Scan(u64, PathBuf, Result<Tree>),
+    Scan(u64, PathBuf, Result<Tree>, Option<Box<snapshot::Loaded>>),
     Opened(PathBuf, Result<Opened>),
     SocketSaved(Result<Box<crate::ws::Document>>),
     GrpcSaved(Result<Box<crate::grpc::Document>>),
@@ -287,9 +290,8 @@ impl App {
                     .find(|p| p.join("bruno.json").is_file() || is_yaml_collection(p))
                     .or_else(|| path.parent());
                 if let Some(root) = root {
-                    app.scan(ctx, root.to_owned());
+                    app.scan_with_tabs(ctx, root.to_owned(), Some(path));
                 }
-                app.open(ctx, &path);
             } else {
                 app.scan(ctx, path);
             }
@@ -302,6 +304,22 @@ impl App {
     }
 
     fn scan(&mut self, ctx: &egui::Context, path: PathBuf) {
+        let snapshot = (self.root.as_ref() != Some(&path))
+            .then(|| self.prefs.tabs.get(&path).cloned())
+            .flatten();
+        self.start_scan(ctx, path, snapshot, None);
+    }
+    fn scan_with_tabs(&mut self, ctx: &egui::Context, path: PathBuf, requested: Option<PathBuf>) {
+        let snapshot = self.prefs.tabs.get(&path).cloned().unwrap_or_default();
+        self.start_scan(ctx, path, Some(snapshot), requested);
+    }
+    fn start_scan(
+        &mut self,
+        ctx: &egui::Context,
+        path: PathBuf,
+        snapshot: Option<Snapshot>,
+        requested: Option<PathBuf>,
+    ) {
         let id = self.next();
         self.scan = Some(id);
         let tx = self.tx.clone();
@@ -309,7 +327,11 @@ impl App {
         self.runtime.spawn_blocking(move || {
             let root = path.canonicalize().unwrap_or(path);
             let result = Tree::scan(&root);
-            let _ = tx.send(Event::Scan(id, root, result));
+            let tabs = snapshot.and_then(|snapshot| {
+                let tree = result.as_ref().ok()?;
+                Some(Box::new(snapshot.load(&root, tree, requested)))
+            });
+            let _ = tx.send(Event::Scan(id, root, result, tabs));
             ctx.request_repaint();
         });
     }
@@ -332,7 +354,7 @@ impl App {
         while let Ok(event) = self.rx.try_recv() {
             match event {
                 Event::Files(id, result) => self.files_changed(id, result),
-                Event::Scan(id, path, result) if self.scan == Some(id) => {
+                Event::Scan(id, path, result, tabs) if self.scan == Some(id) => {
                     self.scan = None;
                     match result {
                         Ok(tree) => {
@@ -370,6 +392,9 @@ impl App {
                             }
                             self.monitor.last = None;
                             self.sidebar.replace(tree);
+                            if let Some(tabs) = tabs {
+                                self.restore_tabs(*tabs);
+                            }
                         }
                         Err(e) => self.error = Some(format!("{e:#}")),
                     }
@@ -684,7 +709,7 @@ impl App {
                     self.active -= 1;
                 }
             }
-            Confirm::Switch(path) => self.scan(ctx, path),
+            Confirm::Switch(path) => self.scan(ctx, path.canonicalize().unwrap_or(path)),
         }
     }
     fn confirm(&mut self, ctx: &egui::Context, action: Confirm) {
@@ -752,6 +777,7 @@ impl App {
             if let Some(git) = &mut self.git {
                 git.has_drafts = dirty;
                 if git.show(ui) {
+                    self.remember_tabs();
                     self.selection.modules = false;
                     self.monitor = Default::default();
                     self.clear_tabs();
@@ -760,7 +786,7 @@ impl App {
                         self.error = Some(error.to_string());
                     }
                     if let Some(root) = self.root.clone() {
-                        self.scan(ui.ctx(), root);
+                        self.scan_with_tabs(ui.ctx(), root, None);
                     }
                 }
             }
@@ -999,6 +1025,9 @@ impl eframe::App for App {
             if dialog.should_close() {
                 self.confirm = None;
             }
+        }
+        if self.scan.is_none() && !self.file_pending {
+            self.remember_tabs();
         }
     }
 }
