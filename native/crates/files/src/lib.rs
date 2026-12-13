@@ -3,9 +3,11 @@
 //! rows when the editor synchronizes them. Body and script strings use LF.
 //! Reading a file never expands variables or executes scripts.
 mod bru;
+mod oauth1;
 mod scope;
 mod yaml;
 
+pub use oauth1::OAUTH1_FIELDS;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::ops::Range;
@@ -166,7 +168,7 @@ pub struct Request {
     pub pre_script: String,
     pub post_script: String,
     pub tests: String,
-    /// none, inherit, bearer, basic, apikey or a preserved opaque mode.
+    /// none, inherit, bearer, basic, apikey, oauth1 or a preserved opaque mode.
     pub auth_type: String,
     /// bearer: token. basic: username/password. apikey: key/value/placement
     /// (header or query). Only the active mode is exposed.
@@ -404,6 +406,7 @@ fn raw(mode: &str) -> bool {
 
 fn auth_keys(mode: &str) -> &'static [&'static str] {
     match mode {
+        "oauth1" => OAUTH1_FIELDS,
         "bearer" => &["token"],
         "basic" => &["username", "password"],
         "apikey" => &["key", "value", "placement"],

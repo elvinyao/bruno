@@ -4,6 +4,9 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 
+#[path = "http/oauth1.rs"]
+mod oauth1;
+
 struct Capture {
     line: String,
     headers: Vec<(String, String)>,

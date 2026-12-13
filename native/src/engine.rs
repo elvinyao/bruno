@@ -421,7 +421,12 @@ fn resolve_auth(
     selection: &Selection,
 ) -> Result<bruno_http::Auth> {
     let (kind, fields) = effective_auth(req, scopes);
-    if kind == "oauth2" {
+    if kind == "oauth1" {
+        Ok(bruno_http::Auth::OAuth1(bruno_http::OAuth1::new(
+            pairs(fields),
+            root,
+        )))
+    } else if kind == "oauth2" {
         tokens.account(fields, vars, root, selection)?.placement()
     } else {
         auth(kind, fields)
@@ -546,6 +551,9 @@ fn load_scopes(
     }
     Ok((scopes, local))
 }
+
+#[cfg(test)]
+mod oauth1_tests;
 
 #[cfg(test)]
 mod tests {

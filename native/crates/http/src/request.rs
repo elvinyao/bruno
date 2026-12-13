@@ -38,6 +38,7 @@ pub enum Auth {
         password: String,
     },
     Bearer(String),
+    OAuth1(crate::OAuth1),
     ApiKey {
         name: String,
         value: String,
@@ -113,6 +114,13 @@ pub(crate) fn validate_url(url: &Url) -> Result<(), Error> {
 }
 
 impl Request {
+    pub(crate) fn into_oauth1(self) -> Option<crate::OAuth1> {
+        match self.auth {
+            Auth::OAuth1(config) => Some(config.resolve(&self.vars)),
+            _ => None,
+        }
+    }
+
     fn resolve(&self, text: &str) -> String {
         interpolate(text, &self.vars)
     }
@@ -127,7 +135,7 @@ impl Request {
     pub(crate) async fn build(
         mut self,
         client: &reqwest::Client,
-    ) -> Result<reqwest::Request, Error> {
+    ) -> Result<(reqwest::Request, Option<crate::OAuth1>), Error> {
         let method = Method::from_bytes(self.method.trim().to_ascii_uppercase().as_bytes())
             .map_err(|_| Error::InvalidMethod)?;
         let is_get = method == Method::GET;
@@ -182,6 +190,7 @@ impl Request {
 
         match &self.auth {
             Auth::None
+            | Auth::OAuth1(_)
             | Auth::ApiKey {
                 location: ApiKeyLocation::Query,
                 ..
@@ -266,7 +275,7 @@ impl Request {
             }
             BodyKind::Text => {}
         }
-        Ok(builder.build()?)
+        Ok((builder.build()?, self.into_oauth1()))
     }
 }
 

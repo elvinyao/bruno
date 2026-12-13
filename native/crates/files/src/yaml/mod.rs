@@ -83,7 +83,11 @@ fn auth(v: &Value, default: &str) -> Result<(String, Vec<Field>)> {
             if let Some(k) = key.as_str().filter(|k| auth_keys(&mode).contains(k)) {
                 fields.push(Field {
                     name: k.into(),
-                    value: scalar(val, "")?,
+                    value: if mode == "oauth1" && k == "privateKey" && val.is_mapping() {
+                        oauth1::read_key(val)?
+                    } else {
+                        scalar(val, "")?
+                    },
                     enabled: true,
                 });
             }
@@ -366,10 +370,15 @@ fn set_auth(http: &mut Value, old: &Request, new: &Request) -> Result<()> {
     if old.auth_type != new.auth_type {
         let mut known = auth_keys(&old.auth_type).to_vec();
         known.extend(["type", "mode"]);
+        let mut previous = value.clone();
+        if old.auth_type == "oauth1" && simple(&previous["privateKey"], &["type", "value"]) {
+            // A typed key is part of OAuth1, including when leaving this mode.
+            previous["privateKey"] = Value::Null;
+        }
         let understood = if old.auth_type == "oauth2" {
             oauth2::known_only(value)
         } else {
-            simple(value, &known)
+            simple(&previous, &known)
         };
         if value.is_mapping() && !understood {
             return Err(Unsupported("switching auth with extra metadata"));
@@ -402,7 +411,12 @@ fn set_auth(http: &mut Value, old: &Request, new: &Request) -> Result<()> {
     }
     for f in &new.auth {
         if !old.auth.contains(f) || old.auth_type != new.auth_type {
-            map.insert(f.name.clone().into(), f.value.clone().into());
+            let value = if new.auth_type == "oauth1" {
+                oauth1::yaml_value(f, map.get(f.name.as_str()))?
+            } else {
+                f.value.clone().into()
+            };
+            map.insert(f.name.clone().into(), value);
         }
     }
     Ok(())

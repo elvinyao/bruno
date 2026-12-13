@@ -2,6 +2,8 @@ use crate::theme::*;
 use bruno_files::{Field, Request};
 use eframe::egui::*;
 
+mod oauth1;
+
 #[derive(Default, Copy, Clone, PartialEq, Eq, Hash)]
 pub enum Section {
     #[default]
@@ -103,7 +105,9 @@ fn auth_panel(ui: &mut Ui, req: &mut Request, oauth: &mut crate::oauth2::Control
     ComboBox::from_id_salt("authorization")
         .selected_text(&before)
         .show_ui(ui, |ui| {
-            for mode in ["none", "inherit", "basic", "bearer", "apikey", "oauth2"] {
+            for mode in [
+                "none", "inherit", "basic", "bearer", "apikey", "oauth1", "oauth2",
+            ] {
                 changed |= ui
                     .selectable_value(&mut req.auth_type, mode.into(), mode)
                     .changed();
@@ -134,6 +138,9 @@ fn auth_panel(ui: &mut Ui, req: &mut Request, oauth: &mut crate::oauth2::Control
     }
     if matches!(req.auth_type.as_str(), "oauth2" | "inherit") {
         return oauth.show(ui, req) || changed;
+    }
+    if req.auth_type == "oauth1" {
+        return oauth1::panel(ui, &mut req.auth) || changed;
     }
     Grid::new("auth").show(ui, |ui| {
         for field in &mut req.auth {

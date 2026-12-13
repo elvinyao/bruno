@@ -32,11 +32,13 @@
 
 mod interpolate;
 mod network;
+mod oauth1;
 mod request;
 mod upload;
 
 pub use interpolate::{interpolate, interpolate_json};
 pub use network::{ClientCertificate, IdentityFiles, Network, Proxy};
+pub use oauth1::OAuth1;
 pub use request::{ApiKeyLocation, Auth, BodyKind, Request};
 pub use tokio_util::sync::CancellationToken;
 pub use upload::{UploadPart, MAX_UPLOAD_BYTES, MAX_UPLOAD_PARTS};
@@ -65,6 +67,8 @@ pub enum Error {
     InvalidMethod,
     #[error("invalid request header")]
     InvalidHeader,
+    #[error("OAuth 1.0: {0}")]
+    OAuth1(&'static str),
     #[error("invalid redirect location")]
     InvalidRedirect,
     #[error("redirect limit exceeded")]
@@ -146,12 +150,15 @@ impl Client {
         let forward_authorization = request.forward_authorization;
         let limit = request.max_response_bytes;
         let observer = request.on_sse.clone();
-        let mut outgoing = request.build(&self.inner).await?;
+        let (mut outgoing, mut oauth1) = request.build(&self.inner).await?;
         let mut redirects = 0;
         let mut incoming = loop {
             // All body modes use replayable in-memory bytes. Keep the template
             // separate so reqwest can select fresh cookies for every destination.
-            let next = outgoing.try_clone().ok_or(Error::CannotReplay)?;
+            let next = match &oauth1 {
+                Some(config) => config.signed_copy(&mut outgoing).await?,
+                None => outgoing.try_clone().ok_or(Error::CannotReplay)?,
+            };
             let response = self.for_url(next.url()).await?.execute(next).await?;
             if max_redirects == 0 {
                 break response;
@@ -161,6 +168,9 @@ impl Client {
             };
             if redirects >= max_redirects {
                 return Err(Error::TooManyRedirects);
+            }
+            if !forward_authorization || outgoing.url().origin() != target.origin() {
+                oauth1 = None;
             }
             follow(&mut outgoing, response.status(), target);
             if !forward_authorization {

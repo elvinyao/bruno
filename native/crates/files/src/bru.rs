@@ -334,6 +334,11 @@ impl<'a> Bru<'a> {
             return Ok(vec![]);
         }
         let mut fields = self.fields(&format!("auth:{mode}"))?;
+        if mode == "oauth1" {
+            for field in &mut fields {
+                field.name = oauth1::from_bru(&field.name).into();
+            }
+        }
         fields.retain(|f| keys.contains(&f.name.as_str()));
         for f in &mut fields {
             if f.name == "placement" && f.value == "queryparams" {
@@ -682,15 +687,20 @@ pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
         }
         let mut fields = new.auth.clone();
         for f in &mut fields {
-            if f.name == "placement" && f.value == "query" {
+            if new.auth_type == "oauth1" {
+                f.name = oauth1::to_bru(&f.name).into();
+            } else if f.name == "placement" && f.value == "query" {
                 f.value = "queryparams".into();
             }
         }
-        if file
-            .fields(&block)?
-            .iter()
-            .any(|f| !auth_keys(&new.auth_type).contains(&f.name.as_str()))
-        {
+        if file.fields(&block)?.iter().any(|f| {
+            let name = if new.auth_type == "oauth1" {
+                oauth1::from_bru(&f.name)
+            } else {
+                &f.name
+            };
+            !auth_keys(&new.auth_type).contains(&name)
+        }) {
             for f in &fields {
                 if !file.fields(&block)?.contains(f) {
                     file.set(&mut edits, &block, &f.name, &f.value)?;
