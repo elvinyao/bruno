@@ -89,3 +89,36 @@ fn unsupported_method_and_invalid_key_fail_without_exposing_fields() {
         assert!(!err.to_string().contains("synthetic"));
     }
 }
+
+#[test]
+fn rsa_file_reference_is_scoped_to_the_collection() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("collection");
+    std::fs::create_dir(&root).unwrap();
+    let private = RsaPrivateKey::new(&mut OsRng, 1024).unwrap();
+    let pem = private.to_pkcs8_pem(Default::default()).unwrap();
+    std::fs::write(root.join("test.pem"), pem.as_bytes()).unwrap();
+    std::fs::write(dir.path().join("external.pem"), pem.as_bytes()).unwrap();
+    let sign = |path: &str, collection: Option<&Path>| {
+        OAuth1::new(
+            vec![
+                ("signatureMethod".into(), "RSA-SHA256".into()),
+                ("privateKey".into(), format!("@file({path})")),
+            ],
+            collection,
+        )
+        .signature("test")
+    };
+    let signature = STANDARD
+        .decode(sign("test.pem", Some(&root)).unwrap())
+        .unwrap();
+    RsaPublicKey::from(&private)
+        .verify(
+            Pkcs1v15Sign::new::<Sha256>(),
+            &Sha256::digest(b"test"),
+            &signature,
+        )
+        .unwrap();
+    assert!(sign("../external.pem", Some(&root)).is_err());
+    assert!(sign(root.join("test.pem").to_str().unwrap(), None).is_err());
+}

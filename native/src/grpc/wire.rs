@@ -1,4 +1,5 @@
 use super::document::Request;
+use super::hooks::Hooks;
 use anyhow::{bail, ensure, Context, Result};
 use bruno_http::interpolate;
 use http::{HeaderMap, HeaderName, HeaderValue, Uri};
@@ -42,7 +43,11 @@ impl Method {
         }
     }
 
-    fn message(&self, text: &str, vars: &BTreeMap<String, String>) -> Result<DynamicMessage> {
+    fn message(
+        &self,
+        text: &str,
+        vars: &BTreeMap<String, String>,
+    ) -> Result<(DynamicMessage, serde_json::Value)> {
         let text = if text.trim().is_empty() { "{}" } else { text };
         let mut value: serde_json::Value = match serde_json::from_str(text) {
             Ok(v) => v,
@@ -52,8 +57,9 @@ impl Method {
             }
         };
         expand_strings(&mut value, vars);
-        DynamicMessage::deserialize(self.descriptor.input(), value)
-            .with_context(|| format!("Invalid {} message", self.descriptor.input().full_name()))
+        let message = DynamicMessage::deserialize(self.descriptor.input(), &value)
+            .with_context(|| format!("Invalid {} message", self.descriptor.input().full_name()))?;
+        Ok((message, value))
     }
 }
 
@@ -179,10 +185,14 @@ pub(super) fn display_metadata(label: &str, meta: &MetadataMap) -> String {
 // server can wait for half-close before sending even its initial headers.
 pub(super) async fn execute(
     method: Method,
-    request: Request,
+    mut request: Request,
     mut input: mpsc::Receiver<String>,
+    mut hooks: Hooks,
     report: impl Fn(String),
 ) -> Result<()> {
+    request.kind = method.kind().into();
+    request.method.clone_from(&method.path);
+    hooks.begin(&mut request).await?;
     let uri = endpoint(&request.url)?;
     let route = format!("{}{}", uri.path().trim_end_matches('/'), method.path).parse()?;
     let headers = metadata(&request)?;
@@ -192,9 +202,28 @@ pub(super) async fn execute(
     let mut tx = Some(tx);
     if !method.descriptor.is_client_streaming() {
         let text = input.recv().await.context("Missing request message")?;
-        let message = method.message(&text, &request.vars)?;
+        let (message, value) = method.message(&text, &hooks.vars())?;
+        hooks.sending(&request, value).await?;
         tx.take().unwrap().send(message).await?;
     }
+    let hooks = tokio::sync::Mutex::new(hooks);
+    let upload = async {
+        if let Some(sender) = tx {
+            while let Some(text) = input.recv().await {
+                let Ok(permit) = sender.reserve().await else {
+                    break;
+                };
+                let mut state = hooks.lock().await;
+                let (message, value) = method.message(&text, &state.vars())?;
+                // A rejected message can be retried on an open client stream.
+                // The hook has already emitted its error with the message number.
+                if state.sending(&request, value).await.is_ok() {
+                    permit.send(message);
+                }
+            }
+        }
+        Ok::<_, anyhow::Error>(())
+    };
     let receive = async {
         let channel = Endpoint::new(uri)?
             .connect_timeout(Duration::from_secs(10))
@@ -204,6 +233,7 @@ pub(super) async fn execute(
         client.ready().await?;
         let codec = DynamicCodec(method.descriptor.output());
         let response = client.streaming(outgoing, route, codec).await?;
+        hooks.lock().await.headers(response.metadata());
         report(display_metadata("Headers", response.metadata()));
         let mut stream = response.into_inner();
         let mut count = 0;
@@ -221,8 +251,16 @@ pub(super) async fn execute(
                 "Response display limit reached (8 MiB or 2000 messages)"
             );
             report(format!("Message {count}\n{json}\n"));
+            if !request.scripts.is_empty() {
+                hooks
+                    .lock()
+                    .await
+                    .received(&request, serde_json::to_value(&message)?)
+                    .await;
+            }
         }
         if let Some(trailers) = stream.trailers().await? {
+            hooks.lock().await.trailers(&trailers);
             report(display_metadata("Trailers", &trailers));
         }
         ensure!(
@@ -232,22 +270,15 @@ pub(super) async fn execute(
         Ok(())
     };
     tokio::pin!(receive);
-    while let Some(sender) = tx.as_ref() {
-        tokio::select! {
-            result = &mut receive => return result,
-            next = input.recv() => match next {
-                Some(text) => {
-                    let message = method.message(&text,&request.vars)?;
-                    tokio::select! {
-                        result = &mut receive => return result,
-                        sent = sender.send(message) => if sent.is_err() { break; }
-                    }
-                }
-                None => { tx.take(); }
-            }
-        }
-    }
-    receive.await
+    let result = tokio::select! {
+        result = &mut receive => result,
+        uploaded = upload => match uploaded {
+            Ok(()) => receive.await,
+            Err(error) => Err(error),
+        },
+    };
+    hooks.lock().await.end(&request, &result).await;
+    result
 }
 
 pub(super) mod reflection;

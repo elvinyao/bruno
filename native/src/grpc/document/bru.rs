@@ -103,9 +103,6 @@ pub(super) fn parse(text: &str) -> Result<Request> {
         kind: scalar(grpc, "methodType"),
         proto: scalar(grpc, "protoPath"),
         auth: scalar(grpc, "auth"),
-        scripts: blocks
-            .iter()
-            .any(|b| b.name.starts_with("script:") || b.name == "tests"),
         ..Default::default()
     };
     if let Some(body) = get(&format!("auth:{}", req.auth)) {
@@ -120,6 +117,10 @@ pub(super) fn parse(text: &str) -> Result<Request> {
     }
     for block in blocks {
         match block.name {
+            "tests" => req.add_script("tests", block.body),
+            name if name.starts_with("script:grpc:") => {
+                req.add_script(&name["script:".len()..], block.body)
+            }
             "metadata" => req.metadata.extend(rows(block.body)?),
             "body:grpc" => {
                 let mut message = Row::message(req.messages.len() + 1);

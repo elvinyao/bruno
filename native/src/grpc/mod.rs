@@ -1,5 +1,6 @@
 mod collection;
 mod document;
+mod hooks;
 use crate::app::FileAction;
 pub(crate) use document::Document;
 mod wire;
@@ -23,6 +24,12 @@ use wire::Method;
 enum Event {
     Methods(Result<Vec<Method>>),
     Output(String),
+    Script {
+        passed: usize,
+        failed: usize,
+        error: bool,
+        text: String,
+    },
     Finished(Result<()>, Duration),
 }
 
@@ -41,6 +48,9 @@ impl Drop for Job {
 
 #[derive(Default)]
 struct Response {
+    passed: usize,
+    failed_tests: usize,
+    script_errors: usize,
     text: String,
     lines: Vec<std::ops::Range<usize>>,
     status: String,
@@ -94,6 +104,20 @@ impl Response {
                 ui.ctx().copy_text(self.text.clone());
             }
         });
+        if self.passed + self.failed_tests + self.script_errors > 0 {
+            let color = if self.failed_tests + self.script_errors > 0 {
+                RED
+            } else {
+                GREEN
+            };
+            ui.colored_label(
+                color,
+                format!(
+                    "Tests    {} passed    {} failed    {} script errors",
+                    self.passed, self.failed_tests, self.script_errors
+                ),
+            );
+        }
         ui.separator();
         let height = ui.text_style_height(&egui::TextStyle::Monospace);
         ScrollArea::both()
@@ -113,6 +137,7 @@ impl Response {
 }
 
 pub struct Workspace {
+    session: hooks::Session,
     pub(crate) doc: Document,
     pub(crate) file_action: Option<FileAction>,
     include: String,
@@ -129,6 +154,7 @@ impl Default for Workspace {
     fn default() -> Self {
         Self {
             doc: Document::new(),
+            session: Default::default(),
             file_action: None,
             include: String::new(),
             methods: Vec::new(),
@@ -148,6 +174,7 @@ impl Workspace {
     }
 
     pub fn reset_call(&mut self) {
+        self.session = Default::default();
         self.job = None;
         self.response = Response::default();
     }
@@ -165,6 +192,7 @@ impl Workspace {
     pub fn open(&mut self, doc: Document) {
         if self.can_replace() {
             *self = Self {
+                session: self.session.clone(),
                 auto_load: !doc.request.proto.is_empty(),
                 doc,
                 ..Default::default()
@@ -215,13 +243,16 @@ impl Workspace {
     fn reflect(&mut self, rt: &Runtime, collection: Collection) {
         let mut request = self.doc.request.clone();
         let (tx, events) = mpsc::channel();
+        let session = self.session.clone();
         let task = rt.spawn(async move {
             let lookup = async {
-                let request = tokio::task::spawn_blocking(move || {
-                    collection.resolve(&mut request)?;
-                    Ok::<_, anyhow::Error>(request)
+                let (mut request, state) = tokio::task::spawn_blocking(move || {
+                    let state = collection.resolve(&mut request)?;
+                    Ok::<_, anyhow::Error>((request, state))
                 })
                 .await??;
+                let mut hooks = hooks::Hooks::new(state, session, tx.clone());
+                hooks.prepare(&mut request, false).await?;
                 wire::reflection::discover(&request).await
             };
             let result = tokio::time::timeout(Duration::from_secs(30), lookup)
@@ -254,15 +285,22 @@ impl Workspace {
             let _ = input.try_send(self.doc.message(self.selected));
         }
         let mut request = self.doc.request.clone();
+        let session = self.session.clone();
         let started = Instant::now();
         let task = rt.spawn(async move {
             let run = async {
-                let request = tokio::task::spawn_blocking(move || {
-                    collection.resolve(&mut request)?;
-                    Ok::<_, anyhow::Error>(request)
+                let modules = collection
+                    .root
+                    .clone()
+                    .filter(|_| collection.selection.modules);
+                let (request, state) = tokio::task::spawn_blocking(move || {
+                    let state = collection.resolve(&mut request)?;
+                    Ok::<_, anyhow::Error>((request, state))
                 })
                 .await??;
-                wire::execute(method, request, rx, |text| {
+                let mut hooks = hooks::Hooks::new(state, session, tx.clone());
+                hooks.modules = modules;
+                wire::execute(method, request, rx, hooks, |text| {
                     let _ = tx.send(Event::Output(text));
                 })
                 .await
@@ -304,6 +342,17 @@ impl Workspace {
                 Ok(Event::Output(text)) => {
                     self.response.append(&text);
                 }
+                Ok(Event::Script {
+                    passed,
+                    failed,
+                    error,
+                    text,
+                }) => {
+                    self.response.passed += passed;
+                    self.response.failed_tests += failed;
+                    self.response.script_errors += usize::from(error);
+                    self.response.append(&text);
+                }
                 Ok(Event::Finished(result, elapsed)) => {
                     self.response.finish(result, elapsed);
                     break;
@@ -323,7 +372,10 @@ impl Workspace {
         ui.horizontal_wrapped(|ui| {
             ui.strong("gRPC");
             if ui.add_enabled(idle, Button::new("New")).clicked() && self.can_replace() {
-                *self = Self::default();
+                *self = Self {
+                    session: self.session.clone(),
+                    ..Default::default()
+                };
             }
             if ui.add_enabled(idle, Button::new("Open…")).clicked() {
                 if let Some(path) = request_dialog(root).pick_file() {
@@ -477,8 +529,16 @@ impl Workspace {
                 ui.weak("Load a proto file or use Reflect to choose a method.");
             }
             let request = &self.doc.request;
-            if request.scripts {
-                ui.colored_label(ACCENT, "Scripts are skipped.");
+            if !request.scripts.is_empty() {
+                ui.weak(format!("{} script phases", request.scripts.len()))
+                    .on_hover_text(
+                        request
+                            .scripts
+                            .keys()
+                            .cloned()
+                            .collect::<Vec<_>>()
+                            .join("\n"),
+                    );
             }
         });
     }

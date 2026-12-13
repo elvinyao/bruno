@@ -228,10 +228,19 @@ impl OAuth1 {
         };
         let private_key = self.value("privateKey");
         let pem = if let Some(root) = &self.file_root {
-            std::fs::read_to_string(root.join(private_key))
-                .map_err(|_| Error::OAuth1("could not read RSA key file"))?
+            let invalid = || Error::OAuth1("Choose an RSA key file inside the collection");
+            let root = root.canonicalize().map_err(|_| invalid())?;
+            let path = root
+                .join(private_key)
+                .canonicalize()
+                .map_err(|_| invalid())?;
+            if !path.starts_with(&root) || !path.is_file() {
+                return Err(invalid());
+            }
+            let pem = std::fs::read_to_string(path).map_err(|_| invalid())?;
+            zeroize::Zeroizing::new(pem)
         } else {
-            private_key.replace("\\n", "\n")
+            zeroize::Zeroizing::new(private_key.replace("\\n", "\n"))
         };
         let rsa = RsaPrivateKey::from_pkcs8_pem(pem.trim())
             .or_else(|_| RsaPrivateKey::from_pkcs1_pem(pem.trim()))

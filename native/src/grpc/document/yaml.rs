@@ -80,7 +80,7 @@ pub(super) fn parse(text: &str) -> Result<Request> {
         }
     }
     let auth = &grpc["auth"];
-    Ok(Request {
+    let mut request = Request {
         name: string(&doc["info"]["name"])?,
         url: string(&grpc["url"])?,
         proto: string(&grpc["protoFilePath"])?,
@@ -105,8 +105,20 @@ pub(super) fn parse(text: &str) -> Result<Request> {
         } else {
             string(auth)?
         },
-        scripts: !doc["runtime"]["scripts"].is_null(),
-    })
+        scripts: Default::default(),
+    };
+    if let Some(scripts) = doc["runtime"]["scripts"].as_sequence() {
+        for script in scripts {
+            if script["disabled"] != true {
+                if let (Some(phase), Some(code)) =
+                    (script["type"].as_str(), script["code"].as_str())
+                {
+                    request.add_script(phase, code);
+                }
+            }
+        }
+    }
+    Ok(request)
 }
 
 fn entries(rows: &[Row], messages: bool) -> Value {

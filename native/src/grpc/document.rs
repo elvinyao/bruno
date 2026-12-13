@@ -43,7 +43,25 @@ pub(super) struct Request {
     pub vars: BTreeMap<String, String>,
     pub auth: String,
     pub auth_fields: Vec<bruno_files::Field>,
-    pub scripts: bool,
+    pub scripts: BTreeMap<String, String>,
+}
+
+impl Request {
+    pub fn add_script(&mut self, phase: &str, code: &str) {
+        if matches!(
+            phase,
+            "grpc:before-call-start"
+                | "grpc:before-message-send"
+                | "grpc:after-message-receive"
+                | "grpc:after-call-end"
+                | "tests"
+        ) && !code.trim().is_empty()
+        {
+            let source = self.scripts.entry(phase.to_owned()).or_default();
+            source.push_str(code);
+            source.push('\n');
+        }
+    }
 }
 
 #[derive(Clone, Default)]

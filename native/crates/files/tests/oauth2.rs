@@ -81,3 +81,38 @@ fn open_collection_preserves_extension_fields() -> Result<(), Box<dyn std::error
     assert!(doc.render().is_err());
     Ok(())
 }
+
+#[test]
+fn save_new_secrets_as_references_and_preserve_existing_values(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    for name in ["client_secret", "password"] {
+        for extension in ["bru", "yml"] {
+            let path = dir.path().join(format!("{name}.{extension}"));
+            let request = Request {
+                auth_type: "oauth2".into(),
+                auth: vec![field("grant_type", "password"), field(name, "example")],
+                ..Default::default()
+            };
+            assert!(Document::create(&path, request.clone()).is_err());
+            assert!(!path.exists());
+            let mut request = request;
+            request.auth[1].value = "{{process.env.VALUE}}".into();
+            Document::create(&path, request)?;
+            let original = fs::read_to_string(&path)?.replace("{{process.env.VALUE}}", "existing");
+            fs::write(&path, &original)?;
+            let mut doc = Document::open(&path)?;
+            doc.request.url = "https://example.org".into();
+            doc.save()?;
+            assert!(fs::read_to_string(&path)?.contains("existing"));
+            doc.request
+                .auth
+                .iter_mut()
+                .find(|v| v.name == name)
+                .unwrap()
+                .value = "new".into();
+            assert!(doc.save().is_err());
+        }
+    }
+    Ok(())
+}

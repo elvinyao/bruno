@@ -1,5 +1,5 @@
 use super::*;
-use crate::grpc::{collection::Collection, document::Row};
+use crate::grpc::{collection::Collection, document::Row, Event};
 use prost_reflect::bytes::Bytes;
 use std::{cell::RefCell, fs};
 use tokio::net::TcpListener;
@@ -113,7 +113,7 @@ async fn mock(listener: TcpListener, method: Method, fail: bool) -> Result<()> {
     Ok(())
 }
 
-async fn exchange(method: Method, fail: bool) -> Result<()> {
+async fn exchange(method: Method, fail: bool, scripted: bool) -> Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let mut req = Request {
         url: format!("grpc://{}/api/", listener.local_addr()?),
@@ -133,8 +133,87 @@ async fn exchange(method: Method, fail: bool) -> Result<()> {
             ..Default::default()
         });
     }
+    if scripted {
+        req.vars.remove("item");
+        req.metadata.retain(|row| row.name != "id-bin");
+        req.metadata.push(Row {
+            name: "skip".into(),
+            value: "remove-me".into(),
+            ..Default::default()
+        });
+        req.add_script(
+            "grpc:before-call-start",
+            r#"
+            bru.setVar('item', 'a');
+            const metadata = bru.grpc.request.metadata;
+            metadata.remove('SKIP');
+            metadata.add({key:'id-bin',value:'AQI='});
+            test('duplicates', () => {
+                expect(metadata.count()).to.equal(3);
+                expect(metadata.get('X-META')).to.equal('2');
+            });
+        "#,
+        );
+        req.add_script(
+            "grpc:before-message-send",
+            r#"
+            const {message, messages, metadata} = bru.grpc.request;
+            if (message.data.text === 'reject') throw new Error('rejected by hook');
+            test('send order', () => {
+                expect(message.data.text).to.equal(['a','b'][messages.count()]);
+                expect(message.timestamp).to.be.a('number');
+                expect(bru.grpc.response).to.be.undefined;
+                expect(() => metadata.upsert('x-late', '1')).to.throw();
+            });
+        "#,
+        );
+        req.add_script(
+            "grpc:after-message-receive",
+            r#"
+            const response = bru.grpc.response;
+            const seen = Number(bru.getVar('seen') || 0) + 1;
+            bru.setVar('seen', String(seen));
+            test('receive order', () => {
+                expect(response.statusCode).to.be.undefined;
+                expect(response.messages.count()).to.equal(seen);
+                expect(response.message.data.echo).to.equal(['a','b'][seen-1]);
+                expect(response.metadata.get('X-INITIAL')).to.equal('ready');
+            });
+        "#,
+        );
+        req.add_script(
+            "grpc:after-call-end",
+            r#"
+            const {request,response} = bru.grpc;
+            test('finished', () => {
+                expect(response.trailers.get('x-tail')).to.equal('done');
+                expect(response.statusCode).to.equal(0);
+                expect(response.duration).to.be.above(0);
+                expect(request.messages.get(0).data.text).to.equal('a');
+                expect(response.messages.count()).to.equal(Number(bru.getVar('seen')));
+            });
+        "#,
+        );
+        if fail {
+            req.scripts.remove("grpc:after-call-end");
+            req.add_script(
+                "grpc:after-call-end",
+                r#"
+                test('server error', () => {
+                    expect(bru.grpc.response.statusCode).to.equal(3);
+                    expect(bru.grpc.response.statusText).to.equal('bad input');
+                    expect(bru.grpc.response.trailers.get('x-tail')).to.equal('done');
+                });
+            "#,
+            );
+        }
+    }
     let server = tokio::spawn(mock(listener, method.clone(), fail));
     let (tx, rx) = mpsc::channel(4);
+    let reject = scripted && method.kind() == "bidi-streaming";
+    if reject {
+        tx.send(r#"{"text":"reject"}"#.into()).await?;
+    }
     tx.send(r#"{"text":"{{item}}"}"#.into()).await?;
     if method.kind() == "client-streaming" {
         tx.send(r#"{"text":"b"}"#.into()).await?;
@@ -142,7 +221,10 @@ async fn exchange(method: Method, fail: bool) -> Result<()> {
     // Keep the bidi upload open until its first reply arrives.
     let pending = RefCell::new((method.kind() == "bidi-streaming").then_some(tx));
     let output = RefCell::new(String::new());
-    let result = execute(method.clone(), req, rx, |text| {
+    let state = Collection::default().resolve(&mut req)?;
+    let (events, reports) = std::sync::mpsc::channel();
+    let hooks = Hooks::new(state, Default::default(), events);
+    let result = execute(method.clone(), req, rx, hooks, |text| {
         if text.starts_with("Message 1") {
             if let Some(tx) = pending.borrow_mut().take() {
                 tx.try_send(r#"{"text":"b"}"#.into()).unwrap();
@@ -152,6 +234,34 @@ async fn exchange(method: Method, fail: bool) -> Result<()> {
     })
     .await;
     server.await??;
+    if scripted {
+        let mut total = 0;
+        let mut errors = 0;
+        for report in reports.try_iter() {
+            if let Event::Script {
+                passed,
+                failed,
+                error,
+                text,
+            } = report
+            {
+                assert_eq!(failed, 0, "{text}");
+                if error {
+                    assert!(text.contains("rejected by hook"), "{text}");
+                    errors += 1;
+                }
+                total += passed;
+            }
+        }
+        assert_eq!(errors, usize::from(reject));
+        let sent = 1 + usize::from(method.descriptor.is_client_streaming());
+        let received = if fail {
+            0
+        } else {
+            1 + usize::from(method.descriptor.is_server_streaming())
+        };
+        assert_eq!(total, 2 + sent + received);
+    }
     let output = output.into_inner();
     assert!(output.contains("x-initial: ready"));
     if fail {
@@ -174,7 +284,7 @@ async fn exchange(method: Method, fail: bool) -> Result<()> {
 #[tokio::test]
 async fn unary_and_all_stream_types_over_http2() -> Result<()> {
     for method in schema()? {
-        tokio::time::timeout(Duration::from_secs(5), exchange(method, false)).await??;
+        tokio::time::timeout(Duration::from_secs(5), exchange(method, false, false)).await??;
     }
     Ok(())
 }
@@ -182,7 +292,19 @@ async fn unary_and_all_stream_types_over_http2() -> Result<()> {
 #[tokio::test]
 async fn preserves_error_status_and_trailers() -> Result<()> {
     let method = schema()?.into_iter().find(|m| m.kind() == "unary").unwrap();
-    tokio::time::timeout(Duration::from_secs(5), exchange(method, true)).await?
+    tokio::time::timeout(Duration::from_secs(5), exchange(method, true, false)).await?
+}
+
+#[tokio::test]
+async fn scripted_calls_over_http2() -> Result<()> {
+    for method in schema()? {
+        if method.kind() == "unary" {
+            tokio::time::timeout(Duration::from_secs(5), exchange(method.clone(), true, true))
+                .await??;
+        }
+        tokio::time::timeout(Duration::from_secs(5), exchange(method, false, true)).await??;
+    }
+    Ok(())
 }
 
 #[tokio::test]

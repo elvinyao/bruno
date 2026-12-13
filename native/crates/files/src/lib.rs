@@ -480,6 +480,26 @@ fn validate(old: &Request, new: &Request) -> Result<()> {
                 return Err(Unsupported("editing this authentication mode"));
             }
         }
+        if new.auth_type == "oauth2" {
+            for field in &new.auth {
+                if !matches!(field.name.as_str(), "client_secret" | "password")
+                    || field.value.is_empty()
+                    || (old.auth_type == "oauth2" && old.auth.contains(field))
+                {
+                    continue;
+                }
+                let variable = field
+                    .value
+                    .trim()
+                    .strip_prefix("{{")
+                    .and_then(|s| s.strip_suffix("}}"));
+                if !variable
+                    .is_some_and(|name| !name.trim().is_empty() && !name.contains(['{', '}']))
+                {
+                    return Err(Invalid("Use a variable such as {{process.env.SECRET}} to save an OAuth 2 secret or password"));
+                }
+            }
+        }
         let keys = auth_keys(&new.auth_type);
         if new
             .auth

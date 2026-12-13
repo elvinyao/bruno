@@ -2,8 +2,9 @@ use super::document::{Request, Row};
 use crate::workspace::Selection;
 use anyhow::{ensure, Context, Result};
 use bruno_http::interpolate;
+use bruno_script::State;
+use std::collections::BTreeMap;
 use std::{
-    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
 };
@@ -16,9 +17,9 @@ pub(super) struct Collection {
 }
 
 impl Collection {
-    pub fn resolve(&self, request: &mut Request) -> Result<()> {
-        let mut vars = BTreeMap::new();
-        let mut auth = crate::engine::auth(&request.auth, &request.auth_fields)?;
+    pub fn resolve(&self, request: &mut Request) -> Result<State> {
+        let mut state = State::default();
+        state.scopes.request = request.vars.clone();
         if let Some(root) = &self.root {
             let scopes = match &self.path {
                 Some(path) => bruno_files::read_inheritance(root, path)?,
@@ -30,11 +31,27 @@ impl Collection {
                     .rev()
                     .find(|s| !matches!(s.auth_type.as_str(), "" | "inherit"))
                 {
-                    auth = crate::engine::auth(&scope.auth_type, &scope.auth)?;
+                    request.auth = scope.auth_type.clone();
+                    request.auth_fields = scope.auth.clone();
                 }
             }
             let mut metadata = Vec::new();
-            for scope in scopes {
+            let collection_layer = [
+                "collection.bru",
+                "opencollection.yml",
+                "opencollection.yaml",
+            ]
+            .iter()
+            .any(|name| root.join(name).is_file());
+            state.scopes.collection_name = root
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned());
+            for (index, scope) in scopes.into_iter().enumerate() {
+                let vars = if index == 0 && collection_layer {
+                    &mut state.scopes.collection
+                } else {
+                    &mut state.scopes.folder
+                };
                 for field in scope.vars.into_iter().filter(|f| f.enabled) {
                     vars.insert(field.name, field.value);
                 }
@@ -60,11 +77,12 @@ impl Collection {
                     "Invalid environment name"
                 );
                 let path = root.join("environments").join(name);
+                state.scopes.env_name = path.file_stem().map(|s| s.to_string_lossy().into_owned());
                 for field in bruno_files::read_environment(&path)?
                     .into_iter()
                     .filter(|f| f.enabled)
                 {
-                    vars.insert(field.name, field.value);
+                    state.env.insert(field.name, field.value);
                 }
             }
             let dotenv = self.selection.dotenv.as_deref().unwrap_or(".env");
@@ -73,19 +91,13 @@ impl Collection {
                     .into_iter()
                     .filter(|f| f.enabled)
                 {
-                    vars.insert(format!("process.env.{}", field.name), field.value);
+                    state
+                        .vars
+                        .insert(format!("process.env.{}", field.name), field.value);
                 }
             }
         }
-        vars.append(&mut request.vars);
-        request.url = interpolate(&request.url, &vars);
-        for row in &mut request.metadata {
-            row.name = interpolate(&row.name, &vars);
-            row.value = interpolate(&row.value, &vars);
-        }
-        authorize(&mut request.metadata, auth, &vars)?;
-        request.vars = vars;
-        Ok(())
+        Ok(state)
     }
 
     pub fn compile(&self, proto: &str, include: &str) -> Result<Vec<super::wire::Method>> {
@@ -166,7 +178,7 @@ impl Collection {
     }
 }
 
-fn authorize(
+pub(super) fn authorize(
     metadata: &mut Vec<Row>,
     auth: bruno_http::Auth,
     vars: &BTreeMap<String, String>,
@@ -204,8 +216,8 @@ fn merge(metadata: &mut Vec<Row>, layer: Vec<Row>) {
     metadata.extend(layer);
 }
 
-#[test]
-fn reads_environment_and_imports_from_collection() -> Result<()> {
+#[tokio::test]
+async fn reads_environment_and_imports_from_collection() -> Result<()> {
     use super::document::Document;
     let dir = tempfile::tempdir()?;
     let root = dir.path();
@@ -243,15 +255,18 @@ fn reads_environment_and_imports_from_collection() -> Result<()> {
     };
     let mut req = Document::new().request;
     req.url = "grpc://{{host}}".into();
-    collection.resolve(&mut req)?;
+    let state = collection.resolve(&mut req)?;
+    let (tx, _) = std::sync::mpsc::channel();
+    let mut hooks = super::hooks::Hooks::new(state, Default::default(), tx);
+    hooks.begin(&mut req).await?;
     assert_eq!(req.url, "grpc://localhost:1234");
     assert_eq!(req.metadata[0].value, "42");
     assert_eq!(collection.compile("", "")?[0].path, "/Api/Ping");
     Ok(())
 }
 
-#[test]
-fn resolves_saved_and_inherited_authorization_for_grpc() -> Result<()> {
+#[tokio::test]
+async fn resolves_saved_and_inherited_authorization_for_grpc() -> Result<()> {
     use super::Document;
     let dir = tempfile::tempdir()?;
     fs::write(
@@ -268,9 +283,17 @@ fn resolves_saved_and_inherited_authorization_for_grpc() -> Result<()> {
         let mut req = Document::open(&path)?.request;
         req.vars.insert("value".into(),"example".into());
         req.metadata.push(Row{name:"Authorization".into(),value:"old".into(),..Default::default()});
-        Collection{root:Some(dir.path().into()),path:Some(path),..Default::default()}.resolve(&mut req)?;
-        assert_eq!(req.metadata.len(),1);
-        assert_eq!(req.metadata[0].value,expected);
+        let state = Collection {root:Some(dir.path().into()),path:Some(path),..Default::default()}.resolve(&mut req)?;
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut hooks = super::hooks::Hooks::new(state, Default::default(), tx);
+        let mut discovery = req.clone();
+        req.add_script("grpc:before-call-start", "bru.setVar('value', 'after-hook');");
+        hooks.prepare(&mut discovery, false).await?;
+        assert_eq!(discovery.metadata.len(), 1);
+        assert_eq!(discovery.metadata[0].value, expected);
+        hooks.begin(&mut req).await?;
+        assert_eq!(req.metadata.len(), 1);
+        assert_eq!(req.metadata[0].value, expected.replace("example","after-hook"));
     }
     Ok(())
 }
