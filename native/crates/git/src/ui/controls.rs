@@ -240,6 +240,16 @@ impl GitPanel {
         let action = action?;
         let status = self.status.as_ref();
         let message = match &action {
+            Action::Discard(reviewed) => {
+                let path = &reviewed.file.path;
+                if reviewed.file.kind == '?' {
+                    format!("Permanently delete the untracked file {path}?")
+                } else {
+                    format!(
+                        "Discard unstaged changes to {path}? Git will restore the staged version."
+                    )
+                }
+            }
             Action::Push => {
                 let s = status?;
                 format!(

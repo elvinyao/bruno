@@ -29,6 +29,7 @@ struct Job {
 }
 
 struct Report {
+    reviewed: Option<git::ReviewedFile>,
     status: Result<Arc<Status>>,
     notice: Option<Result<&'static str>>,
     selection: Option<File>,
@@ -98,6 +99,12 @@ impl Report {
                 .cloned()
         });
         let mut conflict = None;
+        let reviewed = match (&repo, &selection) {
+            (Ok(repo), Some(file)) if file.area == status::Area::Working => {
+                repo.reviewed_file(file).ok()
+            }
+            _ => None,
+        };
         let preview = match (&repo, &selection) {
             (Ok(repo), Some(file)) if file.area == status::Area::Conflict => status
                 .as_ref()
@@ -123,6 +130,7 @@ impl Report {
             _ => Ok(Vec::new()),
         };
         Self {
+            reviewed: reviewed.filter(|_| preview.is_ok()),
             status,
             notice,
             selection,
@@ -138,6 +146,7 @@ impl Report {
 
 /// An asynchronous Git view scoped to a single collection directory.
 pub struct GitPanel {
+    reviewed: Option<git::ReviewedFile>,
     root: PathBuf,
     status: Option<Arc<Status>>,
     selection: Option<File>,
@@ -159,6 +168,7 @@ impl GitPanel {
     /// Start discovering the collection's repository in the background.
     pub fn new(root: PathBuf) -> Self {
         let mut panel = Self {
+            reviewed: None,
             root,
             status: None,
             selection: None,
@@ -274,6 +284,7 @@ impl GitPanel {
                     self.stash_message.clear();
                 }
                 self.conflict = report.conflict;
+                self.reviewed = report.reviewed;
                 self.selection = report.selection;
                 self.preview = report.preview;
                 self.notice = report.notice;

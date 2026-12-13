@@ -337,6 +337,15 @@ impl GitPanel {
                     action = Some(Action::Toggle(file.clone()));
                 }
             }
+            if let Some(reviewed) = &self.reviewed {
+                if ui
+                    .add_enabled(ready && !self.has_drafts, Button::new("Discard…"))
+                    .on_disabled_hover_text("Save or discard editor drafts first.")
+                    .clicked()
+                {
+                    action = Some(Action::Discard(reviewed.clone()));
+                }
+            }
             caption(ui, file.area.label());
             ui.add(Label::new(RichText::new(&file.path).strong()).truncate())
                 .on_hover_text(&file.path);

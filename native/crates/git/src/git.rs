@@ -11,8 +11,10 @@ use std::{
 
 use crate::status::{Area, File, Status, INVALID};
 
+mod discard;
 mod operations;
 mod resolve;
+pub use discard::ReviewedFile;
 pub use operations::{Stash, StashOp};
 pub use resolve::{Choice, Conflict, Operation};
 
@@ -45,6 +47,7 @@ pub enum Action {
     Refresh,
     Preview(File),
     Toggle(File),
+    Discard(ReviewedFile),
     Commit(String),
     Switch { name: String, create: bool },
     Fetch,
@@ -61,6 +64,7 @@ impl Action {
         matches!(
             self,
             Self::Switch { .. }
+                | Self::Discard(_)
                 | Self::Pull { .. }
                 | Self::Stash(_)
                 | Self::Saved(_, StashOp::Apply | StashOp::Pop)
@@ -75,6 +79,7 @@ impl Action {
             Self::Preview(_) => "Reading diff",
             Self::Toggle(file) if file.area == Area::Staged => "Unstaging",
             Self::Toggle(_) => "Staging",
+            Self::Discard(_) => "Discarding changes",
             Self::Commit(_) => "Committing",
             Self::Switch { .. } => "Switching branch",
             Self::Fetch => "Fetching",
@@ -245,6 +250,7 @@ impl Repo {
             Action::Saved(entry, op) => self.saved(&current, entry, *op),
             Action::Resolve(conflict, choice) => self.resolve(&current, conflict, choice),
             Action::Finish { abort } => self.finish(previous, &current, *abort),
+            Action::Discard(reviewed) => self.discard(&current, reviewed),
             Action::Toggle(file) => {
                 if file.area == Area::Conflict || !current.files.contains(file) {
                     return Err(STALE);

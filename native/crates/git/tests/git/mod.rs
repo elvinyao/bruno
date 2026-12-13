@@ -396,3 +396,61 @@ fn refresh_coalesces_and_headless_layout_renders() {
     render(&mut panel, 360.);
     render(&mut panel, 1040.);
 }
+
+#[test]
+fn discard_matches_the_reviewed_version_and_preserves_staging() {
+    let dir = fixture();
+    let collection = dir.path().join("api");
+    let repo = Repo::open(&collection).unwrap();
+    let path = collection.join("[a].bru");
+    fs::write(&path, "original").unwrap();
+    record(dir.path());
+    fs::write(&path, "staged").unwrap();
+    git(&collection, &["add", "."]);
+    fs::write(&path, "draft1").unwrap();
+    let review = |s: &Status| {
+        Action::Discard(
+            repo.reviewed_file(file(s, "[a].bru", Area::Working))
+                .unwrap(),
+        )
+    };
+    let before = repo.status().unwrap();
+    let action = review(&before);
+    fs::write(&path, "draft2").unwrap();
+    assert!(repo.change(&before, &action).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "draft2");
+    repo.change(&before, &review(&before)).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "staged");
+    assert_eq!(git(&collection, &["show", ":api/[a].bru"]), "staged");
+    fs::remove_file(&path).unwrap();
+    let deleted = repo.status().unwrap();
+    repo.change(&deleted, &review(&deleted)).unwrap();
+    assert_eq!(fs::read_to_string(path).unwrap(), "staged");
+}
+
+#[test]
+fn discard_untracked_is_literal_and_rejects_stale_preview() {
+    let dir = fixture();
+    let collection = dir.path().join("api");
+    let repo = Repo::open(&collection).unwrap();
+    let path = collection.join("[a].bru");
+    let sibling = collection.join("a.bru");
+    fs::write(&path, "one").unwrap();
+    fs::write(&sibling, "other").unwrap();
+    let current = std::sync::Arc::new(repo.status().unwrap());
+    let entry = file(&current, "[a].bru", Area::Working);
+    let report = super::Report::work(
+        &collection,
+        Action::Preview(entry.clone()),
+        Some(current.clone()),
+        None,
+    );
+    let action = Action::Discard(report.reviewed.unwrap());
+    fs::write(&path, "two").unwrap();
+    assert!(repo.change(&current, &action).is_err());
+    assert!(path.is_file());
+    let action = Action::Discard(repo.reviewed_file(entry).unwrap());
+    repo.change(&current, &action).unwrap();
+    assert!(!path.exists());
+    assert_eq!(fs::read_to_string(sibling).unwrap(), "other");
+}
