@@ -158,7 +158,13 @@ fn auth_panel(ui: &mut Ui, req: &mut Request) -> bool {
     changed
 }
 
-pub fn editor(ui: &mut Ui, req: &mut Request, selected: &mut Section) -> bool {
+pub fn editor(
+    ui: &mut Ui,
+    req: &mut Request,
+    selected: &mut Section,
+    uploads: &mut crate::uploads::Uploads,
+    root: Option<&std::path::Path>,
+) -> bool {
     use Section::*;
     ui.horizontal_wrapped(|ui| {
         let tabs = [
@@ -192,7 +198,16 @@ pub fn editor(ui: &mut Ui, req: &mut Request, selected: &mut Section) -> bool {
             ComboBox::from_id_salt("format")
                 .selected_text(&req.body_type)
                 .show_ui(ui, |ui| {
-                    for kind in ["none", "json", "text", "xml", "formUrlEncoded", "sparql"] {
+                    for kind in [
+                        "none",
+                        "json",
+                        "text",
+                        "xml",
+                        "formUrlEncoded",
+                        "multipartForm",
+                        "file",
+                        "sparql",
+                    ] {
                         edited |= ui
                             .selectable_value(&mut req.body_type, kind.into(), kind)
                             .changed();
@@ -250,6 +265,7 @@ pub fn editor(ui: &mut Ui, req: &mut Request, selected: &mut Section) -> bool {
                         false
                     }
                     Body if req.body_type == "formUrlEncoded" => table(ui, &mut req.form),
+                    Body if matches!(req.body_type.as_str(), "multipartForm" | "file") => uploads.editor(ui, req, root),
                     Body => code(ui, &mut req.body, "Request body"),
                     Pre => code(
                         ui,

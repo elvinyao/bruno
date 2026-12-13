@@ -1,6 +1,7 @@
 //! Bruno v2 ends a block at a closing brace in column zero. Neither JSON nor
 //! JavaScript needs brace counting. All source ranges refer to the input.
 use super::*;
+mod upload;
 
 const METHODS: &[&str] = &[
     "get", "post", "put", "delete", "patch", "options", "head", "trace", "connect",
@@ -205,6 +206,7 @@ impl<'a> Bru<'a> {
     }
 
     fn rows(&self, name: &str) -> Result<Vec<Row>> {
+        let upload = matches!(name, "body:multipart-form" | "body:file");
         let mut rows = vec![];
         let Some(block) = self.block(name)? else {
             return Ok(rows);
@@ -259,7 +261,13 @@ impl<'a> Bru<'a> {
                 };
                 let inner = &self.text[until..end];
                 (
-                    outdent(inner.strip_suffix('\n').unwrap_or(inner), "    "),
+                    {
+                        let mut text = outdent(inner.strip_suffix('\n').unwrap_or(inner), "    ");
+                        if upload {
+                            text.push_str(&self.text[end..pos].trim()[delimiter.len()..]);
+                        }
+                        text
+                    },
                     end + self.text[end..pos].trim_end().len(),
                 )
             } else {
@@ -376,6 +384,10 @@ impl<'a> Bru<'a> {
     }
 
     fn set_fields(&self, edits: &mut Vec<Edit>, name: &str, fields: &[Field]) -> Result<()> {
+        let encode = |value: &str| match name {
+            "body:multipart-form" | "body:file" => upload::encode(value, self.nl),
+            _ => encode_value(value, self.nl),
+        };
         let rows = self.rows(name)?;
         let old: Vec<_> = rows.iter().map(|r| r.field.clone()).collect();
         let (keep, extra) = align(&old, fields);
@@ -394,7 +406,7 @@ impl<'a> Bru<'a> {
                 edits.push((row.key, encode_key(field)?));
             }
             if field.value != row.field.value {
-                edits.push((row.value, encode_value(&field.value, self.nl)?));
+                edits.push((row.value, encode(&field.value)?));
             }
         }
         if !extra.is_empty() {
@@ -403,7 +415,7 @@ impl<'a> Bru<'a> {
                 added.push_str(&format!(
                     "  {}: {}{}",
                     encode_key(field)?,
-                    encode_value(&field.value, self.nl)?,
+                    encode(&field.value)?,
                     self.nl
                 ));
             }
@@ -434,6 +446,7 @@ pub(super) fn request(text: &str) -> Result<Request> {
         return Err(Invalid("missing HTTP method"));
     }
     let body_type = file.scalar(http, "body", "none")?;
+    let (multipart, binary) = upload::read(&file, &body_type)?;
     let body = if raw(&body_type) {
         file.content(&file.body_block(&body_type)?)?
     } else {
@@ -454,6 +467,8 @@ pub(super) fn request(text: &str) -> Result<Request> {
         } else {
             vec![]
         },
+        multipart,
+        binary,
         body_type,
         body,
         auth: file.auth(&auth_type)?,
@@ -583,6 +598,7 @@ pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
             file.set_text(&mut edits, name, after)?;
         }
     }
+    upload::edit(&file, &mut edits, old, new)?;
     if new.body_type == "formUrlEncoded" && (old.body_type != new.body_type || old.form != new.form)
     {
         let block = "body:form-urlencoded";

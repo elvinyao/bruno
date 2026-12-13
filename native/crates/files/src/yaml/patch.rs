@@ -134,7 +134,11 @@ impl Patch<'_> {
         if items.len() != a.len() {
             return Err(UNSUPPORTED);
         }
-        if b.is_empty() || a.is_empty() {
+        // Binary variants and named form fields have different required
+        // keys. Replacing the whole list avoids deleting a shared "- key:" line.
+        let switching_file_mode = a.first().is_some_and(|row| row.get("filePath").is_some())
+            != b.first().is_some_and(|row| row.get("filePath").is_some());
+        if b.is_empty() || a.is_empty() || switching_file_mode {
             let span = self.span(node);
             if self.text[span.clone()].contains('#') {
                 return Err(UNSUPPORTED);

@@ -22,6 +22,7 @@ struct Tab {
     id: u64,
     file: Option<(PathBuf, Document)>,
     request: Request,
+    uploads: crate::uploads::Uploads,
     dirty: bool,
     section: Section,
     viewer: Viewer,
@@ -43,6 +44,7 @@ impl Tab {
         Self {
             id,
             file: None,
+            uploads: Default::default(),
             request: Request {
                 name: "Untitled".into(),
                 ..Default::default()
@@ -332,6 +334,7 @@ impl App {
         }
         let tab = &mut self.tabs[self.active];
         tab.request = doc.request.clone();
+        tab.uploads = Default::default();
         crate::query::on_open(&mut tab.request);
         if tab.request.body_type != "none" {
             tab.section = Section::Body;
@@ -343,8 +346,17 @@ impl App {
         let id = tab.id;
         let mut request = tab.request.clone();
         // Keep inactive editor drafts in memory. Only serialize the active mode.
-        if matches!(request.body_type.as_str(), "none" | "formUrlEncoded") {
+        if matches!(
+            request.body_type.as_str(),
+            "none" | "formUrlEncoded" | "multipartForm" | "file"
+        ) {
             request.body.clear();
+        }
+        if request.body_type != "multipartForm" {
+            request.multipart.clear();
+        }
+        if request.body_type != "file" {
+            request.binary.clear();
         }
         if request.body_type != "formUrlEncoded" {
             request.form.clear();
@@ -416,6 +428,7 @@ impl App {
         tab.stream = Stream::default();
         tab.reply = None;
         engine.on_sse = Some(tab.stream.observer(ctx.clone()));
+        engine.uploads = tab.uploads.clone();
         let req = tab.request.clone();
         let path = tab.path().map(Path::to_owned);
         let selection = self.selection.clone();
@@ -612,7 +625,13 @@ impl App {
                 CentralPanel::default()
                     .frame(Frame::new())
                     .show_inside(ui, |ui| {
-                        tab.dirty |= editor::editor(ui, &mut tab.request, &mut tab.section);
+                        tab.dirty |= editor::editor(
+                            ui,
+                            &mut tab.request,
+                            &mut tab.section,
+                            &mut tab.uploads,
+                            self.root.as_deref(),
+                        );
                     });
                 send
             })

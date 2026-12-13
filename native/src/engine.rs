@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 
 #[derive(Clone)]
 pub struct Engine {
+    pub uploads: crate::uploads::Uploads,
     client: Client,
     pub on_sse: Option<bruno_http::StreamObserver>,
     session: Arc<Mutex<Variables>>,
@@ -153,6 +154,7 @@ impl Engine {
         Ok(Self {
             client: Client::try_new()?,
             on_sse: None,
+            uploads: Default::default(),
             session: Default::default(),
         })
     }
@@ -165,11 +167,15 @@ impl Engine {
         selection: Selection,
     ) -> Result<Reply> {
         let session = self.session.clone();
+        let uploads = self.uploads.clone();
         let (wire, mut state, mut log, scripts) = tokio::task::spawn_blocking(move || {
             let mut state = State {
                 url: req.url.clone(),
                 method: req.method.clone(),
-                body: if matches!(req.body_type.as_str(), "none" | "formUrlEncoded") {
+                body: if matches!(
+                    req.body_type.as_str(),
+                    "none" | "formUrlEncoded" | "multipartForm" | "file"
+                ) {
                     String::new()
                 } else {
                     req.body.clone()
@@ -212,6 +218,7 @@ impl Engine {
                 "json" => BodyKind::Json,
                 "none" | "" | "text" => BodyKind::Text,
                 "formUrlEncoded" => BodyKind::Form(pairs(&req.form)),
+                "multipartForm" | "file" => uploads.body(&req)?,
                 "xml" | "sparql" => {
                     if !wire
                         .headers

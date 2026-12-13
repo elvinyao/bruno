@@ -1,5 +1,5 @@
 use crate::interpolate::{interpolate, interpolate_json, interpolate_url};
-use crate::{CancellationToken, Error};
+use crate::{upload, CancellationToken, Error, UploadPart};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, AUTHORIZATION, CONTENT_TYPE};
 use reqwest::{Method, Url};
 use std::collections::BTreeMap;
@@ -14,6 +14,11 @@ pub enum BodyKind {
     Json,
     /// Replaces the raw body with URL-encoded fields, preserving duplicate keys.
     Form(Vec<(String, String)>),
+    Multipart(Vec<UploadPart>),
+    Binary {
+        bytes: Vec<u8>,
+        content_type: String,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -117,7 +122,10 @@ impl Request {
             .collect()
     }
 
-    pub(crate) fn build(&self, client: &reqwest::Client) -> Result<reqwest::Request, Error> {
+    pub(crate) async fn build(
+        mut self,
+        client: &reqwest::Client,
+    ) -> Result<reqwest::Request, Error> {
         let method = Method::from_bytes(self.method.trim().to_ascii_uppercase().as_bytes())
             .map_err(|_| Error::InvalidMethod)?;
         let mut url = Url::parse(interpolate_url(&self.url, &self.vars).trim())
@@ -174,10 +182,44 @@ impl Request {
             }
         }
 
+        if matches!(
+            self.body_kind,
+            BodyKind::Multipart(_) | BodyKind::Binary { .. }
+        ) {
+            headers.remove(reqwest::header::CONTENT_LENGTH);
+            headers.remove(reqwest::header::TRANSFER_ENCODING);
+        }
+        if matches!(self.body_kind, BodyKind::Multipart(_)) {
+            headers.remove(CONTENT_TYPE);
+        }
         let has_type = headers.contains_key(CONTENT_TYPE);
         builder = builder.headers(headers);
-        match &self.body_kind {
-            BodyKind::Form(fields) => builder = builder.form(&self.fields(fields)),
+        match std::mem::take(&mut self.body_kind) {
+            BodyKind::Form(fields) => builder = builder.form(&self.fields(&fields)),
+            BodyKind::Multipart(parts) => {
+                let (mime, bytes) = upload::multipart(parts, &self.vars).await?;
+                builder = builder.header(CONTENT_TYPE, mime).body(bytes);
+            }
+            BodyKind::Binary {
+                bytes,
+                content_type,
+            } => {
+                if bytes.len() > upload::MAX_UPLOAD_BYTES {
+                    return Err(Error::InvalidUpload("binary exceeds 64 MiB"));
+                }
+                if !has_type {
+                    let mime = self.resolve(&content_type);
+                    builder = builder.header(
+                        CONTENT_TYPE,
+                        if mime.is_empty() {
+                            "application/octet-stream"
+                        } else {
+                            &mime
+                        },
+                    );
+                }
+                builder = builder.body(bytes);
+            }
             BodyKind::Json => {
                 if !has_type {
                     builder = builder.header(CONTENT_TYPE, "application/json");

@@ -21,10 +21,12 @@
 
 mod interpolate;
 mod request;
+mod upload;
 
 pub use interpolate::interpolate;
 pub use request::{ApiKeyLocation, Auth, BodyKind, Request};
 pub use tokio_util::sync::CancellationToken;
+pub use upload::{UploadPart, MAX_UPLOAD_BYTES, MAX_UPLOAD_PARTS};
 
 use reqwest::header::{
     ACCEPT, ACCEPT_ENCODING, ACCEPT_LANGUAGE, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE,
@@ -53,6 +55,8 @@ pub enum Error {
     TooManyRedirects,
     #[error("HTTP request could not be replayed")]
     CannotReplay,
+    #[error("invalid upload: {0}")]
+    InvalidUpload(&'static str),
     #[error(transparent)]
     Http(reqwest::Error),
 }
@@ -128,8 +132,7 @@ impl Client {
         let forward_authorization = request.forward_authorization;
         let limit = request.max_response_bytes;
         let observer = request.on_sse.clone();
-        let mut outgoing = request.build(&self.inner)?;
-        drop(request);
+        let mut outgoing = request.build(&self.inner).await?;
         let mut redirects = 0;
         let mut incoming = loop {
             // All body modes use replayable in-memory bytes. Keep the template

@@ -4,6 +4,7 @@
 use super::*;
 use serde_yaml_ng::{Mapping, Value};
 mod patch;
+mod upload;
 
 fn load(s: &str) -> Result<Value> {
     serde_yaml_ng::from_str(s).map_err(|e| {
@@ -150,6 +151,7 @@ pub(super) fn request(text: &str) -> Result<Request> {
         }
     }
     let mut body_type = scalar(&http["body"]["type"], "none")?;
+    let (multipart, binary) = upload::read(&http["body"]["data"], &mut body_type)?;
     let form = if body_type == "form-urlencoded" {
         body_type = "formUrlEncoded".into();
         fields(&http["body"]["data"])?
@@ -183,6 +185,8 @@ pub(super) fn request(text: &str) -> Result<Request> {
         path_params,
         assertions,
         form,
+        multipart,
+        binary,
         body_type,
         body,
         auth_type,
@@ -387,7 +391,9 @@ fn update(root: &mut Value, old: &Request, new: &Request) -> Result<()> {
             &new.path_params,
         )?;
     }
-    if new.body_type == "formUrlEncoded" {
+    if upload::changed(old, new) {
+        upload::edit(http, old, new)?;
+    } else if new.body_type == "formUrlEncoded" {
         if old.body_type != new.body_type {
             http["body"]["type"] = "form-urlencoded".into();
             http["body"]["data"] = Value::Sequence(vec![]);

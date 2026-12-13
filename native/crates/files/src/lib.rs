@@ -116,6 +116,27 @@ impl Settings {
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
+pub enum MultipartValue {
+    Text(String),
+    Files(Vec<String>),
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct MultipartField {
+    pub name: String,
+    pub value: MultipartValue,
+    pub content_type: String,
+    pub enabled: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct BinaryFile {
+    pub file_path: String,
+    pub content_type: String,
+    pub selected: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Request {
     pub settings: Settings,
     pub name: String,
@@ -126,7 +147,10 @@ pub struct Request {
     pub path_params: Vec<Field>,
     pub assertions: Vec<Field>,
     pub form: Vec<Field>,
-    /// none, json, xml, text, sparql or formUrlEncoded. Other modes are opaque.
+    /// Path strings are references only. Opening a document grants no file access.
+    pub multipart: Vec<MultipartField>,
+    pub binary: Vec<BinaryFile>,
+    /// none, json, xml, text, sparql, formUrlEncoded, multipartForm or file.
     pub body_type: String,
     pub body: String,
     pub pre_script: String,
@@ -155,6 +179,8 @@ impl Default for Request {
             path_params: vec![],
             assertions: vec![],
             form: vec![],
+            multipart: vec![],
+            binary: vec![],
             auth: vec![],
             vars: vec![],
             body: String::new(),
@@ -384,9 +410,19 @@ fn validate(old: &Request, new: &Request) -> Result<()> {
     {
         return Err(Invalid("each assertion needs an expression and condition"));
     }
-    if old.body_type != new.body_type || old.body != new.body || old.form != new.form {
+    if old.body_type != new.body_type
+        || old.body != new.body
+        || old.form != new.form
+        || old.multipart != new.multipart
+        || old.binary != new.binary
+    {
         for mode in [&old.body_type, &new.body_type] {
-            if !raw(mode) && !matches!(mode.as_str(), "none" | "formUrlEncoded") {
+            if !raw(mode)
+                && !matches!(
+                    mode.as_str(),
+                    "none" | "formUrlEncoded" | "multipartForm" | "file"
+                )
+            {
                 return Err(Unsupported("editing structured bodies"));
             }
         }

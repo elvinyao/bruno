@@ -9,6 +9,7 @@ mod runner;
 mod sidebar;
 mod sse;
 mod theme;
+mod uploads;
 mod workspace;
 
 use eframe::egui;
