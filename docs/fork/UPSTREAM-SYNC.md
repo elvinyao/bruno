@@ -56,6 +56,8 @@ npm test --workspace=packages/bruno-electron
 | `packages/bruno-app/src/components/RequestTabs/CollectionHeader/index.js` | 可切换 .env 文件 | import `ActiveDotEnvSelector`；放在环境选择器左边（非 scratch 集合） |
 | `packages/bruno-app/src/components/Environments/EnvironmentSettings/EnvironmentList/index.js` | 可切换 .env 文件 | import `DotEnvFileInUse`；.env Files 列表每行文件名后面加 `<DotEnvFileInUse>` |
 | `packages/bruno-cli/src/commands/run.js` | 可切换 .env 文件 | `--dotenv` 选项和示例；`dotEnvPath` 改用 `resolveDotEnvPath(collectionPath, dotenv)`，出错时按它的退出码退出 |
+| `packages/bruno-js/src/bru.js` | 忽略 bru.visualize | 末尾加空方法 `visualize()`（`@internal`），调用付费版可视化的脚本不再报错；回归测试在 `packages/bruno-js/tests/visualize.spec.js` |
+| `packages/bruno-js/tests/script-api-parity.spec.js` | 忽略 bru.visualize | `visualize` 从 `SHIM_ONLY_MEMBERS` 移到新的 `NO_OP_MEMBERS` |
 
 ### 安装包发布依赖的上游文件
 

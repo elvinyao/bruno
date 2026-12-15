@@ -915,6 +915,14 @@ class Bru {
   isSafeMode() {
     return this.runtime === 'quickjs';
   }
+
+  /**
+   * Response visualization exists only in Bruno's paid builds, which scripts shared with this
+   * build may call. Accepting and ignoring the call keeps those scripts running instead of
+   * failing on a missing method; the QuickJS shim already forwards to it.
+   * @internal
+   */
+  visualize() {}
 }
 
 module.exports = Bru;

@@ -53,7 +53,13 @@ const READ_ONLY_LIST_WRITES = {
 // Defined by the QuickJS shim (src/sandbox/quickjs/shims/bru.js) although Bru has no such method,
 // so calling them in Safe Mode throws. Not documented, as there is nothing to call.
 const SHIM_ONLY_MEMBERS = {
-  quickjs: { bru: ['visualize', 'getSecretVar'] }
+  quickjs: { bru: ['getSecretVar'] }
+};
+
+// Accepted and ignored so scripts written for Bruno's paid builds still run. Not documented, as
+// calling them does nothing.
+const NO_OP_MEMBERS = {
+  bru: ['visualize']
 };
 
 // Members a function-valued object (`res`) has as a function, not as script API.
@@ -239,6 +245,7 @@ describe('script API parity with the manifest', () => {
           const internal = [
             ...(INTERNAL_MEMBERS[objectPath] || []),
             ...(READ_ONLY_LIST_WRITES[objectPath] || []),
+            ...(NO_OP_MEMBERS[objectPath] || []),
             ...(SHIM_ONLY_MEMBERS[runtime]?.[objectPath] || [])
           ];
           return names
