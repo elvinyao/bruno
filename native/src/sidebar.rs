@@ -11,12 +11,34 @@ use std::{
 #[derive(Default)]
 pub struct Sidebar {
     pub tree: Tree,
+    /// Whether the internal item clipboard holds something to paste.
+    pub can_paste: bool,
     closed: HashSet<PathBuf>,
     collapsed: bool,
     filter: String,
     searching: bool,
     focus: bool,
     indices: Vec<usize>,
+    /// The row that last took keyboard focus, for the row shortcuts.
+    focused: Option<(Id, PathBuf, bool)>,
+}
+
+/// Commands of the collection and item context menus.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Command {
+    NewRequest,
+    NewFolder,
+    Run,
+    Git,
+    Clone,
+    Copy,
+    Paste,
+    Rename,
+    Collapse,
+    Reveal,
+    Info,
+    Settings,
+    Delete,
 }
 
 pub enum Action {
@@ -24,6 +46,110 @@ pub enum Action {
     Refresh,
     New,
     Choose,
+    /// A menu command or row shortcut on the collection root.
+    Root(Command),
+    /// A menu command or row shortcut on a request (`false`) or folder.
+    Item(Command, PathBuf, bool),
+}
+
+fn shortcut(ui: &Ui, key: Key) -> String {
+    ui.ctx()
+        .format_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, key))
+}
+
+fn entry(ui: &mut Ui, label: &str, key: Option<Key>) -> bool {
+    let mut button = Button::new(label);
+    if let Some(key) = key {
+        button = button.shortcut_text(shortcut(ui, key));
+    }
+    ui.add(button).clicked()
+}
+
+fn root_menu(ui: &mut Ui, can_paste: bool) -> Option<Command> {
+    ui.set_min_width(190.);
+    let mut chosen = None;
+    let mut add = |ui: &mut Ui, label: &str, key, command| {
+        if entry(ui, label, key) {
+            chosen = Some(command);
+        }
+    };
+    add(ui, "New Request", Some(Key::N), Command::NewRequest);
+    add(ui, "New Folder", None, Command::NewFolder);
+    add(ui, "Run", None, Command::Run);
+    add(ui, "Git", None, Command::Git);
+    if can_paste {
+        add(ui, "Paste", Some(Key::V), Command::Paste);
+    }
+    add(ui, "Rename", Some(Key::R), Command::Rename);
+    add(ui, "Collapse", None, Command::Collapse);
+    add(ui, crate::fsops::reveal_label(), None, Command::Reveal);
+    ui.separator();
+    add(ui, "Settings", None, Command::Settings);
+    chosen
+}
+
+fn item_menu(ui: &mut Ui, directory: bool, can_paste: bool) -> Option<Command> {
+    ui.set_min_width(190.);
+    let mut chosen = None;
+    let mut add = |ui: &mut Ui, label: &str, key, command| {
+        if entry(ui, label, key) {
+            chosen = Some(command);
+        }
+    };
+    if directory {
+        add(ui, "New Request", Some(Key::N), Command::NewRequest);
+        add(ui, "New Folder", None, Command::NewFolder);
+        add(ui, "Run", None, Command::Run);
+    }
+    add(ui, "Clone", Some(Key::D), Command::Clone);
+    add(ui, "Copy", Some(Key::C), Command::Copy);
+    if directory && can_paste {
+        add(ui, "Paste", Some(Key::V), Command::Paste);
+    }
+    add(ui, "Rename", Some(Key::R), Command::Rename);
+    add(ui, crate::fsops::reveal_label(), None, Command::Reveal);
+    ui.separator();
+    add(ui, "Info", None, Command::Info);
+    if ui
+        .add(Button::new(RichText::new("Delete").color(RED)))
+        .clicked()
+    {
+        chosen = Some(Command::Delete);
+    }
+    chosen
+}
+
+/// A "…" button at the right end of a row, shown while the row is hovered or
+/// its menu is open. Returns the button's response.
+fn more_button(ui: &mut Ui, rect: Rect, id: Id, row_hovered: bool) -> Response {
+    let button = Rect::from_center_size(rect.right_center() - vec2(16., 0.), vec2(20., 20.));
+    let id = id.with("more");
+    // The same id that `Popup::default_response_id` gives the response.
+    let open = Popup::is_id_open(ui.ctx(), id.with("popup"));
+    // While hidden, the button must not take clicks meant for the row.
+    let sense = if row_hovered || open {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let response = ui.interact(button, id, sense);
+    debug_assert_eq!(Popup::default_response_id(&response), id.with("popup"));
+    if row_hovered || open {
+        if response.hovered() || open {
+            ui.painter().rect_filled(button, 4, EDGE);
+        }
+        Icon::Dots.paint(
+            ui,
+            button.center(),
+            15.,
+            if response.hovered() { INK } else { MUTED },
+        );
+    }
+    if row_hovered || open {
+        response.on_hover_text("More actions")
+    } else {
+        response
+    }
 }
 
 impl Sidebar {
@@ -34,6 +160,41 @@ impl Sidebar {
     fn refilter(&mut self) {
         self.indices = self.tree.visible(&self.filter, &self.closed);
     }
+    /// Expand every folder above `path` so that it is visible.
+    pub fn reveal(&mut self, path: &Path) {
+        self.collapsed = false;
+        let before = self.closed.len();
+        self.closed
+            .retain(|closed| !path.starts_with(closed) || closed == path);
+        if self.closed.len() != before {
+            self.refilter();
+        }
+    }
+    /// Expand a folder.
+    pub fn expand(&mut self, path: &Path) {
+        self.reveal(path);
+        if self.closed.remove(path) {
+            self.refilter();
+        }
+    }
+    /// Collapse the collection and every folder in it.
+    pub fn collapse_all(&mut self) {
+        self.collapsed = true;
+        self.closed = self
+            .tree
+            .rows
+            .iter()
+            .filter(|row| row.directory)
+            .map(|row| row.path.clone())
+            .collect();
+        self.refilter();
+    }
+    /// The row with keyboard focus: (path, is a folder or the root).
+    pub fn focused(&self, ctx: &Context) -> Option<(PathBuf, bool)> {
+        let (id, path, directory) = self.focused.as_ref()?;
+        ctx.memory(|m| m.has_focus(*id))
+            .then(|| (path.clone(), *directory))
+    }
     pub fn search(&mut self) {
         self.searching = true;
         self.focus = true;
@@ -42,6 +203,31 @@ impl Sidebar {
         self.searching = false;
         self.filter.clear();
         self.refilter();
+    }
+    /// Cmd/Ctrl + C, V, D and R on the focused row (Cmd/Ctrl + N is handled
+    /// by the app through `focused`). On a request row, Paste goes into the
+    /// request's folder.
+    fn shortcut(&self, ui: &Ui, id: Id) -> Option<Command> {
+        if !ui.memory(|m| m.has_focus(id)) {
+            return None;
+        }
+        ui.input_mut(|i| {
+            let copy = i.events.iter().any(|e| matches!(e, Event::Copy));
+            let paste = i.events.iter().any(|e| matches!(e, Event::Paste(_)));
+            if copy {
+                i.events.retain(|e| !matches!(e, Event::Copy));
+                Some(Command::Copy)
+            } else if paste && self.can_paste {
+                i.events.retain(|e| !matches!(e, Event::Paste(_)));
+                Some(Command::Paste)
+            } else if i.consume_key(Modifiers::COMMAND, Key::D) {
+                Some(Command::Clone)
+            } else if i.consume_key(Modifiers::COMMAND, Key::R) {
+                Some(Command::Rename)
+            } else {
+                None
+            }
+        })
     }
     pub fn draw(
         &mut self,
@@ -116,11 +302,21 @@ impl Sidebar {
             });
             ui.add_space(6.);
         }
-        let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 26.), Sense::click());
+        let rect = ui.allocate_space(vec2(ui.available_width(), 26.)).1;
+        let root_id = Id::new("collection-root");
+        let r = ui.interact(rect, root_id, Sense::click());
         if r.clicked() {
             self.collapsed = !self.collapsed;
         }
-        if r.hovered() {
+        if r.clicked() || r.secondary_clicked() {
+            r.request_focus();
+            self.focused = Some((root_id, root.to_owned(), true));
+        }
+        if r.has_focus() && r.clicked_elsewhere() {
+            r.surrender_focus();
+        }
+        let focused = r.has_focus();
+        if r.contains_pointer() || focused {
             ui.painter().rect_filled(rect, 0, EDGE);
         }
         let p = rect.left_center();
@@ -137,25 +333,53 @@ impl Sidebar {
             FontId::proportional(13.),
             INK,
         );
+        let more = more_button(ui, rect, root_id, r.contains_pointer());
+        let mut command = None;
+        Popup::menu(&more).show(|ui| command = root_menu(ui, self.can_paste));
+        r.context_menu(|ui| command = command.or(root_menu(ui, self.can_paste)));
         r.on_hover_text(root.display().to_string());
+        match command {
+            Some(Command::Collapse) => self.collapse_all(),
+            Some(command) => action = Some(Action::Root(command)),
+            None => {}
+        }
+        if let Some(command) = self.shortcut(ui, root_id) {
+            if command != Command::Clone && command != Command::Copy {
+                action = Some(Action::Root(command));
+            }
+        }
         if self.collapsed && self.filter.is_empty() {
             return action;
         }
         let mut toggle = None;
+        let mut focus = None;
+        let can_paste = self.can_paste;
         ScrollArea::vertical()
             .auto_shrink([false, false])
             .show_rows(ui, 25., self.indices.len(), |ui, range| {
                 for idx in range {
                     let row = &self.tree.rows[self.indices[idx]];
-                    if tree_row(
+                    let r = tree_row(
                         ui,
                         row,
                         self.closed.contains(&row.path),
                         active == Some(&row.path),
                         !self.filter.is_empty(),
-                    )
-                    .clicked()
-                    {
+                    );
+                    let more = more_button(ui, r.rect, r.id, r.contains_pointer());
+                    let mut command = None;
+                    Popup::menu(&more).show(|ui| command = item_menu(ui, row.directory, can_paste));
+                    r.context_menu(|ui| {
+                        command = command.or(item_menu(ui, row.directory, can_paste))
+                    });
+                    if let Some(command) = command {
+                        action = Some(Action::Item(command, row.path.clone(), row.directory));
+                    }
+                    if r.clicked() || r.secondary_clicked() || more.clicked() {
+                        r.request_focus();
+                        focus = Some((r.id, row.path.clone(), row.directory));
+                    }
+                    if r.clicked() {
                         if row.directory {
                             toggle = Some(row.path.clone())
                         } else {
@@ -164,6 +388,16 @@ impl Sidebar {
                     }
                 }
             });
+        if focus.is_some() {
+            self.focused = focus;
+        }
+        if let Some((id, path, directory)) = self.focused.clone() {
+            if id != root_id {
+                if let Some(command) = self.shortcut(ui, id) {
+                    action = Some(Action::Item(command, path, directory));
+                }
+            }
+        }
         if let Some(path) = toggle {
             if !self.closed.remove(&path) {
                 self.closed.insert(path);
@@ -175,9 +409,22 @@ impl Sidebar {
 }
 
 fn tree_row(ui: &mut Ui, row: &Row, closed: bool, active: bool, filtered: bool) -> Response {
-    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 25.), Sense::click());
+    let rect = ui.allocate_space(vec2(ui.available_width(), 25.)).1;
+    // Stable ids keep focus and open menus while rows scroll in and out.
+    let r = ui.interact(rect, Id::new(("sidebar-row", &row.path)), Sense::click());
+    if r.has_focus() && r.clicked_elsewhere() {
+        r.surrender_focus();
+    }
     let painter = ui.painter_at(rect);
-    if active || r.hovered() {
+    if r.has_focus() && !active {
+        painter.rect_stroke(
+            rect.shrink(1.),
+            2,
+            Stroke::new(1_f32, EDGE),
+            StrokeKind::Inside,
+        );
+    }
+    if active || r.contains_pointer() {
         painter.rect_filled(
             rect,
             0,

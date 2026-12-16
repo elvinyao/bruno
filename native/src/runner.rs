@@ -44,6 +44,8 @@ pub struct Runner {
     entries: Vec<Entry>,
     run: Option<Run>,
     error: Option<String>,
+    /// The folder the runner was opened for, relative to the collection.
+    scope: Option<String>,
 }
 
 async fn execute(
@@ -92,7 +94,25 @@ impl Runner {
             entries,
             run: None,
             error: None,
+            scope: None,
         }
+    }
+
+    /// A runner for the requests in `folder` and its subfolders, all
+    /// selected.
+    pub fn for_folder(root: &Path, tree: &Tree, selection: &Selection, folder: &Path) -> Self {
+        let mut runner = Self::new(root, tree, selection);
+        runner
+            .entries
+            .retain(|entry| entry.path.starts_with(folder));
+        for entry in &mut runner.entries {
+            entry.enabled = true;
+        }
+        runner.scope = folder
+            .strip_prefix(root)
+            .ok()
+            .map(|p| p.to_string_lossy().into_owned());
+        runner
     }
 
     // Run only when opening the runner, off the UI thread. The collection
@@ -104,6 +124,8 @@ impl Runner {
                 Err(bruno_files::Error::Grpc) => Some("gRPC"),
                 _ => None,
             };
+            // Interactive requests open in their own page and never run here.
+            entry.enabled &= entry.interactive.is_none();
         }
     }
 
@@ -159,6 +181,9 @@ impl Runner {
         let dialog = Modal::new(Id::new("runner")).show(ctx, |ui| {
             ui.set_width(620.);
             ui.heading("Collection runner");
+            if let Some(scope) = &self.scope {
+                ui.label(RichText::new(format!("Folder    {scope}")).color(MUTED));
+            }
             ui.label(format!(
                 "Environment    {}      Dotenv    {}",
                 self.selection.environment.as_deref().unwrap_or("None"),
@@ -247,6 +272,39 @@ mod tests {
     use bruno_files::Request;
     use std::{fs, time::Duration};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    #[test]
+    fn folder_runner_lists_and_selects_only_that_folders_requests() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        fs::create_dir_all(root.join("users").join("admin"))?;
+        let request = Request::default();
+        Document::create(&root.join("top.bru"), request.clone())?;
+        Document::create(&root.join("users").join("list.bru"), request.clone())?;
+        Document::create(&root.join("users").join("admin").join("get.bru"), request)?;
+        fs::write(
+            root.join("users").join("live.bru"),
+            "meta {\n  type: grpc\n}\n",
+        )?;
+        let tree = Tree::scan(root)?;
+        let mut runner =
+            Runner::for_folder(root, &tree, &Selection::default(), &root.join("users"));
+        runner.check_protocols();
+        let listed: Vec<_> = runner
+            .entries
+            .iter()
+            .map(|e| (e.path.strip_prefix(root).unwrap().to_owned(), e.enabled))
+            .collect();
+        assert_eq!(listed.len(), 3, "{listed:?}");
+        assert!(listed.iter().all(|(p, _)| p.starts_with("users")));
+        let enabled = |name: &str| listed.iter().any(|(p, on)| *on && p.ends_with(name));
+        assert!(enabled("list.bru") && enabled("get.bru") && !enabled("live.bru"));
+        assert_eq!(runner.scope.as_deref(), Some("users"));
+        let all = Runner::new(root, &tree, &Selection::default());
+        assert_eq!(all.entries.len(), 4);
+        assert!(all.entries.iter().all(|e| !e.enabled));
+        Ok(())
+    }
 
     #[test]
     fn saved_requests_share_runtime_values_and_stop_on_failure() -> Result<()> {

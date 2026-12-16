@@ -14,25 +14,25 @@ JS 来源路径相对于 `packages/bruno-app/src/components/`（`ui/`、`provide
 | RQ-008 | 标签拖拽排序 | RequestTabs/DraggableTab.js | 拖动标签改变顺序 | 缺失 | — |
 | RQ-009 | 标签栏溢出滚动：`Left Chevron` / `Right Chevron` 按钮 + 自动滚动到激活标签 | RequestTabs/index.js | 溢出时显示左右箭头，每次滚 120px；激活标签自动 scrollIntoView | 部分 | chrome.rs `ScrollArea::horizontal` 隐藏滚动条，可滚轮滚动；无箭头、无自动定位 |
 | RQ-010 | 新建标签按钮 `New Transient Request` + 下拉 `HTTP` / `GraphQL` / `gRPC` / `WebSocket` | CreateTransientRequest/index.js | 在当前集合新建临时请求，按类型选择 | 部分 | chrome.rs `Icon::Plus` "New request" 仅新建 HTTP Untitled；WS/gRPC 走菜单页面 |
-| RQ-011 | 标签右键菜单（容器） | RequestTabs/RequestTab/index.js `RequestTabMenu` | 右键标签弹出 MenuDropdown，含下列 9 项 | 缺失 | 标签无 context menu |
-| RQ-012 | 右键菜单 `New Request`（带快捷键提示） | 同上 | 打开 New Request 弹窗（目标为当前标签所在文件夹） | 缺失 | — |
-| RQ-013 | 右键菜单 `Clone Request` → Clone 弹窗（名称 "Enter Item name"、文件名、Clone） | 同上 + Sidebar/.../CloneCollectionItem | 复制当前请求为新文件 | 缺失 | — |
-| RQ-014 | 右键菜单 `Revert Changes`（无 draft 时禁用） | 同上 `handleRevertChanges` | 丢弃当前请求的未保存改动 | 缺失 | — |
-| RQ-015 | 右键菜单 `Close`（激活标签显示 Ctrl/Cmd+W 提示） | 同上 `handleCloseTab` | 关闭标签；有改动时**静默保存**后关闭 | 缺失 | 仅 X / 中键 / Ctrl+W 关闭，且行为为确认丢弃 |
-| RQ-016 | 右键菜单 `Close Others` / `Close to the Left` / `Close to the Right`（无对应标签时禁用） | 同上 | 批量关闭其他/左侧/右侧标签，存在未保存时弹 SaveRequestsModal | 缺失 | — |
-| RQ-017 | 右键菜单 `Close Saved` | 同上 `handleCloseSavedTabs` | 关闭所有无改动的标签 | 缺失 | — |
-| RQ-018 | 右键菜单 `Close All`（Ctrl/Cmd+Shift+W） | 同上 | 关闭全部标签，存在未保存时弹 SaveRequestsModal | 缺失 | — |
-| RQ-019 | 批量关闭未保存弹窗（SaveRequestsModal） | providers/App/ConfirmAppClose/SaveRequestsModal | "Hold on.." 列出未保存项（含 `Inspect tab` 跳转），按钮 `Don't Save` / `Cancel` / `Save`(多项时 `Save All`) | 缺失 | 退出/切换集合时只有通用 Discard 弹窗 |
+| RQ-011 | 标签右键菜单（容器） | RequestTabs/RequestTab/index.js `RequestTabMenu` | 右键标签弹出 MenuDropdown，含下列 9 项 | 已有 | B1：chrome.rs 标签右键菜单 |
+| RQ-012 | 右键菜单 `New Request`（带快捷键提示） | 同上 | 打开 New Request 弹窗（目标为当前标签所在文件夹） | 已有 | B1： |
+| RQ-013 | 右键菜单 `Clone Request` → Clone 弹窗（名称 "Enter Item name"、文件名、Clone） | 同上 + Sidebar/.../CloneCollectionItem | 复制当前请求为新文件 | 已有 | B1：克隆当前（含未保存）内容 |
+| RQ-014 | 右键菜单 `Revert Changes`（无 draft 时禁用） | 同上 `handleRevertChanges` | 丢弃当前请求的未保存改动 | 已有 | B1： |
+| RQ-015 | 右键菜单 `Close`（激活标签显示 Ctrl/Cmd+W 提示） | 同上 `handleCloseTab` | 关闭标签；有改动时**静默保存**后关闭 | 部分 | B1：有未保存改动时弹确认，不静默保存（决定 D5） |
+| RQ-016 | 右键菜单 `Close Others` / `Close to the Left` / `Close to the Right`（无对应标签时禁用） | 同上 | 批量关闭其他/左侧/右侧标签，存在未保存时弹 SaveRequestsModal | 已有 | B1：app/tab_close.rs |
+| RQ-017 | 右键菜单 `Close Saved` | 同上 `handleCloseSavedTabs` | 关闭所有无改动的标签 | 已有 | B1： |
+| RQ-018 | 右键菜单 `Close All`（Ctrl/Cmd+Shift+W） | 同上 | 关闭全部标签，存在未保存时弹 SaveRequestsModal | 已有 | B1： |
+| RQ-019 | 批量关闭未保存弹窗（SaveRequestsModal） | providers/App/ConfirmAppClose/SaveRequestsModal | "Hold on.." 列出未保存项（含 `Inspect tab` 跳转），按钮 `Don't Save` / `Cancel` / `Save`(多项时 `Save All`) | 已有 | B1：Don't Save / Cancel / Save（多项 Save All） |
 | RQ-020 | 重命名标签 | — | JS 标签右键菜单**无** Rename；重命名在侧边栏（Ctrl/Cmd+R），见侧边栏清单 | 缺失 | 记录以免遗漏；Rust 只能在“另存为”时取文件名 |
 | RQ-021 | 特殊标签（Collection/Folder/Environment Settings、Runner、Mock 等）在同一标签栏 | RequestTabs/RequestTab/index.js `SpecialTab` | 各类设置页以标签形式打开，各自 draft 确认弹窗 | 部分 | chrome.rs 只有 "Collection"、"Git"、"WebSocket"、"gRPC" 固定标签；详见其他清单 |
 | RQ-022 | 示例标签（ExampleTab） | RequestTabs/ExampleTab | 打开请求的 Response Example 作为独立标签 | 缺失 | 无 examples 支持 |
 | RQ-023 | 标签加载中/未找到状态（RequestTabLoading / RequestTabNotFound） | RequestTabs/RequestTab/* | 文件加载中显示名称+spinner；文件丢失显示未找到并可关闭 | 部分 | Rust 用全局 spinner 覆盖（`file_pending`），无标签内状态 |
 | RQ-024 | 集合头部条（CollectionHeader：集合名/工作区切换、Request/App/File view、Variables、Runner、More actions 等） | RequestTabs/CollectionHeader | 标签栏上方集合级操作 | 部分 | chrome.rs `collection_bar()`；明细属集合/工作区清单 |
 | RQ-025 | 快捷键 Ctrl/Cmd+W 关闭标签 | providers/Hotkeys/keyMappings.js `closeTab` | 关闭当前标签 | 已有 | src/app.rs `shortcuts()` |
-| RQ-026 | 快捷键 Ctrl/Cmd+Shift+W 关闭全部 | keyMappings.js `closeAllTabs` | 关闭所有标签 | 缺失 | — |
+| RQ-026 | 快捷键 Ctrl/Cmd+Shift+W 关闭全部 | keyMappings.js `closeAllTabs` | 关闭所有标签 | 已有 | B1： |
 | RQ-027 | 快捷键 Ctrl/Cmd+S 保存 | keyMappings.js `save` | 保存当前请求（未命名则弹保存） | 已有 | app.rs `shortcuts()`；未命名请求用系统保存对话框 |
 | RQ-028 | 快捷键 Ctrl/Cmd+Shift+S 保存全部标签 | keyMappings.js `saveAllTabs` | 保存所有未保存标签 | 缺失 | — |
-| RQ-029 | 快捷键 Ctrl/Cmd+Shift+T 重新打开最近关闭标签 | keyMappings.js `reopenLastClosedTab` | 恢复最近关闭的标签 | 缺失 | — |
+| RQ-029 | 快捷键 Ctrl/Cmd+Shift+T 重新打开最近关闭标签 | keyMappings.js `reopenLastClosedTab` | 恢复最近关闭的标签 | 已有 | B1： |
 | RQ-030 | 快捷键 Ctrl/Cmd+1…8 / Ctrl/Cmd+9 切换到第 N / 最后一个标签 | keyMappings.js `switchToTab*`/`switchToLastTab` | 按位置切换 | 缺失 | — |
 | RQ-031 | 快捷键 Ctrl/Cmd+Shift+[ / ] 上/下一个标签 | keyMappings.js `switchToPreviousTab/NextTab` | 循环切换 | 缺失 | — |
 | RQ-032 | 快捷键 Ctrl/Cmd+[ / ] 左/右移动标签 | keyMappings.js `moveTabLeft/Right` | 调整标签顺序 | 缺失 | — |
@@ -46,7 +46,7 @@ JS 来源路径相对于 `packages/bruno-app/src/components/`（`ui/`、`provide
 | RQ-040 | 发送前 Prompt 变量弹窗 "Input Required"（`Continue`） | RequestPane/PromptVariables/PromptVariablesModal | 请求含 `{{?prompt}}` 变量时逐项输入 | 缺失 | — |
 | RQ-041 | 发送失败 toast（NetworkError） | RequestTabPanel/index.js `handleRun` | 网络错误 toast 5 秒 | 部分 | app.rs `render_reply` 在响应区红字显示错误 |
 | RQ-042 | File Mode：请求以原始文件编辑（FileEditor） | RequestTabPanel/index.js `collection.fileMode` | 集合切到文件模式时请求页为纯文本 .bru/.yml 编辑器 | 缺失 | — |
-| RQ-043 | Method 下拉：`GET` `POST` `PUT` `DELETE` `PATCH` `OPTIONS` `HEAD` `TRACE` `CONNECT`（按方法着色） | RequestPane/QueryUrl/HttpMethodSelector | 选择 HTTP 方法 | 部分 | src/editor.rs `request_bar()`：7 个（缺 TRACE、CONNECT），已着色；另有 Rust 独有 "GraphQL" 项 |
+| RQ-043 | Method 下拉：`GET` `POST` `PUT` `DELETE` `PATCH` `OPTIONS` `HEAD` `TRACE` `CONNECT`（按方法着色） | RequestPane/QueryUrl/HttpMethodSelector | 选择 HTTP 方法 | 已有 | B1：TRACE、CONNECT，bru/yml 往返测试 |
 | RQ-044 | Method 下拉 `+ Add Custom`（自定义方法输入框，Enter 确认/Escape 取消，自动大写） | 同上 `handleAddCustomMethod` | 输入任意方法名 | 缺失 | — |
 | RQ-045 | URL 编辑器 placeholder "Enter URL or paste a cURL request" | RequestPane/QueryUrl/index.js | 空时提示 | 部分 | editor.rs placeholder 为 "https://api.example.com/users" |
 | RQ-046 | URL 中 `{{var}}` 高亮（有效/无效不同色）与 `:pathParam` 高亮 | SingleLineEditor + utils/common/codemirror `defineCodeMirrorBrunoVariablesMode` | 变量着色，未定义变量标红 | 缺失 | 纯 `TextEdit::singleline` |

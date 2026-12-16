@@ -3,7 +3,9 @@ mod chrome;
 mod collection;
 mod env_editor;
 mod environment;
+mod items;
 mod snapshot;
+mod tab_close;
 use crate::{
     editor::{self, Section},
     engine::{self, Engine},
@@ -193,7 +195,8 @@ enum Event {
 
 enum Confirm {
     Quit,
-    Close(usize),
+    /// Close these request tabs; some have unsaved changes.
+    CloseTabs(Vec<u64>),
     Switch(PathBuf),
 }
 
@@ -232,6 +235,12 @@ pub struct App {
     error: Option<String>,
     confirm: Option<Confirm>,
     quitting: bool,
+    toasts: crate::toast::Toasts,
+    dialog: Option<items::Dialog>,
+    /// The sidebar item last copied with Copy, pasted by Paste.
+    clipboard: Option<PathBuf>,
+    /// Files of recently closed request tabs, most recent last.
+    closed_tabs: Vec<PathBuf>,
 }
 
 impl App {
@@ -280,6 +289,10 @@ impl App {
             error: None,
             confirm: None,
             quitting: false,
+            toasts: Default::default(),
+            dialog: None,
+            clipboard: None,
+            closed_tabs: Vec::new(),
         };
         if let Some(path) = std::env::args_os()
             .nth(1)
@@ -528,6 +541,9 @@ impl App {
         self.ws = Default::default();
         self.grpc = Default::default();
         self.tabs.clear();
+        self.closed_tabs.clear();
+        self.clipboard = None;
+        self.dialog = None;
         self.new_tab();
     }
 
@@ -593,9 +609,8 @@ impl App {
         }
         tab.file = Some((path, doc));
     }
-    fn save(&mut self, ctx: &egui::Context) -> Result<()> {
-        let tab = &self.tabs[self.active];
-        let id = tab.id;
+    /// The tab's request as it is written to disk.
+    fn prepared(tab: &Tab) -> Request {
         let mut request = tab.request.clone();
         // Keep inactive editor drafts in memory. Only serialize the active mode.
         if matches!(
@@ -616,41 +631,55 @@ impl App {
         if request.body_type != "formUrlEncoded" {
             request.form.clear();
         }
+        request
+    }
+
+    /// Ask where to save an untitled request. None when cancelled.
+    fn untitled_path(&self) -> Result<Option<PathBuf>> {
+        let extension = if self.root.as_deref().is_some_and(is_yaml_collection) {
+            "yml"
+        } else {
+            "bru"
+        };
+        let mut dialog = rfd::FileDialog::new()
+            .set_file_name(format!("request.{extension}"))
+            .add_filter("Bruno", &[extension]);
+        if let Some(root) = &self.root {
+            dialog = dialog.set_directory(root);
+        }
+        let Some(mut path) = dialog.save_file() else {
+            return Ok(None);
+        };
+        path.set_extension(extension);
+        let parent = path.parent().context("No parent folder")?.canonicalize()?;
+        if self
+            .root
+            .as_ref()
+            .is_some_and(|root| !parent.starts_with(root))
+        {
+            anyhow::bail!("Choose a path inside the active collection")
+        }
+        Ok(Some(
+            parent.join(path.file_name().context("Missing file name")?),
+        ))
+    }
+
+    fn save(&mut self, ctx: &egui::Context) -> Result<()> {
+        let tab = &self.tabs[self.active];
+        let id = tab.id;
+        let mut request = Self::prepared(tab);
         let (path, existing) = if let Some((path, doc)) = &tab.file {
             (path.clone(), Some(doc.clone()))
         } else {
-            let extension = if self.root.as_deref().is_some_and(is_yaml_collection) {
-                "yml"
-            } else {
-                "bru"
-            };
-            let mut dialog = rfd::FileDialog::new()
-                .set_file_name(format!("request.{extension}"))
-                .add_filter("Bruno", &[extension]);
-            if let Some(root) = &self.root {
-                dialog = dialog.set_directory(root);
-            }
-            let Some(mut path) = dialog.save_file() else {
+            let Some(path) = self.untitled_path()? else {
                 return Ok(());
             };
-            path.set_extension(extension);
-            let parent = path.parent().context("No parent folder")?.canonicalize()?;
-            if self
-                .root
-                .as_ref()
-                .is_some_and(|root| !parent.starts_with(root))
-            {
-                anyhow::bail!("Choose a path inside the active collection")
-            }
             request.name = path
                 .file_stem()
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned();
-            (
-                parent.join(path.file_name().context("Missing file name")?),
-                None,
-            )
+            (path, None)
         };
         self.file_pending = true;
         let tx = self.tx.clone();
@@ -709,20 +738,16 @@ impl App {
                 self.quitting = true;
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
-            Confirm::Close(index) => {
-                self.tabs.remove(index);
-                if self.tabs.is_empty() {
-                    self.new_tab();
-                } else if index < self.active || self.active >= self.tabs.len() {
-                    self.active -= 1;
-                }
-            }
+            Confirm::CloseTabs(ids) => self.close_now(&ids, true),
             Confirm::Switch(path) => self.scan(ctx, path.canonicalize().unwrap_or(path)),
         }
     }
     fn confirm(&mut self, ctx: &egui::Context, action: Confirm) {
-        let dirty = match action {
-            Confirm::Close(i) => self.tabs[i].dirty,
+        let dirty = match &action {
+            Confirm::CloseTabs(ids) => self
+                .tabs
+                .iter()
+                .any(|tab| tab.dirty && ids.contains(&tab.id)),
             _ => self.has_drafts() || self.git.as_ref().is_some_and(GitPanel::editing_conflict),
         };
         if dirty {
@@ -731,6 +756,98 @@ impl App {
             self.perform(ctx, action)
         }
     }
+    /// Close request tabs, asking first when any has unsaved changes.
+    fn close_tabs(&mut self, ctx: &egui::Context, ids: Vec<u64>) {
+        if !ids.is_empty() {
+            self.confirm(ctx, Confirm::CloseTabs(ids));
+        }
+    }
+
+    /// Close request tabs without asking. If the active tab closes, the last
+    /// remaining tab becomes active, like Bruno.
+    fn close_now(&mut self, ids: &[u64], remember: bool) {
+        let closed: Vec<usize> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, tab)| ids.contains(&tab.id))
+            .map(|(i, _)| i)
+            .collect();
+        if remember {
+            let paths: Vec<PathBuf> = closed
+                .iter()
+                .filter_map(|&i| self.tabs[i].path().map(Path::to_owned))
+                .collect();
+            tab_close::remember_closed(&mut self.closed_tabs, paths.iter().map(PathBuf::as_path));
+        }
+        let active = tab_close::active_after_close(self.tabs.len(), self.active, &closed);
+        self.tabs.retain(|tab| !ids.contains(&tab.id));
+        match active {
+            Some(active) => self.active = active,
+            None => self.new_tab(),
+        }
+    }
+
+    /// Reopen the most recently closed request tab whose file still exists.
+    fn reopen_closed(&mut self, ctx: &egui::Context) {
+        while let Some(path) = self.closed_tabs.pop() {
+            if path.is_file() {
+                self.open(ctx, &path);
+                return;
+            }
+        }
+    }
+
+    /// Save a request tab synchronously. Ok(false) when the user cancelled
+    /// choosing a path for an untitled request.
+    fn save_now(&mut self, id: u64) -> Result<bool> {
+        let Some(index) = self.tabs.iter().position(|tab| tab.id == id) else {
+            return Ok(true);
+        };
+        let tab = &self.tabs[index];
+        let mut request = Self::prepared(tab);
+        let doc = if let Some((_, doc)) = &tab.file {
+            let mut doc = doc.clone();
+            doc.request = request;
+            doc.save()?;
+            doc
+        } else {
+            let Some(path) = self.untitled_path()? else {
+                return Ok(false);
+            };
+            request.name = path
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            engine::create(&path, &request)?
+        };
+        let tab = &mut self.tabs[index];
+        tab.request.name.clone_from(&doc.request.name);
+        tab.file = Some((doc.path().to_owned(), doc));
+        tab.dirty = false;
+        Ok(true)
+    }
+
+    /// Discard a request tab's unsaved changes.
+    fn revert(&mut self, index: usize) {
+        let tab = &mut self.tabs[index];
+        match &tab.file {
+            Some((_, doc)) => {
+                tab.request = doc.request.clone();
+                crate::query::on_open(&mut tab.request);
+            }
+            None => {
+                tab.request = Request {
+                    name: "Untitled".into(),
+                    ..Default::default()
+                }
+            }
+        }
+        tab.uploads = Default::default();
+        tab.dirty = false;
+    }
+
     fn choose(&mut self, ctx: &egui::Context) {
         if let Some(path) = rfd::FileDialog::new()
             .set_title("Open Bruno collection")
@@ -746,8 +863,13 @@ impl App {
             Page::Requests => self.tabs[self.active].path(),
             _ => None,
         };
+        self.sidebar.can_paste = self.clipboard.is_some();
         match self.sidebar.draw(ui, self.root.as_deref(), current) {
             Some(Action::Open(path)) => self.open(ui.ctx(), &path),
+            Some(Action::Root(command)) => self.root_command(ui.ctx(), command),
+            Some(Action::Item(command, path, directory)) => {
+                self.item_command(ui.ctx(), command, path, directory)
+            }
             Some(Action::New) => self.new_tab(),
             Some(Action::Refresh) => {
                 if let Some(root) = &self.root {
@@ -876,7 +998,16 @@ impl App {
     }
     fn shortcuts(&mut self, ctx: &egui::Context) {
         let pressed = |key| ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, key));
-        if pressed(Key::O) {
+        let shifted =
+            |key| ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, key));
+        if shifted(Key::T) {
+            self.reopen_closed(ctx);
+        } else if shifted(Key::W) {
+            if self.page == Page::Requests {
+                let ids = self.tabs.iter().map(|tab| tab.id).collect();
+                self.close_tabs(ctx, ids);
+            }
+        } else if pressed(Key::O) {
             self.choose(ctx);
         } else if pressed(Key::E) {
             if self.root.is_some() {
@@ -884,7 +1015,11 @@ impl App {
                 self.collection_section = collection::Section::Environments;
             }
         } else if pressed(Key::N) {
-            self.new_tab();
+            // On a focused sidebar folder, Bruno creates the request there.
+            match self.sidebar.focused(ctx) {
+                Some((path, true)) if self.root.is_some() => self.new_request_dialog(path),
+                _ => self.new_tab(),
+            }
         } else if self.page == Page::Requests {
             if pressed(Key::S) && self.tabs[self.active].dirty {
                 if let Err(e) = self.save(ctx) {
@@ -893,7 +1028,7 @@ impl App {
             } else if pressed(Key::Enter) {
                 self.send(ctx, self.tabs[self.active].stream.started(), false);
             } else if pressed(Key::W) {
-                self.confirm(ctx, Confirm::Close(self.active));
+                self.close_tabs(ctx, vec![self.tabs[self.active].id]);
             }
         }
     }
@@ -907,6 +1042,7 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.receive(ctx);
         self.check_files(ctx);
+        self.toasts.show(ctx);
         let switching = self.git.as_ref().is_some_and(GitPanel::switching);
         let git_dialog = self.git.as_ref().is_some_and(GitPanel::dialog_open);
         if (self.file_pending || switching) && ctx.input(|i| i.viewport().close_requested()) {
@@ -927,6 +1063,7 @@ impl eframe::App for App {
             && self.runner.is_none()
             && self.network.is_none()
             && self.confirm.is_none()
+            && self.dialog.is_none()
             && !self.file_pending
             && self.scan.is_none()
         {
@@ -1015,7 +1152,12 @@ impl eframe::App for App {
                 }
             }
         }
-        if self.confirm.is_some() {
+        if self.confirm.is_none() {
+            self.dialogs(ctx);
+        }
+        if matches!(self.confirm, Some(Confirm::CloseTabs(_))) {
+            self.unsaved_dialog(ctx);
+        } else if self.confirm.is_some() {
             let dialog = Modal::new(Id::new("discard")).show(ctx, |ui| {
                 ui.heading("Discard unsaved changes?");
                 ui.label("Your edits will be lost.");

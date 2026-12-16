@@ -719,6 +719,40 @@ pub(super) fn edit_environment(
     apply(text, edits)
 }
 
+pub(super) fn set_meta(text: &str, name: Option<&str>, seq: Option<usize>) -> Result<String> {
+    let file = Bru::parse(text)?;
+    let mut edits = Vec::new();
+    let seq = seq.map(|n| n.to_string());
+    let changes = [("name", name), ("seq", seq.as_deref())];
+    if file.block("meta")?.is_some() {
+        for (key, value) in changes {
+            if let Some(value) = value {
+                file.set(&mut edits, "meta", key, value)?;
+            }
+        }
+    } else {
+        let mut content = String::new();
+        for (key, value) in changes {
+            if let Some(value) = value {
+                content += &format!("  {key}: {}{}", encode_value(value, file.nl)?, file.nl);
+            }
+        }
+        // Bruno writes meta first. Keep any leading comments above it.
+        let pos = file.blocks.first().map_or(text.len(), |b| b.start);
+        let gap = if pos == text.len() && !text.is_empty() && !text.ends_with('\n') {
+            file.nl
+        } else {
+            ""
+        };
+        let tail = if pos < text.len() { file.nl } else { "" };
+        edits.push((
+            pos..pos,
+            format!("{gap}meta {{{}{content}}}{}{tail}", file.nl, file.nl),
+        ));
+    }
+    apply(text, edits)
+}
+
 pub(super) fn scope(text: &str) -> Result<Scope> {
     let file = Bru::parse(text)?;
     let auth_type = file.scalar("auth", "mode", "inherit")?;

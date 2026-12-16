@@ -72,24 +72,24 @@
 | SH-064 | Collection 行 chevron 展开/折叠 | Collection/CollectionRow | 切换折叠 | 已有 | sidebar.rs collection 标题行点击切换 `collapsed` |
 | SH-065 | Collection 行单击：展开并打开 Collection Settings 标签（必要时挂载、写默认 jsSandboxMode=safe） | CollectionRow | 打开设置 | 部分 | 单击只折叠；设置在 Overview 页（chrome.rs collection_bar 名称点击） |
 | SH-066 | Collection 行双击：预览标签转为固定标签 | CollectionRow | makeTabPermanent | 缺失 | 无预览标签概念 |
-| SH-067 | Collection 行右键 / "…" 按钮弹出上下文菜单 | CollectionRow | 打开菜单 | 缺失 | sidebar.rs 无任何行上下文菜单 |
+| SH-067 | Collection 行右键 / "…" 按钮弹出上下文菜单 | CollectionRow | 打开菜单 | 已有 | B1：sidebar.rs 右键与悬停 … 菜单 |
 | SH-068 | Collection 行名称 tooltip、加载中 spinner | CollectionRow | 状态提示 | 部分 | Rust hover 显示根路径；扫描时全屏 spinner |
 | SH-069 | Collection/文件夹 InvalidFilesBadge（无效文件数徽标） | Collection/InvalidFilesBadge | 提示解析失败文件 | 缺失 | workspace.rs 解析失败静默回退 |
-| SH-070 | Collection 菜单 "New Request"（快捷键 Cmd+N） | CollectionRow | 打开 NewRequest 弹窗 | 部分 | 只能 + 新建无标题标签，保存时选路径 |
-| SH-071 | Collection 菜单 "New Folder" | CollectionRow | 打开 NewFolder 弹窗 | 缺失 |  |
+| SH-070 | Collection 菜单 "New Request"（快捷键 Cmd+N） | CollectionRow | 打开 NewRequest 弹窗 | 部分 | B1：New Request 弹窗（app/items.rs），类型只有 HTTP / GraphQL；gRPC、WebSocket、From cURL 待 B13 |
+| SH-071 | Collection 菜单 "New Folder" | CollectionRow | 打开 NewFolder 弹窗 | 已有 | B1：fsops::create_folder |
 | SH-072 | Collection 菜单 "New App" | CollectionRow | 打开 NewApp 弹窗 | 缺失 | App 功能整体缺失（见 SH-196） |
-| SH-073 | Collection 菜单 "Run" | CollectionRow | 打开 Collection Runner 标签 | 部分 | chrome.rs "Run collection" 按钮打开 runner 窗口（runner.rs） |
+| SH-073 | Collection 菜单 "Run" | CollectionRow | 打开 Collection Runner 标签 | 已有 | B1：侧栏菜单 Run 打开 runner |
 | SH-074 | Collection 菜单 "Clone"（Cmd+D） | CollectionRow | 打开 CloneCollection 弹窗 | 缺失 |  |
 | SH-075 | Collection 菜单 "OpenAPI" | CollectionRow | 打开 OpenAPI Sync 标签 | 缺失 |  |
-| SH-076 | Collection 菜单 "Git" | CollectionRow | 打开 Git 面板标签 | 部分 | 入口在 toolbar 菜单/collection_bar/footer（show_git），不在侧栏 |
-| SH-077 | Collection 菜单 "Paste"（有复制项时出现，Cmd+V） | CollectionRow | 粘贴到 collection 根 | 缺失 |  |
-| SH-078 | Collection 菜单 "Rename"（Cmd+R） | CollectionRow | 打开 RenameCollection 弹窗 | 缺失 |  |
+| SH-076 | Collection 菜单 "Git" | CollectionRow | 打开 Git 面板标签 | 已有 | B1：侧栏菜单 Git |
+| SH-077 | Collection 菜单 "Paste"（有复制项时出现，Cmd+V） | CollectionRow | 粘贴到 collection 根 | 已有 | B1：内部剪贴板粘贴 |
+| SH-078 | Collection 菜单 "Rename"（Cmd+R） | CollectionRow | 打开 RenameCollection 弹窗 | 已有 | B1：fsops::rename_collection |
 | SH-079 | Collection 菜单 "Share" | CollectionRow | 打开 ShareCollection 弹窗 | 缺失 |  |
 | SH-080 | Collection 菜单 "Generate Docs" | CollectionRow | 打开 GenerateDocumentation 弹窗 | 缺失 |  |
-| SH-081 | Collection 菜单 "Collapse" | CollectionRow | 折叠整个 collection 所有层级 | 缺失 |  |
-| SH-082 | Collection 菜单 "Reveal in Finder" / "Reveal in File Explorer" / "Reveal in File Manager" | CollectionRow；utils/common/platform.js | 系统文件管理器中显示 | 缺失 |  |
+| SH-081 | Collection 菜单 "Collapse" | CollectionRow | 折叠整个 collection 所有层级 | 已有 | B1：Collapse 折叠全部层级 |
+| SH-082 | Collection 菜单 "Reveal in Finder" / "Reveal in File Explorer" / "Reveal in File Manager" | CollectionRow；utils/common/platform.js | 系统文件管理器中显示 | 已有 | B1：fsops::reveal，按系统显示 Finder / File Explorer / File Manager |
 | SH-083 | Collection 菜单 "Create Mock server"（功能开关） | CollectionRow | 打开 CreateMockServerModal | 缺失 | 功能开关控制 |
-| SH-084 | Collection 菜单 "Settings" | CollectionRow | 打开 Collection Settings 标签 | 部分 | Overview 页 Overview/Headers/Vars/Auth/Script/Tests/Environments 分区（app/collection.rs） |
+| SH-084 | Collection 菜单 "Settings" | CollectionRow | 打开 Collection Settings 标签 | 已有 | B1：菜单 Settings 打开集合设置页 |
 | SH-085 | Collection 菜单 "Open in Terminal"（Cmd+T） | CollectionRow | Devtools 终端切到 collection 目录 | 缺失 |  |
 | SH-086 | Collection 菜单 "Move into Workspace" | CollectionRow | 打开 MoveToWorkspace 弹窗 | 缺失 |  |
 | SH-087 | Collection 菜单 "Remove" | CollectionRow | 打开 RemoveCollections 弹窗（关闭 collection） | 缺失 | Rust 只能切换到另一 collection |
@@ -100,22 +100,22 @@
 | SH-092 | 请求行方法徽标 / 类型图标（GET/POST…/GraphQL/WS/gRPC/App） | CollectionItem/CollectionItemIcon；RequestMethod | 显示类型 | 已有 | sidebar.rs `tree_row` 方法文本着色（DEL/OPT 缩写） |
 | SH-093 | 行缩进引导线 / 当前打开项高亮 / hover 高亮 | CollectionItemRow | 视觉状态 | 已有 | sidebar.rs `tree_row` |
 | SH-094 | 请求行 examples 展开 chevron 及 Example 子行 | CollectionItemRow；ExampleItem | 展开响应示例 | 缺失 |  |
-| SH-095 | 请求/文件夹行右键或 "…" 菜单 | CollectionItemRow | 打开上下文菜单 | 缺失 |  |
-| SH-096 | 文件夹菜单 "New Request" / "New Folder" / "New App" | CollectionItemRow | 在该文件夹下新建 | 缺失 |  |
-| SH-097 | 文件夹菜单 "Run" | CollectionItemRow | 打开 RunCollectionItem 弹窗 | 缺失 | runner.rs 只能跑整个 collection（可勾选） |
-| SH-098 | 菜单 "Clone"（Cmd+D，一键克隆为 "xxx copy"） | CollectionItemRow | 克隆请求/文件夹 | 缺失 |  |
-| SH-099 | 菜单 "Copy"（Cmd+C，toast "… copied"） | CollectionItemRow | 复制到剪贴板（内部） | 缺失 |  |
-| SH-100 | 文件夹菜单 "Paste"（Cmd+V） | CollectionItemRow | 粘贴到文件夹 | 缺失 |  |
-| SH-101 | 菜单 "Rename"（Cmd+R） | CollectionItemRow | 打开 RenameCollectionItem 弹窗 | 缺失 |  |
+| SH-095 | 请求/文件夹行右键或 "…" 菜单 | CollectionItemRow | 打开上下文菜单 | 已有 | B1：sidebar.rs item_menu |
+| SH-096 | 文件夹菜单 "New Request" / "New Folder" / "New App" | CollectionItemRow | 在该文件夹下新建 | 部分 | B1：文件夹内 New Request / New Folder；New App 缺失（App 功能整体待定） |
+| SH-097 | 文件夹菜单 "Run" | CollectionItemRow | 打开 RunCollectionItem 弹窗 | 部分 | B1：Runner::for_folder 预选该文件夹请求；JS 的 RunCollectionItem 弹窗选项待 B6 |
+| SH-098 | 菜单 "Clone"（Cmd+D，一键克隆为 "xxx copy"） | CollectionItemRow | 克隆请求/文件夹 | 已有 | B1：一键克隆为 "X copy"，重名自动加序号 |
+| SH-099 | 菜单 "Copy"（Cmd+C，toast "… copied"） | CollectionItemRow | 复制到剪贴板（内部） | 已有 | B1：复制并写入系统剪贴板 |
+| SH-100 | 文件夹菜单 "Paste"（Cmd+V） | CollectionItemRow | 粘贴到文件夹 | 已有 | B1：粘贴到文件夹，重名加序号 |
+| SH-101 | 菜单 "Rename"（Cmd+R） | CollectionItemRow | 打开 RenameCollectionItem 弹窗 | 已有 | B1：Rename 弹窗，文件名可单独编辑 |
 | SH-102 | 请求菜单 "Run"（WS/gRPC 等非 HTTP 请求） | CollectionItemRow | 运行单个请求 | 缺失 |  |
 | SH-103 | 请求菜单 "Generate Code"（URL 为空时 toast "URL is required"） | CollectionItemRow | 打开 GenerateCode 弹窗 | 缺失 |  |
 | SH-104 | 请求菜单 "Create Example" | CollectionItemRow | 打开 "Create Response Example" 弹窗 | 缺失 |  |
-| SH-105 | 菜单 "Reveal in Finder/File Explorer/File Manager" | CollectionItemRow | 系统中显示文件 | 缺失 |  |
+| SH-105 | 菜单 "Reveal in Finder/File Explorer/File Manager" | CollectionItemRow | 系统中显示文件 | 已有 | B1：fsops::reveal |
 | SH-106 | 文件夹菜单 "Ignore" | CollectionItemRow | 打开 "Ignore Folder" 确认 | 缺失 |  |
-| SH-107 | 菜单 "Info" | CollectionItemRow | 打开 Info 弹窗 | 缺失 |  |
+| SH-107 | 菜单 "Info" | CollectionItemRow | 打开 Info 弹窗 | 已有 | B1：Info 弹窗 |
 | SH-108 | 文件夹菜单 "Settings" | CollectionItemRow | 打开 Folder Settings 标签 | 缺失 |  |
 | SH-109 | 文件夹菜单 "Open in Terminal" | CollectionItemRow | 终端切到文件夹目录 | 缺失 |  |
-| SH-110 | 菜单 "Delete" | CollectionItemRow | 打开 DeleteCollectionItems 确认 | 缺失 |  |
+| SH-110 | 菜单 "Delete" | CollectionItemRow | 打开 DeleteCollectionItems 确认 | 已有 | B1：删除后同级重新排序 |
 | SH-111 | Example 行单击打开 / 菜单 "Rename" / "Clone" / "Generate Code" / "Delete"（含 "Rename Example" 弹窗、DeleteResponseExampleModal） | CollectionItem/ExampleItem | 管理响应示例 | 缺失 |  |
 | SH-112 | Git 远程"幽灵"collection 行（未克隆，点击克隆；菜单 "Clone from Git" / "Copy Git URL" / "Remove Git Remote"） | Collections/GitRemoteCollectionRow | 工作区声明但本地缺失的 collection | 缺失 |  |
 | SH-113 | 多选：Cmd/Ctrl+单击切换、Shift+单击范围选择、点空白清除 | hooks/useSidebarSelectionClick | 侧栏多选 | 缺失 |  |
@@ -130,17 +130,17 @@
 | SH-122 | NewRequest：方法下拉 + Request URL 输入 | Sidebar/NewRequest | 预填方法/URL | 缺失 | 标签页内可编辑，但弹窗无 |
 | SH-123 | NewRequest：From cURL 文本框 + HTTP/GraphQL 类型下拉 | Sidebar/NewRequest | 从 cURL 导入 | 缺失 |  |
 | SH-124 | NewRequest：Advanced options、"Cancel" / "Create" | Sidebar/NewRequest | 提交 | 缺失 |  |
-| SH-125 | NewFolder 弹窗 "New Folder"：Folder Name、文件系统名切换、Cancel/Create | Sidebar/NewFolder | 新建文件夹 | 缺失 |  |
+| SH-125 | NewFolder 弹窗 "New Folder"：Folder Name、文件系统名切换、Cancel/Create | Sidebar/NewFolder | 新建文件夹 | 已有 | B1：New Folder 弹窗 |
 | SH-126 | NewApp 弹窗 "New App"：名称、Create | Sidebar/NewApp | 新建 App 项 | 缺失 |  |
-| SH-127 | RenameCollectionItem 弹窗 "Rename Request/Folder"：名称、文件名切换、Rename | CollectionItem/RenameCollectionItem | 重命名（含关闭相关标签） | 缺失 |  |
-| SH-128 | CloneCollectionItem 弹窗（"Enter Item name"） | CollectionItem/CloneCollectionItem | 指定名称克隆 | 缺失 |  |
-| SH-129 | DeleteCollectionItems 确认弹窗（"Delete"） | CollectionItem/DeleteCollectionItems | 删除请求/文件夹 | 缺失 |  |
+| SH-127 | RenameCollectionItem 弹窗 "Rename Request/Folder"：名称、文件名切换、Rename | CollectionItem/RenameCollectionItem | 重命名（含关闭相关标签） | 已有 | B1：Rename 弹窗 |
+| SH-128 | CloneCollectionItem 弹窗（"Enter Item name"） | CollectionItem/CloneCollectionItem | 指定名称克隆 | 已有 | B1：标签菜单 Clone Request 使用该弹窗 |
+| SH-129 | DeleteCollectionItems 确认弹窗（"Delete"） | CollectionItem/DeleteCollectionItems | 删除请求/文件夹 | 已有 | B1：Delete 确认弹窗 |
 | SH-130 | RunCollectionItem 弹窗 "Collection Runner"："Run" / "Recursive Run"、Delay between requests (ms) | CollectionItem/RunCollectionItem | 运行文件夹 | 缺失 | runner.rs 有 "Run selected (N)" 勾选运行 |
 | SH-131 | IgnoreCollectionItem "Ignore Folder" 确认（Ignore） | CollectionItem/IgnoreCollectionItem | 将文件夹加入忽略 | 缺失 |  |
 | SH-132 | CollectionItemInfo "Info" 弹窗（名称、文件系统名、路径等表格） | CollectionItem/CollectionItemInfo | 查看信息 | 缺失 |  |
 | SH-133 | GenerateCode 弹窗：语言下拉、库按钮组、"Interpolate Variables" 勾选、代码视图、"Copy to clipboard" | CollectionItem/GenerateCodeItem | 生成代码片段 | 缺失 |  |
 | SH-134 | "Create Response Example" 弹窗（名称、描述） | CollectionItemRow | 新建示例并打开编辑 | 缺失 |  |
-| SH-135 | RenameCollection 弹窗 "Rename Collection" | Collection/RenameCollection | 重命名 collection | 缺失 |  |
+| SH-135 | RenameCollection 弹窗 "Rename Collection" | Collection/RenameCollection | 重命名 collection | 已有 | B1：Rename Collection 弹窗 |
 | SH-136 | CloneCollection 弹窗 "Clone Collection"：名称、位置、文件夹名、Create | Collection/CloneCollection | 复制 collection | 缺失 |  |
 | SH-137 | RemoveCollections 弹窗 "Remove Collection(s)" + 草稿确认（"Save and Remove"、放弃、取消、临时请求需先处理提示） | Collection/RemoveCollections；ConfirmCollectionCloseDrafts | 关闭 collection | 缺失 |  |
 | SH-138 | DeleteCollection 弹窗 "Delete Collection" | Collection/DeleteCollection | 删除 collection 目录 | 缺失 |  |
@@ -202,22 +202,22 @@
 | SH-194 | GlobalSearchModal 结果：类型/方法标签、"Bruno Documentation" 结果、"No results found"、↑↓ 导航 / Enter 打开（未挂载时自动挂载）/ Esc 关闭、底部按键提示 | GlobalSearchModal/index.js；constants | 选择结果 | 缺失 |  |
 | SH-195 | Notifications 弹窗 "Notifications"：All / Unread 标签、"Mark all as read"、清空全部、列表+详情（可调宽度）、"You are all caught up!"、"No notifications to show." | Notifications/NotificationsModal/* | 查看通知 | 缺失 | cloud |
 | SH-196 | AppView "App mode - {name}" 工具条 + "Exit to editor"、Webview；EmptyAppState "No app yet"（"Add app code" / "Learn more"） | AppView/index.js；EmptyAppState | 自定义 HTML App 运行 | 缺失 | 需内嵌 webview，egui 难 |
-| SH-197 | Toast 通知（react-hot-toast 成功/错误提示） | providers/Toaster | 操作反馈 | 部分 | app.rs 底部错误条 + "Dismiss"；无成功提示/自动消失 |
+| SH-197 | Toast 通知（react-hot-toast 成功/错误提示） | providers/Toaster | 操作反馈 | 已有 | B1：toast.rs，顶部，2 秒自动消失；原错误条保留 |
 | SH-198 | ImportIssuesToast："Imported with issues"、"Include failed request data" 勾选、"Report on GitHub"、关闭 | Toast/ImportIssuesToast | 导入问题报告 | 缺失 |  |
 | SH-199 | Help 问号提示气泡（表单字段旁 ? 图标） | Help/index.js | 字段说明 | 部分 | Rust 使用 `on_hover_text` 提示，无问号图标 |
 | SH-200 | BrunoSupport "Support" 弹窗（Documentation / Report Issues / Discord / GitHub / Twitter） | BrunoSupport/index.js | 支持链接 | 缺失 | JS 中未被引用（死代码） |
 | SH-201 | GoldenEdition 弹窗（Buy / One Time Payment） | Sidebar/GoldenEdition | 付费推广 | 缺失 | cloud/付费，且未被引用，不移植 |
 | SH-202 | 快捷键 Close Tab（Cmd/Ctrl+W） | providers/Hotkeys/keyMappings.js；RequestTab | 关闭当前标签 | 已有 | app.rs `shortcuts()`（仅 Requests 页） |
-| SH-203 | 快捷键 Close All Tabs（Cmd/Ctrl+Shift+W） | Hotkeys | 关闭全部标签 | 缺失 |  |
+| SH-203 | 快捷键 Close All Tabs（Cmd/Ctrl+Shift+W） | Hotkeys | 关闭全部标签 | 已有 | B1：Cmd/Ctrl+Shift+W |
 | SH-204 | 快捷键 Save（Cmd/Ctrl+S） | Hotkeys；RequestTab | 保存当前 | 已有 | app.rs `shortcuts()`；各设置编辑器亦支持 |
 | SH-205 | 快捷键 Save All Tabs（Cmd/Ctrl+Shift+S） | Hotkeys | 保存全部标签 | 缺失 |  |
 | SH-206 | 快捷键 Save All in Workspace（Alt+Shift+S） | Hotkeys | 保存工作区全部草稿 | 缺失 |  |
-| SH-207 | 快捷键 Reopen Last Closed Tab（Cmd/Ctrl+Shift+T） | Hotkeys | 重开关闭的标签 | 缺失 |  |
+| SH-207 | 快捷键 Reopen Last Closed Tab（Cmd/Ctrl+Shift+T） | Hotkeys | 重开关闭的标签 | 已有 | B1：Cmd/Ctrl+Shift+T，保留 50 条 |
 | SH-208 | 快捷键 Switch to Tab 1–8（Cmd/Ctrl+1…8）/ Last Tab（Cmd/Ctrl+9） | Hotkeys | 按位置切换标签 | 缺失 |  |
 | SH-209 | 快捷键 Previous / Next Tab（Shift+Cmd/Ctrl+[ / ]） | Hotkeys | 切换标签 | 缺失 |  |
 | SH-210 | 快捷键 Move Tab Left / Right（Cmd/Ctrl+[ / ]） | Hotkeys | 移动标签 | 缺失 |  |
 | SH-211 | 快捷键 Search Sidebar（Cmd/Ctrl+F） | Sidebar/index.js | 打开侧栏搜索 | 缺失 | 仅按钮 |
-| SH-212 | 快捷键 Copy / Paste / Clone / Rename Item（Cmd/Ctrl+C / V / D / R，焦点在侧栏行时） | CollectionRow；CollectionItemRow | 侧栏项操作 | 缺失 |  |
+| SH-212 | 快捷键 Copy / Paste / Clone / Rename Item（Cmd/Ctrl+C / V / D / R，焦点在侧栏行时） | CollectionRow；CollectionItemRow | 侧栏项操作 | 已有 | B1：行获得焦点时 Cmd/Ctrl+C/V/D/R |
 | SH-213 | 快捷键 Collapse Sidebar（Cmd/Ctrl+\） | Hotkeys | 折叠侧栏 | 缺失 |  |
 | SH-214 | 快捷键 Send Request（Cmd/Ctrl+Enter） | RequestTabPanel | 发送请求 | 已有 | app.rs `shortcuts()`；空响应区占位提示亦列出 |
 | SH-215 | 快捷键 Change Orientation（Cmd/Ctrl+J） | Hotkeys | 切换响应布局 | 缺失 |  |

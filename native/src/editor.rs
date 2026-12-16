@@ -564,6 +564,11 @@ fn graphql_choice(ui: &mut Ui, req: &mut Request) -> bool {
     false
 }
 
+/// HTTP methods in Bruno's method dropdown order.
+pub const METHODS: [&str; 9] = [
+    "GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD", "TRACE", "CONNECT",
+];
+
 pub fn request_bar(
     ui: &mut Ui,
     req: &mut Request,
@@ -590,7 +595,7 @@ pub fn request_bar(
             .selectable(false),
         );
         Popup::menu(&method).show(|ui| {
-            for method in ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] {
+            for method in METHODS {
                 if req.body_type == "graphql" && !matches!(method, "GET" | "POST") {
                     continue;
                 }

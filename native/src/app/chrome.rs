@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    tab_close::{self, CloseScope},
+    *,
+};
 
 impl App {
     fn network_settings(&mut self) {
@@ -8,7 +11,7 @@ impl App {
         }
     }
 
-    fn show_git(&mut self) {
+    pub(super) fn show_git(&mut self) {
         if let Some(root) = &self.root {
             self.page = Page::Git;
             if let Some(panel) = &mut self.git {
@@ -68,10 +71,19 @@ impl App {
         }
     }
 
-    fn run_collection(&mut self, ctx: &egui::Context) {
+    pub(super) fn run_collection(&mut self, ctx: &egui::Context) {
+        self.run_folder(ctx, None);
+    }
+
+    /// Open the runner. With a folder, it lists only that folder's requests,
+    /// recursively, all selected, like Bruno's folder "Recursive Run".
+    pub(super) fn run_folder(&mut self, ctx: &egui::Context, folder: Option<&Path>) {
         let Some(root) = &self.root else { return };
         self.file_pending = true;
-        let mut runner = Runner::new(root, &self.sidebar.tree, &self.selection);
+        let mut runner = match folder {
+            Some(folder) => Runner::for_folder(root, &self.sidebar.tree, &self.selection, folder),
+            None => Runner::new(root, &self.sidebar.tree, &self.selection),
+        };
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         self.runtime.spawn_blocking(move || {
@@ -281,8 +293,225 @@ impl App {
         });
     }
 
+    /// The request tab context menu (Bruno's RequestTabMenu).
+    fn tab_menu(&mut self, ui: &mut Ui, index: usize, menu: &mut Option<TabCommand>) {
+        ui.set_min_width(200.);
+        let count = self.tabs.len();
+        let tab = &self.tabs[index];
+        let shortcut = |key, shift: bool| {
+            let modifiers = if shift {
+                Modifiers::COMMAND | Modifiers::SHIFT
+            } else {
+                Modifiers::COMMAND
+            };
+            ui.ctx()
+                .format_shortcut(&KeyboardShortcut::new(modifiers, key))
+        };
+        let active = self.page == Page::Requests && self.active == index;
+        let items = [
+            (
+                "New Request",
+                TabCommand::NewRequest,
+                true,
+                active.then(|| shortcut(Key::N, false)),
+            ),
+            (
+                "Clone Request",
+                TabCommand::Clone,
+                tab.file.is_some() && self.root.is_some(),
+                None,
+            ),
+            ("Revert Changes", TabCommand::Revert, tab.dirty, None),
+            (
+                "Close",
+                TabCommand::Close,
+                true,
+                active.then(|| shortcut(Key::W, false)),
+            ),
+            ("Close Others", TabCommand::CloseOthers, count > 1, None),
+            ("Close to the Left", TabCommand::CloseLeft, index > 0, None),
+            (
+                "Close to the Right",
+                TabCommand::CloseRight,
+                index + 1 < count,
+                None,
+            ),
+            ("Close Saved", TabCommand::CloseSaved, true, None),
+            (
+                "Close All",
+                TabCommand::CloseAll,
+                true,
+                Some(shortcut(Key::W, true)),
+            ),
+        ];
+        for (label, command, enabled, keys) in items {
+            let mut button = Button::new(label);
+            if let Some(keys) = keys {
+                button = button.shortcut_text(keys);
+            }
+            if ui.add_enabled(enabled, button).clicked() {
+                *menu = Some(command);
+            }
+        }
+    }
+
+    fn tab_command(&mut self, ctx: &egui::Context, index: usize, command: TabCommand) {
+        let scope = match command {
+            TabCommand::NewRequest => {
+                let dir = self.tabs[index]
+                    .path()
+                    .and_then(Path::parent)
+                    .map(Path::to_owned)
+                    .or_else(|| self.root.clone());
+                match dir {
+                    Some(dir) if self.root.is_some() => self.new_request_dialog(dir),
+                    _ => self.new_tab(),
+                }
+                return;
+            }
+            TabCommand::Clone => {
+                // The clone takes the tab's unsaved edits, like Bruno.
+                if let Some(path) = self.tabs[index].path().map(Path::to_owned) {
+                    self.clone_dialog(path, false);
+                }
+                return;
+            }
+            TabCommand::Revert => return self.revert(index),
+            TabCommand::Close => CloseScope::This,
+            TabCommand::CloseOthers => CloseScope::Others,
+            TabCommand::CloseLeft => CloseScope::Left,
+            TabCommand::CloseRight => CloseScope::Right,
+            TabCommand::CloseSaved => CloseScope::Saved,
+            TabCommand::CloseAll => CloseScope::All,
+        };
+        let dirty: Vec<bool> = self.tabs.iter().map(|tab| tab.dirty).collect();
+        let ids = tab_close::tabs_to_close(scope, index, &dirty)
+            .into_iter()
+            .map(|i| self.tabs[i].id)
+            .collect();
+        self.close_tabs(ctx, ids)
+    }
+
+    /// Bruno's SaveRequestsModal for closing tabs with unsaved changes.
+    pub(super) fn unsaved_dialog(&mut self, ctx: &egui::Context) {
+        let Some(Confirm::CloseTabs(ids)) = &self.confirm else {
+            return;
+        };
+        let ids = ids.clone();
+        let unsaved: Vec<(u64, String, String)> = self
+            .tabs
+            .iter()
+            .filter(|tab| tab.dirty && ids.contains(&tab.id))
+            .map(|tab| (tab.id, tab.request.method.clone(), tab.request.name.clone()))
+            .collect();
+        let count = unsaved.len();
+        let mut choice = None;
+        Modal::new(Id::new("unsaved-tabs")).show(ctx, |ui| {
+            ui.set_width(440.);
+            ui.horizontal(|ui| {
+                let pos = ui.allocate_space(vec2(28., 28.)).1.center();
+                Icon::AlertTriangle.paint(ui, pos, 26., ACCENT);
+                ui.label(RichText::new("Hold on..").size(17.).strong());
+            });
+            ui.add_space(6.);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.;
+                ui.label("Do you want to save the changes you made to the following ");
+                ui.label(RichText::new(count.to_string()).strong());
+                ui.label(if count == 1 { " item?" } else { " items?" });
+            });
+            ui.add_space(6.);
+            ScrollArea::vertical().max_height(180.).show(ui, |ui| {
+                for (id, method, name) in &unsaved {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(method.as_str())
+                                .size(11.)
+                                .color(method_color(method)),
+                        );
+                        ui.label(format!("Request: {name}"));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if Icon::ChevronsRight.button(ui, "Inspect tab").clicked() {
+                                choice = Some(Unsaved::Inspect(*id));
+                            }
+                        });
+                    });
+                }
+            });
+            ui.add_space(12.);
+            ui.horizontal(|ui| {
+                if ui
+                    .add(
+                        Button::new(RichText::new("Don't Save").color(BG).strong())
+                            .fill(RED)
+                            .stroke(Stroke::NONE)
+                            .corner_radius(4),
+                    )
+                    .clicked()
+                {
+                    choice = Some(Unsaved::DontSave);
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let label = if count > 1 { "Save All" } else { "Save" };
+                    if ui
+                        .add(
+                            Button::new(RichText::new(label).color(BG).strong())
+                                .fill(ACCENT)
+                                .stroke(Stroke::NONE)
+                                .corner_radius(4),
+                        )
+                        .clicked()
+                    {
+                        choice = Some(Unsaved::Save);
+                    }
+                    if ui.button("Cancel").clicked() {
+                        choice = Some(Unsaved::Cancel);
+                    }
+                });
+            });
+        });
+        let Some(choice) = choice else { return };
+        self.confirm = None;
+        match choice {
+            Unsaved::Cancel => {}
+            Unsaved::DontSave => self.close_now(&ids, true),
+            Unsaved::Inspect(id) => {
+                if let Some(i) = self.tabs.iter().position(|tab| tab.id == id) {
+                    self.active = i;
+                    self.page = Page::Requests;
+                }
+            }
+            Unsaved::Save => {
+                let mut close = ids;
+                let mut saved = false;
+                for (id, _, name) in unsaved {
+                    match self.save_now(id) {
+                        Ok(true) => saved = true,
+                        Ok(false) => {
+                            close.retain(|i| *i != id);
+                            self.toasts
+                                .info(format!("{name} was not saved and stays open"));
+                        }
+                        Err(error) => {
+                            close.retain(|i| *i != id);
+                            self.toasts
+                                .error(format!("Save failed — {name}: {error:#}"));
+                        }
+                    }
+                }
+                self.close_now(&close, true);
+                if saved {
+                    if let Some(root) = self.root.clone() {
+                        self.scan(ctx, root);
+                    }
+                }
+            }
+        }
+    }
+
     pub(super) fn strip(&mut self, ui: &mut Ui) {
         let mut close = None;
+        let mut menu = None;
         let strip = ScrollArea::horizontal()
             .id_salt("strip")
             .scroll_bar_visibility(scroll_area::ScrollBarVisibility::AlwaysHidden)
@@ -296,17 +525,23 @@ impl App {
                     {
                         self.page = Page::Overview;
                     }
-                    for (i, t) in self.tabs.iter().enumerate() {
+                    for i in 0..self.tabs.len() {
+                        let t = &self.tabs[i];
                         if t.empty() && self.page != Page::Requests && self.tabs.len() == 1 {
                             continue;
                         }
-                        let (clicked, closed) = request_tab(
+                        let (clicked, closed, response) = request_tab(
                             ui,
                             &t.request.method,
                             &t.request.name,
                             self.page == Page::Requests && self.active == i,
                             t.dirty,
                         );
+                        let mut command = None;
+                        response.context_menu(|ui| self.tab_menu(ui, i, &mut command));
+                        if let Some(command) = command {
+                            menu = Some((i, command));
+                        }
                         if clicked {
                             self.active = i;
                             self.page = Page::Requests;
@@ -332,7 +567,7 @@ impl App {
                     }
                     if let Some(panel) = &self.git {
                         let active = self.page == Page::Git;
-                        let (clicked, closed) = request_tab(ui, "", "Git", active, false);
+                        let (clicked, closed, _) = request_tab(ui, "", "Git", active, false);
                         if closed && !panel.busy() && !panel.dialog_open() {
                             self.git = None;
                             self.other_git = None;
@@ -355,9 +590,32 @@ impl App {
             });
         rule(ui, strip.inner_rect);
         if let Some(i) = close {
-            self.confirm(ui.ctx(), Confirm::Close(i));
+            self.close_tabs(ui.ctx(), vec![self.tabs[i].id]);
+        }
+        if let Some((i, command)) = menu {
+            self.tab_command(ui.ctx(), i, command);
         }
     }
+}
+
+#[derive(Clone, Copy)]
+enum TabCommand {
+    NewRequest,
+    Clone,
+    Revert,
+    Close,
+    CloseOthers,
+    CloseLeft,
+    CloseRight,
+    CloseSaved,
+    CloseAll,
+}
+
+enum Unsaved {
+    DontSave,
+    Cancel,
+    Save,
+    Inspect(u64),
 }
 
 fn request_tab(
@@ -366,7 +624,7 @@ fn request_tab(
     title: &str,
     selected: bool,
     dirty: bool,
-) -> (bool, bool) {
+) -> (bool, bool, Response) {
     let painter = ui.painter();
     let method_width = if method.is_empty() {
         16.
@@ -431,5 +689,5 @@ fn request_tab(
     let close = closable
         && (response.middle_clicked()
             || response.clicked() && response.interact_pointer_pos().is_some_and(|p| p.x > end));
-    (response.clicked() && !close, close)
+    (response.clicked() && !close, close, response)
 }

@@ -312,6 +312,31 @@ pub(crate) fn is_request(path: &Path) -> bool {
     )
 }
 
+/// The display name and sidebar sequence of a request or folder, as Bruno
+/// reads them for ordering: a request without a sequence counts as 1, a
+/// folder without one is unsequenced.
+pub(crate) fn item_order(path: &Path, directory: bool) -> (String, Option<usize>) {
+    let label = if directory {
+        Label::scope(path, &["folder.bru", "folder.yml", "folder.yaml"])
+    } else {
+        Label::read(path).unwrap_or_default()
+    };
+    let raw = label.info.seq.trim();
+    let seq = if !directory && raw.is_empty() {
+        Some(1)
+    } else {
+        raw.parse::<usize>().ok().filter(|n| *n > 0)
+    };
+    let fallback = if directory {
+        path.file_name()
+    } else {
+        path.file_stem()
+    }
+    .unwrap_or_default()
+    .to_string_lossy();
+    (label.title(&fallback), seq)
+}
+
 impl Row {
     fn scan(
         root: &Path,
@@ -427,7 +452,12 @@ impl Tree {
             let path = folder.path.clone();
             self.rows.push(folder);
             self.visit(root, &path, depth + 1)?;
-            if self.rows.len() == index + 1 {
+            // Skip unrelated empty directories, but keep folders that Bruno
+            // created (they carry a folder file) so new folders are visible.
+            let bruno_folder = ["folder.bru", "folder.yml", "folder.yaml"]
+                .iter()
+                .any(|name| fs::symlink_metadata(path.join(name)).is_ok_and(|m| m.is_file()));
+            if self.rows.len() == index + 1 && !bruno_folder {
                 self.rows.pop();
             }
         }

@@ -285,17 +285,20 @@ impl Document {
 
     /// Atomically create a new request without replacing an existing path.
     pub fn create(path: &Path, request: Request) -> Result<Self> {
+        Self::create_in_sequence(path, request, 1)
+    }
+
+    /// Like [`Document::create`], with an explicit sidebar sequence number.
+    pub fn create_in_sequence(path: &Path, request: Request, seq: usize) -> Result<Self> {
         let path = std::path::absolute(path)?;
         let source = match format(&path)? {
-            Format::Bru => concat!(
-                "meta {\n  name: \n  type: http\n  seq: 1\n}\n\n",
-                "get {\n  url: \n  body: none\n  auth: none\n}\n"
+            Format::Bru => format!(
+                "meta {{\n  name: \n  type: http\n  seq: {seq}\n}}\n\nget {{\n  url: \n  body: none\n  auth: none\n}}\n"
             ),
-            Format::Yaml => {
-                "info:\n  name: ''\n  type: http\n  seq: 1\n\nhttp:\n  method: GET\n  url: ''\n"
-            }
-        }
-        .to_owned();
+            Format::Yaml => format!(
+                "info:\n  name: ''\n  type: http\n  seq: {seq}\n\nhttp:\n  method: GET\n  url: ''\n"
+            ),
+        };
         let mut doc = Self {
             path,
             source,
@@ -362,6 +365,25 @@ impl Document {
         self.original = self.request.clone();
         Ok(())
     }
+}
+
+/// Set the display name and/or sequence of a request or folder file
+/// (`meta` in Bruno files, `info` in OpenCollection YAML). Everything else in
+/// the source is preserved. The format is taken from `path`'s extension.
+pub fn set_meta(path: &Path, text: &str, name: Option<&str>, seq: Option<usize>) -> Result<String> {
+    if name.is_some_and(|n| n.contains(['\n', '\r'])) {
+        return Err(Invalid("name must be a single line"));
+    }
+    let bom = text.starts_with('\u{feff}');
+    let input = strip_bom(text);
+    let mut output = match format(path)? {
+        Format::Bru => bru::set_meta(input, name, seq)?,
+        Format::Yaml => yaml::set_meta(input, name, seq)?,
+    };
+    if bom {
+        output.insert(0, '\u{feff}');
+    }
+    Ok(output)
 }
 
 fn stage(path: &Path, source: &str) -> Result<NamedTempFile> {

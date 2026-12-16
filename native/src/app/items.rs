@@ -1,0 +1,912 @@
+//! Sidebar item operations and their dialogs: New Request, New Folder,
+//! Clone, Copy/Paste, Rename, Info, Delete and Rename Collection. The file
+//! system work lives in `crate::fsops`; this module only wires it to the UI.
+use super::*;
+use crate::{
+    fsops::{self, RequestKind, Target},
+    sidebar::Command,
+};
+
+/// A display name with its file system name, as in Bruno's item dialogs.
+/// The file name follows the display name until the user edits it.
+pub(super) struct NameForm {
+    name: String,
+    filename: String,
+    editing: bool,
+    show_filesystem: bool,
+    focus: bool,
+    touched: bool,
+    /// New Folder validates the directory name with Bruno's folder rules.
+    new_folder: bool,
+}
+
+impl NameForm {
+    fn new(name: &str, filename: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            filename: filename.to_owned(),
+            editing: false,
+            show_filesystem: false,
+            focus: true,
+            touched: false,
+            new_folder: false,
+        }
+    }
+
+    fn new_folder() -> Self {
+        Self {
+            new_folder: true,
+            ..Self::new("", "")
+        }
+    }
+
+    fn errors(&self, directory: bool, top_level: bool) -> (Option<String>, Option<String>) {
+        let file = if self.new_folder {
+            fsops::new_folder_error(&self.filename, top_level)
+        } else {
+            fsops::filename_error(&self.filename, directory, top_level)
+        };
+        (fsops::display_name_error(&self.name), file)
+    }
+
+    /// Draw the fields. Returns true when Enter was pressed in a field.
+    fn show(
+        &mut self,
+        ui: &mut Ui,
+        label: &str,
+        hint: &str,
+        directory: bool,
+        top_level: bool,
+        extension: Option<&str>,
+    ) -> bool {
+        let (name_error, file_error) = self.errors(directory, top_level);
+        ui.label(RichText::new(label).strong());
+        let input = ui.add(
+            TextEdit::singleline(&mut self.name)
+                .hint_text(hint)
+                .desired_width(f32::INFINITY),
+        );
+        if std::mem::take(&mut self.focus) {
+            input.request_focus();
+        }
+        if input.changed() && !self.editing {
+            self.filename = fsops::sanitize_name(&self.name);
+        }
+        let mut enter = input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        if self.touched {
+            if let Some(error) = &name_error {
+                ui.colored_label(RED, error);
+            }
+        }
+        if self.show_filesystem {
+            ui.add_space(8.);
+            ui.horizontal(|ui| {
+                let kind = if directory { "Folder Name" } else { "File Name" };
+                ui.label(RichText::new(kind).strong());
+                ui.label(RichText::new("(on filesystem)").color(MUTED).size(12.))
+                    .on_hover_text(if directory {
+                        "You can choose to save the folder as a different name on your file system versus what is displayed in the app."
+                    } else {
+                        "Bruno saves each request as a file in your collection's folder. You can choose a file name different from your request's name or one compatible with filesystem rules."
+                    });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if self.editing {
+                        if flat(ui, "Reset").on_hover_text("Follow the name").clicked() {
+                            self.editing = false;
+                            self.filename = fsops::sanitize_name(&self.name);
+                        }
+                    } else if flat(ui, "Edit").clicked() {
+                        self.editing = true;
+                    }
+                });
+            });
+            let suffix = extension.map(|e| format!(".{e}")).unwrap_or_default();
+            if self.editing {
+                ui.horizontal(|ui| {
+                    let width = ui.available_width() - if suffix.is_empty() { 0. } else { 40. };
+                    let input = ui.add(
+                        TextEdit::singleline(&mut self.filename)
+                            .hint_text(kind_hint(directory))
+                            .desired_width(width),
+                    );
+                    enter |= input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                    if !suffix.is_empty() {
+                        ui.label(RichText::new(&suffix).color(MUTED));
+                    }
+                });
+            } else {
+                let shown = if self.filename.is_empty() {
+                    String::new()
+                } else {
+                    format!("{}{suffix}", self.filename)
+                };
+                ui.label(RichText::new(shown).monospace().color(MUTED));
+            }
+            if self.touched {
+                if let Some(error) = &file_error {
+                    ui.colored_label(RED, error);
+                }
+            }
+        } else if self.touched {
+            // The file name follows the display name, so its error is the
+            // name's error until the user shows the file system name.
+            if let (None, Some(error)) = (&name_error, &file_error) {
+                ui.colored_label(RED, error);
+            }
+        }
+        enter
+    }
+
+    /// Mark the form as submitted. True when it has no errors.
+    fn submit(&mut self, directory: bool, top_level: bool) -> bool {
+        self.touched = true;
+        let (a, b) = self.errors(directory, top_level);
+        a.is_none() && b.is_none()
+    }
+}
+
+fn kind_hint(directory: bool) -> &'static str {
+    if directory {
+        "Folder Name"
+    } else {
+        "File Name"
+    }
+}
+
+pub(super) enum Dialog {
+    NewRequest {
+        dir: PathBuf,
+        form: NameForm,
+        kind: RequestKind,
+        method: String,
+        url: String,
+    },
+    NewFolder {
+        parent: PathBuf,
+        form: NameForm,
+    },
+    Rename {
+        path: PathBuf,
+        directory: bool,
+        name: String,
+        filename: String,
+        form: NameForm,
+    },
+    Clone {
+        path: PathBuf,
+        directory: bool,
+        form: NameForm,
+    },
+    RenameCollection {
+        name: String,
+        touched: bool,
+        focus: bool,
+    },
+    Info {
+        directory: bool,
+        name: String,
+        filename: String,
+        path: PathBuf,
+    },
+    Delete {
+        path: PathBuf,
+        directory: bool,
+        name: String,
+    },
+}
+
+fn type_label(directory: bool) -> &'static str {
+    if directory {
+        "Folder"
+    } else {
+        "Request"
+    }
+}
+
+fn primary_button(ui: &mut Ui, label: &str) -> bool {
+    ui.add(
+        Button::new(RichText::new(label).color(BG).strong())
+            .fill(ACCENT)
+            .stroke(Stroke::NONE)
+            .corner_radius(4),
+    )
+    .clicked()
+}
+
+fn danger_button(ui: &mut Ui, label: &str) -> bool {
+    ui.add(
+        Button::new(RichText::new(label).color(BG).strong())
+            .fill(RED)
+            .stroke(Stroke::NONE)
+            .corner_radius(4),
+    )
+    .clicked()
+}
+
+fn title(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).size(16.).strong());
+    ui.add_space(4.);
+}
+
+/// The "Options" menu at the bottom left of the name dialogs.
+fn options(ui: &mut Ui, form: &mut NameForm) {
+    let button = ui.add(Button::new(RichText::new("Options ▾").color(ACCENT)).frame(false));
+    Popup::menu(&button).show(|ui| {
+        let label = if form.show_filesystem {
+            "Hide Filesystem Name"
+        } else {
+            "Show Filesystem Name"
+        };
+        if ui.button(label).clicked() {
+            form.show_filesystem = !form.show_filesystem;
+        }
+    });
+}
+
+/// Footer with Options on the left and Cancel / `confirm` on the right.
+/// Returns (cancel, confirm).
+fn footer(ui: &mut Ui, form: Option<&mut NameForm>, confirm: &str) -> (bool, bool) {
+    let mut result = (false, false);
+    ui.add_space(14.);
+    ui.horizontal(|ui| {
+        if let Some(form) = form {
+            options(ui, form);
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            result.1 = primary_button(ui, confirm);
+            result.0 = ui.button("Cancel").clicked();
+        });
+    });
+    result
+}
+
+impl App {
+    fn title_of(&self, path: &Path) -> String {
+        self.sidebar
+            .tree
+            .rows
+            .iter()
+            .find(|row| row.path == path)
+            .map(|row| row.title.clone())
+            .unwrap_or_else(|| {
+                path.file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+    }
+
+    /// Display names of the items directly inside `dir`.
+    fn sibling_titles(&self, dir: &Path) -> Vec<String> {
+        self.sidebar
+            .tree
+            .rows
+            .iter()
+            .filter(|row| row.path.parent() == Some(dir))
+            .map(|row| row.title.clone())
+            .collect()
+    }
+
+    fn rescan(&mut self, ctx: &egui::Context) {
+        if let Some(root) = self.root.clone() {
+            self.scan(ctx, root);
+        }
+        if let Some(git) = &mut self.git {
+            git.refresh();
+        }
+    }
+
+    pub(super) fn new_request_dialog(&mut self, dir: PathBuf) {
+        self.dialog = Some(Dialog::NewRequest {
+            dir,
+            form: NameForm::new("", ""),
+            kind: RequestKind::Http,
+            method: "GET".into(),
+            url: String::new(),
+        });
+    }
+
+    pub(super) fn clone_dialog(&mut self, path: PathBuf, directory: bool) {
+        let parent = path.parent().map(Path::to_owned).unwrap_or_default();
+        let name = fsops::next_copy_name(&self.title_of(&path), &self.sibling_titles(&parent));
+        let filename = fsops::sanitize_name(&name);
+        self.dialog = Some(Dialog::Clone {
+            path,
+            directory,
+            form: NameForm::new(&name, &filename),
+        });
+    }
+
+    pub(super) fn root_command(&mut self, ctx: &egui::Context, command: Command) {
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        match command {
+            Command::NewRequest => self.new_request_dialog(root),
+            Command::NewFolder => {
+                self.dialog = Some(Dialog::NewFolder {
+                    parent: root,
+                    form: NameForm::new_folder(),
+                })
+            }
+            Command::Run => self.run_collection(ctx),
+            Command::Git => self.show_git(),
+            Command::Paste => self.paste(ctx, root),
+            Command::Rename => {
+                self.dialog = Some(Dialog::RenameCollection {
+                    name: self.sidebar.tree.title.clone(),
+                    touched: false,
+                    focus: true,
+                })
+            }
+            Command::Reveal => self.reveal(&root),
+            Command::Settings => self.page = Page::Overview,
+            Command::Collapse => self.sidebar.collapse_all(),
+            Command::Clone | Command::Copy | Command::Info | Command::Delete => {}
+        }
+    }
+
+    pub(super) fn item_command(
+        &mut self,
+        ctx: &egui::Context,
+        command: Command,
+        path: PathBuf,
+        directory: bool,
+    ) {
+        if self.root.is_none() {
+            return;
+        }
+        let parent = path.parent().map(Path::to_owned).unwrap_or_default();
+        match command {
+            Command::NewRequest if directory => self.new_request_dialog(path),
+            Command::NewFolder if directory => {
+                self.dialog = Some(Dialog::NewFolder {
+                    parent: path,
+                    form: NameForm::new_folder(),
+                })
+            }
+            Command::NewRequest | Command::NewFolder => {}
+            Command::Clone => {
+                // One click, like Bruno's sidebar: the next free "copy" name.
+                let name =
+                    fsops::next_copy_name(&self.title_of(&path), &self.sibling_titles(&parent));
+                self.copy_into(ctx, &path, &parent, &name, Target::Unique, "cloned!");
+            }
+            Command::Copy => {
+                self.toasts
+                    .success(format!("{} copied", type_label(directory)));
+                // Also on the system clipboard, so that Cmd/Ctrl+V always
+                // reaches the sidebar as a paste event.
+                ctx.copy_text(path.display().to_string());
+                self.clipboard = Some(path);
+            }
+            Command::Paste => self.paste(ctx, if directory { path } else { parent }),
+            Command::Rename => {
+                let name = self.title_of(&path);
+                let filename = if directory {
+                    path.file_name()
+                } else {
+                    path.file_stem()
+                }
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+                // The raw name, so that an unchanged form compares equal.
+                let form = NameForm::new(&name, &filename);
+                self.dialog = Some(Dialog::Rename {
+                    path,
+                    directory,
+                    name,
+                    filename,
+                    form,
+                });
+            }
+            Command::Reveal => self.reveal(&path),
+            Command::Info => {
+                self.dialog = Some(Dialog::Info {
+                    directory,
+                    name: self.title_of(&path),
+                    filename: path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
+                    path,
+                })
+            }
+            Command::Delete => {
+                self.dialog = Some(Dialog::Delete {
+                    name: self.title_of(&path),
+                    path,
+                    directory,
+                })
+            }
+            Command::Run if directory => self.run_folder(ctx, Some(&path)),
+            // Bruno's folder Settings page is not ported yet, so the folder
+            // menu does not offer it.
+            Command::Run | Command::Git | Command::Settings | Command::Collapse => {}
+        }
+    }
+
+    fn reveal(&mut self, path: &Path) {
+        if fsops::reveal(path).is_err() {
+            self.toasts.error("Error opening the folder");
+        }
+    }
+
+    fn paste(&mut self, ctx: &egui::Context, dir: PathBuf) {
+        let Some(source) = self.clipboard.clone() else {
+            return;
+        };
+        if !source.exists() {
+            self.clipboard = None;
+            self.toasts.error("No item in clipboard");
+            return;
+        }
+        let name = fsops::next_copy_name(&self.title_of(&source), &self.sibling_titles(&dir));
+        let pasted = self.copy_into(ctx, &source, &dir, &name, Target::Unique, "");
+        if pasted {
+            self.toasts.success("Item pasted successfully");
+        }
+    }
+
+    /// Copy `source` into `dir`, then refresh, reveal and open the copy.
+    /// `cloned` is the success toast suffix ("cloned!"), empty for none.
+    fn copy_into(
+        &mut self,
+        ctx: &egui::Context,
+        source: &Path,
+        dir: &Path,
+        name: &str,
+        target: Target,
+        cloned: &str,
+    ) -> bool {
+        let Some(root) = self.root.clone() else {
+            return false;
+        };
+        let directory = source.is_dir();
+        // Like Bruno, a clone copies the open tab's unsaved edits.
+        let draft = if cloned.is_empty() || directory {
+            None
+        } else {
+            match self.draft_text(source) {
+                Ok(draft) => draft,
+                Err(error) => {
+                    self.toasts.error(format!(
+                        "An error occurred while cloning the request: {error:#}"
+                    ));
+                    return false;
+                }
+            }
+        };
+        let result = match draft.as_deref() {
+            Some(draft) => fsops::copy_item_with(&root, source, dir, name, target, Some(draft)),
+            None => fsops::copy_item(&root, source, dir, name, target),
+        };
+        match result {
+            Ok(path) => {
+                if !cloned.is_empty() {
+                    self.toasts
+                        .success(format!("{} {cloned}", type_label(directory)));
+                }
+                self.sidebar.reveal(&path);
+                self.rescan(ctx);
+                if !directory {
+                    self.open(ctx, &path);
+                }
+                true
+            }
+            Err(error) => {
+                let message = if cloned.is_empty() {
+                    "An error occurred while pasting the item".to_owned()
+                } else {
+                    format!(
+                        "An error occurred while cloning the {}",
+                        type_label(directory).to_lowercase()
+                    )
+                };
+                self.toasts.error(format!("{message}: {error:#}"));
+                false
+            }
+        }
+    }
+
+    /// The file text of a request tab's unsaved edits, if `path` is open in a
+    /// tab with changes.
+    fn draft_text(&self, path: &Path) -> Result<Option<String>> {
+        let Some(tab) = self
+            .tabs
+            .iter()
+            .find(|tab| tab.dirty && tab.path() == Some(path))
+        else {
+            return Ok(None);
+        };
+        let Some((_, doc)) = &tab.file else {
+            return Ok(None);
+        };
+        let mut doc = doc.clone();
+        doc.request = Self::prepared(tab);
+        Ok(Some(doc.render()?))
+    }
+
+    /// Point open tabs at the item's new location after a rename.
+    fn retarget(&mut self, old: &Path, new: &Path) {
+        let moved = |path: &Path| -> Option<PathBuf> {
+            let rest = path.strip_prefix(old).ok()?;
+            Some(if rest.as_os_str().is_empty() {
+                new.to_owned()
+            } else {
+                new.join(rest)
+            })
+        };
+        let mut failed = None;
+        for tab in &mut self.tabs {
+            let Some((path, doc)) = &tab.file else {
+                continue;
+            };
+            let Some(target) = moved(path) else { continue };
+            match Document::open(&target) {
+                Ok(doc_new) => {
+                    if tab.dirty {
+                        if tab.request.name == doc.request.name {
+                            tab.request.name.clone_from(&doc_new.request.name);
+                        }
+                    } else {
+                        tab.request = doc_new.request.clone();
+                        crate::query::on_open(&mut tab.request);
+                    }
+                    tab.file = Some((target, doc_new));
+                }
+                Err(error) => failed = Some(format!("{} — {error:#}", target.display())),
+            }
+        }
+        if let Some(path) = self.ws.doc.path.as_deref().and_then(moved) {
+            self.ws.doc.path = Some(path);
+        }
+        if let Some(path) = self.grpc.doc.path.as_deref().and_then(moved) {
+            self.grpc.doc.path = Some(path);
+        }
+        if let Some(path) = self.clipboard.as_deref().and_then(moved) {
+            self.clipboard = Some(path);
+        }
+        for path in &mut self.closed_tabs {
+            if let Some(target) = moved(path) {
+                *path = target;
+            }
+        }
+        if let Some(error) = failed {
+            self.error = Some(error);
+        }
+    }
+
+    /// Close tabs of a deleted item without asking: their files are gone.
+    fn forget(&mut self, deleted: &Path) {
+        let ids: Vec<u64> = self
+            .tabs
+            .iter()
+            .filter(|tab| tab.path().is_some_and(|p| p.starts_with(deleted)))
+            .map(|tab| tab.id)
+            .collect();
+        if !ids.is_empty() {
+            self.close_now(&ids, false);
+        }
+        if self
+            .ws
+            .doc
+            .path
+            .as_deref()
+            .is_some_and(|p| p.starts_with(deleted))
+        {
+            self.ws = Default::default();
+            if self.page == Page::WebSocket {
+                self.page = Page::Overview;
+            }
+        }
+        if self
+            .grpc
+            .doc
+            .path
+            .as_deref()
+            .is_some_and(|p| p.starts_with(deleted))
+        {
+            self.grpc = Default::default();
+            if self.page == Page::Grpc {
+                self.page = Page::Overview;
+            }
+        }
+        if self
+            .clipboard
+            .as_deref()
+            .is_some_and(|p| p.starts_with(deleted))
+        {
+            self.clipboard = None;
+        }
+        self.closed_tabs.retain(|p| !p.starts_with(deleted));
+    }
+
+    pub(super) fn dialogs(&mut self, ctx: &egui::Context) {
+        let Some(mut dialog) = self.dialog.take() else {
+            return;
+        };
+        let mut keep = true;
+        let root = self.root.clone().unwrap_or_default();
+        let extension = fsops::Format::of(&root).extension();
+        let modal = Modal::new(Id::new("item-dialog")).show(ctx, |ui| {
+            ui.set_width(440.);
+            ui.spacing_mut().item_spacing.y = 6.;
+            match &mut dialog {
+                Dialog::NewRequest {
+                    dir,
+                    form,
+                    kind,
+                    method,
+                    url,
+                } => {
+                    title(ui, "New Request");
+                    ui.label(RichText::new("Type").strong());
+                    ui.horizontal(|ui| {
+                        ui.radio_value(kind, RequestKind::Http, "HTTP");
+                        ui.radio_value(kind, RequestKind::Graphql, "GraphQL");
+                    });
+                    ui.add_space(6.);
+                    let top = *dir == root;
+                    let mut enter = form.show(
+                        ui,
+                        "Request Name",
+                        "Request Name",
+                        false,
+                        top,
+                        Some(extension),
+                    );
+                    ui.add_space(6.);
+                    ui.label(RichText::new("URL").strong());
+                    ui.horizontal(|ui| {
+                        if *kind == RequestKind::Http {
+                            let picker = ui.add(
+                                Button::new(
+                                    RichText::new(method.as_str()).color(method_color(method)),
+                                )
+                                .min_size(vec2(72., 0.)),
+                            );
+                            Popup::menu(&picker).show(|ui| {
+                                for m in crate::editor::METHODS {
+                                    ui.selectable_value(
+                                        method,
+                                        m.to_string(),
+                                        RichText::new(m).color(method_color(m)),
+                                    );
+                                }
+                            });
+                        }
+                        let input = ui.add(
+                            TextEdit::singleline(url)
+                                .hint_text("Request URL")
+                                .desired_width(f32::INFINITY),
+                        );
+                        enter |= input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                    });
+                    let (cancel, create) = footer(ui, Some(form), "Create");
+                    if cancel {
+                        keep = false;
+                    } else if (create || enter) && form.submit(false, top) {
+                        match fsops::create_request(
+                            &root,
+                            dir,
+                            &form.name,
+                            &form.filename,
+                            *kind,
+                            method,
+                            url.trim(),
+                        ) {
+                            Ok(path) => {
+                                self.toasts.success("New request created!");
+                                self.sidebar.reveal(&path);
+                                self.rescan(ctx);
+                                self.open(ctx, &path);
+                                keep = false;
+                            }
+                            Err(error) => self.toasts.error(format!("{error:#}")),
+                        }
+                    }
+                }
+                Dialog::NewFolder { parent, form } => {
+                    title(ui, "New Folder");
+                    let top = *parent == root;
+                    let enter = form.show(ui, "Folder Name", "", true, top, None);
+                    let (cancel, create) = footer(ui, Some(form), "Create");
+                    if cancel {
+                        keep = false;
+                    } else if (create || enter) && form.submit(true, top) {
+                        match fsops::create_folder(&root, parent, &form.name, &form.filename) {
+                            Ok(path) => {
+                                self.toasts.success("New folder created!");
+                                self.sidebar.expand(parent);
+                                self.sidebar.reveal(&path);
+                                self.rescan(ctx);
+                                keep = false;
+                            }
+                            Err(error) => self.toasts.error(format!("{error:#}")),
+                        }
+                    }
+                }
+                Dialog::Rename {
+                    path,
+                    directory,
+                    name,
+                    filename,
+                    form,
+                } => {
+                    let label = type_label(*directory);
+                    title(ui, &format!("Rename {label}"));
+                    let top = path.parent() == Some(root.as_path());
+                    let enter = form.show(
+                        ui,
+                        &format!("{label} Name"),
+                        "",
+                        *directory,
+                        top,
+                        (!*directory).then_some(extension),
+                    );
+                    let (cancel, rename) = footer(ui, Some(form), "Rename");
+                    if cancel {
+                        keep = false;
+                    } else if (rename || enter) && form.submit(*directory, top) {
+                        let unchanged_file = form.filename.trim() == filename.as_str();
+                        if form.name == *name && unchanged_file {
+                            keep = false;
+                        } else {
+                            let new_file = (!unchanged_file).then_some(form.filename.as_str());
+                            match fsops::rename_item(&root, path, &form.name, new_file) {
+                                Ok(target) => {
+                                    self.toasts.success("Item renamed successfully");
+                                    self.retarget(path, &target);
+                                    self.rescan(ctx);
+                                    keep = false;
+                                }
+                                Err(error) => self.toasts.error(format!("{error:#}")),
+                            }
+                        }
+                    }
+                }
+                Dialog::Clone {
+                    path,
+                    directory,
+                    form,
+                } => {
+                    let label = type_label(*directory);
+                    title(ui, &format!("Clone {label}"));
+                    let parent = path.parent().map(Path::to_owned).unwrap_or_default();
+                    let top = parent == root;
+                    let enter = form.show(
+                        ui,
+                        &format!("{label} Name"),
+                        "Enter Item name",
+                        *directory,
+                        top,
+                        (!*directory).then_some(extension),
+                    );
+                    let (cancel, clone) = footer(ui, Some(form), "Clone");
+                    if cancel {
+                        keep = false;
+                    } else if (clone || enter) && form.submit(*directory, top) {
+                        let (path, name, filename) =
+                            (path.clone(), form.name.clone(), form.filename.clone());
+                        keep = !self.copy_into(
+                            ctx,
+                            &path,
+                            &parent,
+                            &name,
+                            Target::Exact(&filename),
+                            "cloned!",
+                        );
+                    }
+                }
+                Dialog::RenameCollection {
+                    name,
+                    touched,
+                    focus,
+                } => {
+                    title(ui, "Rename Collection");
+                    ui.label(RichText::new("Name").strong());
+                    let input = ui.add(TextEdit::singleline(name).desired_width(f32::INFINITY));
+                    if std::mem::take(focus) {
+                        input.request_focus();
+                    }
+                    let enter = input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                    if *touched && name.is_empty() {
+                        ui.colored_label(RED, "name is required");
+                    }
+                    let (cancel, rename) = footer(ui, None, "Rename");
+                    if cancel {
+                        keep = false;
+                    } else if rename || enter {
+                        *touched = true;
+                        if !name.is_empty() {
+                            match fsops::rename_collection(&root, name) {
+                                Ok(()) => {
+                                    self.toasts.success("Collection renamed!");
+                                    self.rescan(ctx);
+                                    keep = false;
+                                }
+                                Err(error) => self.toasts.error(format!("{error:#}")),
+                            }
+                        }
+                    }
+                }
+                Dialog::Info {
+                    directory,
+                    name,
+                    filename,
+                    path,
+                } => {
+                    title(ui, "Info");
+                    Grid::new("item-info")
+                        .num_columns(2)
+                        .spacing(vec2(16., 8.))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(format!("{} Name", type_label(*directory)))
+                                    .color(MUTED),
+                            );
+                            ui.add(Label::new(format!(": {name}")).truncate());
+                            ui.end_row();
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(kind_hint(*directory)).color(MUTED));
+                                ui.label(RichText::new("(on filesystem)").color(MUTED).size(11.));
+                            });
+                            ui.add(Label::new(format!(": {filename}")).truncate())
+                                .on_hover_text(path.display().to_string());
+                            ui.end_row();
+                        });
+                    ui.add_space(10.);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.button("Close").clicked() {
+                            keep = false;
+                        }
+                    });
+                }
+                Dialog::Delete {
+                    path,
+                    directory,
+                    name,
+                } => {
+                    title(ui, &format!("Delete {}", type_label(*directory)));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.;
+                        ui.label("Are you sure you want to delete ");
+                        ui.label(RichText::new(name.as_str()).strong());
+                        ui.label("?");
+                    });
+                    ui.add_space(14.);
+                    ui.horizontal(|ui| {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if danger_button(ui, "Delete") {
+                                let result = fsops::delete_item(&root, path);
+                                // Renumbering can fail after the item is gone.
+                                if std::fs::symlink_metadata(&*path).is_err() {
+                                    let path = path.clone();
+                                    self.forget(&path);
+                                    self.rescan(ctx);
+                                }
+                                if let Err(error) = result {
+                                    self.toasts
+                                        .error(format!("Error deleting {name}: {error:#}"));
+                                }
+                                keep = false;
+                            }
+                            if ui.button("Cancel").clicked() {
+                                keep = false;
+                            }
+                        });
+                    });
+                }
+            }
+        });
+        if modal.should_close() {
+            keep = false;
+        }
+        if keep && self.dialog.is_none() {
+            self.dialog = Some(dialog);
+        }
+    }
+}

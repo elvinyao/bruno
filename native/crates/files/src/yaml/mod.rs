@@ -804,6 +804,31 @@ pub(super) fn edit_collection_auth(text: &str, old: &Request, new: &Request) -> 
     Ok(output)
 }
 
+pub(super) fn set_meta(text: &str, name: Option<&str>, seq: Option<usize>) -> Result<String> {
+    let original = load(text)?;
+    if !original.is_mapping() {
+        return Err(Invalid("expected a YAML mapping"));
+    }
+    let mut desired = original.clone();
+    if !desired["info"].is_mapping() && !desired["info"].is_null() {
+        return Err(Unsupported("info is not a mapping"));
+    }
+    if let Some(name) = name {
+        desired["info"]["name"] = name.into();
+    }
+    if let Some(seq) = seq {
+        desired["info"]["seq"] = (seq as u64).into();
+    }
+    if desired == original {
+        return Ok(text.to_owned());
+    }
+    let output = patch::render(text, &original, &desired, None, None)?;
+    if load(&output)? != desired {
+        return Err(Unsupported("metadata edit would change other YAML data"));
+    }
+    Ok(output)
+}
+
 pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
     let mut original = load(text)?;
     let mut rename = None;
