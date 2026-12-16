@@ -1,0 +1,248 @@
+# 01 App 外壳与导航 / Sidebar 清单（JS 参考版 → Rust Bruno Native）
+
+范围：AppTitleBar、Electron 菜单、StatusBar、StartPage、WelcomeModal、WorkspaceHome、WorkspaceSidebar、ManageWorkspace、Sidebar（collections 树及全部菜单/弹窗）、OpenCollectionModal、Create/SaveTransientRequest、GlobalSearchModal、Notifications、Toast、Help、BrunoSupport、EmptyAppState/AppView、快捷键、拖放。
+
+路径缩写：JS = `packages/bruno-app/src/components/`（另注明 `providers/`、`pages/`、`bruno-electron/`）；Rust = `native/src/`。
+
+| ID | 区域/元素 | JS 来源 | 行为 | Rust 现状 | Rust 位置/备注 |
+|---|---|---|---|---|---|
+| SH-001 | 标题栏：自定义无边框标题栏（macOS 红绿灯内嵌、全屏样式） | AppTitleBar/index.js | 顶部 36px 标题栏，左/中/右三区 | 部分 | app/chrome.rs `toolbar()`；使用系统原生窗口装饰，非无边框 |
+| SH-002 | 标题栏：窗口按钮 Minimize / Maximize(Restore) / Close（Win/Linux） | AppTitleBar/index.js | IPC 最小化/最大化/关闭，最大化时图标切换为 Restore | 已有 | 由 OS 原生窗口装饰提供（main.rs ViewportBuilder） |
+| SH-003 | 标题栏：AppMenu "Menu" 汉堡按钮（Win/Linux） | AppTitleBar/AppMenu/index.js | 弹出 File/Edit/View/Help 二级菜单 | 部分 | chrome.rs `Icon::Menu` → `menu()`，但菜单项为 Open collection/New request/Requests/WebSocket/gRPC/Run collection/Git/Refresh/Network，无二级结构 |
+| SH-004 | 菜单 File/Collection › "Open Collection" | AppMenu；bruno-electron/src/app/menu-template.js | 打开 collection（原生菜单发 IPC 打开） | 已有 | chrome.rs `menu()` "Open collection…"→ rfd 选目录 |
+| SH-005 | 菜单 File › "Preferences" | AppMenu | 打开 Preferences 标签页 | 部分 | 仅有 "Network"（network::Editor），无完整偏好设置页 |
+| SH-006 | 菜单 File/Collection › "Quit"（Cmd+Q / Ctrl+Shift+Q） | AppMenu；menu-template.js | 退出应用（含未保存确认流程） | 部分 | 无菜单项；关闭窗口时 app.rs `Confirm::Quit` 弹未保存确认 |
+| SH-007 | 原生菜单 Collection › "Force Quit" | menu-template.js | 跳过确认强制退出 | 缺失 |  |
+| SH-008 | 原生菜单 Collection › "Open Recent" / "Clear Recent" | menu-template.js | 系统最近文档列表 / 清空 | 部分 | chrome.rs 工作区下拉列出 `prefs.selections` 中历史 collection 可切换；无清空 |
+| SH-009 | 菜单 Edit › Undo / Redo / Cut / Copy / Paste / Select All（及 macOS Hide / Hide Others） | AppMenu；menu-template.js | 编辑操作 | 部分 | 无菜单；egui TextEdit 内置快捷键可用；Hide 由 macOS 系统处理 |
+| SH-010 | 菜单 View › "Developer Tools"（Toggle DevTools） | AppMenu；menu-template.js | 打开 Chromium 开发者工具 | 缺失 | egui 无对应（可用 egui inspection 替代，需决定） |
+| SH-011 | 菜单 View › "Reset Zoom"/"Actual Size" / "Zoom In" / "Zoom Out" | AppMenu；menu-template.js | 界面缩放 Cmd+0 / Cmd+Plus / Cmd+- | 部分 | 无菜单；eframe 0.32 默认 `zoom_with_keyboard` 提供快捷键缩放（未显式配置/未持久化） |
+| SH-012 | 菜单 View › "Full Screen"（togglefullscreen） | AppMenu；menu-template.js | 切换全屏 | 缺失 | 可用 ViewportCommand::Fullscreen 实现 |
+| SH-013 | 原生菜单 Window › Minimize / Close | menu-template.js | 最小化 / 关闭窗口 | 部分 | 仅 OS 窗口按钮 |
+| SH-014 | 菜单 Help › "About Bruno"（About 对话框，bruno-electron/src/app/about-bruno.js） | AppMenu；menu-template.js | 显示版本等信息窗口 | 缺失 | 仅状态栏显示版本号 |
+| SH-015 | 菜单 Help › "Documentation" | AppMenu；menu-template.js | 外部浏览器打开文档 | 缺失 |  |
+| SH-016 | 标题栏 Home 按钮 | AppTitleBar/index.js | 打开 Workspace Overview 标签页 | 部分 | chrome.rs `Icon::Home`→`Page::Overview`（打开的是当前 collection 概览） |
+| SH-017 | 标题栏 Workspace 名称下拉触发器（名称 + ▾，无名称时 "Untitled Workspace" 斜体） | AppTitleBar/index.js | 打开工作区菜单 | 部分 | chrome.rs 固定文本 "My Workspace" + ▾ |
+| SH-018 | 工作区菜单：workspace 列表项（排序、当前项 ✓、点击切换并 toast "Switched to …"） | AppTitleBar/index.js | 切换工作区 | 缺失 | Rust 下拉改为列出历史 collection（Confirm::Switch） |
+| SH-019 | 工作区菜单：Pin / Unpin workspace 图标按钮 | AppTitleBar/index.js | 置顶工作区并保存偏好 | 缺失 |  |
+| SH-020 | 工作区菜单："Create workspace" | AppTitleBar/index.js | 打开 CreateWorkspace 弹窗 | 缺失 |  |
+| SH-021 | 工作区菜单："Open workspace" | AppTitleBar/index.js | 选择 workspace.yml 打开，toast 成功/失败 | 缺失 | workspace.rs 仅被动读取 workspace.yml |
+| SH-022 | 工作区菜单："Import workspace" | AppTitleBar/index.js | 打开 ImportWorkspace 弹窗 | 缺失 |  |
+| SH-023 | 工作区菜单："Manage workspaces" | AppTitleBar/index.js | 打开 ManageWorkspace 页面 | 缺失 |  |
+| SH-024 | 标题栏中部 Bruno logo + "Bruno" | AppTitleBar/index.js | 品牌展示 | 已有 | chrome.rs `toolbar()` logo 纹理 + 文本 |
+| SH-025 | 标题栏 Toggle sidebar 按钮（"Show sidebar"/"Hide sidebar"） | AppTitleBar/index.js | 折叠/展开侧栏并持久化 | 已有 | chrome.rs `LayoutSidebar`；未持久化 |
+| SH-026 | 标题栏 Toggle devtools 按钮（"Show devtools"/"Hide devtools"） | AppTitleBar/index.js | 打开/关闭底部 Devtools 控制台 | 缺失 | 无 Devtools/Console 面板 |
+| SH-027 | 标题栏 ResponseLayoutToggle（响应面板左右/上下切换） | ResponsePane/ResponseLayoutToggle | 切换请求/响应布局方向 | 已有 | chrome.rs 两个按钮 "Side by side"/"Stack request and response"（JS 为单个切换按钮） |
+| SH-028 | macOS Rosetta 警告横幅（× 关闭） | pages/Bruno/index.js | x64 版在 Apple Silicon 运行时警告 | 缺失 | 原生构建基本不适用 |
+| SH-029 | 全局错误边界页 "Oops! Something went wrong"（返回应用按钮、Stack Trace、Inspect tab） | pages/ErrorBoundary；TabPanelErrorBoundary | 渲染异常兜底 | 缺失 | Rust 以底部错误条显示 Result 错误；panic 无兜底 UI |
+| SH-030 | 关闭应用未保存确认 "Unsaved changes"（"Hold on.." 列出未保存项可点击跳转、Don't save / Cancel / "Save and Close"） | providers/App/ConfirmAppClose/SaveRequestsModal | 退出前保存/丢弃 | 部分 | app.rs "Discard unsaved changes?"（Keep editing / Discard），无列表、无"保存并关闭" |
+| SH-031 | 状态栏 Preferences 齿轮按钮（tooltip "Preferences"） | StatusBar/index.js | 打开 Preferences 标签页 | 部分 | chrome.rs `footer()` 齿轮 "Network settings" 仅打开网络设置 |
+| SH-032 | 状态栏主题下拉（调色板图标 "Change Theme"）：Appearance 模式 Light / Dark / System | StatusBar/ThemeDropdown | 切换明暗模式 | 缺失 | theme.rs 固定 `Visuals::light()` |
+| SH-033 | 主题下拉：Light 主题列表 / Dark 主题列表（键盘 Esc/Enter/Tab 导航） | StatusBar/ThemeDropdown | 选择具体主题变体 | 缺失 |  |
+| SH-034 | 状态栏 Notifications 铃铛（未读数徽标，"Check all Notifications"） | Notifications/index.js | 打开通知弹窗 | 缺失 | cloud（通知来自远端服务） |
+| SH-035 | 状态栏 GitHub Repository 按钮 | StatusBar/index.js | 外部打开 GitHub 仓库 | 缺失 |  |
+| SH-036 | 状态栏 "Search" 按钮（Global Search） | StatusBar/index.js | 打开 GlobalSearchModal | 部分 | chrome.rs footer "Search" 只聚焦侧栏过滤框 |
+| SH-037 | 状态栏 "Cookies" 按钮 | StatusBar/index.js | 打开 Cookies 管理弹窗 | 缺失 | 无 Cookies UI |
+| SH-038 | 状态栏 "Dev Tools" 按钮（错误数徽标） | StatusBar/index.js | 打开控制台面板 | 缺失 |  |
+| SH-039 | 状态栏版本号 "v{version}" | StatusBar/index.js | 显示版本 | 已有 | chrome.rs footer `CARGO_PKG_VERSION` |
+| SH-040 | 侧栏宽度拖拽手柄 | Sidebar/index.js | 拖动调整宽度 | 已有 | app.rs `SidePanel::left("files").resizable` 208–380 |
+| SH-041 | 侧栏拖拽到阈值以下自动折叠/拖回展开；点击手柄展开 | Sidebar/index.js | COLLAPSE_THRESHOLD=150 | 缺失 |  |
+| SH-042 | 折叠侧栏手柄 tooltip "Show sidebar" / "Drag to resize" + 快捷键显示 | Sidebar/index.js | 提示 | 缺失 |  |
+| SH-043 | 侧栏宽度/折叠状态持久化 | Sidebar/index.js；localStorage | 重启后保持 | 缺失 | hide_sidebar 不持久化 |
+| SH-044 | 侧栏分区手风琴（Collections / API Specs / Mock Servers 折叠展开、下方分区固定到底部） | Sidebar/SidebarContent.js；SidebarSection | 多分区展开/收起 | 部分 | sidebar.rs 只有 Collections 头部，不可折叠 |
+| SH-045 | Collections 分区标题（盒子图标 + "Collections"） | Sidebar/Sections/CollectionsSection | 分区头 | 已有 | sidebar.rs `draw()` |
+| SH-046 | 分区头 "Search requests" 按钮 | CollectionsSection | 切换侧栏搜索框 | 已有 | sidebar.rs `Icon::Search` |
+| SH-047 | 分区头 "New collection" (+) 按钮 | CollectionsSection | 显示行内创建 collection | 缺失 | Rust 的 + 为 "New request" |
+| SH-048 | 分区头 "Open or Import collection" 按钮（tooltip 含快捷键） | CollectionsSection | 打开 OpenCollectionModal（上次页面） | 部分 | sidebar.rs `FolderPlus` → rfd 选目录 |
+| SH-049 | 分区头 "More actions" ⋮ 菜单 | CollectionsSection | 弹出下列菜单项 | 部分 | sidebar.rs ⋮ 仅 "Open collection…"/"Refresh"（Refresh 为 Rust 独有） |
+| SH-050 | More actions › "Sort A-Z" / "Sort Z-A" / "Clear sort"（循环切换） | CollectionsSection | collection 排序 | 缺失 | Rust 单 collection |
+| SH-051 | More actions › "Close all" | CollectionsSection | 关闭全部 collection（走 RemoveCollections 流程） | 缺失 |  |
+| SH-052 | More actions › "Open in Terminal"（快捷键） | CollectionsSection | 打开 Devtools 终端于工作区目录 | 缺失 | 无内置终端 |
+| SH-053 | More actions › "Save all"（无草稿时禁用，Alt+Shift+S） | CollectionsSection | 保存工作区全部草稿 | 缺失 |  |
+| SH-054 | More actions › "Git (workspace)" | CollectionsSection | 打开工作区 Git 面板 | 部分 | app/chrome.rs `git_scope()` 在 Git 页提供 "Workspace" 标签，不在此菜单 |
+| SH-055 | 侧栏搜索框 placeholder "Search requests..."（自动聚焦） | Sidebar/Collections/CollectionSearch | 按名称过滤树 | 已有 | sidebar.rs TextEdit hint "Search requests" |
+| SH-056 | 搜索框清除 × 按钮 | CollectionSearch | 清空文本（不关闭） | 部分 | sidebar.rs × 关闭整个搜索；Esc 亦关闭 |
+| SH-057 | 搜索索引中旋转图标 | CollectionSearch | 后台建索引提示 | 缺失 | Rust 同步扫描，可不需要 |
+| SH-058 | 搜索匹配数 "1 match"/"N matches" | CollectionSearch | 显示匹配数 | 缺失 |  |
+| SH-059 | 搜索命中文字高亮 | Collections/highlightSearchMatch.js | 高亮匹配片段 | 缺失 |  |
+| SH-060 | 搜索时保留层级、可单独折叠命中的 collection | Collections/index.js | 搜索结果树 | 部分 | sidebar.rs 过滤后平铺（depth=0） |
+| SH-061 | 空状态 "No collections found." + "Create" / "Open" 链接 | Collections/CreateOrOpenCollection | 创建或打开 collection | 部分 | sidebar.rs 无 collection 时仅 "Open collection" 按钮 |
+| SH-062 | 行内创建 collection：名称框（默认 "Untitled Collection"，Enter 确认/Escape 取消）、"Advanced options"、"Create"、"Cancel" | Collections/InlineCollectionCreator | 在默认位置新建 collection | 缺失 |  |
+| SH-063 | 空 collection/空文件夹 "+ Add request" 下拉：HTTP / GraphQL / gRPC / WebSocket | SidebarRow/EmptyCtaRow；utils/collections/emptyStateRequest.js | 快速新建对应类型请求 | 缺失 |  |
+| SH-064 | Collection 行 chevron 展开/折叠 | Collection/CollectionRow | 切换折叠 | 已有 | sidebar.rs collection 标题行点击切换 `collapsed` |
+| SH-065 | Collection 行单击：展开并打开 Collection Settings 标签（必要时挂载、写默认 jsSandboxMode=safe） | CollectionRow | 打开设置 | 部分 | 单击只折叠；设置在 Overview 页（chrome.rs collection_bar 名称点击） |
+| SH-066 | Collection 行双击：预览标签转为固定标签 | CollectionRow | makeTabPermanent | 缺失 | 无预览标签概念 |
+| SH-067 | Collection 行右键 / "…" 按钮弹出上下文菜单 | CollectionRow | 打开菜单 | 缺失 | sidebar.rs 无任何行上下文菜单 |
+| SH-068 | Collection 行名称 tooltip、加载中 spinner | CollectionRow | 状态提示 | 部分 | Rust hover 显示根路径；扫描时全屏 spinner |
+| SH-069 | Collection/文件夹 InvalidFilesBadge（无效文件数徽标） | Collection/InvalidFilesBadge | 提示解析失败文件 | 缺失 | workspace.rs 解析失败静默回退 |
+| SH-070 | Collection 菜单 "New Request"（快捷键 Cmd+N） | CollectionRow | 打开 NewRequest 弹窗 | 部分 | 只能 + 新建无标题标签，保存时选路径 |
+| SH-071 | Collection 菜单 "New Folder" | CollectionRow | 打开 NewFolder 弹窗 | 缺失 |  |
+| SH-072 | Collection 菜单 "New App" | CollectionRow | 打开 NewApp 弹窗 | 缺失 | App 功能整体缺失（见 SH-196） |
+| SH-073 | Collection 菜单 "Run" | CollectionRow | 打开 Collection Runner 标签 | 部分 | chrome.rs "Run collection" 按钮打开 runner 窗口（runner.rs） |
+| SH-074 | Collection 菜单 "Clone"（Cmd+D） | CollectionRow | 打开 CloneCollection 弹窗 | 缺失 |  |
+| SH-075 | Collection 菜单 "OpenAPI" | CollectionRow | 打开 OpenAPI Sync 标签 | 缺失 |  |
+| SH-076 | Collection 菜单 "Git" | CollectionRow | 打开 Git 面板标签 | 部分 | 入口在 toolbar 菜单/collection_bar/footer（show_git），不在侧栏 |
+| SH-077 | Collection 菜单 "Paste"（有复制项时出现，Cmd+V） | CollectionRow | 粘贴到 collection 根 | 缺失 |  |
+| SH-078 | Collection 菜单 "Rename"（Cmd+R） | CollectionRow | 打开 RenameCollection 弹窗 | 缺失 |  |
+| SH-079 | Collection 菜单 "Share" | CollectionRow | 打开 ShareCollection 弹窗 | 缺失 |  |
+| SH-080 | Collection 菜单 "Generate Docs" | CollectionRow | 打开 GenerateDocumentation 弹窗 | 缺失 |  |
+| SH-081 | Collection 菜单 "Collapse" | CollectionRow | 折叠整个 collection 所有层级 | 缺失 |  |
+| SH-082 | Collection 菜单 "Reveal in Finder" / "Reveal in File Explorer" / "Reveal in File Manager" | CollectionRow；utils/common/platform.js | 系统文件管理器中显示 | 缺失 |  |
+| SH-083 | Collection 菜单 "Create Mock server"（功能开关） | CollectionRow | 打开 CreateMockServerModal | 缺失 | 功能开关控制 |
+| SH-084 | Collection 菜单 "Settings" | CollectionRow | 打开 Collection Settings 标签 | 部分 | Overview 页 Overview/Headers/Vars/Auth/Script/Tests/Environments 分区（app/collection.rs） |
+| SH-085 | Collection 菜单 "Open in Terminal"（Cmd+T） | CollectionRow | Devtools 终端切到 collection 目录 | 缺失 |  |
+| SH-086 | Collection 菜单 "Move into Workspace" | CollectionRow | 打开 MoveToWorkspace 弹窗 | 缺失 |  |
+| SH-087 | Collection 菜单 "Remove" | CollectionRow | 打开 RemoveCollections 弹窗（关闭 collection） | 缺失 | Rust 只能切换到另一 collection |
+| SH-088 | 文件夹行 chevron 展开/折叠 | CollectionItem/CollectionItemRow | 切换折叠 | 已有 | sidebar.rs `tree_row` 目录行点击切换 |
+| SH-089 | 文件夹行单击：展开并打开 Folder Settings 标签 | CollectionItemRow | 打开文件夹设置 | 部分 | 单击仅折叠；无文件夹设置页 |
+| SH-090 | 请求行单击打开（预览标签） | CollectionItemRow | 在标签中打开请求/WS/gRPC | 已有 | sidebar.rs `Action::Open` → app.rs `open()`（无预览态） |
+| SH-091 | 请求/文件夹行双击：转为固定标签 | CollectionItemRow | makeTabPermanent | 缺失 |  |
+| SH-092 | 请求行方法徽标 / 类型图标（GET/POST…/GraphQL/WS/gRPC/App） | CollectionItem/CollectionItemIcon；RequestMethod | 显示类型 | 已有 | sidebar.rs `tree_row` 方法文本着色（DEL/OPT 缩写） |
+| SH-093 | 行缩进引导线 / 当前打开项高亮 / hover 高亮 | CollectionItemRow | 视觉状态 | 已有 | sidebar.rs `tree_row` |
+| SH-094 | 请求行 examples 展开 chevron 及 Example 子行 | CollectionItemRow；ExampleItem | 展开响应示例 | 缺失 |  |
+| SH-095 | 请求/文件夹行右键或 "…" 菜单 | CollectionItemRow | 打开上下文菜单 | 缺失 |  |
+| SH-096 | 文件夹菜单 "New Request" / "New Folder" / "New App" | CollectionItemRow | 在该文件夹下新建 | 缺失 |  |
+| SH-097 | 文件夹菜单 "Run" | CollectionItemRow | 打开 RunCollectionItem 弹窗 | 缺失 | runner.rs 只能跑整个 collection（可勾选） |
+| SH-098 | 菜单 "Clone"（Cmd+D，一键克隆为 "xxx copy"） | CollectionItemRow | 克隆请求/文件夹 | 缺失 |  |
+| SH-099 | 菜单 "Copy"（Cmd+C，toast "… copied"） | CollectionItemRow | 复制到剪贴板（内部） | 缺失 |  |
+| SH-100 | 文件夹菜单 "Paste"（Cmd+V） | CollectionItemRow | 粘贴到文件夹 | 缺失 |  |
+| SH-101 | 菜单 "Rename"（Cmd+R） | CollectionItemRow | 打开 RenameCollectionItem 弹窗 | 缺失 |  |
+| SH-102 | 请求菜单 "Run"（WS/gRPC 等非 HTTP 请求） | CollectionItemRow | 运行单个请求 | 缺失 |  |
+| SH-103 | 请求菜单 "Generate Code"（URL 为空时 toast "URL is required"） | CollectionItemRow | 打开 GenerateCode 弹窗 | 缺失 |  |
+| SH-104 | 请求菜单 "Create Example" | CollectionItemRow | 打开 "Create Response Example" 弹窗 | 缺失 |  |
+| SH-105 | 菜单 "Reveal in Finder/File Explorer/File Manager" | CollectionItemRow | 系统中显示文件 | 缺失 |  |
+| SH-106 | 文件夹菜单 "Ignore" | CollectionItemRow | 打开 "Ignore Folder" 确认 | 缺失 |  |
+| SH-107 | 菜单 "Info" | CollectionItemRow | 打开 Info 弹窗 | 缺失 |  |
+| SH-108 | 文件夹菜单 "Settings" | CollectionItemRow | 打开 Folder Settings 标签 | 缺失 |  |
+| SH-109 | 文件夹菜单 "Open in Terminal" | CollectionItemRow | 终端切到文件夹目录 | 缺失 |  |
+| SH-110 | 菜单 "Delete" | CollectionItemRow | 打开 DeleteCollectionItems 确认 | 缺失 |  |
+| SH-111 | Example 行单击打开 / 菜单 "Rename" / "Clone" / "Generate Code" / "Delete"（含 "Rename Example" 弹窗、DeleteResponseExampleModal） | CollectionItem/ExampleItem | 管理响应示例 | 缺失 |  |
+| SH-112 | Git 远程"幽灵"collection 行（未克隆，点击克隆；菜单 "Clone from Git" / "Copy Git URL" / "Remove Git Remote"） | Collections/GitRemoteCollectionRow | 工作区声明但本地缺失的 collection | 缺失 |  |
+| SH-113 | 多选：Cmd/Ctrl+单击切换、Shift+单击范围选择、点空白清除 | hooks/useSidebarSelectionClick | 侧栏多选 | 缺失 |  |
+| SH-114 | 批量菜单（多选右键）："Remove Selected" / "Collapse Selected"·"Expand Selected" / "Delete" | Collections/BulkActionsDropdown；BulkActionsMenu | 批量操作 | 缺失 |  |
+| SH-115 | 拖放：请求/文件夹拖到其他位置上下排序 | CollectionItemRow（react-dnd） | 改变 seq 并持久化 | 缺失 |  |
+| SH-116 | 拖放：拖入文件夹/collection 内（移动文件） | CollectionItemRow；CollectionRow | 移动到目标目录 | 缺失 |  |
+| SH-117 | 拖放：collection 之间拖动排序 | CollectionRow | 调整 collection 顺序 | 缺失 | Rust 单 collection |
+| SH-118 | 拖放：多选整体拖动、拖动预览、不可拖时禁止光标 | CollectionItemDragPreview；utils/dragBlockedCursor | 拖动反馈 | 缺失 |  |
+| SH-119 | 键盘焦点：行可 Tab 聚焦，聚焦行上响应 Cmd+D/C/V/R/N | CollectionRow；CollectionItemRow | 行级快捷操作 | 缺失 |  |
+| SH-120 | NewRequest 弹窗 "New Request"：Type 单选 HTTP / GraphQL / gRPC / WebSocket / From cURL | Sidebar/NewRequest | 选择请求类型 | 部分 | 无弹窗；HTTP 由 + 新建，WebSocket/gRPC 由 Menu 切换页面 |
+| SH-121 | NewRequest：Request Name 输入、File Name（"Show/Hide Filesystem Name"、Help 提示） | Sidebar/NewRequest | 命名请求与文件 | 部分 | 保存时 rfd 另存为对话框决定文件名（app.rs `save()`） |
+| SH-122 | NewRequest：方法下拉 + Request URL 输入 | Sidebar/NewRequest | 预填方法/URL | 缺失 | 标签页内可编辑，但弹窗无 |
+| SH-123 | NewRequest：From cURL 文本框 + HTTP/GraphQL 类型下拉 | Sidebar/NewRequest | 从 cURL 导入 | 缺失 |  |
+| SH-124 | NewRequest：Advanced options、"Cancel" / "Create" | Sidebar/NewRequest | 提交 | 缺失 |  |
+| SH-125 | NewFolder 弹窗 "New Folder"：Folder Name、文件系统名切换、Cancel/Create | Sidebar/NewFolder | 新建文件夹 | 缺失 |  |
+| SH-126 | NewApp 弹窗 "New App"：名称、Create | Sidebar/NewApp | 新建 App 项 | 缺失 |  |
+| SH-127 | RenameCollectionItem 弹窗 "Rename Request/Folder"：名称、文件名切换、Rename | CollectionItem/RenameCollectionItem | 重命名（含关闭相关标签） | 缺失 |  |
+| SH-128 | CloneCollectionItem 弹窗（"Enter Item name"） | CollectionItem/CloneCollectionItem | 指定名称克隆 | 缺失 |  |
+| SH-129 | DeleteCollectionItems 确认弹窗（"Delete"） | CollectionItem/DeleteCollectionItems | 删除请求/文件夹 | 缺失 |  |
+| SH-130 | RunCollectionItem 弹窗 "Collection Runner"："Run" / "Recursive Run"、Delay between requests (ms) | CollectionItem/RunCollectionItem | 运行文件夹 | 缺失 | runner.rs 有 "Run selected (N)" 勾选运行 |
+| SH-131 | IgnoreCollectionItem "Ignore Folder" 确认（Ignore） | CollectionItem/IgnoreCollectionItem | 将文件夹加入忽略 | 缺失 |  |
+| SH-132 | CollectionItemInfo "Info" 弹窗（名称、文件系统名、路径等表格） | CollectionItem/CollectionItemInfo | 查看信息 | 缺失 |  |
+| SH-133 | GenerateCode 弹窗：语言下拉、库按钮组、"Interpolate Variables" 勾选、代码视图、"Copy to clipboard" | CollectionItem/GenerateCodeItem | 生成代码片段 | 缺失 |  |
+| SH-134 | "Create Response Example" 弹窗（名称、描述） | CollectionItemRow | 新建示例并打开编辑 | 缺失 |  |
+| SH-135 | RenameCollection 弹窗 "Rename Collection" | Collection/RenameCollection | 重命名 collection | 缺失 |  |
+| SH-136 | CloneCollection 弹窗 "Clone Collection"：名称、位置、文件夹名、Create | Collection/CloneCollection | 复制 collection | 缺失 |  |
+| SH-137 | RemoveCollections 弹窗 "Remove Collection(s)" + 草稿确认（"Save and Remove"、放弃、取消、临时请求需先处理提示） | Collection/RemoveCollections；ConfirmCollectionCloseDrafts | 关闭 collection | 缺失 |  |
+| SH-138 | DeleteCollection 弹窗 "Delete Collection" | Collection/DeleteCollection | 删除 collection 目录 | 缺失 |  |
+| SH-139 | MoveToWorkspace 弹窗 "Move into Workspace"（Destination 选择、草稿确认） | Collection/MoveToWorkspace | 移到其他工作区 | 缺失 |  |
+| SH-140 | ShareCollection 弹窗 "Share Collection"：Bruno Collection (ZIP) / Single File (YAML) / Postman | ShareCollection | 导出分享 | 缺失 |  |
+| SH-141 | ExportToPostman 弹窗 "Export to Postman"（"Preserve scripts"） | Collection/ExportCollection/ExportToPostman | 导出 Postman | 缺失 |  |
+| SH-142 | GenerateDocumentation 弹窗：Environments To Include、Advanced（Requests to include、Include Git repo URL） | Collection/GenerateDocumentation | 生成 HTML 文档 | 缺失 |  |
+| SH-143 | ChangeCollectionVersion 弹窗（Current Version / New Version "e.g. v1.0.0"） | Collection/ChangeCollectionVersion | 修改版本号 | 缺失 |  |
+| SH-144 | CreateCollection 弹窗 "Create Collection"：Name、Location + "Browse"、Folder Name（可编辑）、格式 OpenCollection (YAML) / BRU Format (.bru) | Sidebar/CreateCollection | 新建 collection | 缺失 | engine.rs 仅测试中创建目录 |
+| SH-145 | ImportCollectionLocation 弹窗 "Import Collection"：位置、文件格式、"Preserve scripts"、导入设置（目录结构、Auth 放置、请求名来源、检查规格更新） | Sidebar/ImportCollectionLocation；ImportSettings/* | 导入后选位置 | 缺失 |  |
+| SH-146 | BulkImportCollectionLocation 弹窗 "Bulk Import"（Collections/Environments 列表、Location、格式、OpenAPI 配置、Error Details） | Sidebar/BulkImportCollectionLocation | 批量导入 | 缺失 |  |
+| SH-147 | CloneGitRepository 弹窗（仓库 URL、Branch 下拉、SSH 回退面板、仓库内 collection 列表） | Sidebar/CloneGitRespository | 从 Git 克隆 | 缺失 | crates/git 无 clone |
+| SH-148 | PostmanPackageReport "Install packages"（依赖包列表、复制安装命令、Developer Mode / Safe Mode） | Sidebar/PostmanPackageReport | 导入后依赖提示 | 缺失 |  |
+| SH-149 | API Specs 分区："Add new API Spec" 菜单（"Create API Spec" / "Open API Spec"） | Sidebar/Sections/ApiSpecsSection | 管理 API 规格 | 缺失 | 与 API Spec 清单重叠 |
+| SH-150 | API Spec 项菜单："Generate Collection" / "Create Mock Server" / "Clone" / "Rename" / Reveal / "Remove" / "Delete" | Sidebar/ApiSpecs/ApiSpecItem | 规格操作 | 缺失 | 与 API Spec 清单重叠 |
+| SH-151 | Mock Servers 分区（"Create mock server"） | Sidebar/Sections/MockServersSection | 功能开关控制 | 缺失 | 功能开关 |
+| SH-152 | OpenCollectionModal 外壳：左侧菜单 "Open collection" 页面 Recents / Choose folder / Import file or URL / Sources: My computer / Git | OpenCollectionModal/sidebar/pages.js；ModalMenu | 多页打开/导入向导 | 缺失 | Rust 直接调用 rfd 目录选择 |
+| SH-153 | Recents 页（最近添加/移除的 collection 列表，空状态） | sidebar/RecentsPage | 快速重开 | 部分 | 工作区下拉列出历史 collection |
+| SH-154 | Choose folder 页："Drop Bruno collection folders here" 拖放区、"Choose folder" 按钮、发现列表 | sidebar/ChooseFolderPage；DropZone | 选择/拖入目录 | 部分 | 仅 rfd "Open Bruno collection" 目录对话框；无拖放 |
+| SH-155 | CollectionList：搜索 "Search collections"、清除、"Select all" 勾选、行勾选、"Open N collections"、单行打开 | components/CollectionList | 批量打开发现的 collection | 缺失 |  |
+| SH-156 | Import 页：输入框 "Paste a URL or raw JSON/YAML" + Enter、"Drop anywhere to import"、文件选择 | sidebar/ImportPage | 从文件/URL 导入 | 缺失 |  |
+| SH-157 | My computer 页：本机 collection 发现、SearchLocationsBanner（"Find collections on this computer"、Dismiss） | sidebar/MyComputerPage | 扫描本机 | 缺失 |  |
+| SH-158 | Locations 子页："Search my whole computer" 开关、"Search locations" 列表、"What Bruno skips" 提示 | sidebar/LocationsPage | 配置扫描位置 | 缺失 |  |
+| SH-159 | Git 页 "Clone from Git"（"From Git repo URL" 标签） | sidebar/GitPage | 克隆远程 collection | 缺失 |  |
+| SH-160 | 弹窗页头 Back / Close、Note Dismiss、Busy 遮罩 | components/PageHeader；Note；BusyOverlay | 导航反馈 | 缺失 |  |
+| SH-161 | 拖入文件夹遮罩 "Drop to open"，所选目录动作："Import it" / "Open as workspace" / "Add to search locations" | components/DropOverlay；ModalShell | 拖放处理 | 缺失 |  |
+| SH-162 | StartPage 品牌区："Bruno" + 标语 + 三个价值点 | StartPage/index.js | 无标签时的起始页 | 部分 | app/collection.rs 无 collection 时 "My Workspace" 标题 |
+| SH-163 | StartPage Start › "New request" ▾（New HTTP / GraphQL / gRPC / WebSocket request） | StartPage/index.js | 新建临时请求 | 部分 | Rust "New request" 链接只建 HTTP |
+| SH-164 | StartPage Start › "Workspace overview" | StartPage/index.js | 打开工作区概览 | 缺失 |  |
+| SH-165 | StartPage Start › "Open or Import collection" ▾（"Open collection folder" / "Import collection"） | StartPage/index.js | 打开 OpenCollectionModal 对应页 | 部分 | Rust "Open collection…" 按钮 |
+| SH-166 | StartPage Start › "Clone a collection from Git" | StartPage/index.js | 打开克隆弹窗 | 缺失 |  |
+| SH-167 | StartPage "Or create new"：New workspace / New collection / New global environment / New API spec / New mock server | StartPage/index.js | 快捷创建 | 缺失 |  |
+| SH-168 | StartPage Help：Documentation / "Ask the community on Discord" / "Suggest a feature or report an issue" | StartPage/index.js | 外部链接 | 缺失 |  |
+| SH-169 | WelcomeModal 首启向导（标题 "Welcome to Bruno"/"Set up Bruno"/"Ready to go!"、步骤圆点可点击） | WelcomeModal/index.js | 新用户引导 | 缺失 |  |
+| SH-170 | WelcomeModal 步骤1：Filesystem only / Git-friendly / Privacy-focused / Fast and lightweight | WelcomeModal/WelcomeStep | 介绍 | 缺失 |  |
+| SH-171 | WelcomeModal 步骤2 Appearance：Light / Dark / System | WelcomeModal/ThemeStep | 选主题 | 缺失 |  |
+| SH-172 | WelcomeModal 步骤3 Storage："Click to choose a folder..." / "Browse" | WelcomeModal/StorageStep | 默认存储位置 | 缺失 |  |
+| SH-173 | WelcomeModal 步骤4：Create Collection / Import Collection / Open existing collection / Get started with a request | WelcomeModal/GetStartedStep | 快速开始 | 缺失 |  |
+| SH-174 | WelcomeModal 底部按钮 "Skip" / "Back" / "Get Started"·"Next" / 完成 | WelcomeModal/index.js | 导航并保存 hasSeenWelcomeModal | 缺失 |  |
+| SH-175 | Workspace Overview 标签：统计（Collections / Environments 数） | WorkspaceHome/WorkspaceOverview | 工作区概览 | 缺失 | Rust Overview 为单 collection 信息卡（Location/Environments/Requests/Auth） |
+| SH-176 | Workspace Overview Quick Actions："Create Collection" / "Open Collection" / "Import Collection" | WorkspaceOverview | 快捷操作 | 部分 | 仅无 collection 时 "Open collection…" |
+| SH-177 | Workspace Overview collection 列表（状态 "Failed to open"/"Not cloned"、空状态 "No collections yet"） | WorkspaceOverview/CollectionsList | 列出工作区 collection | 缺失 |  |
+| SH-178 | Workspace collection 行菜单：Rename / Share / Copy Git URL / Connect to Git / Remove Git Remote / Remove / Delete | WorkspaceOverview/CollectionsList | 管理 collection | 缺失 |  |
+| SH-179 | ConnectGitRemote 弹窗（"https://github.com/owner/repo"）/ RemoveGitRemote 确认 | CollectionsList/ConnectGitRemote；RemoveGitRemote | 设置工作区内 git 远程 | 缺失 |  |
+| SH-180 | Workspace Docs 标签：Documentation 查看/编辑（铅笔）、放弃、"Save"、空状态 "Add documentation" | WorkspaceHome/WorkspaceDocs | 工作区文档 | 缺失 | Rust 仅 collection 级 "Edit documentation" |
+| SH-181 | Workspace Environments 标签（全局环境）：列表、Create / Import / Export、"Search environments..."、激活、行内重命名 Save/Cancel、Copy/Rename/Delete 弹窗、"Unsaved changes" 切换确认 | WorkspaceHome/WorkspaceEnvironments/* | 全局环境管理 | 缺失 | 与环境清单重叠；Rust 只有 collection 环境 + dotenv |
+| SH-182 | ManageWorkspace 页：返回按钮、"Manage Workspace" 标题、创建按钮、空状态 "No workspaces found" | ManageWorkspace/index.js | 工作区管理页 | 缺失 |  |
+| SH-183 | ManageWorkspace 行："Default" 徽标、"Open" 按钮、Reveal 图标、⋯ 菜单（Open in Terminal / Rename / Remove） | ManageWorkspace/index.js | 工作区操作 | 缺失 |  |
+| SH-184 | RenameWorkspace 弹窗 / "Remove Workspace" 弹窗 | ManageWorkspace/RenameWorkspace；DeleteWorkspace | 重命名/移除 | 缺失 |  |
+| SH-185 | CreateWorkspace 弹窗 "Create Workspace"（名称、位置） | WorkspaceSidebar/CreateWorkspace | 新建工作区 | 缺失 |  |
+| SH-186 | ImportWorkspace 弹窗 "Import Workspace"（Workspace File） | WorkspaceSidebar/ImportWorkspace | 导入工作区 | 缺失 |  |
+| SH-187 | 标签栏 "New Transient Request" + 按钮：左键建默认类型；右键下拉 HTTP / GraphQL / gRPC / WebSocket | CreateTransientRequest | 新建临时请求 | 部分 | chrome.rs `strip()` + 仅新建 HTTP 无标题标签 |
+| SH-188 | CreateUntitledRequest 下拉（HTTP / GraphQL / WebSocket / gRPC） | CreateUntitledRequest | 新建无标题请求 | 缺失 | JS 中未被引用（死代码），可不移植 |
+| SH-189 | SaveTransientRequest 弹窗 "Save Request"/"Select Collection"：请求名、"Save to Collections" 列表、文件夹面包屑、"Search for folder" | SaveTransientRequest/index.js | 选择保存位置 | 部分 | app.rs `save()` 用 rfd 另存为，限制在当前 collection 内 |
+| SH-190 | SaveTransientRequest：行内新建文件夹（"Untitled new folder"、Create folder / Cancel、文件系统名切换） | SaveTransientRequest/index.js | 保存时建目录 | 部分 | 系统保存对话框可建目录 |
+| SH-191 | SaveTransientRequest：无 collection 时行内创建 collection（名称、"Select location"、格式 YAML/BRU）、空状态 "No Collections Yet" | SaveTransientRequest/index.js | 保存时建 collection | 缺失 |  |
+| SH-192 | "Unsaved Transient Requests" 汇总弹窗（"Discard All"） | SaveTransientRequest/Container | 批量处理临时请求 | 缺失 |  |
+| SH-193 | GlobalSearchModal（Cmd+K）："Global Search"、输入 "Search collections, requests, or documentation..."、清除 | GlobalSearchModal/index.js | 全局搜索 | 缺失 |  |
+| SH-194 | GlobalSearchModal 结果：类型/方法标签、"Bruno Documentation" 结果、"No results found"、↑↓ 导航 / Enter 打开（未挂载时自动挂载）/ Esc 关闭、底部按键提示 | GlobalSearchModal/index.js；constants | 选择结果 | 缺失 |  |
+| SH-195 | Notifications 弹窗 "Notifications"：All / Unread 标签、"Mark all as read"、清空全部、列表+详情（可调宽度）、"You are all caught up!"、"No notifications to show." | Notifications/NotificationsModal/* | 查看通知 | 缺失 | cloud |
+| SH-196 | AppView "App mode - {name}" 工具条 + "Exit to editor"、Webview；EmptyAppState "No app yet"（"Add app code" / "Learn more"） | AppView/index.js；EmptyAppState | 自定义 HTML App 运行 | 缺失 | 需内嵌 webview，egui 难 |
+| SH-197 | Toast 通知（react-hot-toast 成功/错误提示） | providers/Toaster | 操作反馈 | 部分 | app.rs 底部错误条 + "Dismiss"；无成功提示/自动消失 |
+| SH-198 | ImportIssuesToast："Imported with issues"、"Include failed request data" 勾选、"Report on GitHub"、关闭 | Toast/ImportIssuesToast | 导入问题报告 | 缺失 |  |
+| SH-199 | Help 问号提示气泡（表单字段旁 ? 图标） | Help/index.js | 字段说明 | 部分 | Rust 使用 `on_hover_text` 提示，无问号图标 |
+| SH-200 | BrunoSupport "Support" 弹窗（Documentation / Report Issues / Discord / GitHub / Twitter） | BrunoSupport/index.js | 支持链接 | 缺失 | JS 中未被引用（死代码） |
+| SH-201 | GoldenEdition 弹窗（Buy / One Time Payment） | Sidebar/GoldenEdition | 付费推广 | 缺失 | cloud/付费，且未被引用，不移植 |
+| SH-202 | 快捷键 Close Tab（Cmd/Ctrl+W） | providers/Hotkeys/keyMappings.js；RequestTab | 关闭当前标签 | 已有 | app.rs `shortcuts()`（仅 Requests 页） |
+| SH-203 | 快捷键 Close All Tabs（Cmd/Ctrl+Shift+W） | Hotkeys | 关闭全部标签 | 缺失 |  |
+| SH-204 | 快捷键 Save（Cmd/Ctrl+S） | Hotkeys；RequestTab | 保存当前 | 已有 | app.rs `shortcuts()`；各设置编辑器亦支持 |
+| SH-205 | 快捷键 Save All Tabs（Cmd/Ctrl+Shift+S） | Hotkeys | 保存全部标签 | 缺失 |  |
+| SH-206 | 快捷键 Save All in Workspace（Alt+Shift+S） | Hotkeys | 保存工作区全部草稿 | 缺失 |  |
+| SH-207 | 快捷键 Reopen Last Closed Tab（Cmd/Ctrl+Shift+T） | Hotkeys | 重开关闭的标签 | 缺失 |  |
+| SH-208 | 快捷键 Switch to Tab 1–8（Cmd/Ctrl+1…8）/ Last Tab（Cmd/Ctrl+9） | Hotkeys | 按位置切换标签 | 缺失 |  |
+| SH-209 | 快捷键 Previous / Next Tab（Shift+Cmd/Ctrl+[ / ]） | Hotkeys | 切换标签 | 缺失 |  |
+| SH-210 | 快捷键 Move Tab Left / Right（Cmd/Ctrl+[ / ]） | Hotkeys | 移动标签 | 缺失 |  |
+| SH-211 | 快捷键 Search Sidebar（Cmd/Ctrl+F） | Sidebar/index.js | 打开侧栏搜索 | 缺失 | 仅按钮 |
+| SH-212 | 快捷键 Copy / Paste / Clone / Rename Item（Cmd/Ctrl+C / V / D / R，焦点在侧栏行时） | CollectionRow；CollectionItemRow | 侧栏项操作 | 缺失 |  |
+| SH-213 | 快捷键 Collapse Sidebar（Cmd/Ctrl+\） | Hotkeys | 折叠侧栏 | 缺失 |  |
+| SH-214 | 快捷键 Send Request（Cmd/Ctrl+Enter） | RequestTabPanel | 发送请求 | 已有 | app.rs `shortcuts()`；空响应区占位提示亦列出 |
+| SH-215 | 快捷键 Change Orientation（Cmd/Ctrl+J） | Hotkeys | 切换响应布局 | 缺失 |  |
+| SH-216 | 快捷键 Prettify（Alt+Shift+F） | RequestBodyMode 等 | 格式化正文 | 缺失 | 归编辑器清单 |
+| SH-217 | 快捷键 Trigger Autocomplete（Alt+Space / Ctrl+Space） | Hotkeys | 编辑器补全 | 缺失 | 归编辑器清单 |
+| SH-218 | 快捷键 Import Collection（Cmd/Ctrl+O） | CollectionsSection；OpenCollectionModal | 打开导入页 | 部分 | Rust Cmd+O 绑定为"打开 collection 目录"（语义不同） |
+| SH-219 | 快捷键 Open Collection Folder（Cmd/Ctrl+Shift+O） | CollectionsSection；OpenCollectionModal | 打开选目录页 | 部分 | 功能由 Rust Cmd+O 提供，键位不同 |
+| SH-220 | 快捷键 Edit Environment（Cmd/Ctrl+E） | Hotkeys | 打开环境设置 | 已有 | app.rs → Overview/Environments |
+| SH-221 | 快捷键 New Request（Cmd/Ctrl+N） | RequestTab；CollectionRow | 打开 New Request 弹窗 | 部分 | app.rs 直接新建无标题标签 |
+| SH-222 | 快捷键 Global Search（Cmd/Ctrl+K） | StatusBar | 打开全局搜索 | 缺失 |  |
+| SH-223 | 快捷键 Zoom In / Zoom Out / Reset Zoom（Cmd/Ctrl+= / - / 0） | Hotkeys | 缩放 | 部分 | eframe 默认键盘缩放（未验证 Ctrl+= 映射） |
+| SH-224 | 快捷键 Open in Terminal（Cmd/Ctrl+T） | Hotkeys | 打开终端 | 缺失 |  |
+| SH-225 | 快捷键 Open Preferences（Cmd/Ctrl+,） | Hotkeys | 打开偏好设置 | 缺失 |  |
+| SH-226 | 快捷键 Close Bruno（Cmd+Q / Ctrl+Shift+Q） | Hotkeys | 退出应用 | 部分 | macOS 由系统默认菜单处理（未验证）；Linux/Win 无 |
+| SH-227 | 快捷键显示文本（菜单项右侧 shortcut、tooltip 中快捷键，按 OS 显示 ⌘/Ctrl/Super） | hooks/useKeybindingDisplayText；keyMappings.js | 提示快捷键 | 部分 | 仅响应空白区占位显示 "Cmd/Ctrl + Enter/N/E" |
+| SH-228 | 快捷键可自定义（偏好设置 Keybindings，所有绑定从偏好读取） | Preferences/Keybindings；useKeybinding | 用户重映射 | 缺失 | 归 Preferences 清单；影响本区所有快捷键实现方式 |
+
+## Notes
+
+- 架构差异（需用户决策）：JS 版是"多工作区 × 多 collection"同时挂载在侧栏的模型；Rust 版是"一次只打开一个 collection"。SH-018~023、SH-050/051/087、SH-112~117、SH-152~161、SH-175~186 是否实现，取决于是否把 Rust 改为多 collection/工作区模型。这是最大的一项决策。
+- 预览标签（单击为临时标签、双击固定，SH-066/091）需要先在标签系统中引入 preview 状态，与标签清单联动。
+- egui 难点：AppView/Webview（SH-196）需要嵌入浏览器内核，egui 不支持，建议放弃或用外部窗口；Devtools 控制台/终端（SH-026/038/052/085/224）需内置伪终端，工作量大；拖放排序与多选拖动（SH-115~118）可用 egui DnD API 实现但需自绘指示线；系统级拖入文件夹（SH-154/161）可用 `dropped_files` 实现。
+- 无边框自定义标题栏（SH-001）在 egui 可通过 `with_decorations(false)` 自绘，但 macOS 红绿灯内嵌与窗口拖动需额外处理，建议保留原生装饰。
+- 原生菜单栏（SH-004~015）：egui 无原生菜单，可用 `muda` crate 或在应用内菜单中实现；需决定。
+- 主题（SH-032/033/171）：需引入暗色 Visuals 与主题变体体系，`theme.rs` 目前硬编码颜色常量（INK/RAIL/EDGE 等），改造面较广。
+- cloud/付费：Notifications（SH-034/195）、GoldenEdition（SH-201）依赖远端；BrunoSupport/CreateUntitledRequest/GoldenEdition 在 JS 中未被引用，建议不移植。
+- Rust 独有元素（JS 无对应）：侧栏 ⋮ "Refresh"、状态栏 "Git"/"Refresh"/"Network" 按钮、toolbar 菜单 "Requests/WebSocket/gRPC" 页面切换、Collection bar 的 "Script permissions"（Collection modules）开关。移植时需决定保留或对齐。
+- 快捷键：JS 的 Cmd+O 为 Import、Cmd+Shift+O 为打开目录，Rust 的 Cmd+O 为打开目录，需统一键位（SH-218/219）。

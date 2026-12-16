@@ -1,0 +1,235 @@
+# 04 · ResponsePane / RunnerResults / Devtools / Cookies / ResponseExample / Errors 对照清单
+
+参照：`packages/bruno-app/src/components`（JS/React）。Rust 侧：`native/src`（egui）。
+Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `components/`，Rust 路径相对于 `native/src/`。
+
+| ID | 区域/元素 | JS 来源 | 行为 | Rust 现状 | Rust 位置/备注 |
+|---|---|---|---|---|---|
+| RS-001 | 响应面板 · Tab "Response" | ResponsePane/index.js | 显示响应体（QueryResult）；流式响应时改为消息列表 | 部分 | response.rs `Viewer::show`，标签为 "Body" 而不是 "Response" |
+| RS-002 | 响应面板 · Tab "Headers" + 数量上标 | ResponsePane/index.js | 显示响应头表；标签右上角显示头部数量 | 部分 | response.rs 有 "Headers" tab，无数量上标 |
+| RS-003 | 响应面板 · Tab "Timeline" | ResponsePane/index.js、Timeline/index.js | 显示本请求的主请求 / OAuth2 / 脚本 sendRequest 时间线 | 缺失 | 引擎没有记录时间线 |
+| RS-004 | 响应面板 · Tab "Tests" + 计数上标 | TestResultsLabel/index.js | 无结果时显示 "Tests"；有失败显示失败数（红），否则显示总数（绿） | 部分 | response.rs tab 名为 "Tests & log"，无计数；失败时 tab 栏显示红色 "Failed" |
+| RS-005 | 响应面板 · Tab 宽度不足时折叠 | ui/ResponsiveTabs | 窄宽度时右侧操作区折叠，tab 收进溢出菜单 | 部分 | `horizontal_wrapped` 只会换行，不折叠 |
+| RS-006 | 响应面板 · 每个请求 tab 记住所选子 tab/格式/过滤器 | ResponsePane/index.js（redux tabs） | 切换请求 tab 时保留 responsePaneTab、responseFormat、responseViewTab、filter | 部分 | 每个 tab 有自己的 `viewer`，但每次收到响应都会重置为 `Viewer::default()`（app.rs:463） |
+| RS-007 | 状态徽标 StatusCode | StatusCode/index.js | 显示 "{code} {phrase}"，2xx 绿、3xx–5xx 红；流式时追加 " - STREAMING" | 部分 | response.rs 显示 "HTTP {status}"，<400 绿；没有状态短语，也没有 STREAMING 后缀 |
+| RS-008 | 耗时徽标 ResponseTime | ResponseTime/index.js | 用 formatDuration 显示（ms/s 自适应） | 部分 | 固定显示 "{n} ms" |
+| RS-009 | 大小徽标 ResponseSize | ResponseSize/index.js | formatSize 两位小数（B/KB/MB），悬停显示精确字节数 "nB" | 部分 | 固定 "{x.x} KiB"，无悬停提示 |
+| RS-010 | 流式计时 ResponseStopWatch | ResponseStopWatch/index.js | 流式进行中每 100ms 刷新 "{s.s}s" | 部分 | sse.rs 头部显示 "{x.x} s"，并附事件数与大小 |
+| RS-011 | 空状态 Placeholder | Placeholder/index.js | 大号发送图标 + "Send Request" / "New Request" / "Edit Environments" 及快捷键（随键位偏好与 OS 变化） | 已有 | app.rs `render_reply` None 分支；快捷键文本写死为 Cmd/Ctrl，不读键位偏好 |
+| RS-012 | 发送中遮罩 Overlay · 计时 + 旋转图标 | Overlay/index.js | 显示 StopWatch 计时和旋转刷新图标 | 部分 | app.rs 显示 spinner + "Sending request…"，无计时 |
+| RS-013 | 发送中遮罩 · "Cancel Request" 按钮 | Overlay/index.js | 取消进行中的请求 | 部分 | 取消入口在请求栏：Send 变成 "Cancel"（editor.rs:625），遮罩里没有按钮 |
+| RS-014 | StopWatch 组件 | StopWatch/index.js | 前 250ms 显示 "Loading..."，之后每 100ms 显示 "{s.s}s" | 缺失 | 只有 spinner |
+| RS-015 | 跳过请求视图 SkippedRequest | SkippedRequest/index.js | 被跳过的请求显示禁用图标和 "Request skipped" | 缺失 | Rust 没有"跳过"状态 |
+| RS-016 | 请求错误显示 | QueryResult/index.js | 红色显示错误，去掉 "Error invoking remote method 'send-http-request':" 前缀；有脚本错误时隐藏 | 部分 | app.rs `Some(Err)` 用红字整页显示，此时不显示 tab 与徽标 |
+| RS-017 | 自签名证书提示 | QueryResult/index.js | 错误含 self signed certificate 时提示 "You can disable SSL verification in the Preferences…" | 缺失 | |
+| RS-018 | 格式下拉按钮 QueryResultTypeSelector | QueryResultTypeSelector/index.jsx | 右上角显示格式图标 + 名称 + 下拉箭头；不在编辑/预览 tab 时第一次点击只切回编辑器 | 缺失 | Rust 不能手动选格式 |
+| RS-019 | 格式选项 "JSON" | QueryResult/index.js | 美化 JSON，使用 JSON 高亮 | 部分 | response.rs `indent_json` 自动缩进；高亮只看每行首字符着色 |
+| RS-020 | 格式选项 "HTML" | QueryResult/index.js | 按 HTML/XML 模式显示 | 缺失 | |
+| RS-021 | 格式选项 "XML" | QueryResult/index.js | 格式化 XML 并高亮 | 缺失 | |
+| RS-022 | 格式选项 "JavaScript" | QueryResult/index.js | 按 JS 模式高亮 | 缺失 | |
+| RS-023 | 格式选项 "Raw" | QueryResult/index.js | 原样纯文本 | 部分 | 非 JSON 时显示原文；JSON 无法切回原文显示，只能用 "Copy raw" |
+| RS-024 | 格式选项 "Hex" | QueryResult/index.js | 以十六进制 dump 显示 | 缺失 | |
+| RS-025 | 格式选项 "Base64" | QueryResult/index.js | 以 Base64 显示原始字节 | 缺失 | |
+| RS-026 | 二进制类型限制格式选项 | QueryResult/index.js `useResponsePreviewFormatOptions` | image/video/audio/pdf/zip（SVG 除外）只提供 Raw/Hex/Base64 | 缺失 | |
+| RS-027 | 默认格式自动识别 | utils/response `getDefaultResponseFormat` | 按 Content-Type 与魔数选择初始格式和编辑/预览 tab；Content-Type 变化时重新选择 | 部分 | 只靠"能否解析为 JSON"判断 |
+| RS-028 | "Preview" 开关（格式下拉头部） | QueryResultTypeSelector/index.jsx | ToggleSwitch，提示 "Turn on Preview Mode" / "Turn off Preview Mode"；在编辑器和预览之间切换 | 缺失 | |
+| RS-029 | 预览模式时的眼睛图标前缀 | QueryResultTypeSelector/index.jsx | 预览时按钮前缀改为眼睛图标 | 缺失 | |
+| RS-030 | 预览 · HTML/JS 网页渲染 | QueryResultPreview/HtmlPreview.js | webview 渲染，注入 `<base href>` 为请求 URL；拖动分隔条时禁用指针 | 缺失 | egui 无内置网页渲染 |
+| RS-031 | 预览 · JSON 树 | QueryResultPreview/JsonPreview.js | ReactJson 默认折叠到第 1 层，显示对象大小，每个节点可复制，点 http URL 值会打开新请求 | 缺失 | |
+| RS-032 | 预览 · JSON 解析失败横幅 | QueryResultPreview/JsonPreview.js | ErrorBanner "Cannot preview as JSON" + 原因 | 缺失 | |
+| RS-033 | 预览 · XML 树 | QueryResultPreview/XmlPreview | 结构化 XML 预览，链接可点 | 缺失 | |
+| RS-034 | 预览 · 文本（链接化） | QueryResultPreview/TextPreview.js | 等宽换行文本，http(s) URL 下划线可点，大文本分块渲染 | 缺失 | |
+| RS-035 | 预览 · 图片 | QueryResultPreview/index.js | 按 data URL 显示图片 | 缺失 | |
+| RS-036 | 预览 · PDF | QueryResultPreview/index.js | react-pdf 逐页渲染 | 缺失 | |
+| RS-037 | 预览 · 音频 | QueryResultPreview/index.js | `<audio controls>` 播放器 | 缺失 | |
+| RS-038 | 预览 · 视频 | QueryResultPreview/VideoPreview.js | ReactPlayer 播放（静音、带控件），加载中显示 "Loading video..." | 缺失 | |
+| RS-039 | 预览 · 无可用预览 | QueryResultPreview/index.js | "No Preview Available" / "Sorry, no preview is available for this content type." | 缺失 | |
+| RS-040 | 响应中链接点击 | QueryResultPreview/index.js `resolveLinkClickHandler` | 点编辑器或预览里的 URL，按同类型（HTTP/GraphQL）新建请求 | 缺失 | |
+| RS-041 | 只读代码编辑器（高亮/行号/折叠） | CodeEditor（readOnly） | CodeMirror 按模式高亮、显示行号、代码折叠，字体与字号读偏好 | 部分 | response.rs `Body::draw`：虚拟滚动、行号、简单着色、可选中文本；无折叠，字体固定 |
+| RS-042 | 响应体内搜索 | CodeEditor + CodeMirrorSearch | Ctrl/Cmd+F 打开搜索框，高亮匹配，上一个/下一个 | 部分 | response.rs 常驻 "Find in response" 输入框、"<"/">" 按钮、"{i}/{n}"、"No match"，Enter 跳到下一个，后台线程搜索 |
+| RS-043 | 响应编辑器内 Ctrl/Cmd+Enter 重发 | QueryResultPreview/index.js `onRun` | 焦点在响应编辑器时重新发送请求 | 部分 | app.rs `shortcuts` 有全局 Ctrl/Cmd+Enter |
+| RS-044 | 响应编辑器内 Ctrl/Cmd+S 保存请求 | QueryResultPreview/index.js `onSave` | 焦点在响应编辑器时保存请求 | 部分 | 有全局 Ctrl/Cmd+S（仅在 dirty 时） |
+| RS-045 | 响应体滚动位置记忆 | QueryResultPreview/index.js `usePersistedState` | 每个请求记住响应体滚动位置 | 缺失 | |
+| RS-046 | 响应过滤器开关图标 | QueryResult/QueryResultFilter | 右下角漏斗图标，展开后变成 X；悬停提示 "Filter with JSONPath"；仅 JSON + 编辑器模式可见 | 缺失 | |
+| RS-047 | 响应过滤器输入框 | QueryResult/QueryResultFilter | 占位符 "$.store.books..author"，实时按 JSONPath 过滤（formatResponse 的 filter）；关闭时清空。代码里有 XPath（"/store/books//author"）分支，但只在 JSON 模式启用，实际走不到 | 缺失 | |
+| RS-048 | 大响应警告面板 | LargeResponseWarning/index.js | 超过偏好 maxPreviewSizeMB 时显示 "Large Response Warning"、当前大小和 "Preferences" 链接 | 缺失 | Rust 用虚拟滚动处理大文本；引擎在 16 MiB 处截断（engine.rs:339） |
+| RS-049 | 大响应 · "View" 按钮 | LargeResponseWarning/index.js | 强制显示内容；只能下载时禁用 | 缺失 | |
+| RS-050 | 大响应 · "Download" 按钮 | LargeResponseWarning/index.js | 另存为文件，提示 "Response downloaded to file" | 缺失 | |
+| RS-051 | 大响应 · "Copy" 按钮 | LargeResponseWarning/index.js | 复制响应，提示 "Response copied to clipboard" | 缺失 | |
+| RS-052 | 大响应 · "Preferences" 链接 | LargeResponseWarning/index.js | 打开偏好设置 General tab | 缺失 | |
+| RS-053 | 只能下载模式（body 被保留在磁盘） | LargeResponseWarning/index.js `isDownloadOnly` | isBodyHeldBack 或超过硬上限时禁用 View/Copy，只能下载 | 部分 | Rust 截断到 16 MiB 并在日志写 "Response truncated at 16 MiB. Scripts and tests skipped." |
+| RS-054 | "More actions" 三点菜单 | ResponsePaneActions/index.js | 窄宽度时把操作收进菜单："Copy response"、"Save response"、"Download response"、"Clear response"、"Change layout"（带快捷键）；GraphQL 无 "Save response" | 缺失 | |
+| RS-055 | 复制响应按钮 | ResponseCopy/index.js | 提示 "Copy response to clipboard"；按当前格式/预览复制；图标 2 秒变勾；toast "Response copied to clipboard" / "Failed to copy response"；无数据时禁用 | 部分 | response.rs "Copy raw" 按钮复制原始字节，无反馈、不跟随格式 |
+| RS-056 | 存为示例按钮（书签） | ResponseBookmark/index.js | 提示 "Save current response as example"；≥5MB 或流式时禁用并给出原因；打开 "Save Response as Example" 弹窗；仅 HTTP 请求 | 缺失 | 示例功能整体缺失 |
+| RS-057 | 下载响应按钮 | ResponseDownload/index.js | 提示 "Save response to file"，系统另存为对话框，toast "Response downloaded to file"；无数据或流式时禁用 | 缺失 | |
+| RS-058 | 清除响应按钮 | ResponseClear/index.js | 提示 "Clear response"，清空当前响应 | 缺失 | Rust 只在重发或重置会话时清空 |
+| RS-059 | 布局切换按钮 | ResponseLayoutToggle/index.js | 提示 "Switch to vertical layout" / "Switch to horizontal layout"，切换响应面板方向并存入偏好 | 部分 | app/chrome.rs 标题栏有 "Side by side" / "Stack request and response" 两个图标，不在响应面板上；`stacked` 存在会话快照中 |
+| RS-060 | 快捷键 Cmd/Ctrl+J 切换布局 | providers/Hotkeys/keyMappings.js `changeLayout` | 切换响应面板方向 | 缺失 | |
+| RS-061 | "Clear Timeline" 链接 | ClearTimeline/index.js | 在 Timeline tab 时替代操作按钮，清空本请求时间线和已存条目 | 缺失 | |
+| RS-062 | 响应文本右键 "设为变量" | ResponsePane/index.js `setAsVariable.openFromDomSelection` | 选中文本后右键，把选中内容设为变量 | 缺失 | |
+| RS-063 | Headers 表格 "Name"/"Value" 表头 | ResponseHeaders/index.js | 两列表格，带表头 | 部分 | response.rs 用 striped Grid，无表头 |
+| RS-064 | Headers 滚动位置记忆 | ResponseHeaders/index.js | 每个请求记住滚动位置 | 缺失 | |
+| RS-065 | Tests · 空状态 | TestResults/index.js | "No tests found" | 部分 | 显示 "No tests or console output" |
+| RS-066 | Tests · "Pre-Request Tests" 分组 | TestResults/index.js | 标题 "{title} ({n}), Passed: x, Failed: y"，可折叠 | 部分 | engine.rs `Log::run` 输出纯文本 "Pre-request    n passed    m failed" |
+| RS-067 | Tests · "Post-Response Tests" 分组 | TestResults/index.js | 同上 | 部分 | 纯文本日志 |
+| RS-068 | Tests · "Tests" 分组 | TestResults/index.js | 同上 | 部分 | 纯文本日志 |
+| RS-069 | Tests · "Assertions" 分组 | TestResults/index.js | 每项显示 "lhs: rhs" | 部分 | 通过 assertions.js 运行，结果写成 PASS/FAIL 文本行 |
+| RS-070 | Tests · 单条结果行 | TestResults/index.js | 通过/失败图标 + 描述，失败时下方红字显示错误 | 部分 | "PASS  name" / "FAIL  name  error" 纯文本 |
+| RS-071 | Tests · 分组折叠箭头与自动展开 | TestResults/index.js | 有结果的分组默认展开，点击切换；滚动位置记忆 | 缺失 | |
+| RS-072 | 错误卡片 ResponseErrorsCard | ResponseErrorsCard/index.js | Response tab 顶部显示脚本/请求错误；1 条显示其标题，多条显示 "{n} errors" | 部分 | 脚本错误写在 "Tests & log" 文本里，tab 栏有红色 "Failed" |
+| RS-073 | 错误卡片 · "Copy error" | CopyErrorButton/index.js | 复制错误文本，图标 1.5 秒变勾 | 缺失 | |
+| RS-074 | 错误卡片 · "Expand all" / "Collapse all" | ResponseErrorsCard/index.js | 多条错误时全部展开/折叠 | 缺失 | |
+| RS-075 | 错误卡片 · "Expand to full pane" / "Restore height" | ResponseErrorsCard/index.js | 卡片占满响应面板 / 恢复高度 | 缺失 | |
+| RS-076 | 错误卡片 · "Close" | ResponseErrorsCard/index.js | 关闭卡片，之后出现错误图标 | 缺失 | |
+| RS-077 | 错误卡片 · 可折叠错误行 | CollapsibleError/index.js | 箭头 + 标签 + 折叠时的单行预览 | 缺失 | |
+| RS-078 | 错误详情 · 来源文件跳转 | ErrorDetails/index.js | 显示来源标签与 "文件:行"，提示 "Open {location}"，点击跳到对应脚本 tab | 缺失 | |
+| RS-079 | 错误详情 · 代码片段 | ErrorDetails/index.js + CodeSnippet | 高亮出错行附近代码 | 缺失 | |
+| RS-080 | 错误详情 · "Show/Hide {stack trace}" | ErrorDetails/index.js | 展开或收起堆栈/详情 | 缺失 | |
+| RS-081 | 错误图标 ResponseErrorsIcon | ResponseErrorsIcon/index.js | 卡片关闭后在右上角显示警告图标 + 数量，提示 "Show error(s)"，点击重新打开卡片 | 缺失 | |
+| RS-082 | 未解析变量提示条 | UnresolvedVariablesInfo/index.js | "This request uses variables that could not be resolved: a, b." | 缺失 | |
+| RS-083 | 未解析变量 · "{n} variables" 弹层 | UnresolvedVariablesInfo/index.js | 名字过长时折叠为计数按钮，悬停弹出 "Unresolved variables" 列表 | 缺失 | |
+| RS-084 | 未解析变量 · 复制名称 | UnresolvedVariablesInfo/index.js | 复制按钮，提示 "Copy variable names" → "Copied" | 缺失 | |
+| RS-085 | 未解析变量 · 关闭 | UnresolvedVariablesInfo/index.js | X 按钮，关闭提示条 | 缺失 | |
+| RS-086 | HTTP 流式响应消息列表 | WsResponsePane/WSMessagesList（order=-1） | SSE/流式响应以消息列表显示，可展开 | 部分 | sse.rs：实时列表（序号 + id/event/data）、"SSE • Live/Stopped"、"Copy events"、最多 2048 条 |
+| RS-087 | Timeline · 过滤芯片 | Timeline/index.js、entryMeta.js | "All"、"Request"、"Pre-Request"、"Post-Response"、"OAuth" 带计数，只有存在非主请求条目时显示 | 缺失 | |
+| RS-088 | Timeline · 条目行 | TimelineItem/index.js | 箭头、状态码、方法、URL、徽章（request/sendRequest/runRequest/oauth2.0）、相对时间；点击或 Enter/Space 展开；展开状态记忆 | 缺失 | |
+| RS-089 | Timeline · 详情头部与来源链接 | TimelineItem/index.js | 方法 + URL；脚本条目显示源文件 "Open {file}" ↗，跳到集合/文件夹/请求的脚本或测试 tab | 缺失 | |
+| RS-090 | Timeline · 详情 tab "Request"/"Response"/"Network" | TimelineItem/index.js | 切换详情内容；有网络日志时才出现 "Network" | 缺失 | |
+| RS-091 | Timeline · "Headers (n)" 折叠块 | Timeline/TimelineItem/Common/Headers | 请求/响应头表格，空时显示 "No Headers" | 缺失 | |
+| RS-092 | Timeline · "Body" 折叠块 | Timeline/TimelineItem/Common/Body | 内嵌 QueryResponse（响应侧带格式选择器），空时显示 "No Body" | 缺失 | |
+| RS-093 | Timeline · 响应元信息 | Timeline/TimelineItem/Response | 带颜色的状态码 + 状态文本、"{n}ms"、大小 | 缺失 | |
+| RS-094 | Timeline · 网络日志 | Timeline/TimelineItem/Network | request/response/tls/info/timing/error 分色日志，带分隔线 | 缺失 | bruno_http 不产生连接级日志 |
+| RS-095 | WS 响应 tab "Messages"/"Headers"/"Timeline" | WsResponsePane/index.js | WebSocket 消息、握手响应头、时间线 | 部分 | ws/mod.rs 只有 "EVENTS" 列表，无握手头与时间线 tab |
+| RS-096 | WS 消息行 | WSMessagesList/index.js | 类型图标、内容、ISO 时间戳、展开箭头；新消息高亮 2.5 秒 | 部分 | ws/mod.rs：相对秒数 + RECV/SENT/INFO/ERROR，点击打开 "Event preview" 窗口（含 "Copy preview"） |
+| RS-097 | WS 消息展开 · "hexdump"/数据类型切换 | WSMessagesList/index.js | 在 hexdump 与 JSON/text 视图间切换 | 缺失 | |
+| RS-098 | WS/gRPC · 清除响应、布局切换、Clear Timeline | WsResponsePane、GrpcResponsePane | 右上角 ResponseClear、ResponseLayoutToggle、ClearTimeline | 部分 | WS 事件区有 "Clear"；gRPC 无清除 |
+| RS-099 | gRPC 响应 tab "Response"/"Metadata"/"Trailers"/"Timeline"/"Tests" | GrpcResponsePane/index.js | 分 tab 显示消息、元数据、Trailers、时间线、测试 | 部分 | grpc/mod.rs 合在一个文本日志里（含 Trailers 段），测试只显示一行汇总，有 "Copy" |
+| RS-100 | gRPC 消息列表 "Latest" 徽章 / 错误横幅关闭 | GrpcQueryResult、GrpcError | 消息可展开，最新一条带 "Latest"；错误横幅可关闭 | 部分 | 状态行红/绿显示；无徽章与关闭 |
+| RS-101 | gRPC 状态码徽标 | GrpcStatusCode/index.js | 显示 gRPC 码 + 短语 | 部分 | 显示 "{code} {Code:?}    {ms} ms" |
+| RS-102 | 运行器入口 / 页面形态 | RequestTabPanel → RunnerResults/index.jsx | 运行器作为集合的一个 tab 页打开 | 部分 | app/chrome.rs "Run collection"（菜单与图标）打开 runner.rs 模态框 "Collection runner" |
+| RS-103 | 运行器 · 标题与请求统计 | RunnerResults/index.jsx | "Runner" + "You have {n} request(s) in this collection."；加载中显示 "(Loading...)" 和 "Requests in this collection are still loading." | 部分 | runner.rs 显示 "Collection runner"、环境/dotenv 行和说明文字，无统计 |
+| RS-104 | 运行器 · "Delay between requests (ms)" | RunnerResults/index.jsx | "Timings" 段，数字输入，占位符 "e.g. 5"；会保存到运行配置 | 缺失 | |
+| RS-105 | 运行器 · "Filters" 段 Include/Exclude Tags | IncludeExcludeTags/index.jsx、RunnerTags | 两列 "Include Tags" / "Exclude Tags"，按标签过滤请求 | 缺失 | |
+| RS-106 | TagPicker 输入与建议 | TagPicker/index.jsx | 占位符 "e.g. Production ready" / "e.g. Work in progress"；下拉建议可用上下键选择，Enter 添加 | 缺失 | |
+| RS-107 | TagPicker 校验信息 | IncludeExcludeTags/index.jsx | "Tag does not exist"、"Tag is already in the include list"、"Tag is already in the exclude list" | 缺失 | |
+| RS-108 | TagPicker 标签芯片删除 | TagPicker/index.jsx | 标签图标 + 名称 + X（"Remove {tag}"） | 缺失 | |
+| RS-109 | 运行器 · "Run {n} Request(s)" 按钮 | RunnerResults/index.jsx | 按选中项、延迟和标签运行；未选中或加载中时禁用 | 部分 | runner.rs "Run selected ({count})"，count 为 0 时禁用 |
+| RS-110 | 运行器 · 运行前 "Reset" | RunnerResults/index.jsx | 重置运行器状态和延迟 | 缺失 | |
+| RS-111 | 运行配置 · "{x} of {y} selected" | RunConfigurationPanel/index.jsx | 显示已选/可选数量 | 缺失 | |
+| RS-112 | 运行配置 · "Select All" / "Deselect All" | RunConfigurationPanel/index.jsx | 全选或全不选可运行的请求 | 缺失 | |
+| RS-113 | 运行配置 · "Reset"（"Reset selection and order"） | RunConfigurationPanel/index.jsx | 恢复默认顺序，并选中所有可运行请求 | 缺失 | |
+| RS-114 | 运行配置 · 拖拽排序 | RunConfigurationPanel/index.jsx | 拖动手柄调整运行顺序，上/下插入线；顺序会保存 | 缺失 | Rust 按树顺序运行 |
+| RS-115 | 运行配置 · 请求勾选框 | RunConfigurationPanel/index.jsx | 点击勾选；首次打开默认全选可运行项 | 部分 | runner.rs 有 Checkbox，默认全部不勾选 |
+| RS-116 | 运行配置 · 方法徽章 | RunConfigurationPanel/index.jsx | GET/POST…（长方法名截断为 3 字），GQL/WS/GRPC 着色 | 缺失 | |
+| RS-117 | 运行配置 · 名称 + 文件夹路径 | RunConfigurationPanel/index.jsx | 请求名，右侧灰色显示所在文件夹 | 部分 | 显示相对文件路径（截断，悬停看全称） |
+| RS-118 | 运行配置 · 不可运行项置灰 | RunConfigurationPanel/index.jsx | WS/gRPC 及被标签排除的请求禁用 | 部分 | WS/gRPC 禁用并显示 "Open in WebSocket"/"Open in gRPC"；无标签逻辑 |
+| RS-119 | 运行配置 · 加载/空状态 | RunConfigurationPanel/index.jsx | "Loading requests..." / "No requests found in this collection" | 缺失 | |
+| RS-120 | 运行配置持久化 | RunnerResults/index.jsx `updateRunnerConfiguration` | 按集合保存选中项、顺序和延迟，"Run Again" 复用 | 缺失 | |
+| RS-121 | 结果 · "Filter by:" 按钮组 | RunnerFilter/index.jsx | "All"/"Passed"/"Failed"/"Skipped" 带计数，同时过滤条目和条目内的测试行 | 缺失 | |
+| RS-122 | 结果 · 窄宽度过滤下拉 | RunnerFilter/index.jsx | 折叠为下拉（勾选标记 + 计数） | 缺失 | |
+| RS-123 | 结果 · "Cancel Execution" | RunnerResults/index.jsx | 运行中显示红色停止按钮，取消执行 | 部分 | runner.rs spinner + "Cancel run" |
+| RS-124 | 结果 · "Run Again" | RunnerResults/index.jsx | 结束后按保存的配置重跑 | 缺失 | 只能在同一列表再点 Run |
+| RS-125 | 结果 · 运行后 "Reset" | RunnerResults/index.jsx | 清空结果，回到配置页 | 缺失 | |
+| RS-126 | 结果 · 标签摘要 "Tags:" | RunnerResults/index.jsx | 显示本次 include（绿）/ exclude（灰）标签 | 缺失 | |
+| RS-127 | 结果 · 运行状态错误文本 | RunnerResults/index.jsx `runnerInfo.statusText` | 运行级错误红字显示 | 部分 | runner.rs `self.error` 红字（仅启动失败） |
+| RS-128 | 结果 · 条目行图标与名称 | RunnerResults/index.jsx | 通过/失败/跳过图标，名称着色，运行中显示旋转图标 | 部分 | 文字 "Done"/"Failed" 着色，spinner 是全局的 |
+| RS-129 | 结果 · 状态链接 "{status} - {statusText}" | RunnerResults/index.jsx | 点击在右侧打开该请求的响应详情 | 部分 | 显示 "· {status} · {ms} ms"，悬停显示日志，不可点击 |
+| RS-130 | 结果 · "(request failed)" 链接 | RunnerResults/index.jsx | 请求失败时显示，点击打开详情 | 部分 | 红色 "Error"，悬停显示错误 |
+| RS-131 | 结果 · 条目内错误信息 | RunnerResults/index.jsx | status 为 error 时在条目下显示错误 | 部分 | 只在悬停提示中 |
+| RS-132 | 结果 · 条目内测试列表 | RunnerResults/index.jsx | pre/post/tests/assertions 每行勾/叉 + 描述 + 错误 | 部分 | 只在悬停提示的纯文本日志里 |
+| RS-133 | 结果 · 条目匹配标签 "Tags:" | RunnerResults/index.jsx | 显示命中 include 的标签 | 缺失 | |
+| RS-134 | 结果 · 自动滚到底 | RunnerResults/index.jsx | 新结果时自动滚动；用户上滚后停止 | 缺失 | |
+| RS-135 | 结果 · 右侧占位 | RunnerResults/index.jsx | 外链图标 + "Click on the status code to view the response" | 缺失 | |
+| RS-136 | 结果详情 · 头部与关闭 | RunnerResults/index.jsx | 名称 + 状态图标 + X（"Close response view"） | 缺失 | |
+| RS-137 | 结果详情 · tab "Response"/"Headers"/"Timeline"/"Tests" + 状态/耗时/大小 | RunnerResults/ResponsePane/index.js | 与主响应面板相同的四个 tab 和徽标 | 缺失 | |
+| RS-138 | 结果详情 · Response（QueryResponse） | RunnerResults/ResponsePane/index.js | 带格式选择器和预览的响应体，禁用重发快捷键 | 缺失 | |
+| RS-139 | 结果详情 · RunnerTimeline | ResponsePane/RunnerTimeline | 主请求 + OAuth2 + 脚本请求，按时间倒序 | 缺失 | |
+| RS-140 | 结果详情 · 错误卡片/图标/跳过视图 | RunnerResults/ResponsePane/index.js | 复用 ResponseAlertsSection、ResponseErrorsIcon、SkippedRequest | 缺失 | |
+| RS-141 | 运行行为 · 失败后继续 | RunnerResults + runCollectionFolder | 测试失败后继续运行后续请求，可跳过（skipped） | 部分 | runner.rs 遇到请求错误或测试失败即停止（"Stops on a request error or failed test."） |
+| RS-142 | 文件夹运行弹窗 "Collection Runner" | Sidebar/.../RunCollectionItem/index.js | "Run"（"This will only run the requests in this folder."）与 "Recursive Run"（"This will run all the requests in this folder and all its subfolders."）说明 | 缺失 | Rust 只能运行整个集合 |
+| RS-143 | 文件夹运行 · 延迟与标签 | RunCollectionItem/index.js | "Delay between requests (ms)" 输入 + RunnerTags | 缺失 | |
+| RS-144 | 文件夹运行 · 按钮 | RunCollectionItem/index.js | "Cancel"、"Recursive Run"、"Run"；已有运行时改为 "View Run" | 缺失 | |
+| RS-145 | 文件夹运行 · 警告 | RunCollectionItem/index.js | "Requests in this folder are still loading."、"A Collection Run is already in progress." | 缺失 | |
+| RS-146 | Devtools · 显示/隐藏 | AppTitleBar/index.js | 标题栏按钮 "Show devtools" / "Hide devtools" | 缺失 | |
+| RS-147 | Devtools · 高度拖拽 | Devtools/index.js | 顶部 2px 拖拽条，高度 150px 到窗口 70% | 缺失 | |
+| RS-148 | Devtools · Tab "Console" | Devtools/Console/index.js | 全局脚本控制台日志 | 部分 | 只有单个请求的 console 输出，显示在 "Tests & log" 中 |
+| RS-149 | Devtools · Tab "Network" | Devtools/Console/index.js | 工作区内所有请求的网络列表 | 缺失 | |
+| RS-150 | Devtools · Tab "Performance" | Devtools/Performance/index.js | 进程资源监控 | 缺失 | |
+| RS-151 | Devtools · Tab "Terminal" | Devtools/Console/TerminalTab | 内置终端 | 缺失 | |
+| RS-152 | Devtools · 关闭 "Close console" | Devtools/Console/index.js | X 按钮关闭 devtools | 缺失 | |
+| RS-153 | Console · 日志条目 | Devtools/Console/index.js | 时间戳 HH:MM:SS.mmm、类型图标（log/info/warn/error）；对象参数用 JSON 树显示（Map/Set 特殊展示） | 部分 | 日志行为纯文本，无时间戳和类型 |
+| RS-154 | Console · 空状态 | Devtools/Console/index.js | "No logs to display" / "Logs will appear here as your application runs" | 缺失 | |
+| RS-155 | Console · 自动滚动 | Devtools/Console/index.js | 有新日志时滚到底部 | 缺失 | |
+| RS-156 | Console · "Filter by Type" 下拉 | Devtools/Console/FilterDropdown | 触发器提示 "Filter logs by type"，显示 "All" 或 "x/y"；每种类型一个勾选框（带计数）；"Hide All"/"Show All" | 缺失 | |
+| RS-157 | Console · 清空 "Clear all logs" | Devtools/Console/index.js | 垃圾桶按钮，清空日志 | 缺失 | |
+| RS-158 | Network · 请求表格列 | Devtools/Console/NetworkTab | "Method"/"Status"/"Domain"/"Path"/"Time"/"Duration"/"Size" | 缺失 | |
+| RS-159 | Network · 点击表头排序 | Devtools/Console/NetworkTab | 升序 → 降序 → 取消，带箭头，状态记忆 | 缺失 | |
+| RS-160 | Network · 列宽拖拽 | Devtools/Console/NetworkTab | 调整列宽，最小 60px，记忆 | 缺失 | |
+| RS-161 | Network · "Filter by Method" 下拉 | Devtools/Console/index.js | 提示 "Filter requests by method"，按方法勾选，"Hide All"/"Show All" | 缺失 | |
+| RS-162 | Network · "Clear all network requests" | Devtools/Console/index.js | 垃圾桶，清空网络请求和已存条目 | 缺失 | |
+| RS-163 | Network · 空状态 | Devtools/Console/NetworkTab | "No network requests" / "Requests will appear here as you make API calls" | 缺失 | |
+| RS-164 | Network · 请求详情面板 | Devtools/Console/RequestDetailsPanel | 点击行打开右侧 "Request Details (时间)"；可拖拽宽度并记忆；关闭 "Close details panel" | 缺失 | |
+| RS-165 | 请求详情 · tab "Request" | RequestDetailsPanel/index.js | "General"（"Request URL:"、"Request Method:"）、"Request Headers"（Name/Value 或 "No headers"）、"Request Body" | 缺失 | |
+| RS-166 | 请求详情 · tab "Response" | RequestDetailsPanel/index.js | "Response Headers"、"Response Body"（QueryResponse）或 "No response data" | 缺失 | |
+| RS-167 | 请求详情 · tab "Network" | RequestDetailsPanel/index.js | "Network Logs" 或 "No network logs available" | 缺失 | |
+| RS-168 | Performance · "System Resources" 卡片 | Devtools/Performance/index.js | "CPU Usage"、"Memory Usage"、"Uptime"、"Process ID"，按阈值着色 | 缺失 | |
+| RS-169 | Performance · 进程选择器 | Devtools/Performance/index.js | "Cumulative (All Processes)" 或 "PID {n} - {title} ({type})" | 缺失 | |
+| RS-170 | Terminal · 会话列表 | TerminalTab/index.js、SessionList.js | "Sessions" 列表，"Loading sessions..." / "No active sessions"，点击切换，可关闭会话 | 缺失 | |
+| RS-171 | Terminal · "New Terminal Session" | TerminalTab/index.js | + 按钮新建 shell 会话 | 缺失 | |
+| RS-172 | Terminal · 终端视图 | TerminalTab/index.js | xterm 交互终端；未选中时显示 "No terminal session selected" | 缺失 | |
+| RS-173 | Cookies · 状态栏 "Cookies" 按钮 | StatusBar/index.js | 饼干图标 + "Cookies"（aria "Open Cookies"），打开 Cookie 管理弹窗 | 缺失 | Rust 只有会话级 cookie jar；network/editor.rs:106 写着 "Saving resets cookies and session variables." |
+| RS-174 | Cookies · 弹窗与 "Search by domain" | Cookies/index.js | 标题 "Cookies"，按域名搜索 | 缺失 | |
+| RS-175 | Cookies · 头部 "Add Cookie" | Cookies/index.js | 打开 "Add Cookie" 弹窗 | 缺失 | |
+| RS-176 | Cookies · 空状态 | Cookies/index.js | "No cookies found" / "Add cookies to get started" + "Add Cookie"；搜索无结果时 "No search results" / "Try a different search term" | 缺失 | |
+| RS-177 | Cookies · 域名分组头 | Cookies/index.js | 域名 + "({n} cookie(s))"，右侧 + 添加 / 垃圾桶清空 | 缺失 | |
+| RS-178 | Cookies · Cookie 表格 | Cookies/index.js | 列 "Name"/"Value"/"Path"/"Expires"（无则 "Session"）/"Secure" ✓/"HTTP Only" ✓/"Actions"，单元格悬停显示全文 | 缺失 | |
+| RS-179 | Cookies · 行编辑 | Cookies/index.js | 铅笔图标，打开 "Modify Cookie" | 缺失 | |
+| RS-180 | Cookies · 行删除确认 | Cookies/index.js `DeleteCookieModal` | "Delete Cookie"、"Hold on.."、"Are you sure you want to delete the cookie {name}?"，"Close"/"Delete"；toast "Cookie deleted successfully" | 缺失 | |
+| RS-181 | Cookies · 清空域名确认 | Cookies/index.js `ClearDomainCookiesModal` | "Clear Domain Cookies"、"Are you sure you want to clear all cookies for the domain {domain}?"，"Close"/"Clear All"；toast "Domain cookies cleared successfully" | 缺失 | |
+| RS-182 | Cookie 编辑弹窗 · 标题与按钮 | Cookies/ModifyCookieModal | "Add Cookie" / "Modify Cookie"，"Cancel"/"Save"；toast "Cookie added successfully" / "Cookie modified successfully" | 缺失 | |
+| RS-183 | Cookie 编辑弹窗 · "Edit Raw" 开关 | Cookies/ModifyCookieModal | 切到 "Set-Cookie String" 文本框（占位符 "key=value; key2=value2"），与表单双向解析；无效时 "Please enter a valid cookie string" | 缺失 | |
+| RS-184 | Cookie 编辑弹窗 · 表单字段 | Cookies/ModifyCookieModal | "Domain*"、"Path"、"Key*"、"Value*"、"Expiration ({时区})"（datetime-local）、"Secure"、"HTTP Only"；字段校验错误 | 缺失 | |
+| RS-185 | Cookie 编辑弹窗 · 不可改字段提示 | Cookies/ModifyCookieModal | 编辑已有 cookie 时锁定 Key/Path/Domain，提示 "Key, Path, and Domain are immutable properties and cannot be modified for existing cookies" | 缺失 | |
+| RS-186 | 错误弹窗 IpcErrorModal | Errors/IpcErrorModal/index.js | 标题 "Error"，`<pre>` 显示错误；只能点 X 关闭（Esc 和点外部无效） | 部分 | app.rs 底部红色错误条 + "Dismiss" |
+| RS-187 | 错误弹窗 SaveFileErrorModal | Errors/SaveFileErrorModal/index.js | 标题 "Save File Error"，其余同上 | 部分 | 错误条显示 "Save failed — {error}" |
+| RS-188 | ErrorCapture 错误捕获 | ErrorCapture/index.js | React ErrorBoundary + 劫持 console.error，写入 debug errors（展示用的 Debug tab 已注释，无可见 UI） | 缺失 | 无对应；Rust 侧 panic 无捕获展示 |
+| RS-189 | Toast 通知 | react-hot-toast（多处） | 复制/下载/示例/cookie 等操作的成功与失败提示 | 缺失 | Rust 没有 toast 机制，只有底部错误条 |
+| RS-190 | 请求右键 "Create Example" | Sidebar/.../CollectionItemRow/index.jsx | 打开 CreateExampleModal，从空白创建示例，创建后以编辑模式打开 | 缺失 | 示例在 bruno_files 中有无往返保存需另查 |
+| RS-191 | CreateExampleModal | ResponseExample/CreateExampleModal | 标题 "Create Response Example"（存响应时为 "Save Response as Example"）；"Name" 必填（带错误）、"Description"；"Cancel"/"Create Example" | 缺失 | |
+| RS-192 | 存为示例后自动打开 | ResponseBookmark/index.js | 保存请求文件后在新 tab 打开示例；toast "Example \"{name}\" created successfully" | 缺失 | |
+| RS-193 | 侧边栏示例列表 | Sidebar/.../ExampleItem | 请求下可展开的示例子项，点击打开示例 tab | 缺失 | |
+| RS-194 | 示例右键 "Rename" | ExampleItem/index.js | "Rename Example" 弹窗；toast "Example renamed to \"{name}\"" | 缺失 | |
+| RS-195 | 示例右键 "Clone" | ExampleItem/index.js | 复制示例 | 缺失 | |
+| RS-196 | 示例右键 "Generate Code" | ExampleItem/index.js | 打开生成代码弹窗；无 URL 时提示 "URL is required" | 缺失 | |
+| RS-197 | 示例右键 "Delete" | ExampleItem/DeleteResponseExampleModal | "Delete Example" 确认，按钮 "Delete" | 缺失 | |
+| RS-198 | 示例页顶栏 · 标题与描述 | ResponseExampleTopBar/index.js | "{请求名} / {示例名}"；描述截断为两行，"View More"/"View Less" | 缺失 | |
+| RS-199 | 示例页顶栏 · "Generate Code" | ResponseExampleTopBar/index.js | 图标按钮，打开生成代码弹窗 | 缺失 | |
+| RS-200 | 示例页顶栏 · "Edit Example" | ResponseExampleTopBar/index.js | 进入编辑模式 | 缺失 | |
+| RS-201 | 示例页顶栏 · "Try" | ResponseExampleTopBar/index.js | 提示 "Open this example as a new request and send it"，发送中显示 loading；失败 toast | 缺失 | |
+| RS-202 | 示例编辑模式 · 名称/描述输入 | ResponseExampleTopBar/index.js | 占位符 "Enter example name" / "Enter example description" | 缺失 | |
+| RS-203 | 示例编辑模式 · "Cancel"/"Save" + Ctrl/Cmd+S | ResponseExampleTopBar、ResponseExample/index.js | 放弃或保存修改；有未保存改动时自动进入编辑模式 | 缺失 | |
+| RS-204 | 示例请求区 · URL 栏 | ResponseExampleRequestPane/ResponseExampleUrlBar | 方法 + URL，编辑模式可改 | 缺失 | |
+| RS-205 | 示例请求区 · Params 表 + "Bulk Edit" | ResponseExampleRequestPane/ResponseExampleParams | 查询参数表，可切换批量编辑 | 缺失 | |
+| RS-206 | 示例请求区 · Headers 表 + "Bulk Edit" | ResponseExampleRequestPane/ResponseExampleHeaders | 请求头表，可切换批量编辑 | 缺失 | |
+| RS-207 | 示例请求区 · Body（模式标签 + "Prettify"） | ResponseExampleBody、ResponseExampleBodyMode、FormUrlEncoded/Multipart/File 子组件 | 按 body 模式显示编辑器或表格；multipart 有 "Select File"；"Prettify" 美化 | 缺失 | |
+| RS-208 | 示例请求区 · 描述 | ResponseExampleRequestPane/ResponseExampleDescription | 示例描述的 Markdown 编辑/显示 | 缺失 | |
+| RS-209 | 示例响应区 · tab "Response"/"Headers"/"Try Result" | ResponseExampleResponsePane/index.js | 期望响应体、响应头；"Try" 之后多出 "Try Result" | 缺失 | |
+| RS-210 | 示例响应区 · 状态下拉 | ResponseExampleStatusInput/index.js | `<select>`："Select status" + "{code} {phrase}"，按状态着色 | 缺失 | |
+| RS-211 | 示例响应区 · 响应体编辑器 | ResponseExampleResponseContent/index.js | 按示例 body 类型显示/编辑内容 | 缺失 | |
+| RS-212 | 示例响应区 · 响应头表 | ResponseExampleResponseHeaders/index.js | "Key"/"Value" 列，"Bulk Edit" 切换 | 缺失 | |
+
+## Notes
+
+- **JS 里没有的功能**：任务描述提到的 "iterations"（迭代次数）和 "export results/report"（导出报告）在当前 JS RunnerResults 中都不存在，所以没有列行。只有 delay、tags、选择和排序、过滤、Run Again、Reset。如果要做，需要用户确认是否超出 JS 对等范围。
+- **egui 难点**：HTML 网页预览（RS-030）、PDF（RS-036）、音频和视频（RS-037/038）在 egui 里没有原生组件。需要用户决定：引入 webview/pdfium/媒体库，降级为"用系统默认程序打开"，或者直接不做。图片预览（RS-035）可以用 egui_extras 的 image loader。
+- **JSON 树预览（RS-031）和 Console 对象树（RS-153）**：需要自己写可折叠树组件。大 JSON 要做惰性展开，避免卡顿。
+- **JSONPath 过滤（RS-047）**：需要引入 JSONPath crate（比如 serde_json_path），而且要和 JS 用的 jsonpath-plus 语义对齐，否则同一个表达式结果不同。另外项目要求不联网安装，需确认依赖策略。
+- **Timeline、Devtools Network、网络日志（RS-087~094、RS-149~167）**：bruno_http 目前不记录请求时间线和 TLS/连接日志，要先改 http crate 埋点，再做 UI。
+- **Terminal tab（RS-170~172）**：需要 PTY 和终端仿真（如 portable-pty + vt100 渲染），工作量大。建议请用户决定是否纳入。Performance tab 需要进程采样（sysinfo crate）。
+- **Cookie 管理（RS-173~185）**：Rust 引擎有 cookie jar，但不持久化、也不暴露给 UI。需要决定：持久化格式是否与 JS（electron 侧 cookie 存储）兼容；session 与 runner 分离 jar 的现有行为是否保留。
+- **运行器行为差异（RS-141）**：Rust 遇到失败就停，JS 默认继续跑完。需要用户确认以哪个为准；如果对齐 JS，还要实现 skipped 状态。
+- **运行器形态（RS-102）**：Rust 是模态框，JS 是集合 tab 页，带左右分栏和结果详情。要完全复刻，需要改为页面形态并复用响应面板组件。
+- **Toast（RS-189）**：egui 没有内置 toast，需要实现简单的通知队列（或用 egui-notify），很多行的反馈文字依赖它。
+- **响应示例（RS-056、RS-190~212）**：整体缺失，范围很大，相当于又一个请求编辑器。还需要先确认 bruno_files 是否能读写 `example` 块而不丢数据；这一点没有在本清单中验证。
+- **WS/gRPC 响应面板（RS-095~101）**：这几行可能与 WS/gRPC 区域的清单重复，汇总时注意去重。
+- **快捷键**：Rust 的快捷键是写死的，JS 的键位可以自定义（Placeholder 文本会跟着变）。是否支持自定义键位需要用户决定。

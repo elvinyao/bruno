@@ -1,0 +1,362 @@
+# 08 · Misc 区域 UI 清单（JS → Rust Native 对照）
+
+范围：AI、API Spec、OpenAPI 同步、Mock Server、导入/导出/分享、集合格式与迁移 YML、文档、集合 App、打开集合模态框，以及其余未分配给其他组的顶层组件。JS 来源相对 packages/bruno-app/src/components（ui/、providers/、utils/ 另注）；Rust 位置相对 native/src。区域列方括号内为功能分组。
+
+| ID | 区域/元素 | JS 来源 | 行为 | Rust 现状 | Rust 位置/备注 |
+|---|---|---|---|---|---|
+| MS-001 | [打开集合模态框] Open collection 模态框 + 左侧菜单标题 "Open collection" | OpenCollectionModal/components/ModalShell, sidebar/ModalMenu | 统一入口：菜单分页面（Recents/Choose folder/Import file or URL/My computer/Git），Esc/背景点击关闭，记住上次页面 | 部分 | app.rs choose() 仅弹 rfd 原生选目录 "Open Bruno collection"；无模态框/分页 |
+| MS-002 | [打开集合模态框] 菜单项 "Recents" | sidebar/pages.js, RecentsPage | 列出最近在工作区添加/移除的集合，可勾选后打开 | 部分 | app/chrome.rs "My Workspace" 下拉列出 prefs.selections 中打开过的集合；无多选/时间 |
+| MS-003 | [打开集合模态框] Recents 主按钮 "Open a collection folder…" | RecentsPage, ChooseFolderHint | 跳到 Choose folder 并直接弹系统选目录 | 部分 | 等价于 "Open collection…"（rfd pick_folder） |
+| MS-004 | [打开集合模态框] Recents 空状态 "No Recent collections here.." + "Choose folder" + "Start with a sample collection" | RecentsPage | 无最近记录时提示，提供选目录/示例集合 | 缺失 |  |
+| MS-005 | [打开集合模态框] Recents 错误态 "Recents isn’t available" + "Try again" | RecentsPage | 读取失败时重试 | 缺失 |  |
+| MS-006 | [打开集合模态框] 菜单项 "Choose folder" 页（拖放区 "Drop Bruno collection folders here"） | ChooseFolderPage, components/DropZone | 拖入或选择文件夹，扫描其中含 opencollection.yml / bruno.json 的集合 | 部分 | 仅 rfd 单选目录；无拖放、无子目录扫描 |
+| MS-007 | [打开集合模态框] 链接 "choose folders" | ChooseFolderPage | 多选文件夹的系统对话框 | 部分 | rfd pick_folder 只能单选 |
+| MS-008 | [打开集合模态框] 空状态 "No collections found in this folder" | ChooseFolderPage, components/EmptyState | 所选目录无集合时提示 | 缺失 | native 打开非集合目录时走扫描错误 |
+| MS-009 | [打开集合模态框] 全局拖放覆盖层 "Drop to open" | components/DropOverlay | 模态框上拖入文件夹即打开 | 缺失 | egui 需处理 dropped_files |
+| MS-010 | [打开集合模态框] 菜单项 "Import file or URL"（标题 "Import"） | sidebar/pages.js, ImportPage | 导入外部格式集合的入口页 | 缺失 |  |
+| MS-011 | [打开集合模态框] 文本框 "Paste a URL or raw JSON/YAML" | ImportPage | 粘贴 URL 或原始 JSON/YAML，Enter 导入（Shift+Enter 换行），粘贴到空框自动导入 | 缺失 |  |
+| MS-012 | [打开集合模态框] 提示 "Enter to import" / 加载转圈 | ImportPage | 有内容时显示 Enter 提示，加载中只读 | 缺失 |  |
+| MS-013 | [打开集合模态框] ZIP URL 警告 "Bruno collection (.zip) from a URL · not supported yet…" | ImportPage | URL 指向 zip 时提示先下载再拖入 | 缺失 |  |
+| MS-014 | [打开集合模态框] 拖放区 "Drop anywhere to import"（Postman · Insomnia · OpenAPI · WSDL · OpenCollection · Bruno）+ 快捷键提示 | ImportPage, DropZone | 拖入导入文件 | 缺失 |  |
+| MS-015 | [打开集合模态框] 链接按钮 "select files" | ImportPage | 多选文件 (.json/.yaml/.yml/.wsdl/.zip/xml) | 缺失 |  |
+| MS-016 | [打开集合模态框] 外链 "Migrating from other tools?" | ImportPage | 打开导入文档网页 | 缺失 |  |
+| MS-017 | [打开集合模态框] 菜单分组 "Sources" / 菜单项 "My computer" | sidebar/pages.js, MyComputerPage | 扫描默认目录和工作区目录下所有集合 | 缺失 |  |
+| MS-018 | [打开集合模态框] My computer 副标题状态 + "Manage" 链接 | MyComputerPage/MyComputerSubtitle | 显示扫描状态/错误，跳到 Locations 子页 | 缺失 |  |
+| MS-019 | [打开集合模态框] 图标按钮 "Rescan locations" | MyComputerSubtitle | 重新扫描 | 缺失 |  |
+| MS-020 | [打开集合模态框] 横幅 "Showing collections from default and workspace folders" + "Manage locations" + Dismiss | MyComputerPage/SearchLocationsBanner | 引导添加搜索目录，可关闭 | 缺失 |  |
+| MS-021 | [打开集合模态框] My computer 主按钮 "Open a collection folder…" | MyComputerPage | 同 Recents | 部分 | 同 rfd 选目录 |
+| MS-022 | [打开集合模态框] My computer 错误态 "Collection discovery isn’t available" + "Try again" | MyComputerPage | 扫描失败重试 | 缺失 |  |
+| MS-023 | [打开集合模态框] My computer 空状态 "No collections found on this computer" + "Manage search locations" + "Import it" | MyComputerPage | 无结果时引导 | 缺失 |  |
+| MS-024 | [打开集合模态框] 子页 "Locations"：开关 "Search my whole computer" | LocationsPage | 尽力全盘搜索开关 | 缺失 |  |
+| MS-025 | [打开集合模态框] "Search locations" 列表 + 帮助图标 "What Bruno skips" | LocationsPage | 列出搜索目录，tooltip 说明跳过的目录 | 缺失 |  |
+| MS-026 | [打开集合模态框] 按钮 "Add folder" | LocationsPage | 添加搜索目录（系统对话框） | 缺失 |  |
+| MS-027 | [打开集合模态框] 行删除按钮 "Stop looking in {path}" | LocationsPage/LocationRow | 移除搜索目录 | 缺失 |  |
+| MS-028 | [打开集合模态框] 目录状态标签 Scanning… / No access / Not found / Not scanned | utils/search-locations.js | 每个搜索目录的扫描状态 | 缺失 |  |
+| MS-029 | [打开集合模态框] 菜单项 "Git"（标题 "Clone from Git"，tab "From Git repo URL"） | GitPage, GitPageTabs | 在模态框内克隆 Git 仓库集合 | 缺失 | 克隆表单本身归 Git 组；native 无克隆 |
+| MS-030 | [打开集合模态框] 集合列表搜索框 "Search collections" + "Clear search" | components/CollectionList | 过滤扫描到的集合 | 缺失 |  |
+| MS-031 | [打开集合模态框] 复选框 "Select all" + 每行复选框 "Select {name}" | CollectionList, CollectionListRow | 多选集合 | 缺失 |  |
+| MS-032 | [打开集合模态框] 行按钮 "Open"（aria "Open {name}"） | CollectionListRow | 直接打开单个集合 | 缺失 |  |
+| MS-033 | [打开集合模态框] 列表内 "Choose folder" 按钮 | CollectionList | 列表头/空态再选目录 | 部分 | rfd |
+| MS-034 | [打开集合模态框] 底栏 "Cancel" / "Open {n} collection(s)" | CollectionList | 批量打开所选集合 | 缺失 | native 一次只能打开一个集合 |
+| MS-035 | [打开集合模态框] 提示条 Note 动作 "Import it" / "Open workspace" / "Open as workspace" / "Add to search locations" + Dismiss | components/Note, ModalShell | 拖入的是导出文件/工作区/新目录时给出对应动作 | 缺失 |  |
+| MS-036 | [打开集合模态框] 页头 "Back" / "Close" 图标按钮 | components/PageHeader | 子页返回、关闭模态框 | 缺失 |  |
+| MS-037 | [打开集合模态框] 忙碌遮罩 "Opening…" + "Cancel" | components/BusyOverlay | 打开中可取消 | 部分 | native 扫描中禁用 UI（file_pending/scan），无取消按钮 |
+| MS-038 | [打开集合模态框] 快捷键 importCollection（Cmd/Ctrl+O 组合） | providers/Hotkeys/keyMappings.js, ModalShell | 直接打开 Import 页 | 缺失 |  |
+| MS-039 | [导入集合] "Import Collection" 模态框 | Sidebar/ImportCollectionLocation | 单个导入源解析后选择保存位置 | 缺失 |  |
+| MS-040 | [导入集合] 只读 "Name"（集合名） | ImportCollectionLocation | 显示从源文件解析出的集合名 | 缺失 |  |
+| MS-041 | [导入集合] "Location" 输入框 + 帮助 tooltip + "Browse" | ImportCollectionLocation | 选择保存目录（只读输入，点击即浏览） | 缺失 |  |
+| MS-042 | [导入集合] "Options" 菜单 → "Show file format" / "Hide file format" | Sidebar/ImportSettings/ImportOptionsMenu | 显示/隐藏文件格式选择 | 缺失 |  |
+| MS-043 | [导入集合] "File Format" 下拉：OpenCollection (YAML) / BRU Format (.bru) + 帮助 | ImportCollectionLocation | 选择导入后存储格式 | 缺失 |  |
+| MS-044 | [导入集合] "Folder arrangement" 下拉：Tags / Paths（OpenAPI） | ImportSettings/FolderArrangementOption | OpenAPI 导入按 tag 或路径分组 | 缺失 |  |
+| MS-045 | [导入集合] 开关 "Check for Spec Updates"（Swagger2 禁用并提示） | ImportSettings/CheckForSpecUpdatesOption | 导入后建立 OpenAPI 同步 | 缺失 |  |
+| MS-046 | [导入集合] 折叠区（Advanced）切换按钮 | ImportSettings/ImportAdvancedSection | 展开高级导入设置 | 缺失 |  |
+| MS-047 | [导入集合] "Naming requests" 下拉：Summary / OperationId / Description / Path | ImportSettings/RequestNameSourceOption | OpenAPI 请求命名来源 | 缺失 |  |
+| MS-048 | [导入集合] 开关 "Inherit authentication from collection folder" | ImportSettings/AuthPlacementOption | OpenAPI 认证放置方式 | 缺失 |  |
+| MS-049 | [导入集合] 开关 "Preserve scripts"（"Import Postman scripts without translating them."） | ImportCollectionLocation | Postman 导入时不翻译脚本 | 缺失 |  |
+| MS-050 | [导入集合] 按钮 "Import" / "Cancel" | ImportCollectionLocation | 执行导入；失败 toast "Failed to import the collection…" | 缺失 |  |
+| MS-051 | [导入集合] 导入源：Bruno 导出 JSON | utils/importers (bruno), ImportHandoff | 转换 Bruno JSON 导出 | 缺失 |  |
+| MS-052 | [导入集合] 导入源：Bruno 集合 ZIP | importCollectionFromZip | 解压 zip 集合 | 缺失 |  |
+| MS-053 | [导入集合] 导入源：Postman Collection v2.x | utils/importers postman | 转换 Postman 集合（含脚本翻译） | 缺失 |  |
+| MS-054 | [导入集合] 导入源：Insomnia | utils/importers insomnia | 转换 Insomnia 导出 | 缺失 |  |
+| MS-055 | [导入集合] 导入源：OpenAPI 3.x / Swagger 2.0（JSON/YAML/URL） | utils/importers openapi | 转换 OpenAPI 规范 | 缺失 |  |
+| MS-056 | [导入集合] 导入源：WSDL | utils/importers wsdl | 从 WSDL 生成 SOAP 请求 | 缺失 |  |
+| MS-057 | [导入集合] 导入源：OpenCollection 单文件 YAML | utils/importers opencollection | 导入单文件 YAML 集合 | 缺失 |  |
+| MS-058 | [导入集合] 导入源：工作区 ZIP | ImportHandoff → WorkspaceSidebar/ImportWorkspace | 识别为工作区包并转交工作区导入 | 缺失 | 工作区导入 UI 归 Workspace 组 |
+| MS-059 | [导入集合] "Bulk Import" 模态框（多文件） | Sidebar/BulkImportCollectionLocation | 一次导入多个集合及环境 | 缺失 |  |
+| MS-060 | [导入集合] Bulk：Collections 选择列表（搜索/全选/单选） | BulkImportCollectionLocation + SelectionList | 选择要导入的集合 | 缺失 |  |
+| MS-061 | [导入集合] Bulk：Environments 选择列表 | BulkImportCollectionLocation + SelectionList | 选择要导入的环境 | 缺失 |  |
+| MS-062 | [导入集合] Bulk："Environment Assignment" 单选 Global Environment / Duplicate Across Collections | BulkImportCollectionLocation | 环境导入为全局或复制到每个集合 | 缺失 |  |
+| MS-063 | [导入集合] Bulk：Location 输入 "Select a location to save the collection" + "Browse" | BulkImportCollectionLocation | 保存目录 | 缺失 |  |
+| MS-064 | [导入集合] Bulk："File Format" 下拉 | BulkImportCollectionLocation | 同单个导入 | 缺失 |  |
+| MS-065 | [导入集合] Bulk：折叠区 "OpenAPI Import configuration" | BulkImportCollectionLocation | 批量 OpenAPI 设置（分组/同步/命名/认证） | 缺失 |  |
+| MS-066 | [导入集合] Bulk：进度 "Importing Collections (n)" + 每行状态（加载/成功/失败）+ "(x/n failed)" | BulkImportCollectionLocation | 显示逐个导入结果 | 缺失 |  |
+| MS-067 | [导入集合] Bulk：行按钮 "See error" → "Error Details" 模态框 + "Copy" | BulkImportCollectionLocation | 查看/复制失败详情 | 缺失 |  |
+| MS-068 | [导入集合] Bulk：按钮 "Import" → "Close" | BulkImportCollectionLocation | 开始导入/完成关闭 | 缺失 |  |
+| MS-069 | [导入集合] "Install packages" 模态框（Postman 依赖报告） | Sidebar/PostmanPackageReport | 导入后列出脚本用到的 npm 包 | 缺失 |  |
+| MS-070 | [导入集合] "Packages used in scripts" 列表 + "Or install manually" + 复制命令按钮 | PostmanPackageReport | 显示并复制 npm install 命令 | 缺失 |  |
+| MS-071 | [导入集合] 按钮 Install / "Installing…" / "Done" + "Skip" | PostmanPackageReport | 在集合目录执行 npm install | 缺失 |  |
+| MS-072 | [导入集合] 按钮 "Switch to Developer Mode"（两处提示） | PostmanPackageReport | 切换脚本沙箱到开发者模式 | 缺失 | native 有 "Collection modules" 会话开关，但无此流程 |
+| MS-073 | [导入集合] "Not supported in Bruno" 包列表 | PostmanPackageReport | 列出不支持的模块 | 缺失 |  |
+| MS-074 | [导入集合] WelcomeModal 卡片 "Import Collection" | WelcomeModal/GetStartedStep | 首次启动入口 | 缺失 |  |
+| MS-075 | [导出 / 分享] "Share Collection" 模态框（入口：集合行菜单、集合 Overview、工作区集合列表） | ShareCollection | 选择导出格式 | 缺失 |  |
+| MS-076 | [导出 / 分享] OpenCollection 外链说明 | ShareCollection | 打开 opencollection.com | 缺失 |  |
+| MS-077 | [导出 / 分享] 格式卡片 "Bruno Collection (ZIP)" + "Recommended" 徽标 | ShareCollection | 导出为文件夹结构的 zip | 缺失 |  |
+| MS-078 | [导出 / 分享] 格式卡片 "Single File (YAML)" | ShareCollection | 导出为单个 OpenCollection yml | 缺失 |  |
+| MS-079 | [导出 / 分享] 格式卡片 "Postman"（"Export for Postman"） | ShareCollection | 选择后进入 Export to Postman | 缺失 |  |
+| MS-080 | [导出 / 分享] 不可导出提示 "Note: {types} requests in this collection will not be exported" | ShareCollection | Postman 不支持的请求类型（gRPC/WS 等）提示 | 缺失 |  |
+| MS-081 | [导出 / 分享] 按钮 "Proceed" / "Exporting..." | ShareCollection | 执行导出，toast 成功/失败 | 缺失 |  |
+| MS-082 | [导出 / 分享] "Export to Postman" 模态框 | ExportCollection/ExportToPostman | Postman 导出参数 | 缺失 |  |
+| MS-083 | [导出 / 分享] Export to Postman："Name" 输入 | ExportToPostman | 导出文件名 | 缺失 |  |
+| MS-084 | [导出 / 分享] Export to Postman："Location" 输入 + "Browse" | ExportToPostman | 导出目录 | 缺失 |  |
+| MS-085 | [导出 / 分享] Export to Postman：复选框 "Preserve scripts"（"Export Bruno scripts without translating them."） | ExportToPostman | 不翻译脚本 | 缺失 |  |
+| MS-086 | [导出 / 分享] Export to Postman：Options 下拉 "Show Advanced Options" / "Hide Advanced Options" | ExportToPostman | 切换高级选项 | 缺失 |  |
+| MS-087 | [导出 / 分享] Export to Postman：确认 "Export" / 文件存在时 "Replace" | ExportToPostman | 写出文件或覆盖 | 缺失 |  |
+| MS-088 | [导出 / 分享] "Generate Documentation" 模态框 | Sidebar/Collections/Collection/GenerateDocumentation | 生成集合 HTML 文档 | 缺失 |  |
+| MS-089 | [导出 / 分享] 文档生成：折叠 "Advanced" | GenerateDocumentation/Advanced | 展开高级选项 | 缺失 |  |
+| MS-090 | [导出 / 分享] 文档生成："Requests to include" 单选 All requests / Filter by Tags + tooltip | GenerateDocumentation/Advanced | 按标签过滤请求 | 缺失 |  |
+| MS-091 | [导出 / 分享] 文档生成：Include Tags / Exclude Tags 输入 | IncludeExcludeTags（复用） | 标签过滤 | 缺失 |  |
+| MS-092 | [导出 / 分享] 文档生成："Include Git repo URL" 开关 "Show" | GenerateDocumentation/Advanced | 文档中加入仓库链接 | 缺失 |  |
+| MS-093 | [导出 / 分享] 文档生成：环境选择列表 + "Select All" | GenerateDocumentation/EnvironmentSelectionList | 选择要包含的环境 | 缺失 |  |
+| MS-094 | [导出 / 分享] 文档生成：按钮 "Generate" / "Loading..." / "Cancel"；集合丢失时 "Close" | GenerateDocumentation | 生成 HTML，toast 结果 | 缺失 |  |
+| MS-095 | [集合文件格式 / 迁移到 YML] 读取 .yml（opencollection.yml）与 .bru 集合 | app.rs is_yaml_collection, workspace.rs | 两种格式都能打开、浏览、编辑 | 已有 | native/src/app.rs:902, workspace.rs |
+| MS-096 | [集合文件格式 / 迁移到 YML] 新建请求按集合格式选择扩展名 | app.rs:622, grpc/mod.rs:213, env_editor.rs | 保存新请求/环境时 yml 或 bru 跟随集合 | 已有 |  |
+| MS-097 | [集合文件格式 / 迁移到 YML] 新建集合 "File Format" 下拉（Options 内） | Sidebar/CreateCollection | 新建集合时选 yml / bru | 缺失 | native 无新建集合 |
+| MS-098 | [集合文件格式 / 迁移到 YML] 另存临时请求时新建集合的 "File Format" 下拉 | SaveTransientRequest | 同上 | 缺失 |  |
+| MS-099 | [集合文件格式 / 迁移到 YML] 头部药丸按钮 "Migrate to YML" + Dismiss（入口） | RequestTabs/CollectionHeader | bru 集合显示迁移入口，可永久关闭 | 缺失 | 入口在 CollectionHeader |
+| MS-100 | [集合文件格式 / 迁移到 YML] "Migrate to YML format" 模态框 + "What will happen" 说明 | MigrateCollectionToYmlModal | 说明转换内容 | 缺失 |  |
+| MS-101 | [集合文件格式 / 迁移到 YML] 加载中提示 "Waiting for the collection to finish loading…" | MigrateCollectionToYmlModal | 集合未加载完禁止迁移 | 缺失 |  |
+| MS-102 | [集合文件格式 / 迁移到 YML] "Backup" 区 + 按钮 "Export Collection" / "Exporting…" | MigrateCollectionToYmlModal | 迁移前导出 zip 备份 | 缺失 |  |
+| MS-103 | [集合文件格式 / 迁移到 YML] 按钮 "Migrate" / 运行中 "Cancel" / "Cancelling…" + 进度条 | MigrateCollectionToYmlModal | 执行/取消迁移（取消会回滚） | 缺失 |  |
+| MS-104 | [集合文件格式 / 迁移到 YML] "Unsaved changes" 模态框（"Hold on.."） | MigrateCollectionToYmlModal | 迁移前存在未保存草稿时拦截 | 部分 | native 有通用 "Discard unsaved changes?"（Keep editing/Discard），但无迁移流程 |
+| MS-105 | [集合文件格式 / 迁移到 YML] 未保存临时请求列表 + 行按钮 "Save" | MigrateCollectionToYmlModal | 临时请求需逐个保存 | 缺失 |  |
+| MS-106 | [集合文件格式 / 迁移到 YML] 按钮 "Discard All" / "Back" / "Save and Migrate" / "Save All and Migrate" / "Saving…" | MigrateCollectionToYmlModal | 处理草稿后继续迁移 | 缺失 |  |
+| MS-107 | [文档] 集合文档预览（Markdown 渲染） | Documentation/DocsEditor, MarkDown, ui/RichTextEditor | tiptap 只读渲染 GFM（标题/列表/表格/代码块/任务列表/链接/HTML） | 部分 | app/collection.rs documentation() 仅支持 #/## 标题、"- " 列表、普通行 |
+| MS-108 | [文档] 请求级 Docs 标签页 | Documentation（RequestPane docs tab） | 每个请求的文档查看/编辑 | 缺失 | editor.rs sections 无 Docs |
+| MS-109 | [文档] 文件夹 Docs | Documentation（FolderSettings） | 文件夹文档 | 缺失 |  |
+| MS-110 | [文档] 按钮 "Edit" / "Preview" 切换 | Documentation/DocsAction | 进入/退出编辑 | 部分 | 集合 Overview 有 "Edit documentation" 链接与 "Preview" 链接（settings.rs） |
+| MS-111 | [文档] 双击预览进入编辑 | DocsEditor handleDoubleClick, MarkDown onDoubleClick | 双击文档区域开始编辑 | 缺失 |  |
+| MS-112 | [文档] 模式切换 "Rich Text" / "Markdown" | components/ModeSwitch | 富文本与源码切换 | 部分 | 只有 Markdown 源码编辑（editor::code "Markdown"） |
+| MS-113 | [文档] Markdown 源码编辑器（gfm 模式 CodeMirror） | DocsEditor CodeEditor | 编辑 Markdown 源码 | 部分 | egui 多行 TextEdit，无语法高亮 |
+| MS-114 | [文档] 保存 Ctrl/Cmd+S | DocsEditor editorProps | 编辑器内保存 | 已有 | settings.rs consume_key(COMMAND,S) |
+| MS-115 | [文档] 工具栏 标题下拉 Normal / Heading 1–6 | ui/RichTextEditor/utils/editorToolbarConfig.js | 设置段落级别 | 缺失 |  |
+| MS-116 | [文档] 工具栏 "Bold" | editorToolbarConfig | 加粗 | 缺失 |  |
+| MS-117 | [文档] 工具栏 "Italic" | editorToolbarConfig | 斜体 | 缺失 |  |
+| MS-118 | [文档] 工具栏 "Strikethrough" | editorToolbarConfig | 删除线 | 缺失 |  |
+| MS-119 | [文档] 工具栏 "Link" | editorToolbarConfig | 插入/编辑链接 | 缺失 |  |
+| MS-120 | [文档] 工具栏 "Bullet list" | editorToolbarConfig | 无序列表 | 缺失 |  |
+| MS-121 | [文档] 工具栏 "Numbered list" | editorToolbarConfig | 有序列表 | 缺失 |  |
+| MS-122 | [文档] 工具栏 "Task list" | editorToolbarConfig | 任务列表（预览中复选框可点） | 缺失 |  |
+| MS-123 | [文档] 工具栏 "Table" | editorToolbarConfig | 插入 3x3 表格 | 缺失 |  |
+| MS-124 | [文档] 工具栏 "Inline code" | editorToolbarConfig | 行内代码 | 缺失 |  |
+| MS-125 | [文档] 工具栏 "Code block" | editorToolbarConfig | 代码块 | 缺失 |  |
+| MS-126 | [文档] 工具栏 "Quote" | editorToolbarConfig | 引用 | 缺失 |  |
+| MS-127 | [文档] 工具栏 "Undo" / "Redo" | editorToolbarConfig | 撤销/重做 | 缺失 | egui TextEdit 自带撤销，但无按钮 |
+| MS-128 | [文档] 工具栏溢出 "More formatting options" | EditorToolbar, useToolbarOverflow | 窄宽度时收纳按钮 | 缺失 |  |
+| MS-129 | [文档] 表格菜单 "Table options"：Delete table / Add row above / Add row below / Delete row / Add column left / Add column right / Delete column | ui/RichTextEditor/components/EditorTableMenu | 表格增删行列 | 缺失 |  |
+| MS-130 | [文档] 链接悬浮卡（打开 URL、编辑、取消链接、复制） | EditorLinkPopover | 悬停链接时的操作 | 缺失 |  |
+| MS-131 | [文档] 链接编辑弹窗 "Text"（"Text to display"）/ "URL"（"https://example.com"） | EditorLinkEditPopover | 编辑链接文本与地址 | 缺失 |  |
+| MS-132 | [文档] 代码块 "Copy code" 按钮 + 语言标签 | extensions/EditorCodeBlock | 复制代码块 | 缺失 |  |
+| MS-133 | [文档] 空文档占位 | Documentation | 无文档时的空状态 | 部分 | native "No collection documentation yet." |
+| MS-134 | [Changelog / Deprecation] Changelog 特殊标签页（升级后自动打开） | ChangelogTab, providers/App/useChangelogOnUpdate | 渲染内置 CHANGELOG.md，链接可跳到 Preferences | 缺失 |  |
+| MS-135 | [Changelog / Deprecation] DeprecationWarning 横幅（"… will be removed in v3.0.0" + "this post" + support 邮箱） | DeprecationWarning | 弃用功能提示 | 缺失 | JS 当前无引用，可低优先 |
+| MS-136 | [文件模式 / 文件选择器 / 通用小组件] 文件视图模式按钮 "File view"（入口） | RequestTabs/CollectionHeader | 切换集合到原始文件编辑模式 | 缺失 | 入口在 CollectionHeader |
+| MS-137 | [文件模式 / 文件选择器 / 通用小组件] FileEditor 原始文件编辑器（js/json/text） | FileEditor, FileEditor/CodeEditor | 直接编辑集合中的非请求文件 | 缺失 |  |
+| MS-138 | [文件模式 / 文件选择器 / 通用小组件] FileEditor 保存图标（软盘，有改动时高亮）+ Ctrl+S | FileEditor | 保存文件 | 缺失 |  |
+| MS-139 | [文件模式 / 文件选择器 / 通用小组件] FilePickerEditor 按钮 "Select File" / "Select Files"（label/icon/labelAndIcon） | FilePickerEditor | 选择单个/多个文件（相对集合路径） | 部分 | uploads/editor.rs "Choose…" + "File path" 输入 |
+| MS-140 | [文件模式 / 文件选择器 / 通用小组件] 已选文件显示（文件名 / "{n} file(s) selected"）+ 点击重新选择 | FilePickerEditor | 显示已选文件 | 部分 | native 显示路径与 "Not authorized" |
+| MS-141 | [文件模式 / 文件选择器 / 通用小组件] 清除按钮 "Remove file" | FilePickerEditor | 清空选择 | 部分 | native 行删除 "×"/"Revoke" |
+| MS-142 | [文件模式 / 文件选择器 / 通用小组件] 缺失文件警告图标 + tooltip "The file above is not in the given directory, please upload it again." | FilePickerEditor | 文件不存在时警告 | 缺失 |  |
+| MS-143 | [文件模式 / 文件选择器 / 通用小组件] TagPicker 标签输入（回车添加） | TagPicker | 输入标签 | 缺失 |  |
+| MS-144 | [文件模式 / 文件选择器 / 通用小组件] TagPicker 建议下拉（↑↓ 选择） | TagPicker | 已有标签自动补全 | 缺失 |  |
+| MS-145 | [文件模式 / 文件选择器 / 通用小组件] TagPicker 标签 chip 删除 "Remove {tag}" | TagPicker | 移除标签 | 缺失 |  |
+| MS-146 | [文件模式 / 文件选择器 / 通用小组件] SelectionList 搜索框 "Search {title}" | SelectionList | 过滤列表项 | 缺失 |  |
+| MS-147 | [文件模式 / 文件选择器 / 通用小组件] SelectionList "Select all"（含半选）+ 项复选框 | SelectionList, SelectionFooter | 批量勾选 | 缺失 |  |
+| MS-148 | [文件模式 / 文件选择器 / 通用小组件] TypeToConfirmDeleteModal：说明 + 名称/路径卡片 + 警告文字 | TypeToConfirmDeleteModal | 删除集合/工作区文件夹前确认 | 缺失 | native 仅环境删除有简单确认（env_editor.rs） |
+| MS-149 | [文件模式 / 文件选择器 / 通用小组件] TypeToConfirmDeleteModal：输入框 "Type delete to confirm" | TypeToConfirmDeleteModal | 输入 delete 才能启用删除 | 缺失 |  |
+| MS-150 | [文件模式 / 文件选择器 / 通用小组件] TypeToConfirmDeleteModal：按钮 "Delete" / "Deleting..." / "Cancel" | TypeToConfirmDeleteModal | 执行删除 | 缺失 |  |
+| MS-151 | [文件模式 / 文件选择器 / 通用小组件] SkippedPathsWarning 文本 "{n} … were skipped because their config could not be read." | SkippedPathsWarning | 扫描/克隆时跳过损坏集合的警告 | 缺失 |  |
+| MS-152 | [文件模式 / 文件选择器 / 通用小组件] SkippedPathsWarning 按钮 "View Details" / "Hide Details" + 路径列表 | SkippedPathsWarning | 展开跳过的路径 | 缺失 |  |
+| MS-153 | [集合 App] 视图切换按钮 "Request view" / "App view"（入口） | RequestTabs/CollectionHeader | 请求与 App 视图切换 | 缺失 | 入口在 CollectionHeader |
+| MS-154 | [集合 App] "New App" 模态框："Name" 输入 + "Create" | Sidebar/NewApp | 新建 App 文件 | 缺失 |  |
+| MS-155 | [集合 App] App 工具栏标题 "App - {name}" | CollectionApp | 显示当前 App | 缺失 |  |
+| MS-156 | [集合 App] 切换按钮 "Code" / "Preview" | CollectionApp | 编辑 HTML/JS 与预览 | 缺失 |  |
+| MS-157 | [集合 App] App 代码编辑器（htmlmixed）+ 保存 | CollectionApp CodeEditor | 编辑 App 源码 | 缺失 |  |
+| MS-158 | [集合 App] App 预览 webview | AppWebviewPane | 在 webview 中渲染 App | 缺失 | 需要 webview |
+| MS-159 | [集合 App] 加载/错误态 "Loading app…" / "App failed to load" | AppWebviewPane, EmptyAppState | 加载提示 | 缺失 |  |
+| MS-160 | [集合 App] 空状态 "Add app code" / "Learn more" | EmptyAppState | 无代码时引导 | 缺失 |  |
+| MS-161 | [集合 App] bru.ctx 桥（listRequests / runRequest / submitRequest / variables / response / tests 事件） | CollectionApp | App 内调用请求与变量 | 缺失 |  |
+| MS-162 | [集合 App] 后台保活（切换标签不销毁 webview） | AppPreviewKeepAlive | 保持 App 状态 | 缺失 |  |
+| MS-163 | [AI 助手] AIAssist 触发按钮（标题随类型：Generate Tests / Generate Pre-Request Script / Generate Post-Response Script / Generate Documentation / Generate App） | AIAssist | 打开生成弹窗；需 Preferences 开启 AI | 缺失 | cloud/AI |
+| MS-164 | [AI 助手] AIAssist 输入框 "Describe what you want to generate..." | AIAssist | 输入提示词，Enter 生成、Shift+Enter 换行 | 缺失 | cloud/AI |
+| MS-165 | [AI 助手] AIAssist 建议 chip（tests: Status 200/JSON body/Headers/Response time；pre-request: Auth header/Timestamp/Random ID；post-response: Save token/Save id/Log response；docs: Overview/Request/Examples/Errors；app: Send button/Form for body/Response viewer/Test results/Request list/Dashboard/Form runner/Variables panel） | AIAssist SUGGESTIONS | 一键用预设提示词生成 | 缺失 | cloud/AI |
+| MS-166 | [AI 助手] AIAssist 按钮 "Generate" / "Generating..." / "Stop" | AIAssist | 流式生成与中止 | 缺失 | cloud/AI |
+| MS-167 | [AI 助手] AIAssist 预览 "Preview · replaces current …" + "Back" + "Apply" | AIAssist | 预览后替换当前脚本/文档/App | 缺失 | cloud/AI |
+| MS-168 | [AI 助手] AIAssist 关闭按钮 "Close" | AIAssist | 关闭弹窗 | 缺失 | cloud/AI |
+| MS-169 | [AI 助手] SettingsAiAssist（集合/文件夹设置的 Script、Tests、Docs 标签中挂载） | SettingsAiAssist | 按当前标签决定生成类型并写回 | 缺失 | cloud/AI |
+| MS-170 | [AI 助手] 头部按钮 "AI Assistant"（入口） | RequestTabs/CollectionHeader | 打开/关闭 AI 侧栏 | 缺失 | cloud/AI；入口在 CollectionHeader |
+| MS-171 | [AI 助手] AI 侧栏拖拽宽度 "Resize AI sidebar" | AiChatSidebar | 调整宽度 | 缺失 | cloud/AI |
+| MS-172 | [AI 助手] 侧栏头 "AI Assistant" + "Close" | AiChatSidebar | 关闭侧栏 | 缺失 | cloud/AI |
+| MS-173 | [AI 助手] 会话切换下拉 "Switch chat"（"{method} · {name}"） | AiChatSidebar | 在各请求会话间切换 | 缺失 | cloud/AI |
+| MS-174 | [AI 助手] 按钮 "New Session" | AiChatSidebar | 新建会话 | 缺失 | cloud/AI |
+| MS-175 | [AI 助手] 按钮 "History" + 历史弹层（"No past conversations"、点击恢复、"Delete conversation"） | AiChatSidebar | 管理历史会话 | 缺失 | cloud/AI |
+| MS-176 | [AI 助手] 按钮 "Open in new window" / "Dock to sidebar" + 弹出窗口 "AI Assistant" | AiChatSidebar, Popout, PopoutWindow | 侧栏弹出为独立窗口 | 缺失 | cloud/AI；egui 需多视口 |
+| MS-177 | [AI 助手] 空状态 "Ask me to generate or modify code, tests, scripts, and docs." + "Try asking:" 建议 chip（按 App/Tests/Script/Docs 类型） | AiChatSidebar, constants.js | 点选预设提问 | 缺失 | cloud/AI |
+| MS-178 | [AI 助手] 消息流（用户/助手、"Thinking…"、"Working…"、"Cancelled"、错误块） | AiChatSidebar | 展示对话与状态 | 缺失 | cloud/AI |
+| MS-179 | [AI 助手] 处理阶段指示 Sending request / AI is thinking / Generating response / Preparing changes | AiChatSidebar constants | 显示进度阶段 | 缺失 | cloud/AI |
+| MS-180 | [AI 助手] 助手代码块 "Copy" | AiChatSidebar/AssistantCodeBlock | 复制代码 | 缺失 | cloud/AI |
+| MS-181 | [AI 助手] DiffView "Dismiss changes" / "Apply changes" | AiChatSidebar/DiffView | 拒绝/应用 AI 改动 | 缺失 | cloud/AI |
+| MS-182 | [AI 助手] DiffView "Expand up" / "Expand down" + "Show (n)" / "Hide" | AiChatSidebar/DiffView | 展开上下文与折叠 diff | 缺失 | cloud/AI |
+| MS-183 | [AI 助手] 无模型提示 "No AI models available. Configure a provider and enable models in Preferences > AI." | AiChatSidebar | 未配置时提示 | 缺失 | cloud/AI |
+| MS-184 | [AI 助手] 输入框（占位随类型，如 "Describe the tests you want..." / "Ask to modify or add tests..."） | AiChatSidebar PLACEHOLDER_BY_TYPE | 输入提问 | 缺失 | cloud/AI |
+| MS-185 | [AI 助手] 模型选择下拉（Default: Auto + 各 provider 分组，显示 Responses API/倍率） | AiChatSidebar modelMenuItems | 选择模型 | 缺失 | cloud/AI |
+| MS-186 | [AI 助手] 按钮 "Send" / "Stop" | AiChatSidebar | 发送（Enter）或中止 | 缺失 | cloud/AI |
+| MS-187 | [API Spec] 侧栏分区 "API Specs" + "+" 菜单 "Add new API Spec" | Sidebar/Sections/ApiSpecsSection | 分区入口 | 缺失 |  |
+| MS-188 | [API Spec] 菜单项 "Create API Spec" | ApiSpecsSection | 打开创建模态框 | 缺失 |  |
+| MS-189 | [API Spec] 菜单项 "Open API Spec" | ApiSpecsSection | 打开已有规范文件 | 缺失 |  |
+| MS-190 | [API Spec] 空状态 "No API Specs found." + "Open" 链接 | Sidebar/ApiSpecs | 无规范时引导 | 缺失 |  |
+| MS-191 | [API Spec] 规范行（点击打开 API Spec 标签） | Sidebar/ApiSpecs/ApiSpecItem | 打开规范；非法文件 toast | 缺失 |  |
+| MS-192 | [API Spec] 行菜单 "Generate Collection" | ApiSpecItem/getApiSpecMenuItems | 从规范生成集合（走导入流程） | 缺失 |  |
+| MS-193 | [API Spec] 行菜单 "Create Mock Server" | getApiSpecMenuItems | 基于规范建 Mock | 缺失 |  |
+| MS-194 | [API Spec] 行菜单 "Clone" → "Clone API Spec" 模态框（Name、Clone） | CloneApiSpec | 复制规范 | 缺失 |  |
+| MS-195 | [API Spec] 行菜单 "Rename" → "Rename API Spec" 模态框（Name、Rename） | RenameApiSpec | 重命名 | 缺失 |  |
+| MS-196 | [API Spec] 行菜单 "Reveal in Finder / Show in Folder" | getRevealInFolderLabel | 在文件管理器中显示 | 缺失 |  |
+| MS-197 | [API Spec] 行菜单 "Remove" → "Remove API Spec" 确认 | RemoveApiSpec | 从工作区移除 | 缺失 |  |
+| MS-198 | [API Spec] 行菜单 "Delete" → "Delete API Spec" 确认 | DeleteApiSpec | 删除文件 | 缺失 |  |
+| MS-199 | [API Spec] "Create API Spec" 模态框："Source" 单选 Blank Spec / Bruno Collection / Spec URL | Sidebar/ApiSpecs/CreateApiSpec | 选择规范来源 | 缺失 |  |
+| MS-200 | [API Spec] Create：集合来源分段 From workspace / From filesystem | CreateApiSpec/CollectionSourceFields | 选择集合来源 | 缺失 |  |
+| MS-201 | [API Spec] Create：下拉 "Choose a collection" | CollectionSourceFields | 选工作区集合 | 缺失 |  |
+| MS-202 | [API Spec] Create：输入 "Select collection folder" + "Browse" | CollectionSourceFields | 选磁盘集合目录 | 缺失 |  |
+| MS-203 | [API Spec] Create："Environment" 下拉 | CollectionSourceFields | 生成时使用的环境 | 缺失 |  |
+| MS-204 | [API Spec] Create：URL 输入 "https://api.example.com/openapi.json" | CreateApiSpec/UrlSourceField | 从 URL 拉取规范 | 缺失 |  |
+| MS-205 | [API Spec] Create："Name" 输入 + "Location" + "Browse" | CreateApiSpec, SpecLocationField | 规范名与存放目录 | 缺失 |  |
+| MS-206 | [API Spec] Create：警告横幅 + 按钮 "Create" | ApiSpecWarnings, CreateApiSpec | 创建；跳过文件提示 | 缺失 |  |
+| MS-207 | [API Spec] API Spec 标签页：YAML 代码编辑器 | ApiSpecTab, ApiSpecPanel/SpecViewer | 编辑规范源码 | 缺失 |  |
+| MS-208 | [API Spec] API Spec 标签页：保存图标（软盘） | SpecViewer | 保存规范 | 缺失 |  |
+| MS-209 | [API Spec] API Spec 标签页：可拖拽分隔条 | SpecViewer dragbar | 调整左右宽度（按标签记忆） | 缺失 |  |
+| MS-210 | [API Spec] API Spec 标签页：Swagger UI 预览（含 "Generating preview…"、解析错误、超时） | ApiSpecPanel/Renderers/Swagger | 右侧渲染交互文档 | 缺失 | 需要 HTML 渲染/webview |
+| MS-211 | [API Spec] Swagger 预览 "Try it out" 请求体序列化（File upload / Multipart form data 等） | Renderers/Swagger/serializeBody.js | 预览中发请求 | 缺失 |  |
+| MS-212 | [API Spec] 加载态 "Loading API spec..." | ApiSpecTab | 加载中 | 缺失 |  |
+| MS-213 | [API Spec] OpenAPI 规范只读标签页（"Loading spec..."、"No spec file found. Sync your collection first."、"Showing spec file from {url}."） | OpenAPISpecTab | 查看同步集合的规范文件，本地缺失时远程获取 | 缺失 |  |
+| MS-214 | [OpenAPI 同步] 入口：头部 "OpenAPI" 图标 / 设置菜单项 "OpenAPI" | RequestTabs/CollectionHeader | 打开同步标签 | 缺失 | 入口在 CollectionHeader |
+| MS-215 | [OpenAPI 同步] 连接页 "Connect to OpenAPI Spec" + 说明 | OpenAPISyncTab/ConnectSpecForm | 未配置时显示 | 缺失 |  |
+| MS-216 | [OpenAPI 同步] 来源标签 Workspace / URL / File | OpenAPISyncTab/SpecSourcePicker | 选择规范来源方式 | 缺失 |  |
+| MS-217 | [OpenAPI 同步] URL 输入 "https://api.example.com/openapi.json" | SpecSourcePicker | 规范 URL | 缺失 |  |
+| MS-218 | [OpenAPI 同步] 文件选择按钮 | SpecSourcePicker/SpecFilePicker | 选本地规范文件 | 缺失 |  |
+| MS-219 | [OpenAPI 同步] 工作区规范下拉 | SpecSourcePicker/WorkspaceSpecSelect | 选工作区 API Spec | 缺失 |  |
+| MS-220 | [OpenAPI 同步] 按钮 "Connect" | ConnectSpecForm | 建立同步，toast "OpenAPI sync connected" | 缺失 |  |
+| MS-221 | [OpenAPI 同步] 同步页标签 "Overview" / "Collection Changes"(计数) / "Spec Updates"(计数) | OpenAPISyncTab | 切换视图 | 缺失 |  |
+| MS-222 | [OpenAPI 同步] 头部：来源 URL/路径 + 复制按钮 "Copy URL"/"Copy path" + "Reveal in file manager" | OpenAPISyncHeader | 查看/复制来源 | 缺失 |  |
+| MS-223 | [OpenAPI 同步] 头部：按钮 "Check for updates" | OpenAPISyncHeader | 立即检查远端规范 | 缺失 |  |
+| MS-224 | [OpenAPI 同步] 头部：按钮 "View spec" | OpenAPISyncHeader | 打开只读规范标签 | 缺失 |  |
+| MS-225 | [OpenAPI 同步] 头部：更多菜单 "Edit connection settings" / "Disconnect Sync" | OpenAPISyncHeader | 设置或断开 | 缺失 |  |
+| MS-226 | [OpenAPI 同步] 头部状态 "Collection is up to date with the spec" / "…is not up to date…" + "Linked Collection:" | OpenAPISyncHeader | 同步状态 | 缺失 |  |
+| MS-227 | [OpenAPI 同步] Overview 摘要卡片 Total in Collection / In Sync with Spec / Changed in Collection / Spec Updates Pending（可点击跳转 + Help） | OverviewSection | 端点统计 | 缺失 |  |
+| MS-228 | [OpenAPI 同步] Overview 按钮 "View Collection Changes" / "Review and Sync Collection" / "Go to Spec Updates" / "Update connection settings" | OverviewSection | 按状态引导下一步 | 缺失 |  |
+| MS-229 | [OpenAPI 同步] Overview "Last Synced Spec Details"（Spec Version、Endpoints in Spec、Last Synced At、Folder Grouping、Request Naming、Auth Placement） | OverviewSection | 上次同步信息 | 缺失 |  |
+| MS-230 | [OpenAPI 同步] Collection Changes：分区 Modified / Deleted / Added in Collection（可展开端点行 + 可视化 diff） | CollectionStatusSection, EndpointChangeSection | 本地相对规范的变更 | 缺失 |  |
+| MS-231 | [OpenAPI 同步] Collection Changes：行按钮 "Open" / "Reset" / "Restore" / "Delete" | CollectionStatusSection | 逐端点处理 | 缺失 |  |
+| MS-232 | [OpenAPI 同步] Collection Changes：批量 "Reset All" / "Restore All" / "Delete All" / "Revert All to Spec" | CollectionStatusSection | 批量处理 | 缺失 |  |
+| MS-233 | [OpenAPI 同步] Collection Changes：确认模态框 "Cancel" / "Confirm" + 空态/检查中态 | CollectionStatusSection | 确认破坏性操作 | 缺失 |  |
+| MS-234 | [OpenAPI 同步] Spec Updates："Review Changes" + 开关 "Preserve values" | SyncReviewPage | 同步时保留本地值 | 缺失 |  |
+| MS-235 | [OpenAPI 同步] Spec Updates：按钮 "View Spec Diff" | SyncReviewPage | 打开 Spec Diff 模态框 | 缺失 |  |
+| MS-236 | [OpenAPI 同步] Spec Updates：批量 "Skip All" / "Accept All" | SyncReviewPage | 批量决策 | 缺失 |  |
+| MS-237 | [OpenAPI 同步] Spec Updates：分区 Updated in Spec / New in Spec / Removed from Spec + "Conflict" 标记 | SyncReviewPage, ExpandableEndpointRow | 远端变更列表 | 缺失 |  |
+| MS-238 | [OpenAPI 同步] Spec Updates：行决策 "Keep Mine" / "Accept Spec" | ExpandableEndpointRow | 逐端点决策 | 缺失 |  |
+| MS-239 | [OpenAPI 同步] Spec Updates：应用按钮 "Sync Collection" / "Resolve n conflicts and sync" / "Restore Spec File" | SyncReviewPage | 执行同步 | 缺失 |  |
+| MS-240 | [OpenAPI 同步] SpecStatusSection 错误/无更新态 + "Restore Spec File" + "Update connection settings" | SpecStatusSection | 异常与无更新处理 | 缺失 |  |
+| MS-241 | [OpenAPI 同步] "Confirm Sync" 模态框（分组可折叠 New endpoints to add / Endpoints to update / Endpoints to delete） | ConfirmSyncModal | 同步前确认 | 缺失 |  |
+| MS-242 | [OpenAPI 同步] Confirm Sync 按钮 "Cancel" / "Confirm & Sync Collection" / "Restore Spec File" | ConfirmSyncModal | 确认执行 | 缺失 |  |
+| MS-243 | [OpenAPI 同步] "Spec Diff" 模态框（"Endpoint Changes:"、"Previous change"/"Next change"、左右栏 "Updated Spec"） | SpecDiffModal | 文本 diff 浏览 | 缺失 |  |
+| MS-244 | [OpenAPI 同步] "Connection Settings" 模态框："Spec Source" | ConnectionSettingsModal | 修改来源 | 缺失 |  |
+| MS-245 | [OpenAPI 同步] Connection Settings：开关 "Auto-check for updates" | ConnectionSettingsModal | 定时检查 | 缺失 |  |
+| MS-246 | [OpenAPI 同步] Connection Settings："Check interval" 5 / 15 / 30 / 60 min | ConnectionSettingsModal | 检查间隔 | 缺失 |  |
+| MS-247 | [OpenAPI 同步] Connection Settings：链接 "Disconnect sync" + "Cancel" / "Save" | ConnectionSettingsModal | 保存或断开 | 缺失 |  |
+| MS-248 | [OpenAPI 同步] "Disconnect Sync" 模态框 "Cancel" / "Disconnect" | DisconnectSyncModal | 确认断开 | 缺失 |  |
+| MS-249 | [Mock Server] 侧栏分区 "Mock Servers" + "Create mock server" | Sidebar/Sections/MockServersSection | 分区入口 | 缺失 |  |
+| MS-250 | [Mock Server] 空状态 "No mock servers yet." / "Use the + button to create one." | MockServer/Sidebar/MockServers | 无服务器时提示 | 缺失 |  |
+| MS-251 | [Mock Server] 服务器行（点击开仪表盘）+ "Toggle mock responses" 展开 | MockServer/Sidebar/MockServers | 列出 Mock 响应 | 缺失 |  |
+| MS-252 | [Mock Server] 服务器行菜单 "Start Server"/"Starting..." / "Stop Server"/"Stopping..." | MockServers | 启停 | 缺失 |  |
+| MS-253 | [Mock Server] 服务器行菜单 "Rename" / "Clone" / "Settings" / "Delete" | MockServers | 管理服务器 | 缺失 |  |
+| MS-254 | [Mock Server] 展开后空态 "No mock responses yet" | MockServers | 无响应 | 缺失 |  |
+| MS-255 | [Mock Server] Mock 响应行（点击开标签）+ 菜单 "Rename" / "Clone"/"Cloning..." / "Delete" | MockResponseSidebarItem | 管理响应；不支持的显示提示 | 缺失 |  |
+| MS-256 | [Mock Server] "Create Mock Server" / "Mock Server Settings" 模态框："Name" | CreateMockServerModal | 新建/编辑 | 缺失 |  |
+| MS-257 | [Mock Server] Create Mock：Source 单选 Collection / API Spec / Standalone | CreateMockServerModal | 来源类型 | 缺失 |  |
+| MS-258 | [Mock Server] Create Mock：Collection 下拉 "Select a collection"（"Loading collection…"） | CreateMockServerModal | 关联集合 | 缺失 |  |
+| MS-259 | [Mock Server] Create Mock："API Spec" 下拉 "Select an API spec" + "Browse" / "Choose an API spec file…" | CreateMockServerModal/SpecSourceField | 关联规范 | 缺失 |  |
+| MS-260 | [Mock Server] Create Mock：Standalone 说明 | CreateMockServerModal | 手动模式提示 | 缺失 |  |
+| MS-261 | [Mock Server] Create Mock：复选框 "Sync mock responses with collection examples" / "…with API spec" | CreateMockServerModal | 创建时同步响应 | 缺失 |  |
+| MS-262 | [Mock Server] Create Mock："Advanced settings" 折叠 → "Port" / "Response delay (ms)" + 自动端口提示 | CreateMockServerModal | 端口与延迟 | 缺失 |  |
+| MS-263 | [Mock Server] Create Mock：按钮 "Create" / "Save" / 编辑时 "Delete" | CreateMockServerModal | 提交 | 缺失 |  |
+| MS-264 | [Mock Server] "Clone Mock Server" 模态框（Name、Port、"Clone"） | CloneMockServerModal | 复制服务器 | 缺失 |  |
+| MS-265 | [Mock Server] "Rename Mock Server" 模态框（Name、"Rename"） | RenameMockServerModal | 重命名 | 缺失 |  |
+| MS-266 | [Mock Server] "Delete Mock Server" 确认 | DeleteMockServerModal, MockConfirmModal | 删除 | 缺失 |  |
+| MS-267 | [Mock Server] 仪表盘：名称内联输入 "Mock server name" + 来源标签 | MockServerDashboard | 改名、查看来源 | 缺失 |  |
+| MS-268 | [Mock Server] 仪表盘：图标 "Mock server settings" | MockServerDashboard | 打开设置模态框 | 缺失 |  |
+| MS-269 | [Mock Server] 仪表盘：URL + "Copy mock server URL" | MockServerDashboard | 复制基址 | 缺失 |  |
+| MS-270 | [Mock Server] 仪表盘："Delay (ms)" 输入 | MockServerDashboard | 全局延迟 | 缺失 |  |
+| MS-271 | [Mock Server] 仪表盘：按钮 "Start Server" / "Stop Server" + "Refresh routes" | MockServerDashboard | 启停与刷新路由 | 缺失 |  |
+| MS-272 | [Mock Server] 仪表盘标签 "Responses" / "Routes" / "Request Log"(计数) | MockServerDashboard | 切换视图 | 缺失 |  |
+| MS-273 | [Mock Server] Responses：按钮 "New Mock Response" | MockResponsesList | 新建响应 | 缺失 |  |
+| MS-274 | [Mock Server] Responses：按钮 "Sync with Examples" → 确认 "Sync with Collection Examples" | MockResponsesList | 从集合示例同步 | 缺失 |  |
+| MS-275 | [Mock Server] Responses：按钮 "Sync with Spec" → 确认 "Sync with API Spec" | MockResponsesList | 从规范同步 | 缺失 |  |
+| MS-276 | [Mock Server] Responses：搜索 "Search by name, method, or endpoint" | MockResponsesList, MockSearchInput | 过滤 | 缺失 |  |
+| MS-277 | [Mock Server] Responses：行 "Copy mock URL" / "Delete mock response" / 点击打开 / "Kept in the file, not served" | MockResponsesList | 逐条操作 | 缺失 |  |
+| MS-278 | [Mock Server] "Create Mock Response" 模态框：Name / Description / Status Code / Body Type(JSON/Text/XML/HTML) / 路径 / "Copy from a collection example" | CreateMockResponseModal | 新建响应 | 缺失 |  |
+| MS-279 | [Mock Server] Routes：搜索 "Search routes" + 方法过滤 | RouteTable | 过滤路由 | 缺失 |  |
+| MS-280 | [Mock Server] Routes：表格列 Method / Path（"Copy route URL"）/ Responses / Default / Source / Hits | RouteTable | 路由清单 | 缺失 |  |
+| MS-281 | [Mock Server] Request Log：过滤 "Match"（Matched/Unmatched）/ "Status"（2xx–5xx）+ "Clear" | RequestLog | 日志过滤与清空 | 缺失 |  |
+| MS-282 | [Mock Server] Request Log：表格 Time / Method / Path / Mock Response("No Match") / Status / Delay / Duration | RequestLog | 请求日志 | 缺失 |  |
+| MS-283 | [Mock Server] Request Log：行展开匹配追踪（Available routes、Responses considered、fallback/selected/matched, not selected、条件 got 值） | RequestLog | 调试匹配 | 缺失 |  |
+| MS-284 | [Mock Server] Mock 响应标签页：名称/描述编辑 "Mock response name"/"Description" + "Edit" / "Delete" / "Save" / "Cancel" | MockResponseTopBar | 编辑元信息 | 缺失 |  |
+| MS-285 | [Mock Server] Mock 响应：请求面板标签 "Rules"(计数) / "Demo Request" | MockResponseRequestPane | 规则与示例请求 | 缺失 |  |
+| MS-286 | [Mock Server] Mock 响应：规则表 Target(Header/Query/Body/Path) / Key / Operator / Value | MockResponseRules | 匹配规则编辑 | 缺失 |  |
+| MS-287 | [Mock Server] Mock 响应："Match" All rules (AND) / Any rule (OR) + "Add Rule" + "Learn more" + 空态 "No rules yet" | MockResponseRules | 规则组合 | 缺失 |  |
+| MS-288 | [Mock Server] Mock 响应：Demo Request（Headers / Query Params / URL / Path Params / Body） | MockResponseRequestPane | 按规则生成的示例请求 | 缺失 |  |
+| MS-289 | [Mock Server] Mock 响应：按钮 "Try"/"Trying..." / "Start Server" + "More try options" → "Open as New Request" | MockResponseRequestPane | 试发请求或开为新请求 | 缺失 |  |
+| MS-290 | [Mock Server] Mock 响应：响应编辑面板（状态、头、正文） | MockResponse → ResponseExampleResponsePane | 编辑返回内容 | 缺失 |  |
+| MS-291 | [Mock Server] Mock 响应标签：未保存关闭按钮 | MockServer/RequestTabs/MockResponseTab | 关闭时保存提示 | 缺失 |  |
+| MS-292 | [Mock Server] Rename / Delete Mock Response 模态框 | RenameMockResponseModal, DeleteMockResponseModal | 改名/删除 | 缺失 |  |
+| MS-293 | [响应示例] "Create Example" 模态框（Name、Description） | ResponseExample/CreateExampleModal | 从响应保存示例 | 缺失 |  |
+| MS-294 | [响应示例] 示例顶栏：名称/描述输入 + "Edit Example" / "Save" / "Cancel" | ResponseExampleTopBar | 编辑示例 | 缺失 |  |
+| MS-295 | [响应示例] 示例顶栏："Generate Code" / "Try" | ResponseExampleTopBar | 生成代码、作为新请求发送 | 缺失 |  |
+| MS-296 | [响应示例] 示例请求面板：URL 栏 | ResponseExampleUrlBar | 方法与 URL | 缺失 |  |
+| MS-297 | [响应示例] 示例请求面板：Query parameters / Path parameters 表 | ResponseExampleParams | 参数编辑 | 缺失 |  |
+| MS-298 | [响应示例] 示例请求面板：Headers 表 | ResponseExampleHeaders | 头编辑 | 缺失 |  |
+| MS-299 | [响应示例] 示例请求面板：Body 模式 + 正文（raw/form-urlencoded/multipart/file） | ResponseExampleBodyMode/Body/FormUrlEncodedParams/MultipartFormParams/FileBody | 正文编辑 | 缺失 |  |
+| MS-300 | [响应示例] 示例请求面板：描述 "Enter example description..." | ResponseExampleDescription | 示例说明 | 缺失 |  |
+| MS-301 | [响应示例] 示例响应面板：状态下拉 "Select status" + 标签（预期响应 / Headers / Try Result） | ResponseExampleResponsePane, StatusInput | 响应状态/头/内容 | 缺失 |  |
+| MS-302 | [全局搜索 / 通知 / 支持 / 欢迎] "Global Search" 模态框输入 "Search collections, requests, or documentation..." + 清除 | GlobalSearchModal | 跨集合搜索集合/文件夹/请求/URL/文档 | 部分 | sidebar.rs 只有当前集合请求过滤 "Search requests" |
+| MS-303 | [全局搜索 / 通知 / 支持 / 欢迎] 全局搜索结果列表（类型、方法徽标）+ "Bruno Documentation" 条目 | GlobalSearchModal | 回车打开/挂载集合 | 缺失 |  |
+| MS-304 | [全局搜索 / 通知 / 支持 / 欢迎] 全局搜索空态与键盘提示（to navigate / to select / esc to close） | GlobalSearchModal | 提示 | 缺失 |  |
+| MS-305 | [全局搜索 / 通知 / 支持 / 欢迎] 通知铃铛 "Check all Notifications"（状态栏） | Notifications | 打开通知 | 缺失 | cloud（远端通知） |
+| MS-306 | [全局搜索 / 通知 / 支持 / 欢迎] "Notifications" 模态框：All / Unread 标签 | Notifications/NotificationsModal/NotificationTabs | 筛选 | 缺失 | cloud |
+| MS-307 | [全局搜索 / 通知 / 支持 / 欢迎] 通知菜单 "Mark all as read" / "Clear all" | NotificationTabs | 批量处理 | 缺失 | cloud |
+| MS-308 | [全局搜索 / 通知 / 支持 / 欢迎] 通知列表 + 详情（"Select a notification to read more."、"You are all caught up!"）+ 拖拽宽度 + "Close" | NotificationsModal | 阅读通知 | 缺失 | cloud |
+| MS-309 | [全局搜索 / 通知 / 支持 / 欢迎] "Support" 模态框：Documentation / Report Issues / Discord / GitHub / Twitter | BrunoSupport | 外链 | 缺失 |  |
+| MS-310 | [全局搜索 / 通知 / 支持 / 欢迎] WelcomeModal 步骤 1 欢迎（Filesystem only / Git-friendly / Privacy-focused / Fast and lightweight） | WelcomeModal/WelcomeStep | 首次启动介绍 | 缺失 |  |
+| MS-311 | [全局搜索 / 通知 / 支持 / 欢迎] WelcomeModal 主题步骤 Light / Dark / System + 浅/深色变体 | WelcomeModal/ThemeStep | 选择主题 | 缺失 |  |
+| MS-312 | [全局搜索 / 通知 / 支持 / 欢迎] WelcomeModal 存储步骤 "Click to choose a folder..." + "Browse" | WelcomeModal/StorageStep | 默认集合目录 | 缺失 |  |
+| MS-313 | [全局搜索 / 通知 / 支持 / 欢迎] WelcomeModal 开始步骤 "Create Collection" / "Open existing collection" / "Get started with a request" | WelcomeModal/GetStartedStep | 首个动作 | 部分 | native 空工作区有 "Open collection…" 与 "New request" |
+| MS-314 | [全局搜索 / 通知 / 支持 / 欢迎] WelcomeModal 导航 "Skip" / "Back" / "Get Started" / "Next" / "I'll explore on my own" + 步骤圆点 | WelcomeModal | 翻页与跳过 | 缺失 |  |
+| MS-315 | [临时请求 / 新建请求] 图标 "New Transient Request" + 下拉 HTTP / GraphQL / gRPC / WebSocket | CreateTransientRequest | 新建不落盘请求 | 部分 | chrome.rs "+"/"New request" 新建 HTTP 标签；WebSocket/gRPC 为独立页面；GraphQL 通过 Body 类型切换 |
+| MS-316 | [临时请求 / 新建请求] CreateUntitledRequest 菜单 HTTP / GraphQL / WebSocket / gRPC | CreateUntitledRequest | 在集合中新建未命名请求 | 部分 | 同上，未写入集合目录直到保存 |
+| MS-317 | [临时请求 / 新建请求] "Save Request" 模态框："Request name" | SaveTransientRequest | 保存临时请求 | 部分 | app.rs 用 rfd 保存对话框选路径 |
+| MS-318 | [临时请求 / 新建请求] Save Request：集合列表 / 面包屑 "Collections" / 搜索 "Search for folder" | SaveTransientRequest, CollectionListItem, FolderBreadcrumbs | 选择目标集合与文件夹 | 部分 | rfd 目录选择代替 |
+| MS-319 | [临时请求 / 新建请求] Save Request："New Folder"（"Untitled new folder"、"Show/Hide filesystem name"、"Create folder"/"Cancel"） | SaveTransientRequest | 保存时新建文件夹 | 缺失 |  |
+| MS-320 | [临时请求 / 新建请求] Save Request："New collection"（Collection name、Location+Browse、File Format、Create/Cancel）+ 空态 "No Collections Yet" | SaveTransientRequest | 保存时新建集合 | 缺失 |  |
+| MS-321 | [临时请求 / 新建请求] Save Request：按钮 "Save" / "Cancel" | SaveTransientRequest | 提交 | 已有 | 保存按钮/Ctrl+S（editor.rs "Save request"） |
+| MS-322 | [临时请求 / 新建请求] "Unsaved Transient Requests" 模态框：列表 + "Save" + "Discard All" | SaveTransientRequest/Container | 关闭前处理未保存临时请求 | 部分 | native 统一 "Discard unsaved changes?" |
+| MS-323 | [错误 / 通用交互组件] "Error" 模态框（IPC 错误） | Errors/IpcErrorModal | 显示后端错误 | 部分 | app.rs 底部错误条 + "Dismiss" |
+| MS-324 | [错误 / 通用交互组件] "Save File Error" 模态框 | Errors/SaveFileErrorModal | 保存失败 | 部分 | 同上 / settings.rs "Save failed — …" |
+| MS-325 | [错误 / 通用交互组件] CodeMirror 搜索栏 "Search..." + 正则 / 大小写 / 全词 切换 | CodeMirrorSearch | 编辑器内查找 | 缺失 | egui TextEdit 无查找 |
+| MS-326 | [错误 / 通用交互组件] CodeMirror 搜索栏 "Previous (Shift+Enter)" / "Next (Enter)" / "Close" | CodeMirrorSearch | 跳转匹配 | 缺失 |  |
+| MS-327 | [错误 / 通用交互组件] CodeMirror 替换 "Show replace"/"Hide replace" + "Replace..." + "Replace" / "Replace all" | CodeMirrorSearch | 替换 | 缺失 |  |
+| MS-328 | [错误 / 通用交互组件] BulkEditor 切换 "Key/Value Edit"（与表格 "Bulk Edit" 互切） | BulkEditor | 文本批量编辑键值 | 部分 | editor.rs "Bulk Edit" 链接 + 对话框 Cancel/Apply（非原地切换） |
+| MS-329 | [错误 / 通用交互组件] BodyModeSelector 分组菜单 Form(Multipart Form / Form URL Encoded) / Raw(JSON / XML / TEXT / SPARQL) / Other(File / Binary / No Body) | BodyModeSelector | 选择正文模式 | 部分 | editor.rs "FORMAT" ComboBox 显示原始 id（json/multipartForm…），无分组和图标 |
+| MS-330 | [错误 / 通用交互组件] DataTypeSelector 变量类型下拉 + 错误 tooltip | DataTypeSelector | 变量数据类型 | 缺失 |  |
+| MS-331 | [错误 / 通用交互组件] MultipartFileChipsCell 文件 chip + 溢出下拉 + "Add files" | MultipartFileChipsCell | multipart 多文件展示 | 部分 | uploads/editor.rs Files 行 + pick_files |
+| MS-332 | [错误 / 通用交互组件] SetAsVariableMenu 右键 "Set as variable" | SetAsVariableMenu | 选中文本设为变量 | 缺失 |  |
+| MS-333 | [错误 / 通用交互组件] SetAsVariablePopover：值预览、"Variable name"、"Copy name"、"Add to" 作用域列表、"Secret" 复选、"Cancel"/保存 | SetAsVariablePopover | 创建变量 | 缺失 |  |
+| MS-334 | [错误 / 通用交互组件] SensitiveFieldWarning 警告图标 + tooltip 动作 | SensitiveFieldWarning | 明文敏感值提示 | 缺失 |  |
+| MS-335 | [错误 / 通用交互组件] "Save as a secret variable" 表单（Name、Value、"Save to"、Close） | SensitiveWarningPopover/SecretVariableForm | 转存为秘密变量 | 缺失 |  |
+| MS-336 | [错误 / 通用交互组件] ColorPicker "Change color" / "No color" / 预设色 / "Custom color" | ColorPicker | 选择颜色 | 缺失 |  |
+| MS-337 | [错误 / 通用交互组件] IncludeExcludeTags "Include Tags" / "Exclude Tags"（"e.g. Production ready"/"e.g. Work in progress"） | IncludeExcludeTags | 标签过滤（Runner、文档生成） | 缺失 |  |
+| MS-338 | [错误 / 通用交互组件] TagList 标签输入 "e.g. Production ready" + "Remove tag" + 继承标签展开 | TagList | 请求标签 | 缺失 |  |
+| MS-339 | [错误 / 通用交互组件] InheritableSettingsInput "Override" / "Inherit" + 来源链接 tooltip | InheritableSettingsInput | 继承式设置 | 缺失 |  |
+| MS-340 | [错误 / 通用交互组件] Help / InfoTip / ToolHint 提示气泡 | Help, InfoTip, ToolHint | 悬停说明 | 部分 | egui on_hover_text |
+
+合计 340 行：已有 4，部分 30，缺失 306。
+
+## Notes
+
+- 需要用户决定：AI 功能（AIAssist、AiChatSidebar、SettingsAiAssist，MS 中标 cloud/AI）依赖 AI provider 与流式接口；native 是否要接入 AI 后端、用哪个 provider、密钥存哪里，需要先定。若不做，可整块标为“不移植”。
+- 需要用户决定：通知（Notifications）依赖远端通知源，属 cloud 功能，是否移植待定。
+- 需要 webview：集合 App（AppWebviewPane、AppPreviewKeepAlive、bru.ctx 桥）和 API Spec 的 Swagger UI 预览都是 HTML 渲染。egui 无内置 webview，需 wry 之类的嵌入方案或改为外部浏览器打开；这块决定了约 15 行能否复刻。
+- 富文本文档编辑（tiptap：工具栏、表格菜单、链接弹窗、任务列表）在 egui 中没有现成组件。建议先做完整 Markdown 渲染（egui_commonmark 一类）+ 源码编辑，“Rich Text” 模式是否做需确认。
+- 导入/导出转换器（Postman、Insomnia、OpenAPI、WSDL、OpenCollection、Bruno zip、Postman 导出、HTML 文档生成）是 JS 逻辑（packages/bruno-converters 等），Rust 需重写或通过 Node 子进程复用；这是工作量最大的非 UI 依赖。
+- Mock Server 与 OpenAPI 同步都需要后台服务/定时任务（本地 HTTP 监听、规则匹配、自动检查间隔），UI 之外还有状态机，需要单独设计。
+- 拖放打开/导入（DropOverlay、DropZone）：egui 能拿到 dropped_files，但只给路径，无 DataTransfer 类型；“多选文件夹”rfd 支持 pick_folders，现 native 只用了 pick_folder。
+- 代码编辑器查找/替换（CodeMirrorSearch）、语法高亮：egui TextEdit 不带，需自研或引入 egui_code_editor 等。
+- AiChatSidebar 的“Open in new window”需要 egui 多视口（ViewportBuilder），可做但要额外处理状态共享。
+- DeprecationWarning 在当前 JS 中没有被引用，可列为低优先级或不移植。
+- 入口按钮（AI Assistant、Migrate to YML、OpenAPI、App/File 视图切换）物理上在 CollectionHeader（RequestTabs 组），本表只记入口行以便追踪，实现时需与该组协调。

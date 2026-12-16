@@ -1,0 +1,181 @@
+# 02 HTTP 请求编辑 — JS ↔ Rust 对照清单
+
+JS 来源路径相对于 `packages/bruno-app/src/components/`（`ui/`、`providers/`、`utils/` 相对于 `packages/bruno-app/src/`）。Rust 位置相对于 `native/`。
+
+| ID | 区域/元素 | JS 来源 | 行为 | Rust 现状 | Rust 位置/备注 |
+|---|---|---|---|---|---|
+| RQ-001 | 标签栏：请求标签外观（彩色 method + 名称，悬停显示全名 title） | RequestTabs/RequestTab/index.js | 每个打开的请求一个标签，method 按颜色显示，名称过长截断，hover 显示全名 | 部分 | src/app/chrome.rs `request_tab()`：有彩色 method + 名称截断(170px)，无全名 tooltip |
+| RQ-002 | 标签栏：未保存指示（draft 点 / 渐变关闭按钮） | RequestTabs/RequestTab/GradientCloseButton, DraftTabIcon.js | 有改动时显示圆点，悬停变成关闭 X | 已有 | chrome.rs `request_tab()`：dirty 时 ACCENT 圆点，hover 显示 X |
+| RQ-003 | 标签栏：关闭按钮 X | RequestTabs/RequestTab/GradientCloseButton | 点击关闭；有改动则弹确认 | 已有 | chrome.rs `strip()` → `Confirm::Close` |
+| RQ-004 | 标签栏：鼠标中键关闭 | RequestTabs/RequestTab/index.js `handleMouseUp` | 中键点击关闭标签（有改动先确认） | 已有 | chrome.rs `response.middle_clicked()` |
+| RQ-005 | 关闭确认弹窗 "Unsaved changes" / "Hold on.." | RequestTabs/RequestTab/ConfirmRequestClose | 文案 "You have unsaved changes in request {name}."；按钮 `Don't Save` / `Cancel` / `Save`（保存后关闭） | 部分 | src/app.rs 末尾 Modal "Discard unsaved changes?" 仅 `Keep editing`/`Discard`，缺 Save-and-close |
+| RQ-006 | 标签点击切换；再次点击已激活标签 → 在侧边栏定位 | RequestTabs/index.js `handleClick` (revealTabInSidebar) | 切换焦点；激活标签再点展开侧边栏并滚动到该项 | 部分 | chrome.rs 可切换；侧边栏仅高亮 active，无展开/滚动定位 |
+| RQ-007 | 预览标签（斜体，双击转为常驻） | RequestTabs/RequestTab/index.js `makeTabPermanent` | 单击侧边栏打开的临时标签斜体显示，双击标签固定 | 缺失 | 无预览标签概念 |
+| RQ-008 | 标签拖拽排序 | RequestTabs/DraggableTab.js | 拖动标签改变顺序 | 缺失 | — |
+| RQ-009 | 标签栏溢出滚动：`Left Chevron` / `Right Chevron` 按钮 + 自动滚动到激活标签 | RequestTabs/index.js | 溢出时显示左右箭头，每次滚 120px；激活标签自动 scrollIntoView | 部分 | chrome.rs `ScrollArea::horizontal` 隐藏滚动条，可滚轮滚动；无箭头、无自动定位 |
+| RQ-010 | 新建标签按钮 `New Transient Request` + 下拉 `HTTP` / `GraphQL` / `gRPC` / `WebSocket` | CreateTransientRequest/index.js | 在当前集合新建临时请求，按类型选择 | 部分 | chrome.rs `Icon::Plus` "New request" 仅新建 HTTP Untitled；WS/gRPC 走菜单页面 |
+| RQ-011 | 标签右键菜单（容器） | RequestTabs/RequestTab/index.js `RequestTabMenu` | 右键标签弹出 MenuDropdown，含下列 9 项 | 缺失 | 标签无 context menu |
+| RQ-012 | 右键菜单 `New Request`（带快捷键提示） | 同上 | 打开 New Request 弹窗（目标为当前标签所在文件夹） | 缺失 | — |
+| RQ-013 | 右键菜单 `Clone Request` → Clone 弹窗（名称 "Enter Item name"、文件名、Clone） | 同上 + Sidebar/.../CloneCollectionItem | 复制当前请求为新文件 | 缺失 | — |
+| RQ-014 | 右键菜单 `Revert Changes`（无 draft 时禁用） | 同上 `handleRevertChanges` | 丢弃当前请求的未保存改动 | 缺失 | — |
+| RQ-015 | 右键菜单 `Close`（激活标签显示 Ctrl/Cmd+W 提示） | 同上 `handleCloseTab` | 关闭标签；有改动时**静默保存**后关闭 | 缺失 | 仅 X / 中键 / Ctrl+W 关闭，且行为为确认丢弃 |
+| RQ-016 | 右键菜单 `Close Others` / `Close to the Left` / `Close to the Right`（无对应标签时禁用） | 同上 | 批量关闭其他/左侧/右侧标签，存在未保存时弹 SaveRequestsModal | 缺失 | — |
+| RQ-017 | 右键菜单 `Close Saved` | 同上 `handleCloseSavedTabs` | 关闭所有无改动的标签 | 缺失 | — |
+| RQ-018 | 右键菜单 `Close All`（Ctrl/Cmd+Shift+W） | 同上 | 关闭全部标签，存在未保存时弹 SaveRequestsModal | 缺失 | — |
+| RQ-019 | 批量关闭未保存弹窗（SaveRequestsModal） | providers/App/ConfirmAppClose/SaveRequestsModal | "Hold on.." 列出未保存项（含 `Inspect tab` 跳转），按钮 `Don't Save` / `Cancel` / `Save`(多项时 `Save All`) | 缺失 | 退出/切换集合时只有通用 Discard 弹窗 |
+| RQ-020 | 重命名标签 | — | JS 标签右键菜单**无** Rename；重命名在侧边栏（Ctrl/Cmd+R），见侧边栏清单 | 缺失 | 记录以免遗漏；Rust 只能在“另存为”时取文件名 |
+| RQ-021 | 特殊标签（Collection/Folder/Environment Settings、Runner、Mock 等）在同一标签栏 | RequestTabs/RequestTab/index.js `SpecialTab` | 各类设置页以标签形式打开，各自 draft 确认弹窗 | 部分 | chrome.rs 只有 "Collection"、"Git"、"WebSocket"、"gRPC" 固定标签；详见其他清单 |
+| RQ-022 | 示例标签（ExampleTab） | RequestTabs/ExampleTab | 打开请求的 Response Example 作为独立标签 | 缺失 | 无 examples 支持 |
+| RQ-023 | 标签加载中/未找到状态（RequestTabLoading / RequestTabNotFound） | RequestTabs/RequestTab/* | 文件加载中显示名称+spinner；文件丢失显示未找到并可关闭 | 部分 | Rust 用全局 spinner 覆盖（`file_pending`），无标签内状态 |
+| RQ-024 | 集合头部条（CollectionHeader：集合名/工作区切换、Request/App/File view、Variables、Runner、More actions 等） | RequestTabs/CollectionHeader | 标签栏上方集合级操作 | 部分 | chrome.rs `collection_bar()`；明细属集合/工作区清单 |
+| RQ-025 | 快捷键 Ctrl/Cmd+W 关闭标签 | providers/Hotkeys/keyMappings.js `closeTab` | 关闭当前标签 | 已有 | src/app.rs `shortcuts()` |
+| RQ-026 | 快捷键 Ctrl/Cmd+Shift+W 关闭全部 | keyMappings.js `closeAllTabs` | 关闭所有标签 | 缺失 | — |
+| RQ-027 | 快捷键 Ctrl/Cmd+S 保存 | keyMappings.js `save` | 保存当前请求（未命名则弹保存） | 已有 | app.rs `shortcuts()`；未命名请求用系统保存对话框 |
+| RQ-028 | 快捷键 Ctrl/Cmd+Shift+S 保存全部标签 | keyMappings.js `saveAllTabs` | 保存所有未保存标签 | 缺失 | — |
+| RQ-029 | 快捷键 Ctrl/Cmd+Shift+T 重新打开最近关闭标签 | keyMappings.js `reopenLastClosedTab` | 恢复最近关闭的标签 | 缺失 | — |
+| RQ-030 | 快捷键 Ctrl/Cmd+1…8 / Ctrl/Cmd+9 切换到第 N / 最后一个标签 | keyMappings.js `switchToTab*`/`switchToLastTab` | 按位置切换 | 缺失 | — |
+| RQ-031 | 快捷键 Ctrl/Cmd+Shift+[ / ] 上/下一个标签 | keyMappings.js `switchToPreviousTab/NextTab` | 循环切换 | 缺失 | — |
+| RQ-032 | 快捷键 Ctrl/Cmd+[ / ] 左/右移动标签 | keyMappings.js `moveTabLeft/Right` | 调整标签顺序 | 缺失 | — |
+| RQ-033 | 快捷键 Ctrl/Cmd+Enter 发送请求 | keyMappings.js `sendRequest` | 发送当前请求（运行中再次触发=重发） | 已有 | app.rs `shortcuts()` |
+| RQ-034 | 快捷键 Ctrl/Cmd+N 新建请求 | keyMappings.js `newRequest` | 打开 New Request 弹窗 | 部分 | app.rs 直接新建 Untitled 标签，无弹窗 |
+| RQ-035 | 快捷键 Ctrl/Cmd+J 切换请求/响应布局方向 | keyMappings.js `changeLayout` | 横向/纵向切换 | 缺失 | 仅工具栏按钮（见 RQ-037） |
+| RQ-036 | 请求/响应分割条（拖动调整，双击复位） | RequestTabPanel/index.js `handleDragbarMouseDown` | 拖动改变比例，双击恢复默认 | 部分 | app.rs `SidePanel/TopBottomPanel::resizable`；无双击复位 |
+| RQ-037 | 请求/响应布局：左右 / 上下 | RequestTabPanel/index.js `isVerticalLayout` | 切换布局方向（偏好持久化） | 部分 | chrome.rs 工具栏 `Side by side` / `Stack request and response`；宽度<730 自动上下；不持久化 |
+| RQ-038 | 面板折叠指示器（拖到阈值折叠，点击展开） | RequestTabPanel/CollapsedPanelIndicator | "Click to expand {label} pane, or drag to resize" | 缺失 | — |
+| RQ-039 | 请求文件状态页：RequestNotFound（`Close Tab` 按钮）/ RequestNotLoaded（大文件，Name/Path/Size + 加载选项）/ RequestIsLoading | RequestTabPanel/* | 异常或大文件时替代编辑器显示 | 缺失 | 打开失败只在底部错误条显示 |
+| RQ-040 | 发送前 Prompt 变量弹窗 "Input Required"（`Continue`） | RequestPane/PromptVariables/PromptVariablesModal | 请求含 `{{?prompt}}` 变量时逐项输入 | 缺失 | — |
+| RQ-041 | 发送失败 toast（NetworkError） | RequestTabPanel/index.js `handleRun` | 网络错误 toast 5 秒 | 部分 | app.rs `render_reply` 在响应区红字显示错误 |
+| RQ-042 | File Mode：请求以原始文件编辑（FileEditor） | RequestTabPanel/index.js `collection.fileMode` | 集合切到文件模式时请求页为纯文本 .bru/.yml 编辑器 | 缺失 | — |
+| RQ-043 | Method 下拉：`GET` `POST` `PUT` `DELETE` `PATCH` `OPTIONS` `HEAD` `TRACE` `CONNECT`（按方法着色） | RequestPane/QueryUrl/HttpMethodSelector | 选择 HTTP 方法 | 部分 | src/editor.rs `request_bar()`：7 个（缺 TRACE、CONNECT），已着色；另有 Rust 独有 "GraphQL" 项 |
+| RQ-044 | Method 下拉 `+ Add Custom`（自定义方法输入框，Enter 确认/Escape 取消，自动大写） | 同上 `handleAddCustomMethod` | 输入任意方法名 | 缺失 | — |
+| RQ-045 | URL 编辑器 placeholder "Enter URL or paste a cURL request" | RequestPane/QueryUrl/index.js | 空时提示 | 部分 | editor.rs placeholder 为 "https://api.example.com/users" |
+| RQ-046 | URL 中 `{{var}}` 高亮（有效/无效不同色）与 `:pathParam` 高亮 | SingleLineEditor + utils/common/codemirror `defineCodeMirrorBrunoVariablesMode` | 变量着色，未定义变量标红 | 缺失 | 纯 `TextEdit::singleline` |
+| RQ-047 | URL/字段变量自动补全（输入 `{` / `{{` 弹出带作用域的变量列表） | utils/codemirror/autocomplete.js | 按 Request/Folder/Collection/Environment/Global/Runtime/Process Env/Dynamic 列出 | 缺失 | — |
+| RQ-048 | 变量悬停信息浮层（brunoVarInfo） | utils/codemirror/brunoVarInfo.js | 显示变量名、作用域徽标、值；可内联编辑值、secret 显隐、只读说明（"read-only"/"Set by scripts (read-only)"/"No active environment"）、非法名警告、动态变量说明 | 缺失 | — |
+| RQ-049 | 粘贴 cURL 自动导入（HTTP / GraphQL） | RequestPane/QueryUrl/index.js `handleHttpPaste`/`handleGraphqlPaste` | 粘贴 `curl ...` 时解析出 URL/方法/头/body/auth 填入；toast "cURL command imported successfully" | 缺失 | — |
+| RQ-050 | URL 栏 Enter 发送 / Alt+Enter | SingleLineEditor `extraKeys` | Enter 运行；Alt+Enter 运行（或允许换行时插入换行） | 已有 | editor.rs `url.lost_focus() && Enter` |
+| RQ-051 | URL 中换行显示为 ↲ 箭头 | SingleLineEditor `_updateNewlineMarkers` | 显示隐藏换行 | 缺失 | — |
+| RQ-052 | Ctrl/Cmd+点击 URL 外部打开 | SingleLineEditor `setupLinkAware` | 链接感知 | 缺失 | — |
+| RQ-053 | URL ↔ Query 参数双向同步 | RequestPane/QueryParams + slices | 编辑 URL 更新 Query 表，编辑表更新 URL，禁用行保留 | 已有 | src/query.rs `from_url`/`from_table`/`on_open` |
+| RQ-054 | Path 参数由 URL `:name` 自动生成 | collections slice `requestUrlChanged` | 输入 `/users/:id` 自动出现 path 行 | 缺失 | Rust path 表需手工添加 |
+| RQ-055 | `Generate Code` 按钮（代码图标，空 URL 时 toast "URL is required"） | RequestPane/QueryUrl/index.js | 打开生成代码弹窗 | 缺失 | — |
+| RQ-056 | 保存按钮（软盘图标，tooltip "Save (Ctrl + S)"，有改动时变色） | RequestPane/QueryUrl/index.js | 有改动才可保存 | 部分 | editor.rs `Icon::DeviceFloppy` "Save request"；无变色、tooltip 无快捷键 |
+| RQ-057 | `Send` / `Cancel` 按钮 | RequestPane/SendButton | 运行中显示 Cancel（本 fork 中 HTTP 的 cancel 处理为空函数） | 已有 | editor.rs `primary(... "Send"/"Cancel")`，Rust Cancel 会真正中止任务 |
+| RQ-058 | 请求子标签：`Params` `Body` `Headers` `Auth` `Vars` `Script` `Assert` `Tests` `Docs` `App` `Settings` | RequestPane/HttpRequestPane/index.js `TAB_CONFIG` | 切换请求编辑面板，按请求标签记忆 | 部分 | editor.rs `editor()`：缺 Docs、App；GraphQL 时 Body 改名 "GraphQL" |
+| RQ-059 | 子标签指示：Params/Headers/Vars/Assert 启用数上标；Body/Auth/Script/Tests/Docs/App/Settings 圆点；脚本/测试错误红点 | HttpRequestPane `indicators` + StatusDot | 一眼看出哪些面板有内容 | 缺失 | — |
+| RQ-060 | 子标签溢出 `>>` 菜单（ResponsiveTabs，测量宽度，激活项换入可见区） | ui/ResponsiveTabs | 窄宽度下多余标签进入下拉 | 部分 | editor.rs 按固定阈值显示 9/6/4 个 + ChevronsRight 菜单，激活溢出项以文字提示 |
+| RQ-061 | Params：`Query` 表（Name / Value / Description，Value 为多行编辑器带变量补全） | RequestPane/QueryParams | 编辑查询参数 | 部分 | editor.rs `table()` 单行纯文本，Description 有 |
+| RQ-062 | Params：`Bulk Edit` ↔ `Key/Value Edit` 切换 | QueryParams + BulkEditor | 原位切换为文本编辑，`name:value` 每行，`//` 前缀=禁用 | 部分 | editor.rs `bulk()`：弹窗+`Apply`/`Cancel`，只编辑启用行（禁用行保留不显示），无 `//` 语法 |
+| RQ-063 | Params：`Path` 标题 + InfoTip（说明 `:name` 用法） | QueryParams | 解释路径变量 | 部分 | editor.rs：Path 标题/空时可折叠，无 InfoTip |
+| RQ-064 | Params：Path 表（名称只读，无勾选/删除/新增行） | QueryParams `pathColumns` | 只能填值 | 部分 | Rust Path 表名称可编辑、可勾选/删除/新增 |
+| RQ-065 | 表格：启用勾选框 | EditableTable | 每行启用/禁用 | 已有 | editor.rs `table()` Checkbox |
+| RQ-066 | 表格：删除行（垃圾桶） | EditableTable | 删除该行 | 已有 | editor.rs Trash 图标 "Remove row" |
+| RQ-067 | 表格：末尾空行自动新增 | EditableTable `createEmptyRow` | 在空行输入即新增 | 已有 | editor.rs `blank` 行 |
+| RQ-068 | 表格：拖拽排序（grip 手柄） | EditableTable + useMouseRowDrag | 行重排 | 缺失 | — |
+| RQ-069 | 表格：列宽拖动调整（按标签持久化） | EditableTable `resize-handle` | 调整列宽 | 缺失 | 列宽按比例固定 |
+| RQ-070 | 表格：可排序列头（A-Z / Z-A 循环，Vars 名称列） | EditableTable/ColumnSortHeader + hooks/useSortCycle | "Sorted A-Z"/"Sorted Z-A" | 缺失 | — |
+| RQ-071 | 表格：Description 列（多行编辑器，`{{` 补全） | EditableTable/descriptionColumn.js | 每行备注 | 部分 | editor.rs 单行，长文本 hover 显示 |
+| RQ-072 | BulkEditor 元数据保留（description 按名称+邻近匹配） | BulkEditor `preserveMetadata` | 批量编辑后不丢备注 | 已有 | src/query.rs `preserve_descriptions` |
+| RQ-073 | Body 模式选择器（分组下拉）：Form → `Multipart Form` `Form URL Encoded`；Raw → `JSON` `XML` `TEXT` `SPARQL`；Other → `File / Binary` `No Body`；位于子标签栏右侧 | RequestPane/RequestBody/RequestBodyMode, BodyModeSelector | 切换 body 模式 | 部分 | editor.rs "FORMAT" ComboBox，平铺原始 id（none/json/…），位置在面板内 |
+| RQ-074 | `No Body` 空态 | RequestPane/RequestBody | 显示 "No Body" | 已有 | editor.rs "Select a format to add a request body." |
+| RQ-075 | JSON 编辑器（语法高亮、jsonlint 校验（变量占位兼容）、折叠、Ctrl/Cmd+/ 注释、变量高亮） | RequestBody → CodeEditor mode=application/ld+json | 编辑 JSON body | 部分 | editor.rs `code()`：纯文本 + 行号 |
+| RQ-076 | XML / TEXT / SPARQL 编辑器 | RequestBody → CodeEditor | 对应语法模式 | 部分 | 同上，无语法模式 |
+| RQ-077 | `Prettify` 按钮（JSON/XML）+ Alt+Shift+F；失败 toast "Unable to prettify. Invalid JSON/XML format." | RequestBody/RequestBodyMode `onPrettify` | 格式化 body | 缺失 | — |
+| RQ-078 | Form URL Encoded 表（Key / Value / Description，可排序） | RequestPane/FormUrlEncodedParams | 编辑表单字段 | 部分 | editor.rs `table(…, false)`：列名 Name/Value，无 Description、无排序 |
+| RQ-079 | Multipart Form 表（Key / Value(文本或文件) / `Select File` 上传按钮 / Content-Type(placeholder "Auto") / Description / 勾选 / 删除 / 排序） | RequestPane/MultipartFormParams | 编辑 multipart | 部分 | src/uploads/editor.rs `multipart()`：`+  Text`/`+  Files` 行、"Field name"、"Content-Type (auto)"、`Choose files…`；无 Description、无排序；文本/文件类型创建后不可切换 |
+| RQ-080 | Multipart 文件 chips（文件名 chip、× 移除、溢出 "N more files" 下拉、继续添加） | MultipartFileChipsCell | 紧凑显示多文件 | 部分 | uploads/editor.rs `paths()` 每个文件一行路径文本框 + `Choose…` + `×` |
+| RQ-081 | File / Binary 表（File `Select File` / Content-Type "Auto" / `Selected` 单选 / Description / 删除 / `+ Add File`） | RequestPane/FileBody + FilePickerEditor | 选择要发送的二进制文件 | 部分 | uploads/editor.rs `binary()`：`Send` 单选、路径、`Choose…`、Content-Type、`×`、`+  Add file`；无 Description |
+| RQ-082 | GraphQL body | GraphQLRequestPane / GraphQLVariables / QueryEditor（JS 中是独立 graphql-request 类型，非 body 模式） | Query / Variables / Schema 文档 | 部分 | src/graphql/ui.rs（Rust 作为 body_type）；详见 GraphQL 清单 |
+| RQ-083 | Headers 表（Name 标准头自动补全 / Value MIME 自动补全 / Description） | RequestPane/RequestHeaders | 编辑请求头 | 部分 | editor.rs `headers()`：无自动补全 |
+| RQ-084 | Headers `Bulk Edit` | RequestHeaders + BulkEditor | 同 RQ-062 | 部分 | editor.rs `bulk()` 弹窗 |
+| RQ-085 | `Show Additional Headers (N)` / `Hide Additional Headers`（眼睛图标）及分组 "Inherited & Runtime Headers (N)" / "Request Headers (N)" 可折叠 | RequestHeaders | 查看继承自集合/文件夹的头和运行时默认头 | 缺失 | — |
+| RQ-086 | 继承头来源链接 "Open headers in {source}" | RequestHeaders `renderInheritedHeaderAction` | 跳到集合/文件夹设置的 Headers | 缺失 | — |
+| RQ-087 | 默认头提示（User-Agent 等，可省略说明） | RequestHeaders `defaultHeaderHint` | info 图标解释运行时默认头 | 缺失 | — |
+| RQ-088 | Auth 模式下拉：`AWS Sig v4` `Basic Auth` `Bearer Token` `Digest Auth` `NTLM Auth` `OAuth 1.0` `OAuth 2.0` `WSSE Auth` `API Key` `Akamai EdgeGrid` `Inherit` `No Auth` | RequestPane/Auth/AuthMode | 选择认证方式 | 部分 | editor.rs `auth_panel()`：仅 none/inherit/basic/bearer/apikey/oauth1/oauth2，显示原始 id |
+| RQ-089 | `Inherit`：显示 "Auth inherited from {name}"、继承模式链接（打开来源设置）、只读展示继承字段 | RequestPane/Auth/InheritedAuth | 了解实际生效的认证 | 缺失 | Rust inherit 只显示 OAuth2 "Review OAuth 2.0 settings" |
+| RQ-090 | `No Auth` | Auth/AuthFields | 无字段 | 已有 | — |
+| RQ-091 | Basic Auth：`Username`、`Password`（secret 掩码+眼睛+敏感警告） | Auth/BasicAuth | 填写凭据 | 部分 | editor.rs Grid，标签为原始 key，密码固定掩码（`{{` 开头不掩码），无眼睛、无警告 |
+| RQ-092 | Bearer Token：`Token`（secret） | Auth/BearerAuth | 填写 token | 部分 | 同上 |
+| RQ-093 | Digest Auth：`Username`、`Password` | Auth/DigestAuth | Digest 认证 | 缺失 | engine.rs `auth()` 遇到会报 "Unsupported authorization" |
+| RQ-094 | NTLM Auth：`Username`、`Password`、`Domain` | Auth/NTLMAuth | NTLM 认证 | 缺失 | 同上 |
+| RQ-095 | WSSE Auth：`Username`、`Password` | Auth/WsseAuth | WSSE 认证 | 缺失 | 同上 |
+| RQ-096 | AWS Sig v4：`Access Key ID`、`Secret Access Key`、`Session Token`、`Service`、`Region`、`Profile Name` | Auth/AwsV4Auth | AWS 签名 | 缺失 | 同上 |
+| RQ-097 | Akamai EdgeGrid：`Access Token`、`Client Token`、`Client Secret`、`Base URL`；`Advanced Settings`：`Nonce`、`Timestamp`、`Headers to Sign`、`Max Body Size` | Auth/EdgeGridAuth/index.tsx | EdgeGrid 签名 | 缺失 | — |
+| RQ-098 | API Key：`Key`、`Value`(secret)、`Add To` 下拉 `Header` / `Query Param` | Auth/ApiKeyAuth | API Key 认证 | 部分 | editor.rs placement 用 selectable "header"/"query"；标签原始 key |
+| RQ-099 | OAuth 1.0 基本字段：`Consumer Key`、`Consumer Secret`（RSA 时隐藏）、`Token`、`Token Secret` | Auth/OAuth1 | OAuth1 凭据 | 部分 | src/editor/oauth1.rs 全字段平铺，标签为 consumerKey 等原始名，不随签名方法隐藏 |
+| RQ-100 | OAuth 1.0 `Signature Method`：HMAC-SHA1/256/512、RSA-SHA1/256/512、PLAINTEXT | Auth/OAuth1 | 选择签名算法 | 已有 | oauth1.rs ComboBox `OAuth1::METHODS` |
+| RQ-101 | OAuth 1.0 `Private Key`（RSA 时显示；编辑器 + `Upload File` + `Clear file`） | Auth/OAuth1 | 提供 RSA 私钥 | 部分 | oauth1.rs 多行文本，支持 `@file(path)` 文本，无上传/清除按钮，不随方法显隐 |
+| RQ-102 | OAuth 1.0 `Add Params To`：`Header` / `Query Params` / `Body`（Body 时警告文案） | Auth/OAuth1 | 签名参数位置 | 部分 | oauth1.rs header/query/body + "Replaces a non-form body with an OAuth form." 原始值标签 |
+| RQ-103 | OAuth 1.0 `Include Body Hash` 勾选 | Auth/OAuth1 | 对非表单 body 计算 hash | 已有 | oauth1.rs "Hash non-form bodies" |
+| RQ-104 | OAuth 1.0 `Advanced` 折叠区：`Callback URL`、`Verifier`、`Timestamp`、`Nonce`、`Version`、`Realm` | Auth/OAuth1 | 高级参数 | 部分 | oauth1.rs 全部字段常显，无折叠；Timestamp/Nonce 提示 "Generated on send" |
+| RQ-105 | OAuth 2.0 Grant Type 下拉：`Password Credentials` `Authorization Code` `Implicit` `Client Credentials` | Auth/OAuth2/GrantTypeSelector | 选择授权类型 | 部分 | src/oauth2/ui.rs `edit()` "Grant"：缺 Implicit，显示原始 id |
+| RQ-106 | OAuth 2.0 Configuration 字段：`Callback URL`、`Authorization URL`、`Access Token URL`、`Client ID`、`Client Secret`、`Scope`、`State`、`Username`/`Password`（按 grant 显示） | Auth/OAuth2/*/inputsConfig.js | 填写端点与客户端信息 | 已有 | oauth2/ui.rs（标签 "Token URL" 等略有不同） |
+| RQ-107 | OAuth 2.0 `Use system browser for OAuth` 勾选 | Auth/OAuth2/AuthorizationCode | 用系统浏览器或内置窗口授权 | 部分 | Rust 始终系统浏览器（"Browser sign-in is always manual"），无开关 |
+| RQ-108 | OAuth 2.0 `Add Credentials to`：`Request Body` / `Basic Auth Header` | Auth/OAuth2/* | 客户端凭据位置 | 已有 | oauth2/ui.rs "Send credentials in" body/basic_auth_header |
+| RQ-109 | OAuth 2.0 `Use PKCE` 勾选 | Auth/OAuth2/AuthorizationCode | 启用 PKCE | 已有 | oauth2/ui.rs "PKCE (S256)" true/false |
+| RQ-110 | OAuth 2.0 Token 区：`Token Source`(Access Token / ID Token)、`Token ID`、`Add token to`(Header / URL)、`Header Prefix` / `Query Param Key` | Auth/OAuth2/* | 令牌使用方式 | 已有 | oauth2/ui.rs "Use token"/"Credentials ID"/"Place token in"/"Header prefix"/"Query key" |
+| RQ-111 | OAuth 2.0 `Refresh Token URL` | Auth/OAuth2/* | 刷新端点 | 已有 | oauth2/ui.rs "Refresh URL" |
+| RQ-112 | OAuth 2.0 Settings：`Automatically fetch token if not found`、`Auto refresh token (with refresh URL)`（Implicit 为 `Auto fetch token`） | Auth/OAuth2/* | 发送时自动取/刷新 | 已有 | oauth2/ui.rs "Auto-fetch on send"/"Auto-refresh on expiry" 下拉 true/false |
+| RQ-113 | OAuth 2.0 `Advanced Settings` → Additional Params：`Authorization` / `Token` / `Refresh` 子标签，表 Key / Value / Send In(headers/queryparams/body) / 启用 / 删除，`Add Parameter` | Auth/OAuth2/AdditionalParams | 附加参数 | 缺失 | — |
+| RQ-114 | OAuth 2.0 操作按钮：`Get Access Token`、`Refresh Token`（有 refresh_token 时）、`Cancel Authorization`（系统浏览器等待时）、`Clear Cache` | Auth/OAuth2/Oauth2ActionButtons | 获取/刷新/取消/清除令牌，toast 提示 | 部分 | oauth2/ui.rs 需先点 Rust 独有 `Review OAuth 2.0 settings`，再 `Get token`/`Sign in via browser`、`Refresh token`、`Clear token`；进行中 `Cancel` |
+| RQ-115 | OAuth 2.0 令牌查看器：可折叠 Access/Refresh/ID Token 区、`Copy token`、Decoded Payload(JWT)、"Expires in …"/"Expired"、Token Type、Scope、"No token found"、错误提示 | Auth/OAuth2/Oauth2TokenViewer | 查看令牌详情 | 部分 | oauth2/ui.rs 仅状态文字（Token available/Expired/No token · 放置位置），不显示令牌内容 |
+| RQ-116 | 敏感字段警告图标（secret 字段明文时） | SensitiveFieldWarning/index.js | 提示应改为 secret 变量 | 缺失 | — |
+| RQ-117 | 敏感警告浮层动作：`Save as secret variable` / `Mark as secret` / `Move to environment` | SensitiveFieldWarning/SensitiveWarningPopover | 一键转为 secret | 缺失 | — |
+| RQ-118 | Secret 变量表单："Save as a secret variable"、from {source}、`Name`、`Value`、`Save to`（Collection Environment / Global Environment）、`Close` | SensitiveWarningPopover/SecretVariableForm | 创建 secret 变量并替换字段为 `{{name}}` | 缺失 | — |
+| RQ-119 | Vars `Pre Request` 表（Name 可排序 / Value / Description） | RequestPane/Vars/VarsTable | 请求级变量 | 部分 | editor.rs `variables()` "Pre Request"，无排序 |
+| RQ-120 | Vars 数据类型选择器（`string` `number` `boolean` `object`） | DataTypeSelector | 指定变量类型并校验 | 缺失 | — |
+| RQ-121 | Vars 明文变量警告浮层（plainVariableUsageWarning） | VarsTable + SensitiveWarningPopover | 名称像敏感值时提示 | 缺失 | — |
+| RQ-122 | Vars `Post Response` 表（Name / `Expr` + InfoTip "You can write any valid JS expression here" / Description） | Vars/VarsTable | 响应后变量 | 部分 | editor.rs "Post Response" 列名仍为 Value，无 InfoTip |
+| RQ-123 | Script 子标签 `Pre Request` / `Post Response`（各带状态点/错误点） | RequestPane/Script | 切换前置/后置脚本 | 部分 | editor.rs selectable_value，无状态点 |
+| RQ-124 | 脚本编辑器：JS 高亮、bru/req/res API 自动补全（含详情面板）、lint、折叠、搜索 | Script → CodeEditor mode=javascript, utils/codemirror/autocomplete.js | 写脚本 | 部分 | editor.rs `code()` 纯文本 + 行号 |
+| RQ-125 | AI 助手按钮（Script / Tests / Docs / App 子标签栏右侧） | RequestPane/TabBarAiAssist + AIAssist | AI 生成/修改脚本并应用 | 缺失 | — |
+| RQ-126 | Assert 表（`Expr` / `Operator` 下拉 / `Value` / Description / 启用 / 删除 / 排序） | RequestPane/Assertions | 断言 | 部分 | editor.rs Name/Value 两列自由文本（如 `res.status` + `eq 200`） |
+| RQ-127 | Assert 运算符下拉：eq neq gt gte lt lte in notIn contains notContains length matches notMatches startsWith endsWith between isEmpty isNotEmpty isNull isUndefined isDefined isTruthy isFalsy isJson isNumber isString isBoolean isArray | Assertions/AssertionOperator | 选择运算符（一元运算符禁用值输入） | 缺失 | 需手写在 Value |
+| RQ-128 | Tests 编辑器 | RequestPane/Tests | JS 测试脚本 | 部分 | editor.rs `code()`，placeholder 示例 |
+| RQ-129 | Docs 子标签 + `Edit` / `Preview` 切换按钮 | Documentation, Documentation/DocsAction | 请求文档 | 缺失 | bruno_files::Request 无 docs 字段 |
+| RQ-130 | Docs 编辑模式切换 `Rich Text` / `Markdown` | ModeSwitch, Documentation/DocsEditor | 富文本或 GFM 源码编辑 | 缺失 | — |
+| RQ-131 | Docs 富文本工具栏：段落 `Normal`/`Heading 1`–`Heading 6`、bold、italic、strike、link（编辑/打开浮层）、bullet/ordered/task list、table、code、code block、blockquote、undo、redo、`More formatting options` | ui/RichTextEditor | 所见即所得编辑 | 缺失 | — |
+| RQ-132 | Docs 表格菜单：`Delete table`、`Add row above`、`Add row below`、`Delete row`、`Add column left`、`Add column right`、`Delete column` | ui/RichTextEditor/components/EditorTableMenu | 表格编辑 | 缺失 | — |
+| RQ-133 | Docs 预览（渲染 markdown，双击进入编辑） | Documentation/DocsEditor | 只读查看 | 缺失 | — |
+| RQ-134 | `App` 子标签（HTML 编辑器，Settings 中 `Enable App` 开启后出现） | RequestPane/AppCodeEditor | 请求内嵌 App 代码 | 缺失 | — |
+| RQ-135 | Settings 说明文案 "Configure request settings for this item." | RequestPane/Settings | 面板说明 | 缺失 | — |
+| RQ-136 | Settings `Tags`（TagList：标签 chip、`Remove tag`、输入 "e.g. Production ready"、按集合已有标签补全、可展开的继承文件夹标签） | RequestPane/Settings/Tags, TagList | 给请求打标签（用于 Runner 过滤） | 缺失 | Request 无 tags 字段 |
+| RQ-137 | Settings `URL Encoding` 开关 | RequestPane/Settings | 自动编码 URL 查询参数 | 已有 | editor.rs "Encode URL" checkbox |
+| RQ-138 | Settings `Automatically Follow Redirects` 开关 | RequestPane/Settings | 跟随重定向 | 已有 | editor.rs "Follow redirects" |
+| RQ-139 | Settings `Forward Authorization on Redirect`（跨源时也发送 Authorization/Proxy-Authorization） | RequestPane/Settings | 重定向转发认证头 | 部分 | editor.rs "Keep Authorization on same-origin redirects"，语义不同（同源） |
+| RQ-140 | Settings `Enable App` 开关 | RequestPane/Settings | 显示 App 标签与 App 视图 | 缺失 | — |
+| RQ-141 | Settings `Max Redirects` 输入 | RequestPane/Settings + SettingsInput | 最大重定向次数 | 已有 | editor.rs DragValue "Maximum redirects"（跟随关闭时禁用） |
+| RQ-142 | Settings `Timeout (ms)`（可继承集合值，InheritableSettingsInput） | RequestPane/Settings + InheritableSettingsInput | 超时，留空继承 | 部分 | editor.rs DragValue "Timeout" ms，"0 disables the timeout"，无继承 |
+| RQ-143 | 单行/多行编辑器 secret 掩码 + 眼睛显隐按钮 | SingleLineEditor `secretEye`, MultiLineEditor/SecretEyeButton | 查看/隐藏敏感值 | 部分 | Rust `TextEdit::password` 固定掩码，无显隐按钮 |
+| RQ-144 | MultiLineEditor：表格单元格可多行、Ctrl/Cmd+Enter 运行、变量高亮/补全 | MultiLineEditor | 编辑长值 | 缺失 | 表格单元格单行 |
+| RQ-145 | CodeEditor 搜索栏（Ctrl/Cmd+F）："Search..."、正则/区分大小写/全词切换、`Previous (Shift+Enter)`、`Next (Enter)`、匹配计数、`Close`/Esc | CodeMirrorSearch | 编辑器内查找 | 缺失 | — |
+| RQ-146 | CodeEditor 替换（Cmd+Alt+F / Ctrl+H）："Replace..."、`Replace`、`Replace all`、`Show replace`/`Hide replace` | CodeMirrorSearch | 查找替换 | 缺失 | — |
+| RQ-147 | CodeEditor 折叠（gutter 折叠、Ctrl/Cmd+Y 全部折叠、Ctrl/Cmd+I 全部展开，JSON/XML 显示折叠计数） | CodeEditor `foldOptions` | 代码折叠 | 缺失 | — |
+| RQ-148 | CodeEditor 行号 | CodeEditor | 显示行号 | 已有 | editor.rs `code()` 手绘行号 |
+| RQ-149 | CodeEditor Tab 缩进 / Shift+Tab 反缩进、Ctrl/Cmd+/ 注释（JSON） | CodeEditor `extraKeys` | 缩进与注释 | 部分 | egui code_editor 插入 Tab；无反缩进、无注释切换 |
+| RQ-150 | CodeEditor 自动补全触发（Ctrl+Space / Alt+Space） | CodeEditor, keyMappings `triggerAutocomplete` | 手动弹出补全 | 缺失 | — |
+| RQ-151 | CodeEditor 状态栏："{size} · {mode} mode"，长行时 `enable full editor` / `disable full editor` | CodeEditor/StatusBar | 大文本性能模式 | 缺失 | — |
+| RQ-152 | 编辑器视图状态持久化（折叠、光标、滚动按标签保存） | CodeEditor/state-persistence.js | 切换标签后恢复 | 部分 | egui 会话内按 id 保留 TextEdit 状态，不持久化 |
+| RQ-153 | 右键菜单 `Set as variable`（编辑器选中文本时） | SetAsVariableMenu | 将选中值提取为变量 | 缺失 | — |
+| RQ-154 | Set as variable 浮层：值摘要、作用域徽标、"Variable name" 输入、`Copy name`、名称错误、覆盖警告 "Replaces the existing …"、`Add to` 作用域列表（含新建环境）、`Secret` 勾选、`Cancel`、`Set Variable`/`Overwrite` | SetAsVariablePopover, VariableScopeList | 创建/覆盖变量并替换选区为 `{{name}}` | 缺失 | — |
+| RQ-155 | Generate Code 弹窗（标题 "Generate Code"） | Sidebar/.../GenerateCodeItem/index.js | 生成请求代码片段 | 缺失 | — |
+| RQ-156 | Generate Code 语言下拉（httpsnippet 全部 target，`Shell-curl` 置顶）+ 库选项按钮（同语言多 client） | GenerateCodeItem/CodeViewToolbar, utils/codegenerator/targets.js | 选择语言/库，记住偏好 | 缺失 | — |
+| RQ-157 | Generate Code `Interpolate Variables` 勾选 | GenerateCodeItem/CodeViewToolbar | 代码中展开变量值 | 缺失 | — |
+| RQ-158 | Generate Code 代码视图 + `Copy to clipboard`；无效 URL 时 "Invalid URL: …" | GenerateCodeItem/CodeView | 查看/复制代码 | 缺失 | — |
+| RQ-159 | Response Example 顶栏：名称/描述（"Enter example name"/"Enter example description"）、`Save`/`Cancel`、`Generate Code`、`Edit`、Try（"Open this example as a new request and send it"） | ResponseExample/ResponseExampleTopBar | 管理示例 | 缺失 | — |
+| RQ-160 | Response Example 请求侧：URL 栏、"Query parameters"/"Path parameters"、Headers、Body（各模式）、描述 "Enter example description..."（编辑模式可改） | ResponseExample/ResponseExampleRequestPane/* | 示例请求内容 | 缺失 | — |
+| RQ-161 | Response Example 响应侧：状态码选择 "Select status"、`Headers`、内容、`Try Result` | ResponseExample/ResponseExampleResponsePane/* | 示例响应内容 | 缺失 | — |
+| RQ-162 | Create Example 弹窗（Name / Description） | ResponseExample/CreateExampleModal | 从响应保存为示例 | 缺失 | 触发入口在响应面板 |
+
+## Notes
+
+- egui 难点：CodeMirror 级编辑器能力（变量着色、`{{` 补全、悬停浮层、折叠、lint、搜索替换、多光标视图状态）需要自建基于 `LayoutJob` 的编辑器或引入 `egui_code_editor` 类组件；建议先做一个共享的 `VarTextEdit`（单行/多行，着色+补全+悬停），再复用到 URL、表格、Auth 字段（覆盖 RQ-046/047/048/143/144/153）。
+- 表格拖拽排序、列宽拖动、可排序列头在 egui 需手写命中测试；可用 `egui_dnd` 但项目“不装新依赖”需先确认。
+- Docs 富文本（TipTap/ProseMirror 级别）在 egui 几乎无法等价复刻；建议需求方决定：仅做 Markdown 源码编辑 + 预览（`egui_commonmark`），放弃 Rich Text 模式与表格菜单。
+- Generate Code 依赖 httpsnippet 的几十种 target；需决定只实现常用子集（curl / fetch / axios / Python requests / Go / …）还是在 `bruno-script` 的 JS 运行时里直接跑 httpsnippet。
+- Digest / NTLM / AWS SigV4 / WSSE / EdgeGrid 不仅是 UI，engine 与 `bruno-http` 也未实现（`engine.rs` 会报 "Unsupported authorization"）；NTLM 需要额外协议握手，工作量大。
+- 语义差异需用户拍板：Rust Cancel 会真正中止（JS HTTP 的 cancel 在本 fork 为空函数）；Rust 关闭确认只有 Discard、无 Save；JS 右键 `Close` 会静默保存；Rust "Keep Authorization on same-origin redirects" 与 JS 跨源转发语义相反。
+- Rust 独有、JS 没有的设计：上传文件需在本标签授权（`Revoke` / "Not authorized"）、OAuth2 需先 `Review OAuth 2.0 settings`、GraphQL 作为 body 模式（JS 为独立请求类型）、Method 菜单中的 "GraphQL"。复刻时是否保留需决定。
+- 数据模型缺口：`bruno_files::Request` 无 `docs`、`tags`、`examples`、vars 的 `dataType`、custom method 以外的 settings（App），需先扩展 files crate 的读写。
+- 不在请求侧使用：ReorderTable（当前无引用）、TagPicker（Runner 的 IncludeExcludeTags）、CodeSnippet（响应错误详情），已从本清单排除。
+- JS 标签右键菜单没有 Rename（任务描述提到），重命名在侧边栏，见 RQ-020。

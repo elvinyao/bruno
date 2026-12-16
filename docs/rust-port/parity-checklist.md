@@ -1,0 +1,77 @@
+# Bruno Native ↔ dotenv 版界面对照清单（总表）
+
+目标：`native/`（Rust / egui 的 Bruno Native）复刻 `claude/switchable-dotenv-git-panel` 分支（下称 dotenv 版，JS/Electron）里的每一个按钮、标签页、输入框、菜单项和快捷键。
+
+- 基准：dotenv 版 `f522d89`（`packages/` 与 rust-port 分支内容一致）
+- Rust 起点：rust-port `67bcf2b`（Bruno Native 0.6.0）
+- 盘点日期：2026-12-16，逐项读源码比对，不是估计
+
+## 分区清单
+
+每个文件是一张表：`ID | 区域/元素 | JS 来源 | 行为 | Rust 现状 | Rust 位置/备注`。状态只有三种：已有 / 部分 / 缺失。完成一项就把该行状态改掉，并在备注里写提交号。
+
+| 分区 | 文件 | 行数 | 已有 | 部分 | 缺失 |
+|---|---|---|---|---|---|
+| 外壳、侧栏、菜单、快捷键 | [checklist/01-shell-sidebar.md](checklist/01-shell-sidebar.md) | 228 | 19 | 46 | 163 |
+| HTTP 请求编辑 | [checklist/02-http-request.md](checklist/02-http-request.md) | 162 | 27 | 55 | 80 |
+| GraphQL / gRPC / WebSocket / SSE | [checklist/03-protocols.md](checklist/03-protocols.md) | 213 | 51 | 71 | 91 |
+| 响应面板、Runner、Devtools、Cookies | [checklist/04-response-runner.md](checklist/04-response-runner.md) | 212 | 1 | 55 | 156 |
+| 环境、变量、.env | [checklist/05-environments.md](checklist/05-environments.md) | 180 | 29 | 54 | 97 |
+| 集合设置、文件夹设置、偏好设置 | [checklist/06-settings.md](checklist/06-settings.md) | 254 | 39 | 69 | 146 |
+| Git | [checklist/07-git.md](checklist/07-git.md) | 151 | 32 | 53 | 66 |
+| 其他（导入导出、API Spec、Mock、AI 等） | [checklist/08-misc.md](checklist/08-misc.md) | 340 | 4 | 30 | 306 |
+| **合计** | | **1740** | **202** | **433** | **1105** |
+
+各分区文件末尾的 Notes 记录了 egui 难点和需要取舍的地方。
+
+## 工作方式（多角色）
+
+每批按同一流程走：
+
+1. **PM**：从清单挑一组相关条目，写进下面的批次表，给出验收标准（对照 JS 行为）。
+2. **Dev**：实现。不动 `main` 和 dotenv 分支，只提交到 `rust-port`，不 force push。
+3. **QA**：为每个条目写单元/集成测试（egui 逻辑尽量抽成可测的纯函数或状态机），跑 `cargo test --workspace`，对照 JS 源码核对文案和行为。
+4. **Review**：代码评审；有问题退回 Dev，改完再过 QA。
+5. 通过后更新清单状态、本文件的进度记录，然后提交推送。
+
+云端容器没有图形环境，无法截图或手动点界面；界面行为靠测试和代码对照验证。
+
+## 批次计划
+
+顺序先打基础（后面很多条目依赖的公共组件），再按使用频率推进。
+
+| 批次 | 范围 | 主要条目 | 状态 |
+|---|---|---|---|
+| B0 | 清单与计划 | 本文件 + checklist/ | 完成 |
+| B1 | 侧栏与标签页操作 | 公共 toast；侧栏集合/文件夹/请求右键菜单（New Request、New Folder、Clone、Rename、Delete、Show in Folder、Run、Settings、Copy path 等）及对应弹窗；请求标签右键菜单（Close、Close Others、Close to the Left/Right、Close Saved、Close All）；补齐 TRACE / CONNECT 方法 | 进行中 |
+| B2 | 请求数据模型补齐 | Docs 页签（Markdown 编辑/预览）、Tags、变量 dataType、请求 Settings 余项 | 待做 |
+| B3 | 响应面板 | 格式/预览模式切换、JSON 美化、Headers/Timeline、保存/下载/清空、大响应提示、响应过滤 | 待做 |
+| B4 | 环境 | 改名、复制、颜色、Secret、导入/导出、全局环境 | 待做 |
+| B5 | 集合设置 / 文件夹设置 | FolderSettings 全部页签、集合设置余项、Presets、Protobuf | 待做 |
+| B6 | Runner 页面 | 页面形态、delay、tags 过滤、结果筛选、Run Again、Reset、详情面板 | 待做 |
+| B7 | 共享代码编辑器 | 变量着色、`{{` 补全、悬停提示、查找替换、折叠、语法高亮 | 待做 |
+| B8 | 认证补齐 | Digest、NTLM、AWS SigV4、WSSE、EdgeGrid（UI + 引擎） | 待做 |
+| B9 | 偏好设置与主题 | Preferences 各页签、暗色/主题、快捷键页 | 待做 |
+| B10 | Git 补齐 | Stage/Unstage/Discard all、Clone、可视化 diff、强制删分支、焦点刷新 | 待做 |
+| B11 | 工具类 | Generate Code、Cookies 管理、Devtools 控制台/网络日志 | 待做 |
+| B12 | 导入导出 | Bruno/Postman/Insomnia/OpenAPI 导入，导出 | 待做 |
+| B13 | 协议补齐 | GraphQL Docs/Query Builder、gRPC proto 管理、WS Settings 等 | 待做 |
+| B14 | 多集合 / 工作区模型 | 侧栏同时挂多个集合、工作区管理、开始页 | 待用户决定 |
+
+## 待用户决定
+
+| # | 问题 | 当前默认做法 |
+|---|---|---|
+| D1 | Rust 一次只开一个集合，JS 侧栏同时挂多个集合和工作区（约 50 项依赖此） | 先按单集合推进，B14 再改模型 |
+| D2 | AI 助手、AI 侧栏、通知、GoldenEdition 依赖云端服务 | 暂不移植，清单保留并标注 |
+| D3 | 需要网页内核的功能：集合 App、Swagger 预览、HTML/PDF 响应预览 | 改为用系统浏览器/默认程序打开 |
+| D4 | 新增 Rust 依赖（如 JSONPath、语法高亮、表格组件） | 每批用到时先列出再加 |
+| D5 | Rust 独有的安全/确认设计（上传文件授权、OAuth2 Review、Git 额外确认、子目录集合禁止 push 等） | 保留，不为对齐而删除 |
+| D6 | Rust 遇到失败就停止 Runner，JS 默认跑完 | 对齐 JS |
+| D7 | 代理/证书密码写入集合文件（JS 写明文到 bruno.json） | 保持 Rust 的本机覆盖做法 |
+
+## 进度记录
+
+| 日期 | 批次 | 提交 | 完成条目 | 测试 |
+|---|---|---|---|---|
+| 2026-12-16 | B0 | （本提交） | 清单 1740 项 | 基线 `cargo test --workspace` 全部通过 |
