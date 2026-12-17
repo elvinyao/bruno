@@ -1,10 +1,12 @@
 // Windowed counterpart to the component-only scroll_10_mib benchmark.
-#[path = "../src/response.rs"]
+#[path = "../src"]
 #[allow(dead_code)]
-mod response;
-#[path = "../src/theme.rs"]
-#[allow(dead_code)]
-mod theme;
+mod app {
+    pub mod response;
+    pub mod theme;
+    pub mod toast;
+}
+use app::{response, theme, toast};
 use eframe::egui::*;
 use response::{Body, Reply, Viewer};
 use std::time::{Duration, Instant};
@@ -31,11 +33,12 @@ impl eframe::App for Bench {
             ctx.send_viewport_cmd(ViewportCommand::Close);
         }
         CentralPanel::default().show(ctx, |ui| {
-            self.viewer.show(ui, &self.reply);
-            let id = ui.make_persistent_id(Id::new("scroll_area"));
-            let mut scroll = scroll_area::State::load(ctx, id).expect("response scroll area");
-            scroll.offset.y = self.frame as f32 * 114.;
-            scroll.store(ctx, id);
+            let host = response::Host {
+                path: None,
+                stacked: false,
+            };
+            self.viewer.scroll_offset = Some(self.frame as f32 * 114.);
+            self.viewer.show(ui, &self.reply, host);
         });
         self.frame += 1;
         ctx.request_repaint();
@@ -43,7 +46,9 @@ impl eframe::App for Bench {
 }
 fn main() -> eframe::Result {
     let row = r#"{"name":"Bruno","latency":123,"ok":true},"#;
-    let count = 10 * 1024 * 1024 / row.len() + 1;
+    // Just under Bruno's default 10 MB preview limit, so the body shows
+    // without the large response warning.
+    let count = (10 * 1024 * 1024 - 8) / row.len();
     let raw = format!("[{}null]", row.repeat(count)).into_bytes();
     let reply = Reply {
         status: 200,
@@ -53,6 +58,10 @@ fn main() -> eframe::Result {
         failed: false,
         view: Body::new(&raw).into(),
         raw,
+        url: String::new(),
+        results: Default::default(),
+        logs: vec![],
+        errors: vec![],
     };
     let options = eframe::NativeOptions {
         vsync: false,

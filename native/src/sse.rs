@@ -1,6 +1,6 @@
 //! A live, bounded SSE preview. The HTTP client keeps the original bytes for
 //! post-response scripts and the normal response viewer when the stream ends.
-use crate::theme::{ACCENT, GREEN, MUTED};
+use crate::theme::{ACCENT, GREEN, MUTED, RED};
 use eframe::egui::{self, Context, ScrollArea, Ui};
 use std::{
     collections::VecDeque,
@@ -144,10 +144,18 @@ impl Stream {
                     (_, false) => "SSE • Stopped",
                 },
             );
+            if status != 101 {
+                let tint = match crate::response::status_ok(status) {
+                    Some(true) => GREEN,
+                    Some(false) => RED,
+                    None => MUTED,
+                };
+                ui.colored_label(tint, crate::response::status_text(status, running));
+            }
             ui.label(format!(
-                "HTTP {status}   ·   {:.1} s   ·   {:.1} KiB   ·   {count} events",
+                "{:.1}s   ·   {}   ·   {count} events",
                 elapsed.as_secs_f32(),
-                size as f64 / 1024.
+                crate::response::format_size(size, 2)
             ));
             if count > rows.len() as u64 {
                 ui.weak(format!("Latest {}", rows.len()));

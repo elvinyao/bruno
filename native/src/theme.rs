@@ -118,6 +118,8 @@ pub enum Mark {
     Count(usize),
     /// A status dot for a panel with content.
     Dot,
+    /// A superscript count in its own colour, as the Tests tab's results.
+    Tinted(usize, Color32),
 }
 
 pub fn tab(ui: &mut Ui, title: &str, selected: bool) -> Response {
@@ -135,6 +137,7 @@ pub fn tab_marked(ui: &mut Ui, title: &str, selected: bool, mark: Mark) -> Respo
             bold(9.),
             color.gamma_multiply(0.9),
         )),
+        Mark::Tinted(n, tint) => Some(ui.painter().layout_no_wrap(n.to_string(), bold(9.), tint)),
         _ => None,
     };
     let extra = match (&count, mark) {

@@ -43,6 +43,7 @@ struct Tab {
     stream: Stream,
     reply: Option<Result<Reply>>,
     running: Option<(u64, JoinHandle<()>)>,
+    sent_at: Option<std::time::Instant>,
 }
 
 impl Drop for Tab {
@@ -72,6 +73,7 @@ impl Tab {
             stream: Stream::default(),
             reply: None,
             running: None,
+            sent_at: None,
         }
     }
     fn path(&self) -> Option<&Path> {
@@ -80,19 +82,16 @@ impl Tab {
     fn empty(&self) -> bool {
         !self.dirty && self.file.is_none() && self.running.is_none() && self.reply.is_none()
     }
-    fn render_reply(&mut self, ui: &mut Ui) {
+    fn render_reply(&mut self, ui: &mut Ui, stacked: bool) -> Option<ReplyAction> {
         ui.set_min_height(ui.available_height());
         ui.set_min_width(ui.available_width());
         if self.stream.show(ui, self.running.is_some()) {
-            return;
+            return None;
         }
         if self.running.is_some() {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Sending request…");
-            });
-            return;
+            return crate::response::sending(ui, self.sent_at).then_some(ReplyAction::Cancel);
         }
+        let path = self.file.as_ref().map(|(p, _)| p.as_path());
         match &self.reply {
             None => {
                 let area = ui.available_rect_before_wrap();
@@ -138,14 +137,20 @@ impl Tab {
                     );
                 }
             }
-            Some(Err(e)) => {
-                ScrollArea::vertical().show(ui, |ui| {
-                    ui.colored_label(RED, format!("{e:#}"));
-                });
+            Some(Err(e)) => crate::response::request_error(ui, &format!("{e:#}")),
+            Some(Ok(reply)) => {
+                let host = crate::response::Host { path, stacked };
+                return self.viewer.show(ui, reply, host).map(ReplyAction::Viewer);
             }
-            Some(Ok(reply)) => self.viewer.show(ui, reply),
         }
+        None
     }
+}
+
+/// What the response pane asks the app to do.
+enum ReplyAction {
+    Cancel,
+    Viewer(crate::response::Action),
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -504,9 +509,14 @@ impl App {
                     if let Some(tab) = self.tabs.iter_mut().find(|tab| {
                         tab.id == tab_id && tab.running.as_ref().is_some_and(|(id, _)| *id == job)
                     }) {
+                        match &result {
+                            Ok(reply) => tab.viewer.on_reply(reply),
+                            // A failed request leaves nothing of the last
+                            // response in the viewer.
+                            Err(_) => tab.viewer.clear(),
+                        }
                         tab.reply = Some(result);
                         tab.stream = Stream::default();
-                        tab.viewer = Viewer::default();
                         tab.running = None;
                     }
                 }
@@ -744,6 +754,7 @@ impl App {
         let mut engine = self.engine.clone();
         tab.stream = Stream::default();
         tab.reply = None;
+        tab.sent_at = Some(std::time::Instant::now());
         engine.on_sse = Some(tab.stream.observer(ctx.clone()));
         engine.uploads = tab.uploads.clone();
         let req = tab.request.clone();
@@ -959,6 +970,8 @@ impl App {
         let context = self.editor_context(ui.ctx());
         let tab = &mut self.tabs[self.active];
         let mut save = false;
+        let mut reply_action = None;
+        let stacked = self.stacked;
         let send = ui
             .push_id(tab.id, |ui| {
                 let was_graphql = tab.request.body_type == "graphql";
@@ -972,13 +985,13 @@ impl App {
                 ui.add_space(10.);
                 let height = ui.available_height();
                 let width = ui.available_width();
-                if self.stacked || width < 730. {
+                if stacked || width < 730. {
                     TopBottomPanel::bottom("response-panel")
                         .resizable(true)
                         .default_height(height * 0.46)
                         .height_range(118.0..=(height - 127.).max(118.))
                         .frame(Frame::new().fill(BG).inner_margin(6))
-                        .show_inside(ui, |ui| tab.render_reply(ui));
+                        .show_inside(ui, |ui| reply_action = tab.render_reply(ui, stacked));
                 } else {
                     SidePanel::right("response-side")
                         .resizable(true)
@@ -988,7 +1001,7 @@ impl App {
                             left: 16,
                             ..Default::default()
                         }))
-                        .show_inside(ui, |ui| tab.render_reply(ui));
+                        .show_inside(ui, |ui| reply_action = tab.render_reply(ui, stacked));
                 }
                 CentralPanel::default()
                     .frame(Frame::new().inner_margin(Margin {
@@ -1024,6 +1037,17 @@ impl App {
             })
             .inner;
         let introspect = tab.graphql.take_fetch();
+        match reply_action {
+            // Cancel stops a running request; with none running (it ended
+            // this frame) it must not start a new one.
+            Some(ReplyAction::Cancel) => {
+                if self.tabs[self.active].running.is_some() {
+                    self.send(ui.ctx(), false, false);
+                }
+            }
+            Some(ReplyAction::Viewer(action)) => self.reply_action(action),
+            None => {}
+        }
         if save {
             if let Err(err) = self.save(ui.ctx()) {
                 self.error = Some(format!("{err:#}"));
@@ -1091,6 +1115,19 @@ impl App {
         }
         context
     }
+    fn reply_action(&mut self, action: crate::response::Action) {
+        use crate::response::Action;
+        match action {
+            Action::Clear => {
+                let tab = &mut self.tabs[self.active];
+                tab.reply = None;
+                tab.stream = Stream::default();
+                tab.viewer.clear();
+            }
+            Action::ToggleLayout => self.stacked = !self.stacked,
+            Action::Toast(kind, text) => self.toasts.push(kind, text),
+        }
+    }
     fn shortcuts(&mut self, ctx: &egui::Context) {
         let pressed = |key| ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, key));
         let shifted =
@@ -1124,6 +1161,8 @@ impl App {
                 self.send(ctx, self.tabs[self.active].stream.started(), false);
             } else if pressed(Key::W) {
                 self.close_tabs(ctx, vec![self.tabs[self.active].id]);
+            } else if pressed(Key::J) {
+                self.stacked = !self.stacked;
             }
         }
     }
@@ -1274,5 +1313,12 @@ impl eframe::App for App {
         if self.scan.is_none() && !self.file_pending {
             self.remember_tabs();
         }
+    }
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // Files written for "Open in browser" / "Open in default app".
+        for tab in &mut self.tabs {
+            tab.viewer.clear();
+        }
+        crate::response::remove_temp_files();
     }
 }

@@ -1,10 +1,22 @@
-use crate::theme::*;
+mod format;
+mod highlight;
+mod jsonpath;
+mod tree;
+mod xml;
+
+use crate::{theme::*, toast::Kind as ToastKind};
 use eframe::egui::*;
+use format::{Format, Preview};
+use highlight::{Lang, Tok};
+use serde_json::Value;
 use std::{
     ops::Range,
-    sync::{mpsc, Arc},
-    time::Duration,
+    path::{Path, PathBuf},
+    sync::{mpsc, Arc, Mutex, OnceLock, PoisonError},
+    time::{Duration, Instant},
 };
+
+pub use format::{format_size, status_ok, status_text, stopwatch};
 
 pub struct Reply {
     pub status: u16,
@@ -14,12 +26,105 @@ pub struct Reply {
     pub report: String,
     pub failed: bool,
     pub view: Arc<Body>,
+    /// The URL the request went to, for download names and HTML previews.
+    pub url: String,
+    pub results: TestResults,
+    /// Console output of the request's scripts.
+    pub logs: Vec<String>,
+    /// Script errors after the response arrived.
+    pub errors: Vec<String>,
 }
 
+/// One test or assertion result.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TestRow {
+    pub name: String,
+    pub passed: bool,
+    pub error: Option<String>,
+}
+
+/// Results grouped as Bruno's Tests tab shows them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TestResults {
+    pub pre: Vec<TestRow>,
+    pub post: Vec<TestRow>,
+    pub tests: Vec<TestRow>,
+    pub assertions: Vec<TestRow>,
+}
+
+impl TestResults {
+    /// File a result under the group of the script phase that produced it.
+    pub fn push(&mut self, phase: &str, row: TestRow) {
+        let phase = phase.to_ascii_lowercase();
+        let group = if phase.contains("pre-request") {
+            &mut self.pre
+        } else if phase.contains("post-response") || phase.contains("post response") {
+            &mut self.post
+        } else if phase == "assertions" {
+            &mut self.assertions
+        } else {
+            &mut self.tests
+        };
+        group.push(row);
+    }
+    fn groups(&self) -> [(&'static str, &[TestRow]); 4] {
+        [
+            ("Pre-Request Tests", &self.pre),
+            ("Post-Response Tests", &self.post),
+            ("Tests", &self.tests),
+            ("Assertions", &self.assertions),
+        ]
+    }
+    fn counts(&self) -> [usize; 4] {
+        self.groups().map(|(_, rows)| rows.len())
+    }
+    /// The Tests tab's superscript: failures in red, else the total in green.
+    fn mark(&self) -> Mark {
+        let rows = self.groups().into_iter().flat_map(|(_, rows)| rows.iter());
+        let (total, failed) = rows.fold((0, 0), |(t, f), r| (t + 1, f + usize::from(!r.passed)));
+        match (total, failed) {
+            (0, _) => Mark::None,
+            (_, 0) => Mark::Tinted(total, GREEN),
+            (_, f) => Mark::Tinted(f, RED),
+        }
+    }
+}
+
+/// Where a response is shown: the request file, whose folder a download
+/// starts in, and the pane layout.
+pub struct Host<'a> {
+    pub path: Option<&'a Path>,
+    pub stacked: bool,
+}
+
+/// A change the viewer asks its owner to make.
+pub enum Action {
+    Clear,
+    ToggleLayout,
+    Toast(ToastKind, String),
+}
+
+/// Bruno's default `maxPreviewSizeMB`.
+const MAX_PREVIEW_BYTES: usize = 10 * 1024 * 1024;
+/// Formatting larger bodies runs off the UI thread.
+const BACKGROUND_BYTES: usize = 512 * 1024;
+const ROW: f32 = 19.;
+
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+enum Pane {
+    #[default]
+    Response,
+    Headers,
+    Tests,
+}
+
+/// What the editor shows: a format and, for JSON, the filter.
+#[derive(Clone, PartialEq, Eq)]
+struct BodyKey(Format, String);
+
 #[derive(Default)]
-pub struct Viewer {
-    section: usize,
-    filter: String,
+struct Find {
+    query: String,
     matches: Vec<usize>,
     current: usize,
     jump: bool,
@@ -27,9 +132,143 @@ pub struct Viewer {
     searched: String,
 }
 
+/// A value made on the UI thread for small bodies and on a worker thread
+/// for large ones.
+#[derive(Default)]
+enum Lazy<T> {
+    #[default]
+    Empty,
+    Pending(mpsc::Receiver<T>),
+    Ready(T),
+    Failed,
+}
+
+impl<T: Send + 'static> Lazy<T> {
+    fn is_empty(&self) -> bool {
+        matches!(self, Lazy::Empty)
+    }
+    fn set(&mut self, value: T) {
+        *self = Lazy::Ready(value);
+    }
+    fn spawn(&mut self, ctx: &eframe::egui::Context, make: impl FnOnce() -> T + Send + 'static) {
+        let (tx, rx) = mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(make());
+            ctx.request_repaint();
+        });
+        *self = Lazy::Pending(rx);
+    }
+    /// The value once it is ready.
+    fn poll(&mut self) -> Option<&T> {
+        if let Lazy::Pending(rx) = self {
+            match rx.try_recv() {
+                Ok(value) => *self = Lazy::Ready(value),
+                Err(mpsc::TryRecvError::Empty) => return None,
+                Err(mpsc::TryRecvError::Disconnected) => *self = Lazy::Failed,
+            }
+        }
+        match self {
+            Lazy::Ready(value) => Some(value),
+            _ => None,
+        }
+    }
+}
+
+/// The response body parsed as JSON once per response, shared by the
+/// filter, the JSON tree and copy.
+type Parsed = Arc<OnceLock<Result<Value, String>>>;
+
+fn parse_json(raw: &[u8]) -> Result<Value, String> {
+    serde_json::from_slice(raw).map_err(|e| e.to_string())
+}
+
+#[derive(Default)]
+struct JsonTree {
+    /// A worker thread is filling `Viewer::parsed`.
+    parsing: bool,
+    toggles: tree::Toggles,
+    rows: Option<Arc<Vec<tree::Row>>>,
+}
+
+type XmlModel = Result<(String, Value), &'static str>;
+
+#[derive(Default)]
+struct XmlTree {
+    root: Lazy<Arc<XmlModel>>,
+    toggles: tree::Toggles,
+    rows: Option<Arc<Vec<tree::Row>>>,
+}
+
+/// The text preview's decoded body, its lines and its http(s) links.
+struct TextLines {
+    text: String,
+    lines: Vec<Range<usize>>,
+    links: Vec<Range<usize>>,
+}
+
+impl TextLines {
+    fn new(raw: &[u8]) -> Self {
+        let text = String::from_utf8_lossy(raw).into_owned();
+        let lines = line_ranges(&text);
+        // Links never cross a line break, so one pass over the whole text
+        // finds the same links as one pass per line.
+        let links = format::links(&text);
+        Self { text, lines, links }
+    }
+}
+
+/// Byte ranges of the text preview's rows.
+type TextRows = Arc<Vec<Range<usize>>>;
+
+/// The text preview: wrapped into rows of `cols` columns, so the scroll
+/// area draws only the rows in view.
+#[derive(Default)]
+struct TextPreview {
+    source: Lazy<Arc<TextLines>>,
+    rows: Option<(usize, TextRows)>,
+    pending_rows: Option<(usize, mpsc::Receiver<TextRows>)>,
+}
+
+#[derive(Default)]
+pub struct Viewer {
+    /// Moves the response body to this scroll offset on the next frame.
+    pub scroll_offset: Option<f32>,
+    pane: Pane,
+    format: Option<Format>,
+    preview: bool,
+    content_type: Option<String>,
+    filter_open: bool,
+    filter: String,
+    find: Find,
+    body: Option<(BodyKey, Arc<Body>)>,
+    pending_body: Option<(BodyKey, mpsc::Receiver<Arc<Body>>)>,
+    large_shown: bool,
+    /// The response body shared with worker threads, copied once.
+    shared: Option<Arc<[u8]>>,
+    parsed: Parsed,
+    json: JsonTree,
+    xml: XmlTree,
+    text: TextPreview,
+    test_counts: Option<[usize; 4]>,
+    tests_open: [bool; 4],
+    console_open: bool,
+    copied: Option<Instant>,
+    copy_pending: Option<mpsc::Receiver<String>>,
+    /// Files written for "Open in browser" / "Open in default app".
+    temp_files: Vec<PathBuf>,
+}
+
+impl Drop for Viewer {
+    fn drop(&mut self) {
+        self.remove_temp_files();
+    }
+}
+
 pub struct Body {
     text: String,
     offsets: Vec<usize>,
+    lang: Lang,
 }
 
 // Insert whitespace only. Parsing to a JSON map would lose duplicate keys,
@@ -83,10 +322,216 @@ fn indent_json(source: &str) -> Option<String> {
     Some(out)
 }
 
+#[cfg(test)]
+/// The editor text of a format, as Bruno's `formatResponse`, and the
+/// colouring it uses.
+fn render(raw: &[u8], format: Format, filter: &str) -> (String, Lang) {
+    render_with(raw, format, filter, &OnceLock::new())
+}
+
+/// `render` with the body's JSON parsed at most once.
+fn render_with(
+    raw: &[u8],
+    format: Format,
+    filter: &str,
+    parsed: &OnceLock<Result<Value, String>>,
+) -> (String, Lang) {
+    let text = || String::from_utf8_lossy(raw);
+    match format {
+        Format::Json => {
+            let shown = (!filter.trim().is_empty())
+                .then(|| match parsed.get_or_init(|| parse_json(raw)) {
+                    Ok(value) => Some(jsonpath::filtered_value(value, filter)),
+                    Err(_) => None,
+                })
+                .flatten()
+                .or_else(|| indent_json(&text()))
+                .unwrap_or_else(|| text().into_owned());
+            (shown, Lang::Json)
+        }
+        Format::Html | Format::Xml => {
+            let source = text();
+            let shown =
+                xml::format(&source, format == Format::Html).unwrap_or_else(|| source.into_owned());
+            (shown, Lang::Xml)
+        }
+        Format::JavaScript => (text().into_owned(), Lang::JavaScript),
+        Format::Raw => (text().into_owned(), Lang::Plain),
+        Format::Hex => (format::hex_view(raw), Lang::Plain),
+        Format::Base64 => {
+            use base64::Engine;
+            (
+                base64::engine::general_purpose::STANDARD.encode(raw),
+                Lang::Plain,
+            )
+        }
+    }
+}
+
+#[cfg(test)]
+/// What the copy action puts on the clipboard: in the preview the response
+/// data (JSON indented), in the editor the selected format's text.
+fn copy_text(raw: &[u8], format: Format, preview: bool) -> String {
+    copy_text_with(raw, format, preview, &OnceLock::new())
+}
+
+fn copy_text_with(
+    raw: &[u8],
+    format: Format,
+    preview: bool,
+    parsed: &OnceLock<Result<Value, String>>,
+) -> String {
+    if preview {
+        match parsed.get_or_init(|| parse_json(raw)) {
+            Ok(value @ (Value::Object(_) | Value::Array(_))) => {
+                let mut out = String::new();
+                jsonpath::stringify(&mut out, value, 0);
+                out
+            }
+            _ => String::from_utf8_lossy(raw).into_owned(),
+        }
+    } else {
+        render_with(raw, format, "", parsed).0
+    }
+}
+
+/// The HTML preview's document: Bruno adds a `<base>` for the request URL
+/// so relative links and assets resolve.
+fn html_document(raw: &[u8], url: &str) -> String {
+    let data = String::from_utf8_lossy(raw);
+    let escaped = url
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#039;");
+    let base = format!("<base href=\"{escaped}\">");
+    if data.contains("<head>") {
+        data.replacen("<head>", &format!("<head>{base}"), 1)
+    } else {
+        format!("<head>{base}</head>{data}")
+    }
+}
+
+fn line_ranges(text: &str) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    for (i, _) in text.match_indices('\n') {
+        out.push(start..i);
+        start = i + 1;
+    }
+    out.push(start..text.len());
+    out
+}
+
+/// Whether a character takes two columns of a monospace row (East Asian
+/// wide and full-width forms, emoji).
+fn is_wide(c: char) -> bool {
+    matches!(c as u32,
+        0x1100..=0x115F
+        | 0x2E80..=0x303E
+        | 0x3041..=0x33FF
+        | 0x3400..=0x4DBF
+        | 0x4E00..=0x9FFF
+        | 0xA000..=0xA4CF
+        | 0xAC00..=0xD7A3
+        | 0xF900..=0xFAFF
+        | 0xFE30..=0xFE4F
+        | 0xFF00..=0xFF60
+        | 0xFFE0..=0xFFE6
+        | 0x1F300..=0x1F64F
+        | 0x1F900..=0x1F9FF
+        | 0x20000..=0x3FFFD)
+}
+
+/// The text preview's rows: each line broken into pieces of at most `cols`
+/// columns (a wide character counts `wide` columns, a tab four), as
+/// `break-words` wraps a long line. Byte ranges into `source.text`.
+fn wrap_rows(source: &TextLines, cols: usize, wide: usize) -> Vec<Range<usize>> {
+    let cols = cols.max(1);
+    let mut rows = Vec::with_capacity(source.lines.len());
+    for line in &source.lines {
+        let end = line.start + source.text[line.clone()].trim_end_matches('\r').len();
+        let mut start = line.start;
+        let mut width = 0;
+        for (i, c) in source.text[line.start..end].char_indices() {
+            let w = match c {
+                '\t' => 4,
+                c if is_wide(c) => wide,
+                _ => 1,
+            };
+            if width > 0 && width + w > cols {
+                rows.push(start..line.start + i);
+                start = line.start + i;
+                width = 0;
+            }
+            width += w;
+        }
+        rows.push(start..end);
+    }
+    rows
+}
+
+/// One row of the text preview, its links underlined and clickable.
+fn text_row(ui: &mut Ui, source: &TextLines, row: Range<usize>, font: &FontId) -> Option<Action> {
+    let text = &source.text;
+    let plain = |ui: &mut Ui, piece: &str| {
+        ui.add(Label::new(RichText::new(piece).font(font.clone())).wrap_mode(TextWrapMode::Extend));
+    };
+    let first = source.links.partition_point(|link| link.end <= row.start);
+    let mut at = row.start;
+    let mut action = None;
+    for link in source.links[first..]
+        .iter()
+        .take_while(|link| link.start < row.end)
+    {
+        let (start, end) = (link.start.max(row.start), link.end.min(row.end));
+        if start > at {
+            plain(ui, &text[at..start]);
+        }
+        let url = &text[link.clone()];
+        let response = ui
+            .add(
+                Label::new(
+                    RichText::new(&text[start..end])
+                        .font(font.clone())
+                        .underline(),
+                )
+                .wrap_mode(TextWrapMode::Extend)
+                .sense(Sense::click()),
+            )
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text(url);
+        if response.clicked() {
+            action = open_url(url);
+        }
+        at = end;
+    }
+    if at < row.end {
+        plain(ui, &text[at..row.end]);
+    }
+    action
+}
+
+fn tok_color(tok: Tok) -> Color32 {
+    match tok {
+        Tok::Plain => INK,
+        Tok::Key => Color32::from_rgb(136, 57, 167),
+        Tok::Str => GREEN,
+        Tok::Number => ACCENT,
+        Tok::Atom | Tok::Tag => BLUE,
+        Tok::Attr => Color32::from_rgb(170, 90, 20),
+        Tok::Punct | Tok::Comment => MUTED,
+    }
+}
+
 impl Body {
     pub fn new(raw: &[u8]) -> Self {
         let source = String::from_utf8_lossy(raw);
         let text = indent_json(&source).unwrap_or_else(|| source.into_owned());
+        Self::text(text, Lang::Json)
+    }
+    fn text(text: String, lang: Lang) -> Self {
         let mut offsets = vec![0];
         for (i, ch) in text.char_indices() {
             if ch == '\n' {
@@ -95,25 +540,35 @@ impl Body {
                 offsets.push(i);
             }
         }
-        Self { text, offsets }
+        if offsets.len() > 1 && *offsets.last().unwrap() == text.len() {
+            offsets.pop();
+        }
+        Self {
+            text,
+            offsets,
+            lang,
+        }
     }
     fn line(&self, i: usize) -> &str {
         self.text[self.offsets[i]..self.offsets.get(i + 1).copied().unwrap_or(self.text.len())]
             .trim_end_matches(['\r', '\n'])
     }
+    fn job(&self, line: &str) -> text::LayoutJob {
+        let mut job = text::LayoutJob::default();
+        for (range, tok) in highlight::spans(line, self.lang) {
+            job.append(
+                &line[range],
+                0.,
+                TextFormat::simple(FontId::monospace(13.), tok_color(tok)),
+            );
+        }
+        job
+    }
     fn draw(&self, ui: &mut Ui, range: Range<usize>, matches: &[usize], cursor: usize) {
         for i in range {
             let line = self.line(i);
-            let color = match line.trim_start().chars().next() {
-                Some('"') => GREEN,
-                Some('0'..='9' | '-') => ACCENT,
-                Some('t' | 'f' | 'n') => BLUE,
-                _ => INK,
-            };
-            let galley =
-                ui.painter()
-                    .layout_no_wrap(line.to_owned(), FontId::monospace(13.), color);
-            let size = vec2(ui.available_width().max(86. + galley.size().x), 19.);
+            let galley = ui.fonts(|f| f.layout_job(self.job(line)));
+            let size = vec2(ui.available_width().max(86. + galley.size().x), ROW);
             let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
             if let Ok(pos) = matches.binary_search(&i) {
                 ui.painter().rect_filled(
@@ -145,15 +600,199 @@ impl Body {
     }
 }
 
-impl Viewer {
-    fn search(&mut self, ctx: &Context, body: &Arc<Body>) {
+/// Small line icons the bundled icon font lacks, drawn like Tabler's.
+#[derive(Clone, Copy)]
+enum Glyph {
+    Copy,
+    Download,
+    Eraser,
+    Filter,
+    Eye,
+    Pass,
+    Fail,
+    Off,
+}
+
+fn paint_glyph(ui: &Ui, center: Pos2, size: f32, color: Color32, glyph: Glyph) {
+    let s = size / 16.;
+    let p = |x: f32, y: f32| center + vec2(x * s, y * s);
+    let stroke = Stroke::new(1.4_f32, color);
+    let painter = ui.painter();
+    match glyph {
+        Glyph::Copy => {
+            painter.rect_stroke(
+                Rect::from_min_max(p(-2., -2.), p(6., 6.)),
+                2.,
+                stroke,
+                StrokeKind::Middle,
+            );
+            painter.line(
+                vec![p(2., -4.), p(2., -6.), p(-6., -6.), p(-6., 2.), p(-4., 2.)],
+                stroke,
+            );
+        }
+        Glyph::Download => {
+            painter.line_segment([p(0., -6.), p(0., 3.)], stroke);
+            painter.line(vec![p(-4., -1.), p(0., 3.), p(4., -1.)], stroke);
+            painter.line(vec![p(-6., 3.), p(-6., 6.), p(6., 6.), p(6., 3.)], stroke);
+        }
+        Glyph::Eraser => {
+            painter.add(Shape::closed_line(
+                vec![p(-6., 2.), p(2., -6.), p(6., -2.), p(-1., 5.), p(-3., 5.)],
+                stroke,
+            ));
+            painter.line_segment([p(-2., -2.), p(3., 3.)], stroke);
+            painter.line_segment([p(-1., 6.), p(6., 6.)], stroke);
+        }
+        Glyph::Filter => {
+            painter.add(Shape::closed_line(
+                vec![
+                    p(-6., -5.),
+                    p(6., -5.),
+                    p(1.5, 1.),
+                    p(1.5, 6.),
+                    p(-1.5, 4.5),
+                    p(-1.5, 1.),
+                ],
+                stroke,
+            ));
+        }
+        Glyph::Eye => paint_eye(ui, center, size, color, true),
+        Glyph::Pass | Glyph::Fail | Glyph::Off => {
+            painter.circle_stroke(center, 6. * s, stroke);
+            match glyph {
+                Glyph::Pass => {
+                    painter.line(vec![p(-3., 0.), p(-1., 2.5), p(3.2, -2.)], stroke);
+                }
+                Glyph::Fail => {
+                    painter.line_segment([p(-2.5, -2.5), p(2.5, 2.5)], stroke);
+                    painter.line_segment([p(2.5, -2.5), p(-2.5, 2.5)], stroke);
+                }
+                _ => {
+                    painter.line_segment([p(-4.2, -4.2), p(4.2, 4.2)], stroke);
+                }
+            }
+        }
+    }
+}
+
+/// An icon button in the style of `Icon::button`; a disabled one is dimmed
+/// and reports no click.
+fn glyph_button(ui: &mut Ui, glyph: Glyph, tip: &str, enabled: bool) -> Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(22., 22.), sense);
+    let hovered = enabled && response.hovered();
+    if hovered {
+        ui.painter().rect_filled(rect, 4, EDGE);
+    }
+    let color = match (enabled, hovered) {
+        (false, _) => MUTED.gamma_multiply(0.45),
+        (true, true) => INK,
+        _ => MUTED,
+    };
+    paint_glyph(ui, rect.center(), 16., color, glyph);
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, tip));
+    response.on_hover_text(tip)
+}
+
+/// A button with a leading line icon, as Bruno's buttons with `icon`.
+fn labelled_button(ui: &mut Ui, glyph: Glyph, label: &str, tip: &str, enabled: bool) -> bool {
+    let response = ui.add_enabled(
+        enabled,
+        Button::new(RichText::new(format!("      {label}")).size(12.)).min_size(vec2(0., 28.)),
+    );
+    let color = if enabled {
+        INK
+    } else {
+        MUTED.gamma_multiply(0.45)
+    };
+    paint_glyph(
+        ui,
+        response.rect.left_center() + vec2(16., 0.),
+        14.,
+        color,
+        glyph,
+    );
+    response.on_hover_text(tip).clicked()
+}
+
+/// Bruno's ToggleSwitch at its smallest size.
+fn toggle_switch(ui: &mut Ui, on: bool, tip: &str) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(26., 14.), Sense::click());
+    let how = ui.ctx().animate_bool(response.id, on);
+    let track = if on { ACCENT } else { Color32::from_gray(205) };
+    ui.painter().rect_filled(rect, 7, track);
+    let x = lerp(rect.left() + 7.0..=rect.right() - 7., how);
+    ui.painter().circle_filled(pos2(x, rect.center().y), 5., BG);
+    response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, on, tip));
+    response.on_hover_text(tip).clicked()
+}
+
+/// A short marker for each format, beside its name in the selector.
+fn format_mark(format: Format) -> &'static str {
+    match format {
+        Format::Json => "{}",
+        Format::Html => "</>",
+        Format::Xml => "<>",
+        Format::JavaScript => "JS",
+        Format::Raw => "T",
+        Format::Hex => "0x",
+        Format::Base64 => "64",
+    }
+}
+
+/// Bruno's ErrorBanner: a red panel with a title and its reason.
+fn error_banner(ui: &mut Ui, title: &str, message: &str) {
+    Frame::new()
+        .fill(Color32::from_rgb(253, 236, 236))
+        .stroke(Stroke::new(1_f32, Color32::from_rgb(244, 199, 199)))
+        .corner_radius(6)
+        .inner_margin(Margin::symmetric(12, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(title).font(bold(13.)).color(RED));
+            ui.label(RichText::new(message).size(12.).color(INK));
+        });
+}
+
+fn open_url(url: &str) -> Option<Action> {
+    webbrowser::open(url.trim())
+        .err()
+        .map(|e| Action::Toast(ToastKind::Error, format!("Could not open the link: {e}")))
+}
+
+/// A clickable http(s) value, underlined like Bruno's preview links; a
+/// click opens it in the system browser.
+fn link_label(ui: &mut Ui, text: RichText, url: &str) -> Option<Action> {
+    let response = ui
+        .add(Label::new(text.underline()).sense(Sense::click()))
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(url);
+    if response.clicked() {
+        return open_url(url);
+    }
+    None
+}
+
+impl Find {
+    fn reset(&mut self) {
+        self.matches.clear();
+        self.searched.clear();
+        self.pending = None;
+        self.current = 0;
+    }
+    fn search(&mut self, ctx: &eframe::egui::Context, body: &Arc<Body>) {
         // Coalesce edits while scanning a large response. The channel belongs
         // to this viewer, so replacing a reply also drops stale results.
         if let Some(rx) = &self.pending {
             match rx.try_recv() {
                 Ok((query, rows)) => {
                     self.pending = None;
-                    if query == self.filter {
+                    if query == self.query {
                         self.searched = query;
                         self.matches = rows;
                         self.current = 0;
@@ -164,13 +803,13 @@ impl Viewer {
                 Err(mpsc::TryRecvError::Empty) => return,
             }
         }
-        if self.searched == self.filter || self.filter.is_empty() {
+        if self.searched == self.query || self.query.is_empty() {
             return;
         }
         let (tx, rx) = mpsc::channel();
         let body = body.clone();
         let ctx = ctx.clone();
-        let query = self.filter.clone();
+        let query = self.query.clone();
         self.pending = Some(rx);
         std::thread::spawn(move || {
             let rows = (0..body.offsets.len())
@@ -180,99 +819,1221 @@ impl Viewer {
             ctx.request_repaint();
         });
     }
-    pub fn show(&mut self, ui: &mut Ui, reply: &Reply) {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 12.;
-            for (i, title) in ["Body", "Headers", "Tests & log"].iter().enumerate() {
-                if tab(ui, title, self.section == i).clicked() {
-                    self.section = i
+}
+
+impl Viewer {
+    /// Take a new response for this request tab. The tab keeps its pane and
+    /// filter; the format starts over when the content type changes, as in
+    /// Bruno.
+    pub fn on_reply(&mut self, reply: &Reply) {
+        let content_type = format::content_type(&reply.headers);
+        let (initial, preview) = format::initial_format(&reply.raw, &reply.headers);
+        let options = format::options(&reply.raw, &reply.headers);
+        if format::detect(&reply.raw).is_some() {
+            let changed = self.content_type.as_deref() != Some(content_type.as_str());
+            if changed || self.format.is_none_or(|f| !options.contains(&f)) {
+                self.format = Some(initial);
+                self.preview = preview;
+            }
+            self.content_type = Some(content_type);
+        }
+        // The selector cannot show a format it does not list, such as HTML
+        // for a body that turns out to be an image.
+        if self.format.is_some_and(|f| !options.contains(&f)) {
+            self.format = Some(Format::Raw);
+            self.preview = false;
+        }
+        self.reset_caches();
+        self.large_shown = false;
+        self.test_counts = None;
+    }
+
+    /// Forget everything prepared for the last response, as when the
+    /// response is cleared or the request fails: bodies, the parsed JSON,
+    /// tree rows, preview lines and the temporary files opened outside.
+    pub fn clear(&mut self) {
+        self.reset_caches();
+        self.remove_temp_files();
+    }
+
+    fn reset_caches(&mut self) {
+        self.find.reset();
+        self.body = None;
+        self.pending_body = None;
+        self.shared = None;
+        self.parsed = Parsed::default();
+        self.json = Default::default();
+        self.xml = Default::default();
+        self.text = Default::default();
+        self.copied = None;
+        self.copy_pending = None;
+    }
+
+    fn remove_temp_files(&mut self) {
+        for path in self.temp_files.drain(..) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    /// The body for worker threads, copied from the reply once.
+    fn shared(&mut self, reply: &Reply) -> Arc<[u8]> {
+        self.shared
+            .get_or_insert_with(|| Arc::from(reply.raw.as_slice()))
+            .clone()
+    }
+
+    /// Whether `parsed` is filled; a large body parses on a worker thread
+    /// and is not ready until it finishes.
+    fn ensure_parsed(&mut self, ctx: &eframe::egui::Context, reply: &Reply) -> bool {
+        if self.parsed.get().is_some() {
+            return true;
+        }
+        if reply.raw.len() <= BACKGROUND_BYTES {
+            self.parsed.get_or_init(|| parse_json(&reply.raw));
+            return true;
+        }
+        if !self.json.parsing {
+            self.json.parsing = true;
+            let raw = self.shared(reply);
+            let parsed = self.parsed.clone();
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                parsed.get_or_init(|| parse_json(&raw));
+                ctx.request_repaint();
+            });
+        }
+        false
+    }
+
+    /// Put the copy text on the clipboard, preparing a large one on a
+    /// worker thread; the toast follows when it is ready.
+    fn copy(
+        &mut self,
+        ctx: &eframe::egui::Context,
+        reply: &Reply,
+        format: Format,
+        preview: bool,
+    ) -> Option<Action> {
+        if reply.raw.len() <= BACKGROUND_BYTES {
+            ctx.copy_text(copy_text_with(&reply.raw, format, preview, &self.parsed));
+            self.copied = Some(Instant::now());
+            return Some(Action::Toast(
+                ToastKind::Success,
+                "Response copied to clipboard".into(),
+            ));
+        }
+        if self.copy_pending.is_some() {
+            return None;
+        }
+        let (tx, rx) = mpsc::channel();
+        let raw = self.shared(reply);
+        let parsed = self.parsed.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(copy_text_with(&raw, format, preview, &parsed));
+            ctx.request_repaint();
+        });
+        self.copy_pending = Some(rx);
+        None
+    }
+
+    fn poll_copy(&mut self, ctx: &eframe::egui::Context) -> Option<Action> {
+        let rx = self.copy_pending.as_ref()?;
+        match rx.try_recv() {
+            Ok(text) => {
+                self.copy_pending = None;
+                ctx.copy_text(text);
+                self.copied = Some(Instant::now());
+                Some(Action::Toast(
+                    ToastKind::Success,
+                    "Response copied to clipboard".into(),
+                ))
+            }
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.copy_pending = None;
+                Some(Action::Toast(
+                    ToastKind::Error,
+                    "Failed to copy response".into(),
+                ))
+            }
+        }
+    }
+
+    fn format(&self) -> Format {
+        self.format.unwrap_or(Format::Raw)
+    }
+
+    fn filter_applies(&self) -> bool {
+        self.format() == Format::Json && !self.preview && self.filter_open
+    }
+
+    /// The editor body for the current format and filter; `None` while it
+    /// is being prepared.
+    fn body(&mut self, ctx: &eframe::egui::Context, reply: &Reply) -> Option<Arc<Body>> {
+        let filter = if self.filter_applies() {
+            self.filter.trim().to_owned()
+        } else {
+            String::new()
+        };
+        let key = BodyKey(self.format(), filter);
+        if key.0 == Format::Json && key.1.is_empty() {
+            return Some(reply.view.clone());
+        }
+        if let Some((known, body)) = &self.body {
+            if *known == key {
+                return Some(body.clone());
+            }
+        }
+        // One worker at a time: while one runs, later edits of the filter
+        // wait, and the newest one starts when it ends.
+        if let Some((pending, rx)) = &self.pending_body {
+            match rx.try_recv() {
+                Ok(body) => {
+                    let done = pending.clone();
+                    self.pending_body = None;
+                    self.find.reset();
+                    self.body = Some((done.clone(), body.clone()));
+                    if done == key {
+                        return Some(body);
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => return None,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    let done = pending.clone();
+                    self.pending_body = None;
+                    let empty = Arc::new(Body::text(String::new(), Lang::Plain));
+                    self.body = Some((done.clone(), empty.clone()));
+                    if done == key {
+                        return Some(empty);
+                    }
                 }
             }
-            if reply.failed {
+        }
+        self.find.reset();
+        if reply.raw.len() <= BACKGROUND_BYTES {
+            let (text, lang) = render_with(&reply.raw, key.0, &key.1, &self.parsed);
+            let body = Arc::new(Body::text(text, lang));
+            self.body = Some((key, body.clone()));
+            return Some(body);
+        }
+        let (tx, rx) = mpsc::channel();
+        let raw = self.shared(reply);
+        let parsed = self.parsed.clone();
+        let (format, filter) = (key.0, key.1.clone());
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let (text, lang) = render_with(&raw, format, &filter, &parsed);
+            let _ = tx.send(Arc::new(Body::text(text, lang)));
+            ctx.request_repaint();
+        });
+        self.pending_body = Some((key, rx));
+        None
+    }
+
+    pub fn show(&mut self, ui: &mut Ui, reply: &Reply, host: Host) -> Option<Action> {
+        let mut action = self.poll_copy(ui.ctx());
+        let counts = reply.results.counts();
+        if self.test_counts != Some(counts) {
+            // Groups with results open whenever the result counts change.
+            self.test_counts = Some(counts);
+            self.tests_open = counts.map(|n| n > 0);
+        }
+        let header = ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 14.;
+            let headers = reply.headers.len();
+            let tabs = [
+                (Pane::Response, "Response", Mark::None),
+                (
+                    Pane::Headers,
+                    "Headers",
+                    if headers > 0 {
+                        Mark::Count(headers)
+                    } else {
+                        Mark::None
+                    },
+                ),
+                (Pane::Tests, "Tests", reply.results.mark()),
+            ];
+            for (pane, title, mark) in tabs {
+                if tab_marked(ui, title, self.pane == pane, mark).clicked() {
+                    self.pane = pane;
+                }
+            }
+            if !reply.errors.is_empty() {
                 ui.colored_label(RED, "Failed");
             }
-            ui.horizontal(|ui| {
-                ui.label(format!("{:.1} KiB", reply.raw.len() as f64 / 1024.));
-                ui.separator();
-                ui.label(format!("{} ms", reply.elapsed.as_millis()));
-                ui.separator();
-                ui.colored_label(
-                    if reply.status < 400 { GREEN } else { RED },
-                    format!("HTTP {}", reply.status),
-                );
-            });
-        });
-        ui.separator();
-        if self.section != 0 {
-            ScrollArea::both().id_salt(self.section).show(ui, |ui| {
-                if self.section == 1 {
-                    Grid::new("response-headers").striped(true).show(ui, |ui| {
-                        for (name, value) in &reply.headers {
-                            ui.colored_label(MUTED, name);
-                            ui.monospace(value);
-                            ui.end_row();
-                        }
-                    });
-                } else if reply.report.is_empty() {
-                    ui.weak("No tests or console output");
-                } else {
-                    ui.monospace(&reply.report);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.;
+                let wide = ui.available_width() > 430.;
+                action = self.actions(ui, reply, &host, wide).or(action.take());
+                ui.add_space(2.);
+                self.badges(ui, reply);
+                if self.pane == Pane::Response {
+                    ui.add_space(2.);
+                    self.format_selector(ui, reply);
                 }
             });
-            return;
+        });
+        rule(ui, header.response.rect);
+        ui.add_space(4.);
+        let shown = match self.pane {
+            Pane::Headers => {
+                headers(ui, reply);
+                None
+            }
+            Pane::Tests => {
+                self.tests(ui, reply);
+                None
+            }
+            Pane::Response => self.response(ui, reply, &host),
+        };
+        action.or(shown)
+    }
+
+    fn badges(&self, ui: &mut Ui, reply: &Reply) {
+        let size = reply.raw.len() as u64;
+        ui.label(
+            RichText::new(format_size(size, 2))
+                .font(bold(12.))
+                .color(MUTED),
+        )
+        .on_hover_text(format!("{}B", format::group_digits(size)));
+        ui.label(
+            RichText::new(format::format_duration(reply.elapsed))
+                .font(bold(12.))
+                .color(MUTED),
+        );
+        let color = match status_ok(reply.status) {
+            Some(true) => GREEN,
+            Some(false) => RED,
+            None => INK,
+        };
+        ui.label(
+            RichText::new(status_text(reply.status, false))
+                .font(bold(12.))
+                .color(color),
+        );
+    }
+
+    fn actions(&mut self, ui: &mut Ui, reply: &Reply, host: &Host, wide: bool) -> Option<Action> {
+        let has_data = !reply.raw.is_empty();
+        if self
+            .copied
+            .is_some_and(|at| at.elapsed() >= Duration::from_secs(2))
+        {
+            self.copied = None;
         }
+        let (layout_tip, layout_icon) = if host.stacked {
+            ("Switch to horizontal layout", Icon::LayoutColumns)
+        } else {
+            ("Switch to vertical layout", Icon::LayoutRows)
+        };
+        let mut chosen: Option<&str> = None;
+        if wide {
+            ui.spacing_mut().item_spacing.x = 2.;
+            if layout_icon.button(ui, layout_tip).clicked() {
+                chosen = Some("layout");
+            }
+            if glyph_button(ui, Glyph::Eraser, "Clear response", true).clicked() {
+                chosen = Some("clear");
+            }
+            if glyph_button(ui, Glyph::Download, "Save response to file", has_data).clicked() {
+                chosen = Some("download");
+            }
+            let copy = if self.copy_pending.is_some() {
+                let (rect, response) = ui.allocate_exact_size(vec2(22., 22.), Sense::hover());
+                ui.put(rect.shrink(4.), Spinner::new().size(14.).color(MUTED));
+                response.on_hover_text("Copy response to clipboard")
+            } else if self.copied.is_some() {
+                let (rect, response) = ui.allocate_exact_size(vec2(22., 22.), Sense::click());
+                Icon::Check.paint(ui, rect.center(), 16., GREEN);
+                ui.ctx().request_repaint_after(Duration::from_millis(200));
+                response.on_hover_text("Copy response to clipboard")
+            } else {
+                glyph_button(ui, Glyph::Copy, "Copy response to clipboard", has_data)
+            };
+            if copy.clicked() && has_data {
+                chosen = Some("copy");
+            }
+        } else {
+            let more = Icon::Dots.button(ui, "More actions");
+            Popup::menu(&more).width(200.).show(|ui| {
+                let shortcut = ui
+                    .ctx()
+                    .format_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::J));
+                for (id, label, enabled, keys) in [
+                    ("copy", "Copy response", has_data, None),
+                    ("download", "Download response", has_data, None),
+                    ("clear", "Clear response", true, None),
+                    ("layout", "Change layout", true, Some(shortcut)),
+                ] {
+                    let mut button = Button::new(label);
+                    if let Some(keys) = keys {
+                        button = button.shortcut_text(keys);
+                    }
+                    if ui.add_enabled(enabled, button).clicked() {
+                        chosen = Some(id);
+                    }
+                }
+            });
+        }
+        match chosen? {
+            "copy" => {
+                let (format, preview) = (self.format(), self.preview);
+                self.copy(ui.ctx(), reply, format, preview)
+            }
+            "download" => download(reply, host.path),
+            "clear" => Some(Action::Clear),
+            _ => Some(Action::ToggleLayout),
+        }
+    }
+
+    fn format_selector(&mut self, ui: &mut Ui, reply: &Reply) {
+        let format = self.format();
+        let prefix = if self.preview {
+            "   "
+        } else {
+            format_mark(format)
+        };
+        let button = ui.add(
+            Button::new(RichText::new(format!("{prefix}  {}", format.label())).size(11.))
+                .right_text(RichText::new("▾").size(9.).color(MUTED))
+                .min_size(vec2(0., 22.))
+                .corner_radius(6),
+        );
+        if self.preview {
+            paint_eye(
+                ui,
+                button.rect.left_center() + vec2(13., 0.),
+                13.,
+                ACCENT,
+                true,
+            );
+        }
+        let options = format::options(&reply.raw, &reply.headers);
+        Popup::menu(&button)
+            .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+            .width(170.)
+            .show(|ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Preview").size(12.));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let tip = if self.preview {
+                            "Turn off Preview Mode"
+                        } else {
+                            "Turn on Preview Mode"
+                        };
+                        if toggle_switch(ui, self.preview, tip) {
+                            self.preview = !self.preview;
+                        }
+                    });
+                });
+                ui.separator();
+                for (i, &option) in options.iter().enumerate() {
+                    if i > 0
+                        && Format::BYTES.contains(&option)
+                        && !Format::BYTES.contains(&options[i - 1])
+                    {
+                        ui.separator();
+                    }
+                    let tick = if option == format { "✓" } else { "" };
+                    let item =
+                        Button::new(format!("{:<3}  {}", format_mark(option), option.label()))
+                            .frame(false)
+                            .right_text(RichText::new(tick).color(ACCENT))
+                            .min_size(vec2(ui.available_width(), 22.));
+                    if ui.add(item).clicked() {
+                        self.format = Some(option);
+                        ui.close();
+                    }
+                }
+            });
+    }
+
+    fn response(&mut self, ui: &mut Ui, reply: &Reply, host: &Host) -> Option<Action> {
+        if reply.raw.len() > MAX_PREVIEW_BYTES && !self.large_shown {
+            return self.large_warning(ui, reply, host);
+        }
+        if self.preview {
+            return self.preview(ui, reply);
+        }
+        self.editor(ui, reply);
+        None
+    }
+
+    fn large_warning(&mut self, ui: &mut Ui, reply: &Reply, host: &Host) -> Option<Action> {
+        let mut action = None;
+        ui.add_space(18.);
+        ui.vertical_centered(|ui| {
+            let (rect, _) = ui.allocate_exact_size(vec2(48., 48.), Sense::hover());
+            Icon::AlertTriangle.paint(ui, rect.center(), 42., ACCENT);
+            ui.add_space(6.);
+            ui.label(RichText::new("Large Response Warning").font(bold(15.)));
+            ui.add_space(2.);
+            ui.label(
+                RichText::new("This response exceeds your configured preview size limit.")
+                    .size(12.)
+                    .color(MUTED),
+            );
+            ui.horizontal(|ui| {
+                let text = "Current response size: ";
+                let size = format_size(reply.raw.len() as u64, 1);
+                let width = ui.fonts(|f| {
+                    f.layout_no_wrap(format!("{text}{size}"), FontId::proportional(12.), INK)
+                        .size()
+                        .x
+                });
+                ui.add_space(((ui.available_width() - width) / 2.).max(0.));
+                ui.spacing_mut().item_spacing.x = 0.;
+                ui.label(RichText::new(text).size(12.).color(MUTED));
+                ui.label(RichText::new(size).font(bold(12.)).color(ACCENT));
+            });
+            ui.add_space(12.);
+            ui.horizontal(|ui| {
+                ui.add_space(((ui.available_width() - 280.) / 2.).max(0.));
+                let has_data = !reply.raw.is_empty();
+                if labelled_button(ui, Glyph::Eye, "View", "Show response content", true) {
+                    self.large_shown = true;
+                }
+                if labelled_button(
+                    ui,
+                    Glyph::Download,
+                    "Download",
+                    "Save response to file",
+                    has_data,
+                ) {
+                    action = download(reply, host.path);
+                }
+                if labelled_button(
+                    ui,
+                    Glyph::Copy,
+                    "Copy",
+                    "Copy response to clipboard",
+                    has_data,
+                ) {
+                    action = self.copy(ui.ctx(), reply, Format::Raw, true);
+                }
+            });
+        });
+        action
+    }
+
+    fn editor(&mut self, ui: &mut Ui, reply: &Reply) {
+        let body = self.body(ui.ctx(), reply);
+        let filterable = self.format() == Format::Json;
         ui.horizontal(|ui| {
             let search = ui.add(
-                TextEdit::singleline(&mut self.filter)
+                TextEdit::singleline(&mut self.find.query)
                     .hint_text("Find in response")
                     .desired_width(142.),
             );
             if search.changed() {
-                self.matches.clear();
-                self.searched.clear();
-                self.current = 0;
-                self.jump = true;
+                self.find.matches.clear();
+                self.find.searched.clear();
+                self.find.current = 0;
+                self.find.jump = true;
             }
-            self.search(ui.ctx(), &reply.view);
-            if !self.filter.is_empty() {
-                let count = self.matches.len();
-                if self.pending.is_some() {
+            if let Some(body) = &body {
+                self.find.search(ui.ctx(), body);
+            }
+            if !self.find.query.is_empty() {
+                let count = self.find.matches.len();
+                if self.find.pending.is_some() || body.is_none() {
                     ui.spinner();
                 } else if count > 0 {
                     if ui.small_button("<").clicked() {
-                        self.current = (self.current + count - 1) % count;
-                        self.jump = true
+                        self.find.current = (self.find.current + count - 1) % count;
+                        self.find.jump = true
                     }
                     if ui.small_button(">").clicked()
                         || (search.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
                     {
-                        self.current = (self.current + 1) % count;
-                        self.jump = true;
+                        self.find.current = (self.find.current + 1) % count;
+                        self.find.jump = true;
                         search.request_focus();
                     }
-                    ui.label(format!("{}/{}", self.current + 1, count));
+                    ui.label(format!("{}/{}", self.find.current + 1, count));
                 } else {
                     ui.weak("No match");
                 }
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("Copy raw").clicked() {
-                    ui.ctx()
-                        .copy_text(String::from_utf8_lossy(&reply.raw).into_owned());
-                }
-            });
+            if filterable {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.;
+                    if self.filter_open {
+                        if Icon::X.button(ui, "Close filter").clicked() {
+                            self.filter_open = false;
+                            self.filter.clear();
+                        }
+                        ui.add(
+                            TextEdit::singleline(&mut self.filter)
+                                .hint_text("$.store.books..author")
+                                .desired_width(ui.available_width().clamp(80., 320.)),
+                        );
+                    } else if glyph_button(ui, Glyph::Filter, "Filter with JSONPath", true)
+                        .clicked()
+                    {
+                        self.filter_open = true;
+                    }
+                });
+            }
         });
+        let Some(body) = body else {
+            ui.centered_and_justified(|ui| ui.spinner());
+            return;
+        };
         ui.spacing_mut().item_spacing.y = 0.;
-        let mut scroll = ScrollArea::both().auto_shrink([false, false]);
-        if std::mem::take(&mut self.jump) {
+        let mut scroll = ScrollArea::both()
+            .id_salt(("response-body", self.format()))
+            .auto_shrink([false, false]);
+        if let Some(offset) = self.scroll_offset.take() {
+            scroll = scroll.vertical_scroll_offset(offset);
+        } else if std::mem::take(&mut self.find.jump) {
             scroll = scroll.vertical_scroll_offset(
-                self.matches.get(self.current).copied().unwrap_or(0) as f32 * 19.,
+                self.find
+                    .matches
+                    .get(self.find.current)
+                    .copied()
+                    .unwrap_or(0) as f32
+                    * ROW,
             );
         }
-        scroll.show_rows(ui, 19., reply.view.offsets.len(), |ui, range| {
-            reply.view.draw(ui, range, &self.matches, self.current)
+        scroll.show_rows(ui, ROW, body.offsets.len(), |ui, range| {
+            body.draw(ui, range, &self.find.matches, self.find.current)
         });
     }
+
+    fn preview(&mut self, ui: &mut Ui, reply: &Reply) -> Option<Action> {
+        let detected = format::detect(&reply.raw);
+        match format::preview_mode(self.format(), detected) {
+            Preview::Json => self.json_tree(ui, reply),
+            Preview::Xml => self.xml_tree(ui, reply),
+            Preview::Text => self.text_preview(ui, reply),
+            Preview::Image => self.external(ui, reply, detected, false, true),
+            Preview::Web => self.external(ui, reply, detected, true, false),
+            Preview::Pdf | Preview::Audio | Preview::Video => {
+                self.external(ui, reply, detected, false, false)
+            }
+        }
+    }
+
+    fn text_preview(&mut self, ui: &mut Ui, reply: &Reply) -> Option<Action> {
+        let ctx = ui.ctx().clone();
+        if self.text.source.is_empty() {
+            if reply.raw.len() > BACKGROUND_BYTES {
+                let raw = self.shared(reply);
+                self.text
+                    .source
+                    .spawn(&ctx, move || Arc::new(TextLines::new(&raw)));
+            } else {
+                self.text.source.set(Arc::new(TextLines::new(&reply.raw)));
+            }
+        }
+        let Some(source) = self.text.source.poll().cloned() else {
+            ui.centered_and_justified(|ui| ui.spinner());
+            return None;
+        };
+        // Rows of whole characters that fit the width, so each row has
+        // the same height and only the rows in view are laid out.
+        let font = FontId::monospace(13.);
+        let (unit, wide) = ui.fonts(|f| (f.glyph_width(&font, '0'), f.glyph_width(&font, '中')));
+        let wide_cols = ((wide / unit.max(1.)).round() as usize).clamp(1, 2);
+        let cols = ((ui.available_width() - 16.) / unit.max(1.))
+            .floor()
+            .max(8.) as usize;
+        if let Some((wanted, rx)) = &self.text.pending_rows {
+            match rx.try_recv() {
+                Ok(rows) => {
+                    self.text.rows = Some((*wanted, rows));
+                    self.text.pending_rows = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => self.text.pending_rows = None,
+            }
+        }
+        let current = self.text.rows.as_ref().map(|(c, _)| *c);
+        let waiting = self.text.pending_rows.as_ref().map(|(c, _)| *c);
+        if current != Some(cols) && waiting.is_none() {
+            if source.text.len() > BACKGROUND_BYTES {
+                let (tx, rx) = mpsc::channel();
+                let source = source.clone();
+                let ctx = ctx.clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send(Arc::new(wrap_rows(&source, cols, wide_cols)));
+                    ctx.request_repaint();
+                });
+                self.text.pending_rows = Some((cols, rx));
+            } else {
+                self.text.rows = Some((cols, Arc::new(wrap_rows(&source, cols, wide_cols))));
+            }
+        }
+        // Earlier rows stay on screen while rows for a new width are made.
+        let Some((_, rows)) = self.text.rows.clone() else {
+            ui.centered_and_justified(|ui| ui.spinner());
+            return None;
+        };
+        let mut action = None;
+        ui.spacing_mut().item_spacing.y = 0.;
+        ScrollArea::vertical()
+            .id_salt("response-text")
+            .auto_shrink([false, false])
+            .show_rows(ui, ROW, rows.len(), |ui, range| {
+                for (i, row) in rows[range].iter().enumerate() {
+                    let size = vec2(ui.available_width(), ROW);
+                    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                    let mut line = ui.new_child(
+                        UiBuilder::new()
+                            .id_salt(("text-row", row.start, i))
+                            .max_rect(rect.shrink2(vec2(8., 0.)))
+                            .layout(Layout::left_to_right(Align::Center)),
+                    );
+                    line.spacing_mut().item_spacing.x = 0.;
+                    let clicked = text_row(&mut line, &source, row.clone(), &font);
+                    action = action.take().or(clicked);
+                }
+            });
+        action
+    }
+
+    fn json_tree(&mut self, ui: &mut Ui, reply: &Reply) -> Option<Action> {
+        if !self.ensure_parsed(ui.ctx(), reply) {
+            ui.centered_and_justified(|ui| ui.spinner());
+            return None;
+        }
+        let parsed = self.parsed.clone();
+        let value = match parsed.get() {
+            Some(Ok(value)) if value.is_object() || value.is_array() => value,
+            Some(Ok(_)) => {
+                error_banner(
+                    ui,
+                    "Cannot preview as JSON",
+                    "Data cannot be rendered as a JSON tree. Expected a JSON object or array.",
+                );
+                return None;
+            }
+            Some(Err(e)) => {
+                error_banner(
+                    ui,
+                    "Cannot preview as JSON",
+                    &format!("Invalid JSON format: {e}"),
+                );
+                return None;
+            }
+            None => return None,
+        };
+        let rows = self
+            .json
+            .rows
+            .get_or_insert_with(|| Arc::new(tree::json_rows(value, &self.json.toggles)))
+            .clone();
+        let mut action = None;
+        let mut toggled = None;
+        ui.spacing_mut().item_spacing.y = 0.;
+        ScrollArea::both()
+            .id_salt("response-json-tree")
+            .auto_shrink([false, false])
+            .show_rows(ui, 20., rows.len(), |ui, range| {
+                for row in &rows[range] {
+                    ui.horizontal(|ui| {
+                        ui.set_height(20.);
+                        ui.spacing_mut().item_spacing.x = 4.;
+                        ui.add_space(8. + row.depth as f32 * 16.);
+                        let node = value.pointer(&row.pointer).unwrap_or(&Value::Null);
+                        match row.kind {
+                            tree::Kind::Branch { open, .. } => {
+                                if chevron(ui, open).clicked() {
+                                    toggled = Some((row.pointer.clone(), !open));
+                                }
+                            }
+                            _ => ui.add_space(14.),
+                        }
+                        if let Some(name) = &row.name {
+                            let in_array = row
+                                .pointer
+                                .rsplit_once('/')
+                                .and_then(|(parent, _)| value.pointer(parent))
+                                .is_some_and(Value::is_array);
+                            let key = if in_array {
+                                name.clone()
+                            } else {
+                                format!("\"{name}\"")
+                            };
+                            ui.label(RichText::new(key).monospace().color(tok_color(Tok::Key)));
+                            ui.label(RichText::new(":").monospace().color(MUTED));
+                        }
+                        match row.kind {
+                            tree::Kind::Branch { open, array, len } => {
+                                let (o, c) = if array { ("[", "]") } else { ("{", "}") };
+                                let text = if open {
+                                    o.to_owned()
+                                } else {
+                                    format!("{o}...{c}")
+                                };
+                                ui.label(RichText::new(text).monospace().color(MUTED));
+                                let items = if len == 1 { "item" } else { "items" };
+                                ui.label(
+                                    RichText::new(format!("{len} {items}"))
+                                        .size(11.)
+                                        .color(MUTED),
+                                );
+                            }
+                            tree::Kind::Close { array } => {
+                                let text = if array { "]" } else { "}" };
+                                ui.label(RichText::new(text).monospace().color(MUTED));
+                            }
+                            tree::Kind::Leaf => {
+                                let clicked = json_value(ui, node);
+                                action = action.take().or(clicked);
+                            }
+                        }
+                        let close = matches!(row.kind, tree::Kind::Close { .. });
+                        if !close && ui.rect_contains_pointer(ui.max_rect()) {
+                            let copy = glyph_button(ui, Glyph::Copy, "Copy to clipboard", true);
+                            if copy.clicked() {
+                                let text = serde_json::to_string_pretty(node).unwrap_or_default();
+                                ui.ctx().copy_text(text);
+                            }
+                        }
+                    });
+                }
+            });
+        if let Some((pointer, open)) = toggled {
+            self.json.toggles.insert(pointer, open);
+            self.json.rows = None;
+        }
+        action
+    }
+
+    fn xml_tree(&mut self, ui: &mut Ui, reply: &Reply) -> Option<Action> {
+        if self.xml.root.is_empty() {
+            if reply.raw.len() > BACKGROUND_BYTES {
+                let raw = self.shared(reply);
+                self.xml.root.spawn(ui.ctx(), move || {
+                    Arc::new(xml::tree(&String::from_utf8_lossy(&raw)))
+                });
+            } else {
+                let model = xml::tree(&String::from_utf8_lossy(&reply.raw));
+                self.xml.root.set(Arc::new(model));
+            }
+        }
+        let Some(root) = self.xml.root.poll().cloned() else {
+            ui.centered_and_justified(|ui| ui.spinner());
+            return None;
+        };
+        let (name, value) = match root.as_ref() {
+            Ok(tree) => tree,
+            Err(message) => {
+                error_banner(ui, "Cannot preview as XML", message);
+                return None;
+            }
+        };
+        let rows = self
+            .xml
+            .rows
+            .get_or_insert_with(|| Arc::new(tree::xml_rows(name, value, &self.xml.toggles)))
+            .clone();
+        let mut action = None;
+        let mut toggled = None;
+        ui.spacing_mut().item_spacing.y = 0.;
+        ScrollArea::both()
+            .id_salt("response-xml-tree")
+            .auto_shrink([false, false])
+            .show_rows(ui, 20., rows.len(), |ui, range| {
+                for row in &rows[range] {
+                    ui.horizontal(|ui| {
+                        ui.set_height(20.);
+                        ui.spacing_mut().item_spacing.x = 4.;
+                        ui.add_space(8. + row.depth as f32 * 20.);
+                        let name = row.name.clone().unwrap_or_default();
+                        if let tree::Kind::Branch { open, array, len } = row.kind {
+                            if chevron(ui, open).clicked() {
+                                toggled = Some((row.pointer.clone(), !open));
+                            }
+                            ui.label(RichText::new(name).monospace().color(BLUE));
+                            let count = if array {
+                                format!("[{len}]")
+                            } else {
+                                format!("{{{len}}}")
+                            };
+                            ui.label(RichText::new(count).size(11.).color(MUTED));
+                            return;
+                        }
+                        ui.add_space(14.);
+                        ui.label(RichText::new(name).monospace().color(BLUE));
+                        ui.label(RichText::new(":").monospace().color(MUTED));
+                        let text = match value.pointer(&row.pointer) {
+                            Some(Value::String(s)) => s.clone(),
+                            Some(Value::Null) | None => "null".into(),
+                            Some(other) => other.to_string(),
+                        };
+                        if text.is_empty() {
+                            ui.label(RichText::new("value").monospace().color(MUTED));
+                        } else if format::is_http_url(&text) {
+                            let clicked = link_label(ui, RichText::new(&text).monospace(), &text);
+                            action = action.take().or(clicked);
+                        } else {
+                            ui.label(RichText::new(text).monospace());
+                        }
+                    });
+                }
+            });
+        if let Some((pointer, open)) = toggled {
+            self.xml.toggles.insert(pointer, open);
+            self.xml.rows = None;
+        }
+        action
+    }
+
+    /// The preview of content this app cannot draw: the web page or media file
+    /// opens outside, as project decision D3 settles.
+    fn external(
+        &mut self,
+        ui: &mut Ui,
+        reply: &Reply,
+        detected: Option<&str>,
+        web: bool,
+        no_preview: bool,
+    ) -> Option<Action> {
+        let mut action = None;
+        ui.add_space((ui.available_height() * 0.22).min(120.));
+        ui.vertical_centered(|ui| {
+            let (rect, _) = ui.allocate_exact_size(vec2(64., 64.), Sense::hover());
+            if web {
+                Icon::World.paint(ui, rect.center(), 54., EDGE);
+            } else {
+                paint_glyph(ui, rect.center(), 64., EDGE, Glyph::Off);
+            }
+            ui.add_space(10.);
+            if no_preview {
+                ui.label(RichText::new("No Preview Available").font(bold(15.)));
+                ui.label(
+                    RichText::new("Sorry, no preview is available for this content type.")
+                        .size(12.)
+                        .color(MUTED),
+                );
+            } else {
+                let mime = detected
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format::extract_mime(&format::content_type(&reply.headers)));
+                ui.label(RichText::new(mime).size(12.).color(MUTED));
+            }
+            ui.add_space(12.);
+            let label = if web {
+                "Open in browser"
+            } else {
+                "Open in default app"
+            };
+            if ui.add(Button::new(label).min_size(vec2(0., 28.))).clicked() {
+                match open_externally(reply, detected, web) {
+                    Ok(path) => self.temp_files.push(path),
+                    Err(e) => {
+                        action = Some(Action::Toast(
+                            ToastKind::Error,
+                            format!("Could not open the response: {e:#}"),
+                        ))
+                    }
+                }
+            }
+        });
+        action
+    }
+
+    fn tests(&mut self, ui: &mut Ui, reply: &Reply) {
+        let results = &reply.results;
+        let empty = results.counts().iter().all(|n| *n == 0);
+        ScrollArea::vertical()
+            .id_salt("response-tests")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                if empty && reply.errors.is_empty() && reply.logs.is_empty() {
+                    ui.label("No tests found");
+                    return;
+                }
+                for (i, (title, rows)) in results.groups().into_iter().enumerate() {
+                    if rows.is_empty() {
+                        continue;
+                    }
+                    let passed = rows.iter().filter(|r| r.passed).count();
+                    let text = format!(
+                        "{title} ({}), Passed: {passed}, Failed: {}",
+                        rows.len(),
+                        rows.len() - passed
+                    );
+                    if group_header(ui, &text, self.tests_open[i]) {
+                        self.tests_open[i] = !self.tests_open[i];
+                    }
+                    if self.tests_open[i] {
+                        for row in rows {
+                            test_row(ui, row);
+                        }
+                    }
+                    ui.add_space(10.);
+                }
+                for error in &reply.errors {
+                    ui.add(
+                        Label::new(RichText::new(error).monospace().color(RED)).selectable(true),
+                    );
+                }
+                if !reply.logs.is_empty() {
+                    ui.add_space(6.);
+                    let title = format!("Console ({})", reply.logs.len());
+                    if group_header(ui, &title, self.console_open) {
+                        self.console_open = !self.console_open;
+                    }
+                    if self.console_open {
+                        for line in &reply.logs {
+                            ui.horizontal(|ui| {
+                                ui.add_space(26.);
+                                ui.add(
+                                    Label::new(RichText::new(line).monospace()).selectable(true),
+                                );
+                            });
+                        }
+                    }
+                }
+            });
+    }
+}
+
+fn headers(ui: &mut Ui, reply: &Reply) {
+    ScrollArea::both()
+        .id_salt("response-headers")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            Grid::new("response-headers")
+                .striped(true)
+                .num_columns(2)
+                .spacing(vec2(24., 6.))
+                .min_col_width(120.)
+                .show(ui, |ui| {
+                    ui.label(RichText::new("Name").font(bold(12.)).color(MUTED));
+                    ui.label(RichText::new("Value").font(bold(12.)).color(MUTED));
+                    ui.end_row();
+                    for (name, value) in &reply.headers {
+                        ui.add(Label::new(RichText::new(name)).selectable(true));
+                        ui.add(
+                            Label::new(RichText::new(value).monospace())
+                                .selectable(true)
+                                .wrap(),
+                        );
+                        ui.end_row();
+                    }
+                });
+        });
+}
+
+fn chevron(ui: &mut Ui, open: bool) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(14., 18.), Sense::click());
+    let icon = if open {
+        Icon::ChevronDown
+    } else {
+        Icon::ChevronRight
+    };
+    let color = if response.hovered() { INK } else { MUTED };
+    icon.paint(ui, rect.center(), 13., color);
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+fn json_value(ui: &mut Ui, value: &Value) -> Option<Action> {
+    let (text, color) = match value {
+        Value::String(s) => {
+            if format::is_http_url(s) {
+                let shown = RichText::new(format!("\"{s}\"")).monospace().color(GREEN);
+                return link_label(ui, shown, s);
+            }
+            (format!("\"{s}\""), GREEN)
+        }
+        Value::Number(n) => (n.to_string(), ACCENT),
+        Value::Bool(b) => (b.to_string(), BLUE),
+        Value::Null => ("null".into(), MUTED),
+        other => (other.to_string(), INK),
+    };
+    ui.add(Label::new(RichText::new(text).monospace().color(color)).truncate());
+    None
+}
+
+/// A collapsible group's header row; true when clicked.
+fn group_header(ui: &mut Ui, text: &str, open: bool) -> bool {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 30.), Sense::click());
+    if response.hovered() {
+        ui.painter().rect_filled(rect, 4, LIFT);
+    }
+    let icon = if open {
+        Icon::ChevronDown
+    } else {
+        Icon::ChevronRight
+    };
+    icon.paint(ui, rect.left_center() + vec2(10., 0.), 15., MUTED);
+    ui.painter().text(
+        rect.left_center() + vec2(24., 0.),
+        Align2::LEFT_CENTER,
+        text,
+        bold(13.),
+        INK,
+    );
+    response.widget_info(|| WidgetInfo::selected(WidgetType::CollapsingHeader, true, open, text));
+    response.clicked()
+}
+
+fn test_row(ui: &mut Ui, row: &TestRow) {
+    let color = if row.passed { GREEN } else { RED };
+    ui.horizontal(|ui| {
+        ui.add_space(22.);
+        let (rect, _) = ui.allocate_exact_size(vec2(16., 22.), Sense::hover());
+        let glyph = if row.passed { Glyph::Pass } else { Glyph::Fail };
+        paint_glyph(ui, rect.center(), 14., color, glyph);
+        ui.add(Label::new(RichText::new(&row.name).color(color)).selectable(true));
+    });
+    if let Some(error) = row.error.as_deref().filter(|e| !e.is_empty()) {
+        ui.horizontal(|ui| {
+            ui.add_space(42.);
+            ui.add(
+                Label::new(RichText::new(error).size(12.).color(RED))
+                    .selectable(true)
+                    .wrap(),
+            );
+        });
+    }
+}
+
+/// "Save response to file": a save dialog seeded like Bruno's, starting in
+/// the request's folder or Downloads.
+fn download(reply: &Reply, path: Option<&Path>) -> Option<Action> {
+    let name = format::download_name(&reply.headers, &reply.url);
+    let directory = path
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+        .or_else(|| {
+            directories::UserDirs::new().and_then(|d| d.download_dir().map(Path::to_path_buf))
+        });
+    let mut dialog = rfd::FileDialog::new().set_file_name(&name);
+    if let Some(directory) = directory {
+        dialog = dialog.set_directory(directory);
+    }
+    let target = dialog.save_file()?;
+    Some(match std::fs::write(&target, &reply.raw) {
+        Ok(()) => Action::Toast(ToastKind::Success, "Response downloaded to file".into()),
+        Err(e) => Action::Toast(
+            ToastKind::Error,
+            format!("Could not save the response: {e}"),
+        ),
+    })
+}
+
+/// This session's folder for files opened outside the app, readable by
+/// the current user only; `remove_temp_files` deletes it on exit.
+static SESSION_DIR: Mutex<Option<tempfile::TempDir>> = Mutex::new(None);
+
+fn session_dir() -> std::io::Result<PathBuf> {
+    let mut dir = SESSION_DIR.lock().unwrap_or_else(PoisonError::into_inner);
+    if dir.is_none() {
+        let mut builder = tempfile::Builder::new();
+        builder.prefix("bruno-native-");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(std::fs::Permissions::from_mode(0o700));
+        }
+        *dir = Some(builder.tempdir()?);
+    }
+    Ok(dir
+        .as_ref()
+        .map(|d| d.path().to_path_buf())
+        .unwrap_or_default())
+}
+
+/// Delete this session's temporary response files (on exit).
+pub fn remove_temp_files() {
+    let dir = SESSION_DIR
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    drop(dir);
+}
+
+/// Write the response to a temporary file and hand it to the browser (web
+/// pages) or the system's default application (media). Returns the file,
+/// which the viewer deletes when the response is cleared.
+fn open_externally(reply: &Reply, detected: Option<&str>, web: bool) -> anyhow::Result<PathBuf> {
+    use std::io::Write;
+    let html;
+    let (bytes, extension): (&[u8], &str) = if web {
+        html = html_document(&reply.raw, &reply.url);
+        (html.as_bytes(), "html")
+    } else {
+        let mime = detected
+            .map(str::to_owned)
+            .unwrap_or_else(|| format::content_type(&reply.headers));
+        (&reply.raw, format::mime_extension(&mime).unwrap_or("bin"))
+    };
+    let mut builder = tempfile::Builder::new();
+    let suffix = format!(".{extension}");
+    builder.prefix("response-").suffix(&suffix);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o600));
+    }
+    let mut file = builder.tempfile_in(session_dir()?)?;
+    file.write_all(bytes)?;
+    let (_, path) = file.keep()?;
+    let opened = if web {
+        webbrowser::open(&path.to_string_lossy()).map_err(anyhow::Error::from)
+    } else {
+        open_default(&path)
+    };
+    if let Err(e) = opened {
+        let _ = std::fs::remove_file(&path);
+        return Err(e);
+    }
+    Ok(path)
+}
+
+/// Open the file at `path` in the application the system associates with
+/// its type. The launcher runs directly, without a shell.
+fn open_default(path: &std::path::Path) -> anyhow::Result<()> {
+    let launcher = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(windows) {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    let mut child = std::process::Command::new(launcher).arg(path).spawn()?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+/// The panel while a request is on its way: Bruno's stopwatch, a spinner
+/// and "Cancel Request". True when cancel is pressed.
+pub fn sending(ui: &mut Ui, sent_at: Option<Instant>) -> bool {
+    let elapsed = sent_at.map_or(Duration::ZERO, |at| at.elapsed());
+    ui.ctx().request_repaint_after(Duration::from_millis(100));
+    let mut cancel = false;
+    ui.add_space((ui.available_height() * 0.3).min(180.));
+    ui.vertical_centered(|ui| {
+        ui.label(RichText::new(stopwatch(elapsed)).size(20.));
+        ui.add_space(12.);
+        ui.add(Spinner::new().size(22.).color(MUTED));
+        ui.add_space(14.);
+        cancel = ui
+            .add(Button::new("Cancel Request").min_size(vec2(0., 28.)))
+            .clicked();
+    });
+    cancel
+}
+
+/// A request error in place of the response, as Bruno's QueryResult shows
+/// it. Bruno's hint to turn off SSL verification is left out: this app has
+/// no such preference yet.
+pub fn request_error(ui: &mut Ui, error: &str) {
+    ScrollArea::vertical().show(ui, |ui| {
+        ui.add(Label::new(RichText::new(format::error_message(error)).color(RED)).selectable(true));
+    });
 }
 
 #[cfg(test)]
@@ -284,7 +2045,323 @@ mod tests {
         assert_eq!(indent_json(json).unwrap().replace(['\n', ' '], ""), json);
         assert!(indent_json("[oops").is_none());
         assert_eq!(Body::new("文".repeat(1600).as_bytes()).offsets.len(), 5);
+        assert_eq!(Body::text("a\nb\n".into(), Lang::Plain).offsets, [0, 2]);
     }
+
+    #[test]
+    fn formats_render_like_format_response() {
+        let json = br#"{"a":{"b":[1,2]}}"#;
+        assert_eq!(
+            render(json, Format::Json, "").0,
+            "{\n  \"a\": {\n    \"b\": [\n      1,\n      2\n    ]\n  }\n}"
+        );
+        assert_eq!(render(json, Format::Json, "$.a.b[1]").0, "[\n  2\n]");
+        assert_eq!(render(json, Format::Raw, "$.a").0, r#"{"a":{"b":[1,2]}}"#);
+        assert_eq!(
+            render(b"<a><b>x</b></a>", Format::Xml, "").0,
+            "<a>\n    <b>x</b>\n</a>"
+        );
+        assert_eq!(render(b"<p>unclosed", Format::Html, "").0, "<p>unclosed");
+        assert_eq!(render(b"hi", Format::Base64, "").0, "aGk=");
+        assert!(render(b"hi", Format::Hex, "")
+            .0
+            .starts_with("00000000: 68 69"));
+        assert_eq!(render(b"x", Format::JavaScript, "").1, Lang::JavaScript);
+        assert_eq!(
+            copy_text(br#"{"a":1}"#, Format::Raw, true),
+            "{\n  \"a\": 1\n}"
+        );
+        assert_eq!(
+            copy_text(br#"{"a":1}"#, Format::Json, false),
+            "{\n  \"a\": 1\n}"
+        );
+        assert_eq!(copy_text(b"plain", Format::Hex, true), "plain");
+        assert_eq!(line_ranges("a\r\nbc\n"), [0..2, 3..5, 6..6]);
+    }
+
+    #[test]
+    fn html_preview_gets_a_base() {
+        assert_eq!(
+            html_document(b"<html><head></head></html>", "https://x.test/a?b=1&c"),
+            "<html><head><base href=\"https://x.test/a?b=1&amp;c\"></head></html>"
+        );
+        assert_eq!(
+            html_document(b"<p>", "u"),
+            "<head><base href=\"u\"></head><p>"
+        );
+    }
+
+    #[test]
+    fn results_group_by_phase_and_label_the_tab() {
+        let row = |passed| TestRow {
+            name: "t".into(),
+            passed,
+            error: None,
+        };
+        let mut results = TestResults::default();
+        assert_eq!(results.mark(), Mark::None);
+        for phase in [
+            "Inherited pre-request",
+            "Pre-request",
+            "Post-response",
+            "Inherited post-response",
+            "Assertions",
+            "Tests",
+            "Inherited tests",
+        ] {
+            results.push(phase, row(true));
+        }
+        assert_eq!(results.counts(), [2, 2, 2, 1]);
+        assert_eq!(results.mark(), Mark::Tinted(7, GREEN));
+        results.push("Tests", row(false));
+        assert_eq!(results.mark(), Mark::Tinted(1, RED));
+    }
+
+    fn reply(raw: &[u8], content_type: &str) -> Reply {
+        Reply {
+            status: 200,
+            elapsed: Duration::ZERO,
+            headers: vec![("content-type".into(), content_type.into())],
+            raw: raw.to_vec(),
+            report: String::new(),
+            failed: false,
+            view: Arc::new(Body::new(raw)),
+            url: String::new(),
+            results: Default::default(),
+            logs: Vec::new(),
+            errors: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_tab_keeps_its_choices_until_the_content_type_changes() {
+        let mut viewer = Viewer::default();
+        viewer.on_reply(&reply(b"{}", "application/json"));
+        assert_eq!((viewer.format(), viewer.preview), (Format::Json, false));
+        viewer.format = Some(Format::Hex);
+        viewer.preview = true;
+        viewer.filter = "$.a".into();
+        viewer.pane = Pane::Headers;
+        viewer.on_reply(&reply(b"[]", "application/json"));
+        assert_eq!((viewer.format(), viewer.preview), (Format::Hex, true));
+        assert_eq!(viewer.filter, "$.a");
+        assert_eq!(viewer.pane, Pane::Headers);
+        viewer.on_reply(&reply(b"<html></html>", "text/html"));
+        assert_eq!((viewer.format(), viewer.preview), (Format::Html, true));
+        viewer.on_reply(&reply(&[0x89, b'P', b'N', b'G', 0, 0], "text/html"));
+        assert_eq!(viewer.format(), Format::Raw);
+        viewer.on_reply(&reply(b"", "image/png"));
+        assert_eq!(viewer.format(), Format::Raw);
+    }
+
+    #[test]
+    fn every_pane_and_format_draws() {
+        let ctx = eframe::egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut results = TestResults::default();
+        results.push(
+            "Tests",
+            TestRow {
+                name: "status".into(),
+                passed: false,
+                error: Some("expected 200".into()),
+            },
+        );
+        let bodies: [(&[u8], &str); 6] = [
+            (
+                br#"{"a":[1,{"b":"https://usebruno.com"}]}"#,
+                "application/json",
+            ),
+            (b"<a x=\"1\"><b>t</b><b/></a>", "application/xml"),
+            (b"<html><body>hi</body></html>", "text/html"),
+            (&[0x89, b'P', b'N', b'G', 13, 10, 26, 10, 0, 0], "image/png"),
+            (b"see https://usebruno.com now", "text/plain"),
+            (b"{broken", "application/json"),
+        ];
+        for (raw, content_type) in bodies {
+            let mut reply = reply(raw, content_type);
+            reply.results = results.clone();
+            reply.logs = vec!["log line".into()];
+            reply.errors = vec!["Tests script: boom".into()];
+            let mut viewer = Viewer::default();
+            viewer.on_reply(&reply);
+            let formats = format::options(&reply.raw, &reply.headers).to_vec();
+            for pane in [Pane::Response, Pane::Headers, Pane::Tests] {
+                for &format in &formats {
+                    for preview in [false, true] {
+                        viewer.pane = pane;
+                        viewer.format = Some(format);
+                        viewer.preview = preview;
+                        viewer.filter_open = true;
+                        viewer.filter = "$..b".into();
+                        for width in [380., 900.] {
+                            let input = RawInput {
+                                screen_rect: Some(Rect::from_min_size(
+                                    Pos2::ZERO,
+                                    vec2(width, 600.),
+                                )),
+                                ..Default::default()
+                            };
+                            let _ = ctx.run(input, |ctx| {
+                                CentralPanel::default().show(ctx, |ui| {
+                                    let host = Host {
+                                        path: None,
+                                        stacked: false,
+                                    };
+                                    assert!(viewer.show(ui, &reply, host).is_none());
+                                });
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        let _ = ctx.run(RawInput::default(), |ctx| {
+            CentralPanel::default().show(ctx, |ui| {
+                assert!(!sending(ui, Some(std::time::Instant::now())));
+                request_error(ui, "self signed certificate in certificate chain");
+            });
+        });
+    }
+
+    #[test]
+    fn text_rows_wrap_by_columns() {
+        let source = TextLines::new("abcdef\n中文x\r\n\nhttps://a.test/x y".as_bytes());
+        let rows = wrap_rows(&source, 4, 2);
+        let texts: Vec<&str> = rows.iter().map(|r| &source.text[r.clone()]).collect();
+        assert_eq!(
+            texts,
+            ["abcd", "ef", "中文", "x", "", "http", "s://", "a.te", "st/x", " y"]
+        );
+        assert_eq!(source.links, vec![17..33]);
+    }
+
+    #[test]
+    fn text_preview_draws_only_rows_in_view() {
+        // 460 KB in 9k lines (prepared on the UI thread): each frame after
+        // the first lays out only the rows on screen.
+        let line = "row with a link https://usebruno.com/docs and more\n";
+        let raw = line.repeat(9_000);
+        assert!(raw.len() <= BACKGROUND_BYTES);
+        let r = reply(raw.as_bytes(), "text/plain");
+        let mut viewer = Viewer::default();
+        viewer.on_reply(&r);
+        viewer.preview = true;
+        viewer.format = Some(Format::Raw);
+        let ctx = eframe::egui::Context::default();
+        crate::theme::install(&ctx);
+        let frame = |viewer: &mut Viewer| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900., 600.))),
+                ..Default::default()
+            };
+            let start = Instant::now();
+            let _ = ctx.run(input, |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    let host = Host {
+                        path: None,
+                        stacked: false,
+                    };
+                    let _ = viewer.show(ui, &r, host);
+                });
+            });
+            start.elapsed()
+        };
+        frame(&mut viewer);
+        let took = frame(&mut viewer);
+        assert!(took < Duration::from_millis(500), "{took:?}");
+        let rows = viewer.text.rows.as_ref().unwrap().1.len();
+        assert!(rows >= 9_000, "{rows}");
+    }
+
+    #[test]
+    fn a_large_filter_runs_one_worker_at_a_time() {
+        let item = r#"{"a":1,"b":"x"},"#;
+        let raw = format!("[{}{{}}]", item.repeat(BACKGROUND_BYTES / item.len() + 1));
+        let r = reply(raw.as_bytes(), "application/json");
+        let mut viewer = Viewer::default();
+        viewer.on_reply(&r);
+        viewer.filter_open = true;
+        let ctx = eframe::egui::Context::default();
+        viewer.filter = "$[0]".into();
+        let first = viewer.body(&ctx, &r);
+        // Later keystrokes wait for the running worker instead of starting
+        // their own.
+        viewer.filter = "$[1]".into();
+        let second = viewer.body(&ctx, &r);
+        let pending = viewer.pending_body.as_ref().map(|(k, _)| k.1.clone());
+        if first.is_none() && second.is_none() {
+            assert_eq!(pending.as_deref(), Some("$[0]"));
+        }
+        let shared = viewer.shared.clone().unwrap();
+        // Wait for the newest filter: the first worker ends, then the newest
+        // starts with the same shared body and parsed JSON.
+        let start = Instant::now();
+        let body = loop {
+            if let Some(body) = viewer.body(&ctx, &r) {
+                break body;
+            }
+            assert!(start.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(body.text, "[\n  {\n    \"a\": 1,\n    \"b\": \"x\"\n  }\n]");
+        assert!(Arc::ptr_eq(&shared, viewer.shared.as_ref().unwrap()));
+        assert!(viewer.parsed.get().is_some_and(Result::is_ok));
+    }
+
+    #[test]
+    fn clearing_forgets_the_last_response() {
+        let r = reply(br#"{"a":[1,2]}"#, "application/json");
+        let mut viewer = Viewer::default();
+        viewer.on_reply(&r);
+        viewer.preview = true;
+        frame_once(&mut viewer, &r);
+        viewer.format = Some(Format::Raw);
+        frame_once(&mut viewer, &r);
+        assert!(viewer.parsed.get().is_some());
+        assert!(viewer.text.rows.is_some());
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let (_, path) = file.keep().unwrap();
+        viewer.temp_files.push(path.clone());
+        viewer.clear();
+        assert!(viewer.parsed.get().is_none());
+        assert!(viewer.body.is_none() && viewer.text.rows.is_none());
+        assert!(viewer.json.rows.is_none() && viewer.shared.is_none());
+        assert!(viewer.temp_files.is_empty() && !path.exists());
+    }
+
+    fn frame_once(viewer: &mut Viewer, reply: &Reply) {
+        let ctx = eframe::egui::Context::default();
+        crate::theme::install(&ctx);
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900., 600.))),
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            CentralPanel::default().show(ctx, |ui| {
+                let host = Host {
+                    path: None,
+                    stacked: false,
+                };
+                let _ = viewer.show(ui, reply, host);
+            });
+        });
+    }
+
+    #[test]
+    fn the_session_folder_is_private_and_removed() {
+        let dir = session_dir().unwrap();
+        assert!(dir.is_dir());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&dir).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
+        remove_temp_files();
+        assert!(!dir.exists());
+    }
+
     #[test]
     #[ignore = "release-only headless drawing benchmark"]
     fn scroll_10_mib() {
@@ -294,7 +2371,7 @@ mod tests {
         let start = std::time::Instant::now();
         let body = Body::new(json.as_bytes());
         let preparation = start.elapsed();
-        let ctx = Context::default();
+        let ctx = eframe::egui::Context::default();
         crate::theme::install(&ctx);
         let mut samples = Vec::new();
         for frame in 0..220 {
@@ -308,7 +2385,7 @@ mod tests {
                     ui.spacing_mut().item_spacing.y = 0.;
                     ScrollArea::both()
                         .vertical_scroll_offset(frame as f32 * 114.)
-                        .show_rows(ui, 19., body.offsets.len(), |ui, r| {
+                        .show_rows(ui, ROW, body.offsets.len(), |ui, r| {
                             body.draw(ui, r, &[], 0)
                         });
                 });
@@ -328,3 +2405,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "response_qa_tests.rs"]
+mod qa_tests;

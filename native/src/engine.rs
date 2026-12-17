@@ -1,5 +1,5 @@
 use crate::graphql::{self, Schema};
-use crate::response::{Body, Reply};
+use crate::response::{Body, Reply, TestResults, TestRow};
 use crate::workspace::Selection;
 use anyhow::{bail, Context, Result};
 use bruno_files::{Document, Field, Request};
@@ -87,6 +87,9 @@ struct Log {
     changed_env: Vec<String>,
     changed_global: Vec<String>,
     changed_collection: Vec<String>,
+    results: TestResults,
+    logs: Vec<String>,
+    errors: Vec<String>,
 }
 
 impl Log {
@@ -109,6 +112,7 @@ impl Log {
         self.changed_collection.extend(report.changed_collection);
         for line in report.logs {
             writeln!(self.text, "{line}")?;
+            self.logs.push(line);
         }
         for test in report.tests {
             let status = if test.passed { "PASS" } else { "FAIL" };
@@ -116,14 +120,24 @@ impl Log {
                 self.text,
                 "{status}  {}  {}",
                 test.name,
-                test.error.unwrap_or_default()
+                test.error.as_deref().unwrap_or_default()
             )?;
+            self.results.push(
+                phase,
+                TestRow {
+                    name: test.name,
+                    passed: test.passed,
+                    error: test.error,
+                },
+            );
         }
         Ok(())
     }
     fn fail(&mut self, error: impl std::fmt::Display) {
         self.failed = true;
-        let _ = writeln!(self.text, "{error:#}");
+        let message = format!("{error:#}");
+        let _ = writeln!(self.text, "{message}");
+        self.errors.push(message);
     }
 }
 
@@ -360,6 +374,7 @@ impl Engine {
         .await??;
         let (client, mut wire, oauth) = outgoing;
         wire.on_sse.clone_from(&self.on_sse);
+        let url = wire.url.clone();
         let response = execute(client, wire, oauth).await?;
         let (reply, log, state) = tokio::task::spawn_blocking(move || {
             if response.truncated {
@@ -384,6 +399,10 @@ impl Engine {
                 raw: response.body,
                 report: std::mem::take(&mut log.text),
                 failed: log.failed,
+                url,
+                results: std::mem::take(&mut log.results),
+                logs: std::mem::take(&mut log.logs),
+                errors: std::mem::take(&mut log.errors),
             };
             (reply, log, state)
         })

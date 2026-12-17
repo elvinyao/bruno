@@ -31,7 +31,7 @@ function expectedValue(input) {
 function checkAssertions(rows) {
   for (const [expression, condition] of rows) {
     const [operator, ...rest] = condition.trim().split(" ");
-    test(expression + " " + operator, () => {
+    test(expression + ": " + condition.trim(), () => {
       const actual = actualValue(expression);
       const input = bru.interpolate(rest.join(" ").trim());
       const value = expectedValue(input);

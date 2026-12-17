@@ -5,77 +5,77 @@ Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `comp
 
 | ID | 区域/元素 | JS 来源 | 行为 | Rust 现状 | Rust 位置/备注 |
 |---|---|---|---|---|---|
-| RS-001 | 响应面板 · Tab "Response" | ResponsePane/index.js | 显示响应体（QueryResult）；流式响应时改为消息列表 | 部分 | response.rs `Viewer::show`，标签为 "Body" 而不是 "Response" |
-| RS-002 | 响应面板 · Tab "Headers" + 数量上标 | ResponsePane/index.js | 显示响应头表；标签右上角显示头部数量 | 部分 | response.rs 有 "Headers" tab，无数量上标 |
+| RS-001 | 响应面板 · Tab "Response" | ResponsePane/index.js | 显示响应体（QueryResult）；流式响应时改为消息列表 | 已有 | B3：tab 改名 "Response"；SSE 仍走 sse.rs 消息列表 |
+| RS-002 | 响应面板 · Tab "Headers" + 数量上标 | ResponsePane/index.js | 显示响应头表；标签右上角显示头部数量 | 已有 | B3："Headers" 右上角显示头部数量 |
 | RS-003 | 响应面板 · Tab "Timeline" | ResponsePane/index.js、Timeline/index.js | 显示本请求的主请求 / OAuth2 / 脚本 sendRequest 时间线 | 缺失 | 引擎没有记录时间线 |
-| RS-004 | 响应面板 · Tab "Tests" + 计数上标 | TestResultsLabel/index.js | 无结果时显示 "Tests"；有失败显示失败数（红），否则显示总数（绿） | 部分 | response.rs tab 名为 "Tests & log"，无计数；失败时 tab 栏显示红色 "Failed" |
-| RS-005 | 响应面板 · Tab 宽度不足时折叠 | ui/ResponsiveTabs | 窄宽度时右侧操作区折叠，tab 收进溢出菜单 | 部分 | `horizontal_wrapped` 只会换行，不折叠 |
-| RS-006 | 响应面板 · 每个请求 tab 记住所选子 tab/格式/过滤器 | ResponsePane/index.js（redux tabs） | 切换请求 tab 时保留 responsePaneTab、responseFormat、responseViewTab、filter | 部分 | 每个 tab 有自己的 `viewer`，但每次收到响应都会重置为 `Viewer::default()`（app.rs:463） |
-| RS-007 | 状态徽标 StatusCode | StatusCode/index.js | 显示 "{code} {phrase}"，2xx 绿、3xx–5xx 红；流式时追加 " - STREAMING" | 部分 | response.rs 显示 "HTTP {status}"，<400 绿；没有状态短语，也没有 STREAMING 后缀 |
-| RS-008 | 耗时徽标 ResponseTime | ResponseTime/index.js | 用 formatDuration 显示（ms/s 自适应） | 部分 | 固定显示 "{n} ms" |
-| RS-009 | 大小徽标 ResponseSize | ResponseSize/index.js | formatSize 两位小数（B/KB/MB），悬停显示精确字节数 "nB" | 部分 | 固定 "{x.x} KiB"，无悬停提示 |
-| RS-010 | 流式计时 ResponseStopWatch | ResponseStopWatch/index.js | 流式进行中每 100ms 刷新 "{s.s}s" | 部分 | sse.rs 头部显示 "{x.x} s"，并附事件数与大小 |
+| RS-004 | 响应面板 · Tab "Tests" + 计数上标 | TestResultsLabel/index.js | 无结果时显示 "Tests"；有失败显示失败数（红），否则显示总数（绿） | 已有 | B3："Tests" 上标：有失败显示失败数（红），否则总数（绿）；脚本错误另显示红色 "Failed" |
+| RS-005 | 响应面板 · Tab 宽度不足时折叠 | ui/ResponsiveTabs | 窄宽度时右侧操作区折叠，tab 收进溢出菜单 | 部分 | B3：宽度不足 430px 时右侧操作收进 "More actions" 菜单；tab 本身不收进溢出菜单 |
+| RS-006 | 响应面板 · 每个请求 tab 记住所选子 tab/格式/过滤器 | ResponsePane/index.js（redux tabs） | 切换请求 tab 时保留 responsePaneTab、responseFormat、responseViewTab、filter | 已有 | B3：新响应调用 `Viewer::on_reply`，保留子 tab/格式/预览/过滤器；Content-Type 变化或格式不在选项中时重新选择 |
+| RS-007 | 状态徽标 StatusCode | StatusCode/index.js | 显示 "{code} {phrase}"，2xx 绿、3xx–5xx 红；流式时追加 " - STREAMING" | 已有 | B3："{code} {phrase}"，2xx 绿、3xx–5xx 红（按清单；JS 实际 3xx/4xx 无色）；SSE 头部追加 " - STREAMING" |
+| RS-008 | 耗时徽标 ResponseTime | ResponseTime/index.js | 用 formatDuration 显示（ms/s 自适应） | 已有 | B3：formatDuration（<1s 为 ms，否则两位小数 s） |
+| RS-009 | 大小徽标 ResponseSize | ResponseSize/index.js | formatSize 两位小数（B/KB/MB），悬停显示精确字节数 "nB" | 已有 | B3：formatSize 两位小数，悬停显示 "{n}B" |
+| RS-010 | 流式计时 ResponseStopWatch | ResponseStopWatch/index.js | 流式进行中每 100ms 刷新 "{s.s}s" | 已有 | B3：sse.rs 头部 "{s.s}s" + 状态徽标 + formatSize + 事件数 |
 | RS-011 | 空状态 Placeholder | Placeholder/index.js | 大号发送图标 + "Send Request" / "New Request" / "Edit Environments" 及快捷键（随键位偏好与 OS 变化） | 已有 | app.rs `render_reply` None 分支；快捷键文本写死为 Cmd/Ctrl，不读键位偏好 |
-| RS-012 | 发送中遮罩 Overlay · 计时 + 旋转图标 | Overlay/index.js | 显示 StopWatch 计时和旋转刷新图标 | 部分 | app.rs 显示 spinner + "Sending request…"，无计时 |
-| RS-013 | 发送中遮罩 · "Cancel Request" 按钮 | Overlay/index.js | 取消进行中的请求 | 部分 | 取消入口在请求栏：Send 变成 "Cancel"（editor.rs:625），遮罩里没有按钮 |
-| RS-014 | StopWatch 组件 | StopWatch/index.js | 前 250ms 显示 "Loading..."，之后每 100ms 显示 "{s.s}s" | 缺失 | 只有 spinner |
+| RS-012 | 发送中遮罩 Overlay · 计时 + 旋转图标 | Overlay/index.js | 显示 StopWatch 计时和旋转刷新图标 | 已有 | B3：发送中显示 StopWatch 计时 + spinner |
+| RS-013 | 发送中遮罩 · "Cancel Request" 按钮 | Overlay/index.js | 取消进行中的请求 | 已有 | B3：发送中面板 "Cancel Request" 按钮（请求栏 Cancel 保留）；请求已结束时按下不再重新发送 |
+| RS-014 | StopWatch 组件 | StopWatch/index.js | 前 250ms 显示 "Loading..."，之后每 100ms 显示 "{s.s}s" | 已有 | B3：`stopwatch`：<250ms "Loading..."，之后每 100ms "{s.s}s" |
 | RS-015 | 跳过请求视图 SkippedRequest | SkippedRequest/index.js | 被跳过的请求显示禁用图标和 "Request skipped" | 缺失 | Rust 没有"跳过"状态 |
-| RS-016 | 请求错误显示 | QueryResult/index.js | 红色显示错误，去掉 "Error invoking remote method 'send-http-request':" 前缀；有脚本错误时隐藏 | 部分 | app.rs `Some(Err)` 用红字整页显示，此时不显示 tab 与徽标 |
-| RS-017 | 自签名证书提示 | QueryResult/index.js | 错误含 self signed certificate 时提示 "You can disable SSL verification in the Preferences…" | 缺失 | |
-| RS-018 | 格式下拉按钮 QueryResultTypeSelector | QueryResultTypeSelector/index.jsx | 右上角显示格式图标 + 名称 + 下拉箭头；不在编辑/预览 tab 时第一次点击只切回编辑器 | 缺失 | Rust 不能手动选格式 |
-| RS-019 | 格式选项 "JSON" | QueryResult/index.js | 美化 JSON，使用 JSON 高亮 | 部分 | response.rs `indent_json` 自动缩进；高亮只看每行首字符着色 |
-| RS-020 | 格式选项 "HTML" | QueryResult/index.js | 按 HTML/XML 模式显示 | 缺失 | |
-| RS-021 | 格式选项 "XML" | QueryResult/index.js | 格式化 XML 并高亮 | 缺失 | |
-| RS-022 | 格式选项 "JavaScript" | QueryResult/index.js | 按 JS 模式高亮 | 缺失 | |
-| RS-023 | 格式选项 "Raw" | QueryResult/index.js | 原样纯文本 | 部分 | 非 JSON 时显示原文；JSON 无法切回原文显示，只能用 "Copy raw" |
-| RS-024 | 格式选项 "Hex" | QueryResult/index.js | 以十六进制 dump 显示 | 缺失 | |
-| RS-025 | 格式选项 "Base64" | QueryResult/index.js | 以 Base64 显示原始字节 | 缺失 | |
-| RS-026 | 二进制类型限制格式选项 | QueryResult/index.js `useResponsePreviewFormatOptions` | image/video/audio/pdf/zip（SVG 除外）只提供 Raw/Hex/Base64 | 缺失 | |
-| RS-027 | 默认格式自动识别 | utils/response `getDefaultResponseFormat` | 按 Content-Type 与魔数选择初始格式和编辑/预览 tab；Content-Type 变化时重新选择 | 部分 | 只靠"能否解析为 JSON"判断 |
-| RS-028 | "Preview" 开关（格式下拉头部） | QueryResultTypeSelector/index.jsx | ToggleSwitch，提示 "Turn on Preview Mode" / "Turn off Preview Mode"；在编辑器和预览之间切换 | 缺失 | |
-| RS-029 | 预览模式时的眼睛图标前缀 | QueryResultTypeSelector/index.jsx | 预览时按钮前缀改为眼睛图标 | 缺失 | |
-| RS-030 | 预览 · HTML/JS 网页渲染 | QueryResultPreview/HtmlPreview.js | webview 渲染，注入 `<base href>` 为请求 URL；拖动分隔条时禁用指针 | 缺失 | egui 无内置网页渲染 |
-| RS-031 | 预览 · JSON 树 | QueryResultPreview/JsonPreview.js | ReactJson 默认折叠到第 1 层，显示对象大小，每个节点可复制，点 http URL 值会打开新请求 | 缺失 | |
-| RS-032 | 预览 · JSON 解析失败横幅 | QueryResultPreview/JsonPreview.js | ErrorBanner "Cannot preview as JSON" + 原因 | 缺失 | |
-| RS-033 | 预览 · XML 树 | QueryResultPreview/XmlPreview | 结构化 XML 预览，链接可点 | 缺失 | |
-| RS-034 | 预览 · 文本（链接化） | QueryResultPreview/TextPreview.js | 等宽换行文本，http(s) URL 下划线可点，大文本分块渲染 | 缺失 | |
-| RS-035 | 预览 · 图片 | QueryResultPreview/index.js | 按 data URL 显示图片 | 缺失 | |
-| RS-036 | 预览 · PDF | QueryResultPreview/index.js | react-pdf 逐页渲染 | 缺失 | |
-| RS-037 | 预览 · 音频 | QueryResultPreview/index.js | `<audio controls>` 播放器 | 缺失 | |
-| RS-038 | 预览 · 视频 | QueryResultPreview/VideoPreview.js | ReactPlayer 播放（静音、带控件），加载中显示 "Loading video..." | 缺失 | |
-| RS-039 | 预览 · 无可用预览 | QueryResultPreview/index.js | "No Preview Available" / "Sorry, no preview is available for this content type." | 缺失 | |
-| RS-040 | 响应中链接点击 | QueryResultPreview/index.js `resolveLinkClickHandler` | 点编辑器或预览里的 URL，按同类型（HTTP/GraphQL）新建请求 | 缺失 | |
-| RS-041 | 只读代码编辑器（高亮/行号/折叠） | CodeEditor（readOnly） | CodeMirror 按模式高亮、显示行号、代码折叠，字体与字号读偏好 | 部分 | response.rs `Body::draw`：虚拟滚动、行号、简单着色、可选中文本；无折叠，字体固定 |
+| RS-016 | 请求错误显示 | QueryResult/index.js | 红色显示错误，去掉 "Error invoking remote method 'send-http-request':" 前缀；有脚本错误时隐藏 | 已有 | B3：`request_error` 去掉 IPC 前缀，红字可选中 |
+| RS-017 | 自签名证书提示 | QueryResult/index.js | 错误含 self signed certificate 时提示 "You can disable SSL verification in the Preferences…" | 部分 | B3：未显示提示——Rust 没有关闭 SSL 校验的偏好，照抄会误导 |
+| RS-018 | 格式下拉按钮 QueryResultTypeSelector | QueryResultTypeSelector/index.jsx | 右上角显示格式图标 + 名称 + 下拉箭头；不在编辑/预览 tab 时第一次点击只切回编辑器 | 已有 | B3：格式按钮（图标 + 名称 + ▾）弹出菜单；只在 Response tab 显示，故无"先切回编辑器"逻辑 |
+| RS-019 | 格式选项 "JSON" | QueryResult/index.js | 美化 JSON，使用 JSON 高亮 | 已有 | B3：保序美化 + 按 token 的 JSON 高亮 |
+| RS-020 | 格式选项 "HTML" | QueryResult/index.js | 按 HTML/XML 模式显示 | 已有 | B3：HTML 格式化（自闭合 " />"）+ 标签/属性高亮 |
+| RS-021 | 格式选项 "XML" | QueryResult/index.js | 格式化 XML 并高亮 | 已有 | B3：XML 格式化（4 空格）+ 高亮；不合法时原样显示 |
+| RS-022 | 格式选项 "JavaScript" | QueryResult/index.js | 按 JS 模式高亮 | 部分 | B3：JS 高亮；未像 JS 用 prettier 美化（无依赖） |
+| RS-023 | 格式选项 "Raw" | QueryResult/index.js | 原样纯文本 | 已有 | B3：Raw 原样显示（JSON 也可切回原文） |
+| RS-024 | 格式选项 "Hex" | QueryResult/index.js | 以十六进制 dump 显示 | 已有 | B3：formatHexView 一致 |
+| RS-025 | 格式选项 "Base64" | QueryResult/index.js | 以 Base64 显示原始字节 | 已有 | B3：Base64 显示原始字节 |
+| RS-026 | 二进制类型限制格式选项 | QueryResult/index.js `useResponsePreviewFormatOptions` | image/video/audio/pdf/zip（SVG 除外）只提供 Raw/Hex/Base64 | 已有 | B3：魔数优先，image/video/audio/pdf/zip（SVG 除外）只给 Raw/Hex/Base64 |
+| RS-027 | 默认格式自动识别 | utils/response `getDefaultResponseFormat` | 按 Content-Type 与魔数选择初始格式和编辑/预览 tab；Content-Type 变化时重新选择 | 已有 | B3：getContentType + getDefaultResponseFormat + 魔数检测；空/未知二进制为 Raw |
+| RS-028 | "Preview" 开关（格式下拉头部） | QueryResultTypeSelector/index.jsx | ToggleSwitch，提示 "Turn on Preview Mode" / "Turn off Preview Mode"；在编辑器和预览之间切换 | 已有 | B3：菜单头部 "Preview" 开关，提示 "Turn on/off Preview Mode" |
+| RS-029 | 预览模式时的眼睛图标前缀 | QueryResultTypeSelector/index.jsx | 预览时按钮前缀改为眼睛图标 | 已有 | B3：预览时按钮前缀为眼睛图标 |
+| RS-030 | 预览 · HTML/JS 网页渲染 | QueryResultPreview/HtmlPreview.js | webview 渲染，注入 `<base href>` 为请求 URL；拖动分隔条时禁用指针 | 部分 | B3：决定 D3：显示 "Open in browser"，写入带 `<base href>` 的临时 HTML 用系统浏览器打开；临时文件放在本次会话的私有目录（0700/0600），清除响应、请求失败或退出时删除 |
+| RS-031 | 预览 · JSON 树 | QueryResultPreview/JsonPreview.js | ReactJson 默认折叠到第 1 层，显示对象大小，每个节点可复制，点 http URL 值会打开新请求 | 部分 | B3：自绘可折叠 JSON 树（根展开、其余折叠、显示大小、悬停复制，虚拟滚动；大文本后台解析）；URL 值不建新请求 |
+| RS-032 | 预览 · JSON 解析失败横幅 | QueryResultPreview/JsonPreview.js | ErrorBanner "Cannot preview as JSON" + 原因 | 已有 | B3："Cannot preview as JSON" 横幅 + 原因 |
+| RS-033 | 预览 · XML 树 | QueryResultPreview/XmlPreview | 结构化 XML 预览，链接可点 | 已有 | B3：xmlToObject 同构树（_attr/_text/数组，CDATA 丢弃同 JS，空根显示解析失败），解析失败横幅 "Cannot preview as XML"；嵌套超过 256 层按解析失败处理；大文本后台解析 |
+| RS-034 | 预览 · 文本（链接化） | QueryResultPreview/TextPreview.js | 等宽换行文本，http(s) URL 下划线可点，大文本分块渲染 | 已有 | B3：文本预览按宽度折成等高行、虚拟滚动（只排版可见行，大文本后台准备），http(s) 链接一次扫描、下划线可点（保留成对的右括号）；按字符折行，不按单词 |
+| RS-035 | 预览 · 图片 | QueryResultPreview/index.js | 按 data URL 显示图片 | 部分 | B3：无图片解码 crate，显示 "No Preview Available" + "Open in default app" |
+| RS-036 | 预览 · PDF | QueryResultPreview/index.js | react-pdf 逐页渲染 | 部分 | B3：决定 D3：显示 mime + "Open in default app"（临时文件，不经 shell；同 RS-030 的会话目录与删除） |
+| RS-037 | 预览 · 音频 | QueryResultPreview/index.js | `<audio controls>` 播放器 | 部分 | B3：决定 D3：同 RS-036 |
+| RS-038 | 预览 · 视频 | QueryResultPreview/VideoPreview.js | ReactPlayer 播放（静音、带控件），加载中显示 "Loading video..." | 部分 | B3：决定 D3：同 RS-036 |
+| RS-039 | 预览 · 无可用预览 | QueryResultPreview/index.js | "No Preview Available" / "Sorry, no preview is available for this content type." | 已有 | B3："No Preview Available" / "Sorry, no preview is available for this content type." |
+| RS-040 | 响应中链接点击 | QueryResultPreview/index.js `resolveLinkClickHandler` | 点编辑器或预览里的 URL，按同类型（HTTP/GraphQL）新建请求 | 部分 | B3：预览中的链接用系统浏览器打开，不新建请求；编辑器视图中不可点 |
+| RS-041 | 只读代码编辑器（高亮/行号/折叠） | CodeEditor（readOnly） | CodeMirror 按模式高亮、显示行号、代码折叠，字体与字号读偏好 | 部分 | B3：行号 + JSON/XML/HTML/JS token 高亮、虚拟滚动；无代码折叠，字体固定 |
 | RS-042 | 响应体内搜索 | CodeEditor + CodeMirrorSearch | Ctrl/Cmd+F 打开搜索框，高亮匹配，上一个/下一个 | 部分 | response.rs 常驻 "Find in response" 输入框、"<"/">" 按钮、"{i}/{n}"、"No match"，Enter 跳到下一个，后台线程搜索 |
-| RS-043 | 响应编辑器内 Ctrl/Cmd+Enter 重发 | QueryResultPreview/index.js `onRun` | 焦点在响应编辑器时重新发送请求 | 部分 | app.rs `shortcuts` 有全局 Ctrl/Cmd+Enter |
+| RS-043 | 响应编辑器内 Ctrl/Cmd+Enter 重发 | QueryResultPreview/index.js `onRun` | 焦点在响应编辑器时重新发送请求 | 已有 | B3：全局 Ctrl/Cmd+Enter 重发（不限焦点） |
 | RS-044 | 响应编辑器内 Ctrl/Cmd+S 保存请求 | QueryResultPreview/index.js `onSave` | 焦点在响应编辑器时保存请求 | 部分 | 有全局 Ctrl/Cmd+S（仅在 dirty 时） |
-| RS-045 | 响应体滚动位置记忆 | QueryResultPreview/index.js `usePersistedState` | 每个请求记住响应体滚动位置 | 缺失 | |
-| RS-046 | 响应过滤器开关图标 | QueryResult/QueryResultFilter | 右下角漏斗图标，展开后变成 X；悬停提示 "Filter with JSONPath"；仅 JSON + 编辑器模式可见 | 缺失 | |
-| RS-047 | 响应过滤器输入框 | QueryResult/QueryResultFilter | 占位符 "$.store.books..author"，实时按 JSONPath 过滤（formatResponse 的 filter）；关闭时清空。代码里有 XPath（"/store/books//author"）分支，但只在 JSON 模式启用，实际走不到 | 缺失 | |
-| RS-048 | 大响应警告面板 | LargeResponseWarning/index.js | 超过偏好 maxPreviewSizeMB 时显示 "Large Response Warning"、当前大小和 "Preferences" 链接 | 缺失 | Rust 用虚拟滚动处理大文本；引擎在 16 MiB 处截断（engine.rs:339） |
-| RS-049 | 大响应 · "View" 按钮 | LargeResponseWarning/index.js | 强制显示内容；只能下载时禁用 | 缺失 | |
-| RS-050 | 大响应 · "Download" 按钮 | LargeResponseWarning/index.js | 另存为文件，提示 "Response downloaded to file" | 缺失 | |
-| RS-051 | 大响应 · "Copy" 按钮 | LargeResponseWarning/index.js | 复制响应，提示 "Response copied to clipboard" | 缺失 | |
-| RS-052 | 大响应 · "Preferences" 链接 | LargeResponseWarning/index.js | 打开偏好设置 General tab | 缺失 | |
+| RS-045 | 响应体滚动位置记忆 | QueryResultPreview/index.js `usePersistedState` | 每个请求记住响应体滚动位置 | 已有 | B3：每个请求 tab 独立滚动状态（按格式分别记忆） |
+| RS-046 | 响应过滤器开关图标 | QueryResult/QueryResultFilter | 右下角漏斗图标，展开后变成 X；悬停提示 "Filter with JSONPath"；仅 JSON + 编辑器模式可见 | 已有 | B3：漏斗图标 "Filter with JSONPath"，展开后为 X "Close filter"；JSON 编辑器模式可见 |
+| RS-047 | 响应过滤器输入框 | QueryResult/QueryResultFilter | 占位符 "$.store.books..author"，实时按 JSONPath 过滤（formatResponse 的 filter）；关闭时清空。代码里有 XPath（"/store/books//author"）分支，但只在 JSON 模式启用，实际走不到 | 已有 | B3：实时 JSONPath（自写子集：. [] * .. 切片 并集 ?() 过滤 .length），无匹配为 []，非法路径显示全文；关闭时清空；XPath 分支未做（JS 也走不到）；同一时间只跑一个后台过滤，解析结果按响应缓存；负索引不匹配、[0:0] 为全部、数字与键序按 JSON.stringify，同 jsonpath-plus |
+| RS-048 | 大响应警告面板 | LargeResponseWarning/index.js | 超过偏好 maxPreviewSizeMB 时显示 "Large Response Warning"、当前大小和 "Preferences" 链接 | 部分 | B3：超过 10 MB（JS 默认值）显示 "Large Response Warning" 与当前大小；无偏好设置，故无 "Preferences" 链接 |
+| RS-049 | 大响应 · "View" 按钮 | LargeResponseWarning/index.js | 强制显示内容；只能下载时禁用 | 已有 | B3："View" 强制显示 |
+| RS-050 | 大响应 · "Download" 按钮 | LargeResponseWarning/index.js | 另存为文件，提示 "Response downloaded to file" | 已有 | B3："Download" 另存为，toast "Response downloaded to file" |
+| RS-051 | 大响应 · "Copy" 按钮 | LargeResponseWarning/index.js | 复制响应，提示 "Response copied to clipboard" | 已有 | B3："Copy"，大文本在后台生成后再复制，toast "Response copied to clipboard" |
+| RS-052 | 大响应 · "Preferences" 链接 | LargeResponseWarning/index.js | 打开偏好设置 General tab | 缺失 | B3：Rust 没有偏好设置界面，未做 |
 | RS-053 | 只能下载模式（body 被保留在磁盘） | LargeResponseWarning/index.js `isDownloadOnly` | isBodyHeldBack 或超过硬上限时禁用 View/Copy，只能下载 | 部分 | Rust 截断到 16 MiB 并在日志写 "Response truncated at 16 MiB. Scripts and tests skipped." |
-| RS-054 | "More actions" 三点菜单 | ResponsePaneActions/index.js | 窄宽度时把操作收进菜单："Copy response"、"Save response"、"Download response"、"Clear response"、"Change layout"（带快捷键）；GraphQL 无 "Save response" | 缺失 | |
-| RS-055 | 复制响应按钮 | ResponseCopy/index.js | 提示 "Copy response to clipboard"；按当前格式/预览复制；图标 2 秒变勾；toast "Response copied to clipboard" / "Failed to copy response"；无数据时禁用 | 部分 | response.rs "Copy raw" 按钮复制原始字节，无反馈、不跟随格式 |
+| RS-054 | "More actions" 三点菜单 | ResponsePaneActions/index.js | 窄宽度时把操作收进菜单："Copy response"、"Save response"、"Download response"、"Clear response"、"Change layout"（带快捷键）；GraphQL 无 "Save response" | 部分 | B3：窄宽度 "More actions" 菜单：Copy/Download/Clear response、Change layout（Cmd/Ctrl+J）；无 "Save response"（示例功能缺失） |
+| RS-055 | 复制响应按钮 | ResponseCopy/index.js | 提示 "Copy response to clipboard"；按当前格式/预览复制；图标 2 秒变勾；toast "Response copied to clipboard" / "Failed to copy response"；无数据时禁用 | 已有 | B3：提示 "Copy response to clipboard"，按格式/预览复制，图标 2 秒变勾，toast；大文本后台生成（期间显示转圈）；无数据禁用 |
 | RS-056 | 存为示例按钮（书签） | ResponseBookmark/index.js | 提示 "Save current response as example"；≥5MB 或流式时禁用并给出原因；打开 "Save Response as Example" 弹窗；仅 HTTP 请求 | 缺失 | 示例功能整体缺失 |
-| RS-057 | 下载响应按钮 | ResponseDownload/index.js | 提示 "Save response to file"，系统另存为对话框，toast "Response downloaded to file"；无数据或流式时禁用 | 缺失 | |
-| RS-058 | 清除响应按钮 | ResponseClear/index.js | 提示 "Clear response"，清空当前响应 | 缺失 | Rust 只在重发或重置会话时清空 |
-| RS-059 | 布局切换按钮 | ResponseLayoutToggle/index.js | 提示 "Switch to vertical layout" / "Switch to horizontal layout"，切换响应面板方向并存入偏好 | 部分 | app/chrome.rs 标题栏有 "Side by side" / "Stack request and response" 两个图标，不在响应面板上；`stacked` 存在会话快照中 |
-| RS-060 | 快捷键 Cmd/Ctrl+J 切换布局 | providers/Hotkeys/keyMappings.js `changeLayout` | 切换响应面板方向 | 缺失 | |
+| RS-057 | 下载响应按钮 | ResponseDownload/index.js | 提示 "Save response to file"，系统另存为对话框，toast "Response downloaded to file"；无数据或流式时禁用 | 已有 | B3：提示 "Save response to file"，rfd 另存为，默认名按 content-disposition（filename*= 优先、带引号的名字、只取文件名部分）/URL/扩展名，toast；无数据禁用 |
+| RS-058 | 清除响应按钮 | ResponseClear/index.js | 提示 "Clear response"，清空当前响应 | 已有 | B3："Clear response" 清空当前响应及预览缓存、临时文件 |
+| RS-059 | 布局切换按钮 | ResponseLayoutToggle/index.js | 提示 "Switch to vertical layout" / "Switch to horizontal layout"，切换响应面板方向并存入偏好 | 已有 | B3：响应面板上布局按钮，提示 "Switch to vertical/horizontal layout"；标题栏按钮保留 |
+| RS-060 | 快捷键 Cmd/Ctrl+J 切换布局 | providers/Hotkeys/keyMappings.js `changeLayout` | 切换响应面板方向 | 已有 | B3：Cmd/Ctrl+J 切换布局 |
 | RS-061 | "Clear Timeline" 链接 | ClearTimeline/index.js | 在 Timeline tab 时替代操作按钮，清空本请求时间线和已存条目 | 缺失 | |
 | RS-062 | 响应文本右键 "设为变量" | ResponsePane/index.js `setAsVariable.openFromDomSelection` | 选中文本后右键，把选中内容设为变量 | 缺失 | |
-| RS-063 | Headers 表格 "Name"/"Value" 表头 | ResponseHeaders/index.js | 两列表格，带表头 | 部分 | response.rs 用 striped Grid，无表头 |
-| RS-064 | Headers 滚动位置记忆 | ResponseHeaders/index.js | 每个请求记住滚动位置 | 缺失 | |
-| RS-065 | Tests · 空状态 | TestResults/index.js | "No tests found" | 部分 | 显示 "No tests or console output" |
-| RS-066 | Tests · "Pre-Request Tests" 分组 | TestResults/index.js | 标题 "{title} ({n}), Passed: x, Failed: y"，可折叠 | 部分 | engine.rs `Log::run` 输出纯文本 "Pre-request    n passed    m failed" |
-| RS-067 | Tests · "Post-Response Tests" 分组 | TestResults/index.js | 同上 | 部分 | 纯文本日志 |
-| RS-068 | Tests · "Tests" 分组 | TestResults/index.js | 同上 | 部分 | 纯文本日志 |
-| RS-069 | Tests · "Assertions" 分组 | TestResults/index.js | 每项显示 "lhs: rhs" | 部分 | 通过 assertions.js 运行，结果写成 PASS/FAIL 文本行 |
-| RS-070 | Tests · 单条结果行 | TestResults/index.js | 通过/失败图标 + 描述，失败时下方红字显示错误 | 部分 | "PASS  name" / "FAIL  name  error" 纯文本 |
-| RS-071 | Tests · 分组折叠箭头与自动展开 | TestResults/index.js | 有结果的分组默认展开，点击切换；滚动位置记忆 | 缺失 | |
+| RS-063 | Headers 表格 "Name"/"Value" 表头 | ResponseHeaders/index.js | 两列表格，带表头 | 已有 | B3："Name"/"Value" 表头 |
+| RS-064 | Headers 滚动位置记忆 | ResponseHeaders/index.js | 每个请求记住滚动位置 | 已有 | B3：每个请求 tab 独立滚动状态 |
+| RS-065 | Tests · 空状态 | TestResults/index.js | "No tests found" | 已有 | B3："No tests found"；console 输出放在可折叠 "Console (n)" 组 |
+| RS-066 | Tests · "Pre-Request Tests" 分组 | TestResults/index.js | 标题 "{title} ({n}), Passed: x, Failed: y"，可折叠 | 已有 | B3：结构化结果，"{title} ({n}), Passed: x, Failed: y"，可折叠 |
+| RS-067 | Tests · "Post-Response Tests" 分组 | TestResults/index.js | 同上 | 已有 | B3：同 RS-066 |
+| RS-068 | Tests · "Tests" 分组 | TestResults/index.js | 同上 | 已有 | B3：同 RS-066 |
+| RS-069 | Tests · "Assertions" 分组 | TestResults/index.js | 每项显示 "lhs: rhs" | 已有 | B3：断言名改为 "lhs: rhs" |
+| RS-070 | Tests · 单条结果行 | TestResults/index.js | 通过/失败图标 + 描述，失败时下方红字显示错误 | 已有 | B3：通过/失败图标 + 描述，失败时下方红字错误 |
+| RS-071 | Tests · 分组折叠箭头与自动展开 | TestResults/index.js | 有结果的分组默认展开，点击切换；滚动位置记忆 | 已有 | B3：有结果的分组默认展开，点击切换；滚动按 tab 记忆 |
 | RS-072 | 错误卡片 ResponseErrorsCard | ResponseErrorsCard/index.js | Response tab 顶部显示脚本/请求错误；1 条显示其标题，多条显示 "{n} errors" | 部分 | 脚本错误写在 "Tests & log" 文本里，tab 栏有红色 "Failed" |
 | RS-073 | 错误卡片 · "Copy error" | CopyErrorButton/index.js | 复制错误文本，图标 1.5 秒变勾 | 缺失 | |
 | RS-074 | 错误卡片 · "Expand all" / "Collapse all" | ResponseErrorsCard/index.js | 多条错误时全部展开/折叠 | 缺失 | |
