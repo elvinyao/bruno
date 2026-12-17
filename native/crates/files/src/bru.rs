@@ -21,6 +21,27 @@ struct Bru<'a> {
     secrets: Vec<String>,
     /// Where the first `vars:secret` block starts.
     secrets_at: Option<usize>,
+    /// Place new blocks in jsonToCollectionBru's order (collection.bru and
+    /// folder.bru) instead of at the end.
+    collection_order: bool,
+}
+
+/// jsonToCollectionBru's block order. Unknown blocks have no rank.
+fn collection_rank(name: &str) -> Option<usize> {
+    Some(match name {
+        "meta" => 0,
+        "query" => 1,
+        "headers" => 2,
+        "auth" => 3,
+        _ if name.starts_with("auth:") => 4,
+        "vars:pre-request" => 5,
+        "vars:post-response" => 6,
+        "script:pre-request" => 7,
+        "script:post-response" => 8,
+        "tests" => 9,
+        "docs" => 10,
+        _ => return None,
+    })
 }
 struct Row {
     field: Field,
@@ -368,7 +389,14 @@ impl<'a> Bru<'a> {
             color,
             secrets,
             secrets_at,
+            collection_order: false,
         })
+    }
+
+    fn parse_collection(text: &'a str) -> Result<Self> {
+        let mut file = Self::parse(text)?;
+        file.collection_order = true;
+        Ok(file)
     }
 
     fn block(&self, name: &str) -> Result<Option<&Block<'a>>> {
@@ -621,6 +649,24 @@ impl<'a> Bru<'a> {
         }
     }
 
+    /// Whether a fields block holds nothing but rows, so emptying it may
+    /// drop the block. Comments and annotations keep it.
+    fn removable(&self, name: &str) -> Result<bool> {
+        let Some(b) = self.block(name)? else {
+            return Ok(true);
+        };
+        if self.text[b.inner.clone()]
+            .lines()
+            .any(|l| comment(l.trim()))
+        {
+            return Ok(false);
+        }
+        Ok(self
+            .rows(name)?
+            .iter()
+            .all(|r| r.annotations == 0 && r.unknown == 0))
+    }
+
     /// Remove a whole block with the blank line that separates it.
     fn remove_block(&self, edits: &mut Vec<Edit>, name: &str) -> Result<()> {
         let Some(b) = self.block(name)? else {
@@ -710,8 +756,19 @@ impl<'a> Bru<'a> {
     }
 
     fn append(&self, edits: &mut Vec<Edit>, name: &str, content: String) {
-        let pos = self.text.len();
         let nl = self.nl;
+        if let Some(rank) = collection_rank(name).filter(|_| self.collection_order) {
+            let next = self
+                .blocks
+                .iter()
+                .find(|b| collection_rank(b.name).is_some_and(|r| r > rank));
+            if let Some(b) = next {
+                let pos = self.text[..b.start].rfind('\n').map_or(0, |n| n + 1);
+                edits.push((pos..pos, format!("{name} {{{nl}{content}}}{nl}{nl}")));
+                return;
+            }
+        }
+        let pos = self.text.len();
         let prefix = if self.text.is_empty() && edits.is_empty() {
             String::new()
         } else if self.text.ends_with('\n') {
@@ -1029,16 +1086,35 @@ pub(super) fn scope(text: &str) -> Result<Scope> {
     })
 }
 
-pub(super) fn edit_collection_settings(text: &str, old: &Scope, new: &Scope) -> Result<String> {
+/// The tags of a folder.bru's `meta` block.
+pub(super) fn folder_tags(text: &str) -> Result<Vec<String>> {
+    Bru::parse(text)?.tags()
+}
+
+/// Replace the tags of a folder.bru's `meta` block.
+pub(super) fn edit_tags(text: &str, tags: &[String]) -> Result<String> {
     let file = Bru::parse(text)?;
+    let mut edits = vec![];
+    file.set_tags(&mut edits, tags)?;
+    apply(text, edits)
+}
+
+pub(super) fn edit_collection_settings(text: &str, old: &Scope, new: &Scope) -> Result<String> {
+    let file = Bru::parse_collection(text)?;
     let mut edits = Vec::new();
+    // jsonToCollectionBru writes a block only when it has content.
+    let mut emptied = Vec::new();
     for (name, before, after) in [
         ("headers", &old.headers, &new.headers),
         ("vars:pre-request", &old.vars, &new.vars),
         ("vars:post-response", &old.post_vars, &new.post_vars),
     ] {
         if before != after {
-            file.set_fields(&mut edits, name, after)?;
+            if after.is_empty() && file.removable(name)? {
+                emptied.push(name);
+            } else {
+                file.set_fields(&mut edits, name, after)?;
+            }
         }
     }
     for (name, before, after) in [
@@ -1048,10 +1124,23 @@ pub(super) fn edit_collection_settings(text: &str, old: &Scope, new: &Scope) -> 
         ("docs", &old.docs, &new.docs),
     ] {
         if before != after {
-            file.set_text(&mut edits, name, after)?;
+            if after.is_empty() {
+                emptied.push(name);
+            } else {
+                file.set_text(&mut edits, name, after)?;
+            }
         }
     }
-    apply(text, edits)
+    let mut output = apply(text, edits)?;
+    // One block at a time, so the blank lines between neighbours are
+    // removed once.
+    for name in emptied {
+        let file = Bru::parse_collection(&output)?;
+        let mut edits = Vec::new();
+        file.remove_block(&mut edits, name)?;
+        output = apply(&output, edits)?;
+    }
+    Ok(output)
 }
 
 pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
@@ -1268,7 +1357,7 @@ fn set_auth(file: &Bru<'_>, edits: &mut Vec<Edit>, old: &Request, new: &Request)
 }
 
 pub(super) fn edit_collection_auth(text: &str, old: &Request, new: &Request) -> Result<String> {
-    let file = Bru::parse(text)?;
+    let file = Bru::parse_collection(text)?;
     let mut edits = vec![];
     if old.auth_type != new.auth_type {
         // Never leave credentials from the previous active mode in the file.
@@ -1282,11 +1371,7 @@ pub(super) fn edit_collection_auth(text: &str, old: &Request, new: &Request) -> 
                 if text[block.inner.clone()].lines().any(|l| comment(l.trim())) {
                     file.set_fields(&mut edits, &name, &[])?;
                 } else {
-                    let end = text[block.inner.end..]
-                        .split_inclusive('\n')
-                        .next()
-                        .unwrap();
-                    edits.push((block.start..block.inner.end + end.len(), String::new()));
+                    file.remove_block(&mut edits, &name)?;
                 }
             }
         }

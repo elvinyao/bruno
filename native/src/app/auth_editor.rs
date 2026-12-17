@@ -58,20 +58,15 @@ impl Editor {
             self.oauth = Default::default();
         }
         let dirty = self.dirty();
-        let mut save = false;
-        ui.horizontal(|ui| {
-            ui.heading("Collection authentication");
-            save = ui.add_enabled(dirty, Button::new("Save")).clicked();
-            let reload = if dirty {
-                "Discard and reload"
-            } else {
-                "Reload"
-            };
-            if ui.button(reload).clicked() {
-                self.load(root);
-            }
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.;
+            let text = |t: &str| RichText::new(t).color(MUTED).size(12.);
+            ui.label(text("Configures authentication for the entire collection. This applies to all requests using the "));
+            ui.label(text("Inherit").strong());
+            ui.label(text(" option in the "));
+            ui.label(text("Auth").strong());
+            ui.label(text(" tab."));
         });
-        ui.weak("Requests set to inherit use these settings after saving.");
         if let Some(error) = &self.error {
             ui.colored_label(RED, error);
         }
@@ -81,6 +76,7 @@ impl Editor {
         ui.add_space(10.);
         ScrollArea::both()
             .id_salt("collection-auth")
+            .max_height((ui.available_height() - 64.).max(160.))
             .show(ui, |ui| {
                 let mut controls = crate::oauth2::Controls {
                     panel: &mut self.oauth,
@@ -110,6 +106,25 @@ impl Editor {
                     self.error = None;
                 }
             });
+        let mut save = false;
+        let mut reload = false;
+        ui.add_space(12.);
+        ui.horizontal(|ui| {
+            save = primary(ui, "Save").clicked() && dirty;
+            if dirty {
+                ui.add_space(8.);
+                reload = ui
+                    .link(RichText::new("Discard changes").color(MUTED))
+                    .clicked();
+            }
+        });
+        if reload {
+            self.load(root);
+            return false;
+        }
+        let Some(doc) = &mut self.doc else {
+            return false;
+        };
         if save || (doc.is_dirty() && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S))) {
             match doc.save() {
                 Ok(()) => {

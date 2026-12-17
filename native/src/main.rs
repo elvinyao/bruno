@@ -1,12 +1,14 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod collconfig;
 mod dotenv;
 mod dotenvrows;
 mod editor;
 mod engine;
 mod envio;
 mod envmodel;
+mod folderconfig;
 mod fsops;
 mod globalenv;
 mod graphql;

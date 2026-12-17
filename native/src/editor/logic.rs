@@ -388,3 +388,110 @@ mod auth_tests {
 #[cfg(test)]
 #[path = "logic_qa_tests.rs"]
 mod qa_tests;
+
+/// Which cell of an editable table a row error belongs to.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Cell {
+    Name,
+    Value,
+}
+
+/// Bruno's header row checks (`headerNameRegex`, `headerValueRegex`).
+pub fn header_error(field: &Field, cell: Cell) -> Option<&'static str> {
+    match cell {
+        Cell::Name if field.name.contains(js_space) => {
+            Some("Header name cannot contain spaces or newlines")
+        }
+        Cell::Value if field.value.contains(['\r', '\n']) => {
+            Some("Header value cannot contain newlines")
+        }
+        _ => None,
+    }
+}
+
+/// JavaScript's `\s`: Unicode white space without U+0085, plus U+FEFF.
+fn js_space(c: char) -> bool {
+    (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
+}
+
+/// Bruno's variable name check (`variableNameRegex`: `^[\w-.]*$`, whose
+/// `\w` is ASCII only).
+pub fn variable_error(field: &Field, cell: Cell) -> Option<&'static str> {
+    let valid = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.';
+    (cell == Cell::Name && !field.name.trim().is_empty() && !field.name.chars().all(valid)).then_some(
+        "Variable contains invalid characters. Must only contain alphanumeric characters, \"-\", \"_\", \".\"",
+    )
+}
+
+/// Bruno's authentication modes in its menu order, with whether Bruno
+/// Native can edit and send each yet.
+pub const AUTH_MODES: [(&str, &str, bool); 12] = [
+    ("awsv4", "AWS Sig v4", false),
+    ("basic", "Basic Auth", true),
+    ("wsse", "WSSE Auth", false),
+    ("bearer", "Bearer Token", true),
+    ("digest", "Digest Auth", false),
+    ("ntlm", "NTLM Auth", false),
+    ("oauth1", "OAuth 1.0", true),
+    ("oauth2", "OAuth 2.0", true),
+    ("apikey", "API Key", true),
+    ("akamai-edgegrid", "Akamai EdgeGrid", false),
+    ("inherit", "Inherit", true),
+    ("none", "No Auth", true),
+];
+
+/// The menu label of an authentication mode id.
+pub fn auth_mode_label(mode: &str) -> &str {
+    AUTH_MODES
+        .iter()
+        .find(|(id, ..)| *id == mode)
+        .map_or(mode, |(_, label, _)| label)
+}
+
+/// The form label of a Basic, Bearer or API Key field.
+pub fn auth_field_label(name: &str) -> &str {
+    match name {
+        "username" => "Username",
+        "password" => "Password",
+        "token" => "Token",
+        "key" => "Key",
+        "value" => "Value",
+        "placement" => "Add To",
+        other => other,
+    }
+}
+
+#[cfg(test)]
+mod row_checks {
+    use super::*;
+
+    fn field(name: &str, value: &str) -> Field {
+        Field {
+            name: name.into(),
+            value: value.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn header_and_variable_errors() {
+        assert_eq!(header_error(&field("X-A", "a b"), Cell::Name), None);
+        assert!(header_error(&field("X A", ""), Cell::Name).is_some());
+        assert!(header_error(&field("X\tA", ""), Cell::Name).is_some());
+        assert_eq!(header_error(&field("", "a b"), Cell::Value), None);
+        assert!(header_error(&field("", "a\nb"), Cell::Value).is_some());
+        assert_eq!(variable_error(&field("api.key-1_x", ""), Cell::Name), None);
+        assert_eq!(variable_error(&field("  ", ""), Cell::Name), None);
+        assert!(variable_error(&field("a b", ""), Cell::Name).is_some());
+        assert!(variable_error(&field("a{b", ""), Cell::Value).is_none());
+    }
+
+    #[test]
+    fn auth_labels() {
+        assert_eq!(auth_mode_label("apikey"), "API Key");
+        assert_eq!(auth_mode_label("none"), "No Auth");
+        assert_eq!(auth_mode_label("custom"), "custom");
+        assert_eq!(auth_field_label("placement"), "Add To");
+        assert!(AUTH_MODES.iter().filter(|m| !m.2).count() == 5);
+    }
+}

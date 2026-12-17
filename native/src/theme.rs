@@ -306,8 +306,21 @@ pub fn secret_edit(
     hint: &str,
     width: f32,
 ) -> Response {
+    secret_edit_with(ui, id, value, hint, width, true)
+}
+
+/// A secret input whose value can be shown only while `revealable`; a
+/// value that must never be echoed stays masked, with no eye button.
+pub fn secret_edit_with(
+    ui: &mut Ui,
+    id: impl std::hash::Hash,
+    value: &mut String,
+    hint: &str,
+    width: f32,
+    revealable: bool,
+) -> Response {
     let id = ui.id().with(("secret", id));
-    let mut shown = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    let mut shown = revealable && ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
     let response = ui
         .horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.;
@@ -318,13 +331,17 @@ pub fn secret_edit(
                     .hint_text(hint)
                     .desired_width((width - 26.).max(60.)),
             );
-            let (rect, eye) = ui.allocate_exact_size(vec2(24., 22.), Sense::click());
-            let color = if eye.hovered() { INK } else { MUTED };
-            paint_eye(ui, rect.center(), 16., color, shown);
-            let tip = if shown { "Hide secret" } else { "Show secret" };
-            eye.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), tip));
-            if eye.on_hover_text(tip).clicked() {
-                shown = !shown;
+            if revealable {
+                let (rect, eye) = ui.allocate_exact_size(vec2(24., 22.), Sense::click());
+                let color = if eye.hovered() { INK } else { MUTED };
+                paint_eye(ui, rect.center(), 16., color, shown);
+                let tip = if shown { "Hide secret" } else { "Show secret" };
+                eye.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), tip));
+                if eye.on_hover_text(tip).clicked() {
+                    shown = !shown;
+                }
+            } else {
+                ui.add_space(24.);
             }
             response
         })
@@ -354,6 +371,8 @@ pub enum Glyph {
     Import,
     /// An arrow up out of a tray.
     Export,
+    /// A page with a folded corner: a file.
+    File,
 }
 
 pub fn paint_glyph(ui: &Ui, glyph: Glyph, center: Pos2, size: f32, color: Color32) {
@@ -465,6 +484,24 @@ pub fn paint_glyph(ui: &Ui, glyph: Glyph, center: Pos2, size: f32, color: Color3
                 stroke,
             );
         }
+        Glyph::File => {
+            let (l, r) = (center.x - s * 0.6, center.x + s * 0.6);
+            let (t, b) = (center.y - s * 0.8, center.y + s * 0.8);
+            let fold = s * 0.45;
+            painter.line(
+                vec![
+                    pos2(r - fold, t),
+                    pos2(l, t),
+                    pos2(l, b),
+                    pos2(r, b),
+                    pos2(r, t + fold),
+                    pos2(r - fold, t),
+                    pos2(r - fold, t + fold),
+                    pos2(r, t + fold),
+                ],
+                stroke,
+            );
+        }
         Glyph::External => {
             let a = center + vec2(-s * 0.5, s * 0.5);
             let b = center + vec2(s * 0.55, -s * 0.55);
@@ -519,4 +556,42 @@ pub fn parse_hex(color: &str) -> Option<[u8; 3]> {
         6 | 8 => Some([pair(0)?, pair(2)?, pair(4)?]),
         _ => None,
     }
+}
+
+/// Bruno's dropdown trigger: the current choice with a chevron. A framed
+/// trigger looks like a text box; an unframed one is accent text.
+pub fn dropdown(ui: &mut Ui, label: &str, width: f32, framed: bool) -> Response {
+    let color = if framed { INK } else { ACCENT };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.into(), FontId::proportional(13.), color);
+    let width = width.max(galley.size().x + if framed { 34. } else { 18. });
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 28.), Sense::click());
+    if framed {
+        ui.painter().rect(
+            rect,
+            5,
+            if response.hovered() { RAIL } else { BG },
+            Stroke::new(1_f32, EDGE),
+            StrokeKind::Inside,
+        );
+    }
+    let left = if framed {
+        rect.left() + 9.
+    } else {
+        rect.left()
+    };
+    ui.painter().galley(
+        pos2(left, rect.center().y - galley.size().y / 2.),
+        galley.clone(),
+        color,
+    );
+    let chevron = if framed {
+        pos2(rect.right() - 13., rect.center().y)
+    } else {
+        pos2(left + galley.size().x + 9., rect.center().y)
+    };
+    Icon::ChevronDown.paint(ui, chevron, 13., if framed { MUTED } else { color });
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, ui.is_enabled(), label));
+    response
 }

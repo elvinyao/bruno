@@ -566,6 +566,18 @@ impl App {
                             }
                         }
                     }
+                    if let Some(folder) = &self.folder {
+                        let title = self.folder_title(&folder.dir);
+                        let active = self.page == Page::Folder;
+                        let (clicked, closed, response) =
+                            request_tab(ui, "", &title, active, folder.dirty());
+                        response.on_hover_text(format!("{title} Settings"));
+                        if closed {
+                            self.close_folder_settings();
+                        } else if clicked {
+                            self.page = Page::Folder;
+                        }
+                    }
                     if let Some(panel) = &self.git {
                         let active = self.page == Page::Git;
                         let (clicked, closed, _) = request_tab(ui, "", "Git", active, false);

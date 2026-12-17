@@ -85,6 +85,24 @@ fn digits(ui: &mut Ui, id: &str, value: &mut u64, enabled: bool, hint: &str) -> 
 
 /// Bruno's TagList for the request's own tags.
 fn tags(ui: &mut Ui, req: &mut Request, context: &Context) -> bool {
+    tag_list(
+        ui,
+        &mut req.tags,
+        &context.all_tags,
+        &context.inherited_tags,
+        context.bru,
+    )
+}
+
+/// Bruno's TagList: an input with suggestions from the collection's tags,
+/// removable chips for `own` tags and the tags inherited from parent folders.
+pub(crate) fn tag_list(
+    ui: &mut Ui,
+    own: &mut Vec<String>,
+    all_tags: &[String],
+    inherited_tags: &[(String, String)],
+    bru: bool,
+) -> bool {
     let input_id = ui.id().with("tag-input");
     let error_id = ui.id().with("tag-error");
     let open_id = ui.id().with("inherited-open");
@@ -105,11 +123,11 @@ fn tags(ui: &mut Ui, req: &mut Request, context: &Context) -> bool {
         error.clear();
     }
     if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && !text.trim().is_empty() {
-        match validate_tag(&text, &req.tags, &context.inherited_tags, context.bru) {
+        match validate_tag(&text, own, inherited_tags, bru) {
             Ok(()) => {
                 let tag = text.trim().to_owned();
-                if !req.tags.contains(&tag) {
-                    req.tags.push(tag);
+                if !own.contains(&tag) {
+                    own.push(tag);
                     changed = true;
                 }
                 text.clear();
@@ -118,7 +136,7 @@ fn tags(ui: &mut Ui, req: &mut Request, context: &Context) -> bool {
         }
         response.request_focus();
     }
-    let hints = tag_hints(&context.all_tags, &req.tags, &context.inherited_tags, &text);
+    let hints = tag_hints(all_tags, own, inherited_tags, &text);
     let hover_id = ui.id().with("tag-hints-hovered");
     let hovered = ui.data(|d| d.get_temp::<bool>(hover_id)).unwrap_or(false);
     let mut over = false;
@@ -144,10 +162,10 @@ fn tags(ui: &mut Ui, req: &mut Request, context: &Context) -> bool {
         ui.label(RichText::new(&error).size(12.).color(RED));
     }
     let mut remove = None;
-    if !req.tags.is_empty() {
+    if !own.is_empty() {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(4., 4.);
-            for (index, tag) in req.tags.iter().enumerate() {
+            for (index, tag) in own.iter().enumerate() {
                 if chip(ui, tag, None, Some(index)) {
                     remove = Some(index);
                 }
@@ -155,10 +173,10 @@ fn tags(ui: &mut Ui, req: &mut Request, context: &Context) -> bool {
         });
     }
     if let Some(index) = remove {
-        req.tags.remove(index);
+        own.remove(index);
         changed = true;
     }
-    if !context.inherited_tags.is_empty() {
+    if !inherited_tags.is_empty() {
         let mut open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
         let toggle = ui.add(
             Label::new(
@@ -170,7 +188,7 @@ fn tags(ui: &mut Ui, req: &mut Request, context: &Context) -> bool {
                         Icon::ChevronRight
                     } as u32)
                     .unwrap(),
-                    context.inherited_tags.len()
+                    inherited_tags.len()
                 ))
                 .size(12.)
                 .color(MUTED),
@@ -185,7 +203,7 @@ fn tags(ui: &mut Ui, req: &mut Request, context: &Context) -> bool {
         if open {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(4., 4.);
-                for (tag, folder) in context.inherited_tags.iter() {
+                for (tag, folder) in inherited_tags.iter() {
                     chip(ui, tag, Some(folder), None);
                 }
             });

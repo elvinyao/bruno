@@ -846,6 +846,28 @@ fn collection_mapping(text: &str) -> Result<Value> {
     Ok(original)
 }
 
+/// The tags of a folder.yml's `info` node.
+pub(super) fn folder_tags(text: &str) -> Result<Vec<String>> {
+    Ok(tags(&load(text)?["info"]))
+}
+
+/// Replace the tags of a folder.yml's `info` node.
+pub(super) fn edit_tags(text: &str, new: &[String]) -> Result<String> {
+    patch_value(text, |doc| {
+        if !doc["info"].is_mapping() && !doc["info"].is_null() {
+            return Err(Unsupported("info is not a mapping"));
+        }
+        if new.is_empty() {
+            if let Some(info) = doc["info"].as_mapping_mut() {
+                info.remove("tags");
+            }
+        } else {
+            doc["info"]["tags"] = Value::Sequence(new.iter().map(|t| t.clone().into()).collect());
+        }
+        Ok(())
+    })
+}
+
 pub(super) fn edit_collection_settings(text: &str, old: &Scope, new: &Scope) -> Result<String> {
     // The source patcher needs a mapping node even in a newly touched file.
     let initialized;
@@ -994,4 +1016,26 @@ pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
         return Err(Unsupported("YAML edit would change other data"));
     }
     Ok(out)
+}
+
+/// Apply a semantic change to a YAML mapping document, editing only the
+/// source lines of the nodes that change.
+pub(super) fn patch_value(
+    text: &str,
+    change: impl FnOnce(&mut Value) -> Result<()>,
+) -> Result<String> {
+    let original = load(text)?;
+    if !original.is_mapping() {
+        return Err(Invalid("expected a YAML mapping"));
+    }
+    let mut desired = original.clone();
+    change(&mut desired)?;
+    if desired == original {
+        return Ok(text.to_owned());
+    }
+    let output = patch::render(text, &original, &desired, None, None)?;
+    if load(&output)? != desired {
+        return Err(Unsupported("edit would change other YAML data"));
+    }
+    Ok(output)
 }

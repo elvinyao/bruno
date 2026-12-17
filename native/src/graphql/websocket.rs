@@ -96,7 +96,7 @@ pub async fn subscribe(client: Client, mut wire: Request) -> Result<Response> {
         handshake.headers_mut().append(name, value.clone());
     }
     let initialize = async {
-        let stream = client.socket(&url, Protocol::Http1).await?;
+        let stream = client.socket(&url, Protocol::WebSocket).await?;
         let config = WebSocketConfig::default()
             .max_message_size(Some(4 << 20))
             .max_frame_size(Some(4 << 20));

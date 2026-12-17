@@ -109,6 +109,9 @@ fn item_menu(ui: &mut Ui, directory: bool, can_paste: bool) -> Option<Command> {
     add(ui, "Rename", Some(Key::R), Command::Rename);
     add(ui, crate::fsops::reveal_label(), None, Command::Reveal);
     ui.separator();
+    if directory {
+        add(ui, "Settings", None, Command::Settings);
+    }
     add(ui, "Info", None, Command::Info);
     if ui
         .add(Button::new(RichText::new("Delete").color(RED)))

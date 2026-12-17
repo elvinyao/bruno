@@ -13,6 +13,7 @@ pub(crate) struct Snapshot {
     git_workspace: Option<bool>,
     page: Page,
     collection: collection::Section,
+    settings_section: crate::collconfig::SettingsSection,
     viewed_environment: Option<String>,
     stacked: bool,
     hide_sidebar: bool,
@@ -119,6 +120,7 @@ impl App {
             git_workspace: self.git.as_ref().map(|panel| panel.root() != root),
             page: self.page,
             collection: self.collection_section,
+            settings_section: self.settings_section,
             viewed_environment: self.viewed_environment.clone(),
             stacked: self.stacked,
             hide_sidebar: self.hide_sidebar,
@@ -134,6 +136,7 @@ impl App {
         self.stacked = view.stacked;
         self.hide_sidebar = view.hide_sidebar;
         self.collection_section = view.collection;
+        self.settings_section = view.settings_section;
         self.viewed_environment = view.viewed_environment;
         if self.git.is_none() {
             self.git = loaded.git_root.map(GitPanel::new);

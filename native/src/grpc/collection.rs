@@ -91,32 +91,29 @@ impl Collection {
             files.push(base.join(proto.trim()));
         }
         if let Some(root) = &self.root {
-            for name in ["bruno.json", "opencollection.yml", "opencollection.yaml"] {
-                let path = root.join(name);
-                if !path.try_exists()? {
-                    continue;
-                }
-                let doc: serde_yaml_ng::Value =
-                    serde_yaml_ng::from_str(&fs::read_to_string(path)?)?;
-                let config = if name == "bruno.json" {
-                    &doc["protobuf"]
-                } else {
-                    &doc["config"]["protobuf"]
-                };
-                for (key, list) in [("importPaths", &mut includes), ("protoFiles", &mut files)] {
-                    if key == "protoFiles" && !list.is_empty() {
-                        continue;
-                    }
-                    for item in config[key].as_sequence().into_iter().flatten() {
-                        if item["disabled"] == true || item["enabled"] == false {
-                            continue;
-                        }
-                        if let Some(relative) = item["path"].as_str() {
-                            list.push(root.join(relative));
-                        }
-                    }
-                }
-                break;
+            // The collection's Protobuf settings: enabled import paths, and
+            // its proto files when the request names none.
+            // Like Bruno, a listed file or directory that is gone is skipped
+            // rather than failing the whole load.
+            let protobuf = crate::collconfig::read(root)?.protobuf;
+            includes.extend(
+                protobuf
+                    .include_dirs(root)
+                    .into_iter()
+                    .filter(|d| d.is_dir()),
+            );
+            if files.is_empty() {
+                let listed: Vec<PathBuf> = protobuf
+                    .proto_files
+                    .iter()
+                    .map(|path| root.join(path))
+                    .collect();
+                let missing = listed.iter().filter(|f| !f.is_file()).count();
+                files.extend(listed.into_iter().filter(|f| f.is_file()));
+                ensure!(
+                    !files.is_empty() || missing == 0,
+                    "None of the collection's proto files was found"
+                );
             }
         }
         ensure!(
@@ -183,11 +180,12 @@ pub(super) fn authorize(
     Ok(())
 }
 
+/// Like Bruno's mergeHeaders, only enabled rows replace inherited ones.
 fn merge(metadata: &mut Vec<Row>, layer: Vec<Row>) {
     metadata.retain(|row| {
         !layer
             .iter()
-            .any(|next| next.name.eq_ignore_ascii_case(&row.name))
+            .any(|next| !next.disabled && next.name.eq_ignore_ascii_case(&row.name))
     });
     metadata.extend(layer);
 }
@@ -210,7 +208,7 @@ async fn reads_environment_and_imports_from_collection() -> Result<()> {
     )?;
     fs::write(
         root.join("bruno.json"),
-        r#"{"protobuf":{"protoFiles":[{"path":"abc.proto"}],"importPaths":[{"path":"schemas"},{"path":"missing","enabled":false}]}}"#,
+        r#"{"protobuf":{"protoFiles":[{"path":"abc.proto"}],"importPaths":[{"path":"schemas","enabled":true},{"path":"missing","enabled":false},{"path":"unset"}]}}"#,
     )?;
     fs::write(
         root.join("schemas/types.proto"),

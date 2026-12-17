@@ -206,6 +206,7 @@ async fn mtls_over_connect_then_redirect_to_port_without_identity() {
             String::new(),
         )
         .unwrap()],
+        ..Default::default()
     })
     .unwrap();
 
@@ -289,6 +290,7 @@ async fn pkcs12_preserves_server_verification_and_requires_matching_domain() {
                 "temporary".into(),
             )
             .unwrap()],
+            ..Default::default()
         })
         .unwrap();
         let result = client.execute(request(url.clone())).await;
@@ -445,6 +447,7 @@ async fn upgraded_streams_select_destination_identity_and_protocol() {
             "temporary".into(),
         )
         .unwrap()],
+        ..Default::default()
     })
     .unwrap();
     let server = tokio::spawn(async move {
@@ -496,6 +499,7 @@ async fn nested_https_proxy_never_receives_target_identity() {
             "temporary".into(),
         )
         .unwrap()],
+        ..Default::default()
     })
     .unwrap();
     let server = tokio::spawn(async move {

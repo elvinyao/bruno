@@ -5,169 +5,169 @@ Rust 侧对应：集合设置页 = `app/collection.rs` + `app/collection/setting
 
 | ID | 区域/元素 | JS 来源 | 行为 | Rust 现状 | Rust 位置/备注 |
 |---|---|---|---|---|---|
-| ST-001 | 集合设置 / 入口 "Collection Settings" 标签页 | RequestTabs/CollectionHeader:330, RequestTabPanel:530 | 从集合头菜单 "Collection Settings" 或侧栏 InvalidFilesBadge 打开 `collection-settings` 类型标签页 | 部分 | app/chrome.rs strip：固定的 "Collection" 标签（Page::Overview）；无 InvalidFilesBadge 入口 |
+| ST-001 | 集合设置 / 入口 "Collection Settings" 标签页 | RequestTabs/CollectionHeader:330, RequestTabPanel:530 | 从集合头菜单 "Collection Settings" 或侧栏 InvalidFilesBadge 打开 `collection-settings` 类型标签页 | 部分 | B5：集合头菜单打开固定 Collection 标签；无 InvalidFilesBadge 入口（无无效文件统计） |
 | ST-002 | 集合设置 / 页签 "Overview" | CollectionSettings/index.js | 切到概览（信息 + 文档） | 已有 | app/collection.rs Section::Overview |
 | ST-003 | 集合设置 / 页签 "Headers" + 上标启用数 | CollectionSettings/index.js | 显示启用 header 数（`<sup>`） | 已有 | collection.rs 以 "Headers  n" 文字形式显示计数 |
 | ST-004 | 集合设置 / 页签 "Vars" + 上标启用数 | CollectionSettings/index.js | 计数 = 启用的 req + res 变量 | 已有 | collection.rs 计数逻辑一致 |
-| ST-005 | 集合设置 / 页签 "Auth" + StatusDot | CollectionSettings/index.js | mode≠none 时显示圆点 | 部分 | 有页签，无状态圆点 |
-| ST-006 | 集合设置 / 页签 "Script" + StatusDot | CollectionSettings/index.js | 有 pre/post 脚本时显示圆点 | 部分 | 有页签，无圆点 |
-| ST-007 | 集合设置 / 页签 "Tests" + StatusDot | CollectionSettings/index.js | 有测试脚本时显示圆点 | 部分 | 有页签，无圆点 |
-| ST-008 | 集合设置 / 页签 "Protobuf" + StatusDot | CollectionSettings/index.js | 有 protoFiles 时显示圆点 | 缺失 | grpc/collection.rs 只读取 bruno.json protobuf 配置，无编辑页 |
-| ST-009 | 集合设置 / 页签 "Settings" + StatusDot | CollectionSettings/index.js | 有 presets/proxy/证书/HTTP 版本覆盖时显示圆点 | 缺失 | 代理/证书在独立 "Network" 弹窗，非页签 |
-| ST-010 | 集合设置 / 选中页签按集合持久化 | slices/collections updateSettingsSelectedTab | 每个集合记住上次页签与 Settings 子分区 | 部分 | App.collection_section 全局一个值，不分集合 |
-| ST-011 | 集合设置 / 页签栏右侧 "Edit"/"Preview" 按钮（DocsAction） | Documentation/DocsAction | Overview 页签切换文档编辑/预览 | 部分 | collection.rs "Edit documentation" 链接 + settings.rs "Preview" 链接，位置不同 |
-| ST-012 | 集合设置 / AI 助手按钮（SettingsAiAssist） | SettingsAiAssist | Overview/Script/Tests 页签上的 AI 生成脚本/文档 | 缺失 | Rust 无 AI |
+| ST-005 | 集合设置 / 页签 "Auth" + StatusDot | CollectionSettings/index.js | mode≠none 时显示圆点 | 已有 | B5：mode≠none 圆点 |
+| ST-006 | 集合设置 / 页签 "Script" + StatusDot | CollectionSettings/index.js | 有 pre/post 脚本时显示圆点 | 已有 | B5：pre/post 有内容时圆点 |
+| ST-007 | 集合设置 / 页签 "Tests" + StatusDot | CollectionSettings/index.js | 有测试脚本时显示圆点 | 已有 | B5：有测试时圆点 |
+| ST-008 | 集合设置 / 页签 "Protobuf" + StatusDot | CollectionSettings/index.js | 有 protoFiles 时显示圆点 | 已有 | B5：app/collection.rs Section::Protobuf，有 proto 文件时圆点 |
+| ST-009 | 集合设置 / 页签 "Settings" + StatusDot | CollectionSettings/index.js | 有 presets/proxy/证书/HTTP 版本覆盖时显示圆点 | 已有 | B5：presets/proxy/证书/HTTP/GraphQL 版本任一覆盖时圆点（同 JS 规则） |
+| ST-010 | 集合设置 / 选中页签按集合持久化 | slices/collections updateSettingsSelectedTab | 每个集合记住上次页签与 Settings 子分区 | 已有 | B5：页签与 Settings 子分区随集合快照持久化 |
+| ST-011 | 集合设置 / 页签栏右侧 "Edit"/"Preview" 按钮（DocsAction） | Documentation/DocsAction | Overview 页签切换文档编辑/预览 | 已有 | B5：Overview 右侧 Edit 按钮；编辑态内用 Cancel/Save 退出 |
+| ST-012 | 集合设置 / AI 助手按钮（SettingsAiAssist） | SettingsAiAssist | Overview/Script/Tests 页签上的 AI 生成脚本/文档 | 缺失 | B5：按决策 D2 不做 AI 助手 |
 | ST-013 | Overview / 集合名标题（IconBox） | Overview/index.js | 显示集合名，超长省略 | 已有 | collection.rs heading(Icon::Box) |
 | ST-014 | Overview / "Location" 行 | Overview/Info | 显示集合路径 | 已有 | info(Icon::Folder,"Location") |
-| ST-015 | Overview / "Version" 行 + "Not Set" + "change" 链接 | Overview/Info | 点击整行打开 ChangeCollectionVersion 弹窗 | 缺失 | |
-| ST-016 | Overview / Version 值超长 tooltip | Overview/Info (ToolHint) | 溢出时悬停显示完整版本 | 缺失 | |
-| ST-017 | Overview / "N collection environment(s)" 链接 | Overview/Info | 打开 environment-settings 标签页；单复数 | 部分 | 跳到内置 Environments 页签；文字固定复数 "environments" |
-| ST-018 | Overview / "N global environment(s)" 链接 | Overview/Info | 打开全局环境设置标签页 | 缺失 | Rust 无全局环境 UI |
+| ST-015 | Overview / "Version" 行 + "Not Set" + "change" 链接 | Overview/Info | 点击整行打开 ChangeCollectionVersion 弹窗 | 已有 | B5：整行可点，Not Set/版本值 + change，弹窗 Change Collection Version 写 collectionVersion / info.version |
+| ST-016 | Overview / Version 值超长 tooltip | Overview/Info (ToolHint) | 溢出时悬停显示完整版本 | 已有 | B5：截断并悬停显示完整版本 |
+| ST-017 | Overview / "N collection environment(s)" 链接 | Overview/Info | 打开 environment-settings 标签页；单复数 | 已有 | B5：单复数 + 打开环境设置 |
+| ST-018 | Overview / "N global environment(s)" 链接 | Overview/Info | 打开全局环境设置标签页 | 已有 | B5：打开全局环境设置 |
 | ST-019 | Overview / "Requests" 行 "N request(s) in collection" | Overview/Info | 统计请求数 | 已有 | collection.rs（含单复数） |
-| ST-020 | Overview / 加载中 "X out of Y requests in the collection loaded" | Overview/Info | 异步加载进度 | 缺失 | Rust 同步扫描 |
-| ST-021 | Overview / "· N invalid" 无效文件数 | Overview/Info | 显示解析失败文件数 | 缺失 | |
-| ST-022 | Overview / "Share" 行 "Share Collection" | Overview/Info → ShareCollection | 打开分享弹窗 | 缺失 | |
-| ST-023 | Overview / "Documentation" 行 "Generate Docs" | Overview/Info → GenerateDocumentation | 打开生成 HTML 文档弹窗 | 缺失 | |
-| ST-024 | Overview / "Migration" 区块（仅 bru 格式）文案 + "Learn More ↗" | Overview/Migration | 说明可迁移到 YML，外链博客 | 缺失 | |
-| ST-025 | Overview / "Convert to YML" 按钮 | Overview/Migration | 打开 Migrate to YML 弹窗 | 缺失 | |
-| ST-026 | Overview / "Following requests were not loaded" 卡片（Pathname / Size 表） | Overview/RequestsNotLoaded | 列出过大/失败未加载的请求 | 缺失 | |
-| ST-027 | Overview / 未加载请求行点击 | Overview/RequestsNotLoaded | 打开或聚焦对应请求标签 | 缺失 | |
+| ST-020 | Overview / 加载中 "X out of Y requests in the collection loaded" | Overview/Info | 异步加载进度 | 缺失 | B5：扫描为同步加载，无进度 |
+| ST-021 | Overview / "· N invalid" 无效文件数 | Overview/Info | 显示解析失败文件数 | 缺失 | B5：未跟踪解析失败文件 |
+| ST-022 | Overview / "Share" 行 "Share Collection" | Overview/Info → ShareCollection | 打开分享弹窗 | 缺失 | B5：留 B12 |
+| ST-023 | Overview / "Documentation" 行 "Generate Docs" | Overview/Info → GenerateDocumentation | 打开生成 HTML 文档弹窗 | 缺失 | B5：留 B12 |
+| ST-024 | Overview / "Migration" 区块（仅 bru 格式）文案 + "Learn More ↗" | Overview/Migration | 说明可迁移到 YML，外链博客 | 缺失 | B5：files crate 无 bru→yml 转换，留 B12 |
+| ST-025 | Overview / "Convert to YML" 按钮 | Overview/Migration | 打开 Migrate to YML 弹窗 | 缺失 | B5：同上，留 B12 |
+| ST-026 | Overview / "Following requests were not loaded" 卡片（Pathname / Size 表） | Overview/RequestsNotLoaded | 列出过大/失败未加载的请求 | 缺失 | B5：未跟踪未加载请求 |
+| ST-027 | Overview / 未加载请求行点击 | Overview/RequestsNotLoaded | 打开或聚焦对应请求标签 | 缺失 | B5：依赖 ST-026 |
 | ST-028 | Docs / "Documentation" 标题 | CollectionSettings/Docs | 右栏标题 | 已有 | heading(Icon::Terminal,"Documentation") |
-| ST-029 | Docs / 预览渲染 Markdown | Documentation/DocsEditor (tiptap) | 富文本渲染（表格、代码、链接…） | 部分 | collection.rs documentation() 仅支持 #/##、"- " 列表、纯文本 |
-| ST-030 | Docs / 空文档占位欢迎内容 | CollectionSettings/Docs documentationPlaceholder | 空时显示示例文档 | 部分 | Rust 显示 "No collection documentation yet." |
-| ST-031 | Docs / 点击预览进入编辑 | DocsEditor onRequestEdit | 在预览区点击进入编辑 | 缺失 | 仅链接进入 |
-| ST-032 | Docs / 编辑态 "Cancel" | CollectionSettings/Docs | 丢弃回到已保存内容并退出编辑 | 部分 | settings.rs "Discard collection changes"/"Reload"（丢弃整个集合草稿） |
+| ST-029 | Docs / 预览渲染 Markdown | Documentation/DocsEditor (tiptap) | 富文本渲染（表格、代码、链接…） | 部分 | B5：沿用 markdown.rs 渲染（标题/列表/代码/链接），表格等有限 |
+| ST-030 | Docs / 空文档占位欢迎内容 | CollectionSettings/Docs documentationPlaceholder | 空时显示示例文档 | 已有 | B5：空文档显示 JS 示例欢迎内容 |
+| ST-031 | Docs / 点击预览进入编辑 | DocsEditor onRequestEdit | 在预览区点击进入编辑 | 已有 | B5：双击预览进入编辑 |
+| ST-032 | Docs / 编辑态 "Cancel" | CollectionSettings/Docs | 丢弃回到已保存内容并退出编辑 | 已有 | B5：Cancel 恢复已保存内容并退出 |
 | ST-033 | Docs / 编辑态 "Save" | CollectionSettings/Docs | 保存并退出编辑 | 已有 | settings.rs primary "Save" |
-| ST-034 | Docs / 模式切换 "Rich Text" / "Markdown" | components/ModeSwitch | 富文本与 Markdown 源码切换 | 部分 | 只有 Markdown 纯文本编辑 |
-| ST-035 | Docs / 富文本工具栏 标题下拉（Normal, Heading 1–6） | ui/RichTextEditor/EditorToolbar | 设置段落级别 | 缺失 | |
-| ST-036 | Docs / 工具栏按钮 Bold, Italic, Strikethrough, Inline code, Link, Bullet list, Numbered list, Task list, Quote, Code block, Table, Undo, Redo, "More formatting options" | EditorToolbar | 格式化操作，窄屏收进溢出菜单 | 缺失 | |
-| ST-037 | Docs / 链接编辑浮层（Text / URL） | EditorLinkEditPopover | 编辑链接文字与地址 | 缺失 | |
-| ST-038 | Docs / 表格菜单 "Table options"：Delete table, Add row above/below, Delete row, Add column left/right, Delete column | EditorTableMenu | 表格结构编辑 | 缺失 | |
-| ST-039 | Docs / Markdown 模式 CodeEditor（高亮、滚动恢复） | DocsEditor | 源码编辑 | 部分 | editor::code 等宽 + 行号，无高亮 |
+| ST-034 | Docs / 模式切换 "Rich Text" / "Markdown" | components/ModeSwitch | 富文本与 Markdown 源码切换 | 部分 | B5：egui 无富文本编辑，仅保留 Markdown 模式 |
+| ST-035 | Docs / 富文本工具栏 标题下拉（Normal, Heading 1–6） | ui/RichTextEditor/EditorToolbar | 设置段落级别 | 缺失 | B5：egui 无富文本编辑，跳过（保留 Markdown） |
+| ST-036 | Docs / 工具栏按钮 Bold, Italic, Strikethrough, Inline code, Link, Bullet list, Numbered list, Task list, Quote, Code block, Table, Undo, Redo, "More formatting options" | EditorToolbar | 格式化操作，窄屏收进溢出菜单 | 缺失 | B5：同 ST-035，跳过 |
+| ST-037 | Docs / 链接编辑浮层（Text / URL） | EditorLinkEditPopover | 编辑链接文字与地址 | 缺失 | B5：同 ST-035，跳过 |
+| ST-038 | Docs / 表格菜单 "Table options"：Delete table, Add row above/below, Delete row, Add column left/right, Delete column | EditorTableMenu | 表格结构编辑 | 缺失 | B5：同 ST-035，跳过 |
+| ST-039 | Docs / Markdown 模式 CodeEditor（高亮、滚动恢复） | DocsEditor | 源码编辑 | 部分 | B5：代码编辑器特性留 B7 |
 | ST-040 | Docs / Cmd/Ctrl+S 保存 | CodeEditor onSave | 快捷保存 | 已有 | settings.rs consume_key(COMMAND,S) |
-| ST-041 | Headers / 说明 "Add request headers that will be sent with every request in this collection." | CollectionSettings/Headers | 说明文字 | 缺失 | |
+| ST-041 | Headers / 说明 "Add request headers that will be sent with every request in this collection." | CollectionSettings/Headers | 说明文字 | 已有 | B5：JS 说明文字 |
 | ST-042 | Headers / 表格列 Name, Value, Description | Headers + EditableTable | 可编辑表 | 已有 | editor::table（Name/Value/Description） |
 | ST-043 | Headers / 行启用复选框 | EditableTable | 启用/禁用行 | 已有 | Checkbox::without_text |
 | ST-044 | Headers / 行删除（垃圾桶） | EditableTable | 删除行 | 已有 | "Remove row" |
 | ST-045 | Headers / 末尾自动空行 | EditableTable | 输入即新增 | 已有 | blank 行追加 |
-| ST-046 | Headers / 列宽拖拽并按标签持久化 | EditableTable columnWidths | 调整列宽 | 缺失 | |
-| ST-047 | Headers / Name 自动补全标准 HTTP 头 | Headers (StandardHTTPHeaders) | 下拉建议 | 缺失 | |
-| ST-048 | Headers / Value 自动补全 MIME + {{var}} 高亮 | SingleLineEditor | 建议与变量高亮 | 缺失 | |
-| ST-049 | Headers / 校验 "Header name cannot contain spaces or newlines" / "Header value cannot contain newlines" | Headers getRowError | 行内错误图标 | 缺失 | |
-| ST-050 | Headers / "Bulk Edit" ↔ "Key/Value Edit" 切换 | Headers + BulkEditor | 原地切换为文本编辑，保留描述 | 部分 | editor::bulk 为模态框（Apply/Cancel），保留描述 |
+| ST-046 | Headers / 列宽拖拽并按标签持久化 | EditableTable columnWidths | 调整列宽 | 已有 | B5：表头分隔线拖拽调宽，按表持久化，双击复位 |
+| ST-047 | Headers / Name 自动补全标准 HTTP 头 | Headers (StandardHTTPHeaders) | 下拉建议 | 缺失 | B5：补全留 B7 |
+| ST-048 | Headers / Value 自动补全 MIME + {{var}} 高亮 | SingleLineEditor | 建议与变量高亮 | 缺失 | B5：补全/高亮留 B7 |
+| ST-049 | Headers / 校验 "Header name cannot contain spaces or newlines" / "Header value cannot contain newlines" | Headers getRowError | 行内错误图标 | 已有 | B5：行内红色警告图标 + 悬停 JS 原文 |
+| ST-050 | Headers / "Bulk Edit" ↔ "Key/Value Edit" 切换 | Headers + BulkEditor | 原地切换为文本编辑，保留描述 | 已有 | B5：原地切换 Bulk Edit / Key/Value Edit，按同名行保留描述与类型 |
 | ST-051 | Headers / "Save" | CollectionSettings/Headers | 保存 collection 文件 | 已有 | settings.rs 顶部 Save + "Unsaved" 标记 |
 | ST-052 | Vars / "Pre Request" 小节 | CollectionSettings/Vars | 请求前变量表 | 已有 | editor::variables |
 | ST-053 | Vars / "Post Response" 小节 | CollectionSettings/Vars | 响应后变量表 | 已有 | editor::variables |
-| ST-054 | Vars / Name 列排序切换（ColumnSortHeader） | VarsTable sortable | 循环升/降/原序，按集合持久化 | 缺失 | |
-| ST-055 | Vars / 行拖拽重排 | VarsTable reorderable | 拖拽改变顺序 | 缺失 | |
-| ST-056 | Vars / Value 多行编辑 + {{ 补全 | VarsTable MultiLineEditor | 变量补全 | 部分 | 单行 TextEdit，无补全 |
-| ST-057 | Vars / Post Response 列名 "Expr" + InfoTip "You can write any valid JS Template Literal here" | VarsTable | 提示表达式语法 | 缺失 | Rust 列名仍为 Value |
-| ST-058 | Vars / 数据类型选择器（string/number/boolean 等）+ 类型校验 | DataTypeSelector | 设置变量 dataType | 缺失 | |
-| ST-059 | Vars / 敏感变量使用警告（SensitiveWarningPopover） | VarsTable | 变量被用于敏感字段时警告 | 缺失 | |
-| ST-060 | Vars / 名称校验错误 | VarsTable getRowError | 非法字符提示 | 缺失 | |
+| ST-054 | Vars / Name 列排序切换（ColumnSortHeader） | VarsTable sortable | 循环升/降/原序，按集合持久化 | 部分 | B5：排序可用但仅内存，不按集合持久化 |
+| ST-055 | Vars / 行拖拽重排 | VarsTable reorderable | 拖拽改变顺序 | 缺失 | B5：未做拖拽重排（源码保留写入器限制） |
+| ST-056 | Vars / Value 多行编辑 + {{ 补全 | VarsTable MultiLineEditor | 变量补全 | 部分 | B5：补全留 B7 |
+| ST-057 | Vars / Post Response 列名 "Expr" + InfoTip "You can write any valid JS Template Literal here" | VarsTable | 提示表达式语法 | 已有 | B5：InfoTip 文案同 JS |
+| ST-058 | Vars / 数据类型选择器（string/number/boolean 等）+ 类型校验 | DataTypeSelector | 设置变量 dataType | 已有 | B5：数据类型选择器（B4）沿用 |
+| ST-059 | Vars / 敏感变量使用警告（SensitiveWarningPopover） | VarsTable | 变量被用于敏感字段时警告 | 缺失 | B5：未做 |
+| ST-060 | Vars / 名称校验错误 | VarsTable getRowError | 非法字符提示 | 已有 | B5：名称非法时行内错误图标 |
 | ST-061 | Vars / "Save" | CollectionSettings/Vars | 保存 | 已有 | |
-| ST-062 | Auth / 说明 "Configures authentication for the entire collection…Inherit…Auth tab." | CollectionSettings/Auth | 说明 | 部分 | auth_editor.rs 标题 "Collection authentication" + "Requests set to inherit use these settings after saving." |
-| ST-063 | Auth / 模式下拉（MenuDropdown + 选中勾） | CollectionSettings/Auth/AuthMode | 切换 auth mode | 部分 | editor::auth_panel ComboBox，显示原始 id（"basic" 等）非人类可读名 |
-| ST-064 | Auth / 选项 "AWS Sig v4" | AuthMode | 切换 | 缺失 | |
+| ST-062 | Auth / 说明 "Configures authentication for the entire collection…Inherit…Auth tab." | CollectionSettings/Auth | 说明 | 已有 | B5：JS 说明文字 |
+| ST-063 | Auth / 模式下拉（MenuDropdown + 选中勾） | CollectionSettings/Auth/AuthMode | 切换 auth mode | 已有 | B5：自定义下拉 + 选中勾，人类可读名称 |
+| ST-064 | Auth / 选项 "AWS Sig v4" | AuthMode | 切换 | 缺失 | B5：留 B8，下拉已列出（不可选） |
 | ST-065 | Auth / 选项 "Basic Auth" | AuthMode | 切换 | 已有 | |
-| ST-066 | Auth / 选项 "WSSE Auth" | AuthMode | 切换 | 缺失 | |
+| ST-066 | Auth / 选项 "WSSE Auth" | AuthMode | 切换 | 缺失 | B5：留 B8，下拉已列出 |
 | ST-067 | Auth / 选项 "Bearer Token" | AuthMode | 切换 | 已有 | |
-| ST-068 | Auth / 选项 "Digest Auth" | AuthMode | 切换 | 缺失 | |
-| ST-069 | Auth / 选项 "NTLM Auth" | AuthMode | 切换 | 缺失 | |
+| ST-068 | Auth / 选项 "Digest Auth" | AuthMode | 切换 | 缺失 | B5：留 B8，下拉已列出 |
+| ST-069 | Auth / 选项 "NTLM Auth" | AuthMode | 切换 | 缺失 | B5：留 B8，下拉已列出 |
 | ST-070 | Auth / 选项 "OAuth 1.0" | AuthMode | 切换 | 已有 | |
 | ST-071 | Auth / 选项 "OAuth 2.0" | AuthMode | 切换 | 已有 | |
 | ST-072 | Auth / 选项 "API Key" | AuthMode | 切换 | 已有 | |
-| ST-073 | Auth / 选项 "Akamai EdgeGrid" + "Beta" 徽章 | AuthMode | 切换 | 缺失 | |
+| ST-073 | Auth / 选项 "Akamai EdgeGrid" + "Beta" 徽章 | AuthMode | 切换 | 缺失 | B5：留 B8，下拉已列出 |
 | ST-074 | Auth / 选项 "No Auth" | AuthMode | 切换 | 已有 | |
-| ST-075 | Auth/AWS / 字段 Access Key ID, Secret Access Key, Session Token, Service, Region, Profile Name | Auth/AwsV4Auth | 变量编辑器，密钥字段可遮罩 | 缺失 | |
-| ST-076 | Auth/Basic / 字段 Username, Password（遮罩+显示切换） | Auth/BasicAuth | 编辑凭据 | 部分 | Grid 标签为小写 "username/password"；非 {{ 时遮罩，无眼睛按钮 |
-| ST-077 | Auth/Bearer / 字段 Token | Auth/BearerAuth | 编辑 token | 部分 | 同上，标签 "token" |
-| ST-078 | Auth/Digest / Username, Password | Auth/DigestAuth | 编辑 | 缺失 | |
-| ST-079 | Auth/NTLM / Username, Password, Domain | Auth/NTLMAuth | 编辑 | 缺失 | |
-| ST-080 | Auth/WSSE / Username, Password | Auth/WsseAuth | 编辑 | 缺失 | |
-| ST-081 | Auth/API Key / Key, Value | Auth/ApiKeyAuth | 编辑 | 部分 | 标签 "key/value" |
-| ST-082 | Auth/API Key / "Add To" 下拉 Header / Query Params | Auth/ApiKeyAuth | 设置放置位置 | 部分 | selectable "header"/"query" |
-| ST-083 | Auth/EdgeGrid / Access Token, Client Token, Client Secret, Base URL + "Advanced Settings"（Nonce, Timestamp, Headers to Sign, Max Body Size，带 tooltip） | Auth/EdgeGridAuth | 编辑 | 缺失 | |
+| ST-075 | Auth/AWS / 字段 Access Key ID, Secret Access Key, Session Token, Service, Region, Profile Name | Auth/AwsV4Auth | 变量编辑器，密钥字段可遮罩 | 缺失 | B5：留 B8 |
+| ST-076 | Auth/Basic / 字段 Username, Password（遮罩+显示切换） | Auth/BasicAuth | 编辑凭据 | 已有 | B5：Username/Password 标签 + 遮罩切换 |
+| ST-077 | Auth/Bearer / 字段 Token | Auth/BearerAuth | 编辑 token | 已有 | B5：Token 字段 |
+| ST-078 | Auth/Digest / Username, Password | Auth/DigestAuth | 编辑 | 缺失 | B5：留 B8 |
+| ST-079 | Auth/NTLM / Username, Password, Domain | Auth/NTLMAuth | 编辑 | 缺失 | B5：留 B8 |
+| ST-080 | Auth/WSSE / Username, Password | Auth/WsseAuth | 编辑 | 缺失 | B5：留 B8 |
+| ST-081 | Auth/API Key / Key, Value | Auth/ApiKeyAuth | 编辑 | 已有 | B5：Key/Value 字段 |
+| ST-082 | Auth/API Key / "Add To" 下拉 Header / Query Params | Auth/ApiKeyAuth | 设置放置位置 | 已有 | B5：Add To 下拉 Header / Query Params |
+| ST-083 | Auth/EdgeGrid / Access Token, Client Token, Client Secret, Base URL + "Advanced Settings"（Nonce, Timestamp, Headers to Sign, Max Body Size，带 tooltip） | Auth/EdgeGridAuth | 编辑 | 缺失 | B5：留 B8 |
 | ST-084 | Auth/OAuth2 / Grant Type "Password Credentials" | RequestPane/Auth/OAuth2/GrantTypeSelector | 选择授权类型 | 已有 | oauth2/ui.rs |
 | ST-085 | Auth/OAuth2 / Grant Type "Authorization Code" | GrantTypeSelector | 同上 | 已有 | oauth2/ui.rs |
-| ST-086 | Auth/OAuth2 / Grant Type "Implicit" | GrantTypeSelector | 同上 | 缺失 | ui.rs 只有 client_credentials/authorization_code/password |
+| ST-086 | Auth/OAuth2 / Grant Type "Implicit" | GrantTypeSelector | 同上 | 缺失 | B5：需 fragment 回调捕获，留 B8 |
 | ST-087 | Auth/OAuth2 / Grant Type "Client Credentials" | GrantTypeSelector | 同上 | 已有 | |
-| ST-088 | Auth/OAuth2 / 各授权类型详细表单（复用请求级组件） | RequestPane/Auth/OAuth2/* | 详见请求 Auth 清单 | 部分 | 字段对等性由 request-auth 清单逐项核对 |
-| ST-089 | Auth/OAuth1 / 表单（复用请求级组件） | RequestPane/Auth/OAuth1 | 详见请求 Auth 清单 | 部分 | editor::oauth1::panel |
-| ST-090 | Auth / 密钥字段 SensitiveFieldWarning | components/SensitiveFieldWarning | 明文密钥时提示改用 secret 变量 | 缺失 | Rust 网络设置强制 {{process.env}}，但 auth 无提示 |
+| ST-088 | Auth/OAuth2 / 各授权类型详细表单（复用请求级组件） | RequestPane/Auth/OAuth2/* | 详见请求 Auth 清单 | 部分 | B5：复用请求级 OAuth2 表单，缺 Implicit |
+| ST-089 | Auth/OAuth1 / 表单（复用请求级组件） | RequestPane/Auth/OAuth1 | 详见请求 Auth 清单 | 部分 | B5：复用请求级 OAuth1 面板 |
+| ST-090 | Auth / 密钥字段 SensitiveFieldWarning | components/SensitiveFieldWarning | 明文密钥时提示改用 secret 变量 | 部分 | B5：仅 Proxy/证书明文密钥提示（dotenv 引用策略），无一键替换 |
 | ST-091 | Auth / "Save" | CollectionSettings/Auth | 保存 | 已有 | auth_editor.rs "Save" + "Reload"/"Discard and reload" |
-| ST-092 | Script / 说明 "Write pre and post-request scripts that will run before and after any request in this collection is sent." | CollectionSettings/Script | 说明 | 缺失 | |
-| ST-093 | Script / 子页签 "Pre Request"（有内容/错误时圆点） | CollectionSettings/Script | 切换编辑器 | 部分 | settings.rs selectable "Pre Request"，无圆点/错误态 |
-| ST-094 | Script / 子页签 "Post Response"（圆点/错误点） | CollectionSettings/Script | 同上 | 部分 | 同上；仅有 post 脚本时默认选中 post 已实现 |
-| ST-095 | Script / CodeEditor（JS 高亮、补全、lint、滚动恢复） | CodeEditor | 编辑脚本 | 部分 | editor::code 纯文本 + 行号 |
+| ST-092 | Script / 说明 "Write pre and post-request scripts that will run before and after any request in this collection is sent." | CollectionSettings/Script | 说明 | 已有 | B5：JS 说明文字 |
+| ST-093 | Script / 子页签 "Pre Request"（有内容/错误时圆点） | CollectionSettings/Script | 切换编辑器 | 已有 | B5：有内容时圆点 |
+| ST-094 | Script / 子页签 "Post Response"（圆点/错误点） | CollectionSettings/Script | 同上 | 已有 | B5：有内容时圆点 |
+| ST-095 | Script / CodeEditor（JS 高亮、补全、lint、滚动恢复） | CodeEditor | 编辑脚本 | 部分 | B5：代码编辑器特性留 B7 |
 | ST-096 | Script / "Save" | CollectionSettings/Script | 保存 | 已有 | |
-| ST-097 | Tests / 说明 "These tests will run any time a request in this collection is sent." | CollectionSettings/Tests | 说明 | 缺失 | |
-| ST-098 | Tests / CodeEditor | CollectionSettings/Tests | 编辑测试脚本 | 部分 | editor::code |
+| ST-097 | Tests / 说明 "These tests will run any time a request in this collection is sent." | CollectionSettings/Tests | 说明 | 已有 | B5：JS 说明文字 |
+| ST-098 | Tests / CodeEditor | CollectionSettings/Tests | 编辑测试脚本 | 部分 | B5：代码编辑器特性留 B7 |
 | ST-099 | Tests / "Save" | CollectionSettings/Tests | 保存 | 已有 | |
-| ST-100 | Protobuf / "Proto Files (n)" 标题 + 提示 tooltip | CollectionSettings/Protobuf | 说明 proto 文件应放在集合内 | 缺失 | |
-| ST-101 | Protobuf / 警告 "Some proto files cannot be found. Use the replace option to update their locations." | Protobuf | 文件缺失提示 | 缺失 | |
-| ST-102 | Protobuf / Proto 表 File / Path，空态 "No proto files added"，无效标记 | Protobuf | 列表 | 缺失 | |
-| ST-103 | Protobuf / 行按钮 "Replace file" | Protobuf | 重新选择文件 | 缺失 | |
-| ST-104 | Protobuf / 行按钮 "Remove file" | Protobuf | 删除 | 缺失 | |
-| ST-105 | Protobuf / "+ Add Proto File" | Protobuf | 浏览添加 .proto | 缺失 | |
-| ST-106 | Protobuf / "Import Paths (n)" 标题 + tooltip | Protobuf | 说明 import 目录 | 缺失 | |
-| ST-107 | Protobuf / 警告 "Some import paths cannot be found at their specified locations." | Protobuf | 缺失提示 | 缺失 | |
-| ST-108 | Protobuf / Import 表（启用复选框 "Enable/Disable this import path"、Path，空态 "No import paths added"） | Protobuf | 列表 | 缺失 | |
-| ST-109 | Protobuf / 行按钮 "Replace directory"、"Remove import path" | Protobuf | 替换/删除 | 缺失 | |
-| ST-110 | Protobuf / "+ Add Import Path" | Protobuf | 浏览添加目录 | 缺失 | |
-| ST-111 | Protobuf / "Save" | Protobuf | 保存 bruno.json | 缺失 | |
-| ST-112 | Settings / 左侧分组 "General"：Presets, Proxy, Client certificates（含圆点） | CollectionSettings/Settings | 垂直子导航 | 缺失 | |
-| ST-113 | Settings / 左侧分组 "Protocols"：HTTP, GraphQL（含圆点） | CollectionSettings/Settings | 垂直子导航 | 缺失 | |
-| ST-114 | Settings / 子导航键盘 ArrowUp/ArrowDown/Home/End | Settings handleKeyDown | 焦点移动 | 缺失 | |
-| ST-115 | Presets / 标题 "Presets" + 说明 | Presets (SettingsHeader) | | 缺失 | |
-| ST-116 | Presets / "Default Request Type" 分段 HTTP / GraphQL / gRPC / WebSocket | Presets + constants.js | 新请求默认类型 | 缺失 | |
-| ST-117 | Presets / "Default Base URL" 输入（placeholder "Request URL"） | Presets | 新请求预填 URL | 缺失 | |
-| ST-118 | Presets / "Default Environment" 下拉（None + 各环境） | Presets | 首次打开默认环境 | 缺失 | |
-| ST-119 | Presets / "Save" | Presets | 保存 bruno.json | 缺失 | |
-| ST-120 | 集合 Proxy / 标题 "Proxy Settings" + 说明 | CollectionSettings/ProxySettings | | 部分 | network/editor.rs "Network" 弹窗 Collection 页签 + "PROXY" 小节 |
-| ST-121 | 集合 Proxy / "Proxy mode" 分段 Inherit / Custom / Off + InfoTip 说明 | ProxySettings | 选择继承/自定义/关闭 | 部分 | "App defaults"/"Direct"/"Manual"；只在勾选 "Override the collection file on this device" 后可编辑，不写 bruno.json |
-| ST-122 | 集合 Proxy / "Protocol" 下拉 HTTP / HTTPS / SOCKS4 / SOCKS5 | ProxySettings | | 部分 | ComboBox 另有 SOCKS5H |
-| ST-123 | 集合 Proxy / "Hostname"（支持 {{var}}） | ProxySettings | | 部分 | "Proxy host" 纯文本 |
-| ST-124 | 集合 Proxy / "Port" + 校验 toast "Port must be a valid number"/"…between 1 and 65535" | ProxySettings | | 部分 | "Port" 输入，保存时校验 |
+| ST-100 | Protobuf / "Proto Files (n)" 标题 + 提示 tooltip | CollectionSettings/Protobuf | 说明 proto 文件应放在集合内 | 已有 | B5：config_page/protobuf.rs，计数 + info 提示 |
+| ST-101 | Protobuf / 警告 "Some proto files cannot be found. Use the replace option to update their locations." | Protobuf | 文件缺失提示 | 已有 | B5：文件存在性实时检查，文案同 JS |
+| ST-102 | Protobuf / Proto 表 File / Path，空态 "No proto files added"，无效标记 | Protobuf | 列表 | 已有 | B5：File/Path 表、空态、缺失行 ⚠ 标记 |
+| ST-103 | Protobuf / 行按钮 "Replace file" | Protobuf | 重新选择文件 | 已有 | B5：仅缺失行显示（同 JS） |
+| ST-104 | Protobuf / 行按钮 "Remove file" | Protobuf | 删除 | 已有 | B5 |
+| ST-105 | Protobuf / "+ Add Proto File" | Protobuf | 浏览添加 .proto | 已有 | B5：rfd 选 .proto，存相对集合根路径（posix，可含 ../） |
+| ST-106 | Protobuf / "Import Paths (n)" 标题 + tooltip | Protobuf | 说明 import 目录 | 已有 | B5 |
+| ST-107 | Protobuf / 警告 "Some import paths cannot be found at their specified locations." | Protobuf | 缺失提示 | 已有 | B5 |
+| ST-108 | Protobuf / Import 表（启用复选框 "Enable/Disable this import path"、Path，空态 "No import paths added"） | Protobuf | 列表 | 已有 | B5：JSON enabled 缺省=禁用（同 JS）；YAML 用 disabled |
+| ST-109 | Protobuf / 行按钮 "Replace directory"、"Remove import path" | Protobuf | 替换/删除 | 已有 | B5 |
+| ST-110 | Protobuf / "+ Add Import Path" | Protobuf | 浏览添加目录 | 已有 | B5 |
+| ST-111 | Protobuf / "Save" | Protobuf | 保存 bruno.json | 已有 | B5：写 bruno.json protobuf / opencollection.yml config.protobuf，保留未知键；gRPC 加载读同一配置；请求页 proto 行新增 "Collection" 菜单列出集合 proto（JS 为 ProtoFileDropdown） |
+| ST-112 | Settings / 左侧分组 "General"：Presets, Proxy, Client certificates（含圆点） | CollectionSettings/Settings | 垂直子导航 | 已有 | B5：Settings 页签左侧 General 分组 + 圆点 |
+| ST-113 | Settings / 左侧分组 "Protocols"：HTTP, GraphQL（含圆点） | CollectionSettings/Settings | 垂直子导航 | 已有 | B5：Protocols 分组 + 圆点 |
+| ST-114 | Settings / 子导航键盘 ArrowUp/ArrowDown/Home/End | Settings handleKeyDown | 焦点移动 | 已有 | B5：方向键/Home/End 移动，Enter/Space 选择 |
+| ST-115 | Presets / 标题 "Presets" + 说明 | Presets (SettingsHeader) | | 已有 | B5 |
+| ST-116 | Presets / "Default Request Type" 分段 HTTP / GraphQL / gRPC / WebSocket | Presets + constants.js | 新请求默认类型 | 部分 | B5：分段控件；新建请求按 HTTP/GraphQL 预设；gRPC/WebSocket 预设只保存不应用（新建请求对话框尚不能新建 gRPC/WS 请求） |
+| ST-117 | Presets / "Default Base URL" 输入（placeholder "Request URL"） | Presets | 新请求预填 URL | 已有 | B5：新建请求预填 URL |
+| ST-118 | Presets / "Default Environment" 下拉（None + 各环境） | Presets | 首次打开默认环境 | 已有 | B5：首次打开集合时选中 |
+| ST-119 | Presets / "Save" | Presets | 保存 bruno.json | 已有 | B5：写 bruno.json presets / opencollection.yml extensions.bruno |
+| ST-120 | 集合 Proxy / 标题 "Proxy Settings" + 说明 | CollectionSettings/ProxySettings | | 已有 | B5 |
+| ST-121 | 集合 Proxy / "Proxy mode" 分段 Inherit / Custom / Off + InfoTip 说明 | ProxySettings | 选择继承/自定义/关闭 | 已有 | B5：含 InfoTip；本地 network.json 覆盖时显示警告 |
+| ST-122 | 集合 Proxy / "Protocol" 下拉 HTTP / HTTPS / SOCKS4 / SOCKS5 | ProxySettings | | 已有 | B5 |
+| ST-123 | 集合 Proxy / "Hostname"（支持 {{var}}） | ProxySettings | | 已有 | B5 |
+| ST-124 | 集合 Proxy / "Port" + 校验 toast "Port must be a valid number"/"…between 1 and 65535" | ProxySettings | | 已有 | B5：输入时校验（同 JS onChange），非法输入被拒并 toast 同 JS 文案；保存时按 Number(value) 写为数字（1e3→1000） |
 | ST-125 | 集合 Proxy / "Proxy authentication" 复选框 | ProxySettings | 启用认证 | 已有 | |
 | ST-126 | 集合 Proxy / "Username" | ProxySettings | | 已有 | |
-| ST-127 | 集合 Proxy / "Password"（secret 编辑器 + SensitiveFieldWarning） | ProxySettings | | 部分 | 必须填 {{process.env.X}} 引用 |
-| ST-128 | 集合 Proxy / "Proxy bypass" + 说明 "Separate hosts with commas. Wildcards are supported." | ProxySettings | | 已有 | "Bypass" 字段 |
-| ST-129 | 集合 Proxy / "Save" | ProxySettings | 保存 bruno.json | 部分 | "Save locally" 存本机 network.json |
-| ST-130 | 集合证书 / 标题 "Client Certificates" + 说明 | CollectionSettings/ClientCertSettings | | 部分 | "CLIENT CERTIFICATES" 小节 |
-| ST-131 | 集合证书 / 空态 "No client certificates" + 说明 | ClientCertSettings (ListGroup) | | 缺失 | |
-| ST-132 | 集合证书 / "Add Certificate" 按钮 | ClientCertSettings | 打开添加弹窗 | 部分 | "+  Add certificate" 直接追加空行 |
-| ST-133 | 集合证书 / 列表项启用开关（"Enable certificate"/"Disable certificate"） | ClientCertSettings ToggleSwitch | | 部分 | "Enabled" 复选框 |
+| ST-127 | 集合 Proxy / "Password"（secret 编辑器 + SensitiveFieldWarning） | ProxySettings | | 部分 | B5：明文密码只提示不发送，需 {{process.env.X}}（Rust 策略）；明文值始终遮罩、不可显示（同网络模块规则），只有 dotenv 引用可点眼睛显示，并显示 dotenv 警告 |
+| ST-128 | 集合 Proxy / "Proxy bypass" + 说明 "Separate hosts with commas. Wildcards are supported." | ProxySettings | | 已有 | "Bypass" 字段；同 JS shouldUseProxy：无法识别的条目（192.168.*、<local>、CIDR、host:*）不匹配也不导致请求失败 |
+| ST-129 | 集合 Proxy / "Save" | ProxySettings | 保存 bruno.json | 已有 | B5：写 bruno.json proxy / opencollection.yml config.proxy，兼容旧格式 |
+| ST-130 | 集合证书 / 标题 "Client Certificates" + 说明 | CollectionSettings/ClientCertSettings | | 已有 | B5 |
+| ST-131 | 集合证书 / 空态 "No client certificates" + 说明 | ClientCertSettings (ListGroup) | | 已有 | B5 |
+| ST-132 | 集合证书 / "Add Certificate" 按钮 | ClientCertSettings | 打开添加弹窗 | 已有 | B5 |
+| ST-133 | 集合证书 / 列表项启用开关（"Enable certificate"/"Disable certificate"） | ClientCertSettings ToggleSwitch | | 已有 | B5：开关 |
 | ST-134 | 集合证书 / "Remove certificate" | ClientCertSettings | 删除 | 已有 | "Remove" |
-| ST-135 | 集合证书 / 只读字段 Host, PFX File / Cert File, Key File（文件名 + 完整路径 tooltip） | ClientCertSettings CertField | 展示 | 部分 | Rust 为可编辑路径字段 |
-| ST-136 | 集合证书 / Passphrase 显示 + "Show passphrase"/"Hide passphrase" | ClientCertSettings | 遮罩切换 | 部分 | 明文引用字段，无眼睛 |
-| ST-137 | 集合证书 / 弹窗 "Add Client Certificate" + 说明（相对路径存储） | ClientCertSettings Modal | | 缺失 | 无弹窗 |
-| ST-138 | 集合证书 / 弹窗 "Domain"（https:// grpcs:// wss:// 前缀轮播，placeholder "example.org"） | ClientCertSettings | | 部分 | "Host" 字段 |
+| ST-135 | 集合证书 / 只读字段 Host, PFX File / Cert File, Key File（文件名 + 完整路径 tooltip） | ClientCertSettings CertField | 展示 | 已有 | B5：文件名 + 完整路径 tooltip |
+| ST-136 | 集合证书 / Passphrase 显示 + "Show passphrase"/"Hide passphrase" | ClientCertSettings | 遮罩切换 | 部分 | B5：只有 dotenv 引用可切换显示；明文口令始终遮罩并显示 dotenv 警告（网络模块规则：不回显明文密钥） |
+| ST-137 | 集合证书 / 弹窗 "Add Client Certificate" + 说明（相对路径存储） | ClientCertSettings Modal | | 已有 | B5：Modal + 相对路径说明 |
+| ST-138 | 集合证书 / 弹窗 "Domain"（https:// grpcs:// wss:// 前缀轮播，placeholder "example.org"） | ClientCertSettings | | 已有 | B5：前缀轮播；匹配同 cert-utils：可选 https/grpcs/wss 前缀限定协议，* 匹配任意文本（api-*.x），可选端口；Rust 要求整个主机匹配（JS 正则无尾锚）；无法使用的域名跳过该证书并在请求报告中警告，不影响其他请求；gRPC/WebSocket 连接同样按域名使用客户端证书 |
 | ST-139 | 集合证书 / 弹窗 "Type" 单选 "Cert & Key" / "PFX" | ClientCertSettings | | 已有 | "PEM"/"PKCS#12" |
-| ST-140 | 集合证书 / 弹窗 "Cert file"、"Key file"、"PFX file" 选择 + "Remove file" | ClientCertSettings CertFileInput | | 部分 | path_field "Browse…"，无清除按钮 |
-| ST-141 | 集合证书 / 弹窗 "Passphrase"（secret + SensitiveFieldWarning） | ClientCertSettings | | 部分 | |
-| ST-142 | 集合证书 / 弹窗 "Add" / Cancel + 表单校验 | ClientCertSettings | 确认添加 | 缺失 | |
-| ST-143 | 集合证书 / "Save" | ClientCertSettings | 保存 bruno.json | 部分 | "Save locally" |
-| ST-144 | 集合 HTTP / 标题 "HTTP Settings" + "HTTP Version"(Beta) 下拉 Inherit (X) / Auto / HTTP/1.1 / HTTP/2 + "Save" | CollectionSettings/HttpSettings | 集合级 HTTP 版本 | 缺失 | |
-| ST-145 | 集合 GraphQL / 标题 "GraphQL Settings" + "HTTP Version"(Beta) 下拉 + "Save" | CollectionSettings/GraphqlSettings | GraphQL 请求 HTTP 版本 | 缺失 | |
-| ST-146 | FolderSettings / 入口（侧栏文件夹 "Settings" → folder-settings 标签） | RequestTabPanel:542 | 打开文件夹设置 | 缺失 | Rust 无文件夹设置 UI（engine 仅读取 folder.bru） |
-| ST-147 | FolderSettings / 页签 "Headers" + 计数 | FolderSettings/index.js | | 缺失 | |
-| ST-148 | FolderSettings / 页签 "Script" + 圆点 | FolderSettings/index.js | | 缺失 | |
-| ST-149 | FolderSettings / 页签 "Test" + 圆点 | FolderSettings/index.js | | 缺失 | |
-| ST-150 | FolderSettings / 页签 "Vars" + 计数 | FolderSettings/index.js | | 缺失 | |
-| ST-151 | FolderSettings / 页签 "Auth" + 圆点 | FolderSettings/index.js | | 缺失 | |
-| ST-152 | FolderSettings / 页签 "Docs" + DocsAction | FolderSettings/index.js | | 缺失 | |
-| ST-153 | FolderSettings / 页签 "Settings" + 圆点（有 tags） | FolderSettings/index.js | | 缺失 | |
-| ST-154 | FolderSettings / AI 助手按钮（Script/Test/Docs） | SettingsAiAssist | | 缺失 | |
-| ST-155 | FolderSettings Headers / 说明 "Request headers that will be sent with every request inside this folder." + 表格 + Bulk Edit + "Save" | FolderSettings/Headers | | 缺失 | 可复用 editor::headers |
-| ST-156 | FolderSettings Script / 说明 "Pre and post-request scripts that will run before and after any request inside this folder is sent." + Pre/Post 子页签 + "Save" | FolderSettings/Script | | 缺失 | |
-| ST-157 | FolderSettings Tests / 说明 "These tests will run any time a request in this folder is sent." + 编辑器 + "Save" | FolderSettings/Tests | | 缺失 | |
-| ST-158 | FolderSettings Vars / "Pre Request" / "Post Response" 表 + "Save" | FolderSettings/Vars | | 缺失 | |
-| ST-159 | FolderSettings Auth / 说明 + 模式下拉（多 "Inherit"）+ 各模式表单 + "Save" | FolderSettings/Auth, AuthMode | | 缺失 | |
-| ST-160 | FolderSettings Auth / Inherit 态 "Auth inherited from {name}:" + 跳转源链接 | RequestPane/Auth/InheritedAuth | 显示并打开继承来源 | 缺失 | |
-| ST-161 | FolderSettings Docs / DocsEditor + 编辑态 "Save" | FolderSettings/Documentation | | 缺失 | |
-| ST-162 | FolderSettings Settings / 说明 "Configure settings for this folder." | FolderSettings/Settings | | 缺失 | |
-| ST-163 | FolderSettings Settings / Tags 输入（placeholder "e.g. Production ready"）+ 自动补全 + 标签 "Remove tag" + 继承标签显示 | FolderSettings/Settings/Tags + TagList | | 缺失 | |
+| ST-140 | 集合证书 / 弹窗 "Cert file"、"Key file"、"PFX file" 选择 + "Remove file" | ClientCertSettings CertFileInput | | 已有 | B5：Choose file + Remove file，存相对路径（同 JS path.relative，两侧先解析真实路径）；文件在集合外时显示警告：引擎只在本机网络覆盖中使用集合外的密钥 |
+| ST-141 | 集合证书 / 弹窗 "Passphrase"（secret + SensitiveFieldWarning） | ClientCertSettings | | 部分 | B5：明文口令只提示不发送（dotenv 策略）；明文不可显示，dotenv 引用可显示 |
+| ST-142 | 集合证书 / 弹窗 "Add" / Cancel + 表单校验 | ClientCertSettings | 确认添加 | 已有 | B5：提交后显示校验错误 |
+| ST-143 | 集合证书 / "Save" | ClientCertSettings | 保存 bruno.json | 已有 | B5 |
+| ST-144 | 集合 HTTP / 标题 "HTTP Settings" + "HTTP Version"(Beta) 下拉 Inherit (X) / Auto / HTTP/1.1 / HTTP/2 + "Save" | CollectionSettings/HttpSettings | 集合级 HTTP 版本 | 已有 | B5：同 resolveHttpVersion：Inherit 取应用偏好，Rust 尚无该偏好，故取 JS 默认 HTTP/1.1，显示 Inherit (HTTP/1.1)；引擎按请求应用，每种版本的客户端随会话缓存（共享 cookie） |
+| ST-145 | 集合 GraphQL / 标题 "GraphQL Settings" + "HTTP Version"(Beta) 下拉 + "Save" | CollectionSettings/GraphqlSettings | GraphQL 请求 HTTP 版本 | 已有 | B5：GraphQL 请求与 schema 拉取使用；Inherit 同 HTTP（HTTP/1.1） |
+| ST-146 | FolderSettings / 入口（侧栏文件夹 "Settings" → folder-settings 标签） | RequestTabPanel:542 | 打开文件夹设置 | 已有 | B5：侧栏文件夹菜单 "Settings" → 文件夹设置标签（app/folder.rs）；同时只开一个；有未保存改动时关闭或打开另一文件夹设置会弹 JS ConfirmFolderClose 同款确认框（"Hold on.."，Don't Save / Cancel / Save）；切换集合/退出时计入未保存草稿 |
+| ST-147 | FolderSettings / 页签 "Headers" + 计数 | FolderSettings/index.js | | 已有 | B5：folderconfig.rs tab_mark |
+| ST-148 | FolderSettings / 页签 "Script" + 圆点 | FolderSettings/index.js | | 已有 | B5 |
+| ST-149 | FolderSettings / 页签 "Test" + 圆点 | FolderSettings/index.js | | 已有 | B5 |
+| ST-150 | FolderSettings / 页签 "Vars" + 计数 | FolderSettings/index.js | | 已有 | B5 |
+| ST-151 | FolderSettings / 页签 "Auth" + 圆点 | FolderSettings/index.js | | 已有 | B5：同 hasEffectiveAuth：有效模式（自身模式；inherit 时取继承来源的模式）不是 none/inherit 时圆点 |
+| ST-152 | FolderSettings / 页签 "Docs" + DocsAction | FolderSettings/index.js | | 已有 | B5：Edit/Preview 切换 |
+| ST-153 | FolderSettings / 页签 "Settings" + 圆点（有 tags） | FolderSettings/index.js | | 已有 | B5 |
+| ST-154 | FolderSettings / AI 助手按钮（Script/Test/Docs） | SettingsAiAssist | | 缺失 | B5：按决策 D2 不做 AI 助手 |
+| ST-155 | FolderSettings Headers / 说明 "Request headers that will be sent with every request inside this folder." + 表格 + Bulk Edit + "Save" | FolderSettings/Headers | | 已有 | B5：复用 headers 表 + Bulk Edit |
+| ST-156 | FolderSettings Script / 说明 "Pre and post-request scripts that will run before and after any request inside this folder is sent." + Pre/Post 子页签 + "Save" | FolderSettings/Script | | 已有 | B5 |
+| ST-157 | FolderSettings Tests / 说明 "These tests will run any time a request in this folder is sent." + 编辑器 + "Save" | FolderSettings/Tests | | 已有 | B5 |
+| ST-158 | FolderSettings Vars / "Pre Request" / "Post Response" 表 + "Save" | FolderSettings/Vars | | 已有 | B5 |
+| ST-159 | FolderSettings Auth / 说明 + 模式下拉（多 "Inherit"）+ 各模式表单 + "Save" | FolderSettings/Auth, AuthMode | | 已有 | B5：editor::auth_form(AuthOwner::Folder)，含 OAuth2 |
+| ST-160 | FolderSettings Auth / Inherit 态 "Auth inherited from {name}:" + 跳转源链接 | RequestPane/Auth/InheritedAuth | 显示并打开继承来源 | 部分 | B5：显示来源名 + 模式并可跳到集合/上级文件夹 Auth；不展示继承来的字段值 |
+| ST-161 | FolderSettings Docs / DocsEditor + 编辑态 "Save" | FolderSettings/Documentation | | 已有 | B5：Markdown 预览，双击进入编辑 |
+| ST-162 | FolderSettings Settings / 说明 "Configure settings for this folder." | FolderSettings/Settings | | 已有 | B5 |
+| ST-163 | FolderSettings Settings / Tags 输入（placeholder "e.g. Production ready"）+ 自动补全 + 标签 "Remove tag" + 继承标签显示 | FolderSettings/Settings/Tags + TagList | | 已有 | B5：复用请求 tag_list（自动补全、可删 chip、继承标签）；该页额外有 Save 按钮 |
 | ST-164 | Preferences / 入口：状态栏 "Open Preferences"、Cmd/Ctrl+,、LargeResponseWarning 链接 → preferences 标签页 | StatusBar, Hotkeys | 打开首选项 | 部分 | 仅 "Network" 弹窗（footer "Network settings"、菜单 "Network"）承载部分网络首选项 |
 | ST-165 | Preferences / 左侧页签 "General" | Preferences/index.js | | 缺失 | |
 | ST-166 | Preferences / 左侧页签 "Themes" | Preferences/index.js | | 缺失 | |

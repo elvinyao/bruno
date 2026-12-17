@@ -297,12 +297,23 @@ impl App {
     }
 
     pub(super) fn new_request_dialog(&mut self, dir: PathBuf) {
+        // The collection's presets choose the type and pre-fill the URL.
+        let (kind, url) = self
+            .root
+            .as_deref()
+            .map(crate::collconfig::new_request_preset)
+            .unwrap_or_default();
+        let kind = if kind == "graphql" {
+            RequestKind::Graphql
+        } else {
+            RequestKind::Http
+        };
         self.dialog = Some(Dialog::NewRequest {
             dir,
             form: NameForm::new("", ""),
-            kind: RequestKind::Http,
+            kind,
             method: "GET".into(),
-            url: String::new(),
+            url,
         });
     }
 
@@ -422,8 +433,7 @@ impl App {
                 })
             }
             Command::Run if directory => self.run_folder(ctx, Some(&path)),
-            // Bruno's folder Settings page is not ported yet, so the folder
-            // menu does not offer it.
+            Command::Settings if directory => self.open_folder_settings(path, None),
             Command::Run | Command::Git | Command::Settings | Command::Collapse => {}
         }
     }

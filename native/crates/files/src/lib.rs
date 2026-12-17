@@ -6,6 +6,7 @@ mod bru;
 mod collection_auth;
 mod collection_settings;
 mod environment;
+mod folder_settings;
 mod oauth1;
 mod scope;
 pub mod unicode;
@@ -15,6 +16,7 @@ pub use bru::valid_list_item;
 pub use collection_auth::CollectionAuth;
 pub use collection_settings::CollectionSettings;
 pub use environment::{EnvironmentDocument, EnvironmentSeed};
+pub use folder_settings::FolderSettings;
 pub use oauth1::OAUTH1_FIELDS;
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -438,6 +440,32 @@ pub fn set_meta(path: &Path, text: &str, name: Option<&str>, seq: Option<usize>)
         output.insert(0, '\u{feff}');
     }
     Ok(output)
+}
+
+/// Change an OpenCollection YAML mapping document (such as
+/// opencollection.yml) semantically and render it with the original
+/// formatting, comments and unrelated nodes preserved.
+pub fn patch_yaml(text: &str, change: impl FnOnce(&mut serde_yaml_ng::Value)) -> Result<String> {
+    let bom = text.starts_with('\u{feff}');
+    let mut output = yaml::patch_value(strip_bom(text), |value| {
+        change(value);
+        Ok(())
+    })?;
+    if bom && !output.starts_with('\u{feff}') {
+        output.insert(0, '\u{feff}');
+    }
+    Ok(output)
+}
+
+/// Write a whole settings file (such as bruno.json) that was read as
+/// `previous`: under the folder lock, only while the file on disk is still
+/// `previous` and a regular file, so a symlink is never replaced by a copy.
+/// With no previous text the file is created; an existing one is kept.
+pub fn write_checked(path: &Path, previous: Option<&str>, output: &str) -> Result<()> {
+    match previous {
+        Some(source) => replace_checked(path, source, output),
+        None => collection_auth::create(path, output),
+    }
 }
 
 fn stage(path: &Path, source: &str) -> Result<NamedTempFile> {

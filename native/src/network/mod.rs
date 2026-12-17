@@ -1,5 +1,7 @@
 //! Shared by single requests and the collection runner. Settings live beside
 //! native preferences. A local collection entry overrides the file until reset.
+#[cfg(test)]
+mod b5_qa_tests;
 mod editor;
 #[cfg(test)]
 mod tests;
@@ -7,7 +9,7 @@ pub use editor::Editor;
 
 use crate::workspace::Preferences;
 use anyhow::{bail, ensure, Context, Result};
-use bruno_http::{Client, ClientCertificate, IdentityFiles, Network, Proxy};
+use bruno_http::{Client, ClientCertificate, HttpVersion, IdentityFiles, Network, Proxy};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -20,22 +22,79 @@ use std::{
 
 type Dotenv = BTreeMap<String, String>;
 
-/// Called on the engine's blocking worker. Keep a single session per engine,
-/// replacing it (including the cookie jar) when the effective settings change.
-pub fn client(cache: &Mutex<Client>, root: Option<&Path>, dotenv: &Dotenv) -> Result<Client> {
-    let settings = Settings::read(&settings_path()?)?;
-    let network = settings.resolve(root, dotenv)?;
-    let mut current = cache.lock().unwrap();
-    if current.network() != &network {
-        *current = Client::with_network(network)?;
+/// One cookie session per engine: the client for the effective network
+/// settings and its variants for other HTTP versions, which share the
+/// cookie jar. Everything is replaced when the settings change.
+pub struct Session {
+    base: Client,
+    versions: Vec<Client>,
+    warnings: Vec<String>,
+}
+
+impl Session {
+    pub fn new() -> Result<Self> {
+        Ok(Self {
+            base: Client::try_new()?,
+            versions: Vec::new(),
+            warnings: Vec::new(),
+        })
     }
-    Ok(current.clone())
+}
+
+/// Called on the engine's blocking worker. Returns the session's client for
+/// `version` (built once per version) and the settings that were skipped.
+pub fn client(
+    cache: &Mutex<Session>,
+    root: Option<&Path>,
+    dotenv: &Dotenv,
+    version: Option<HttpVersion>,
+) -> Result<(Client, Vec<String>)> {
+    let settings = Settings::read(&settings_path()?)?;
+    let (network, warnings) = settings.resolve_with_warnings(root, dotenv)?;
+    let mut session = cache.lock().unwrap();
+    if session.base.network() != &network {
+        *session = Session {
+            base: Client::with_network(network)?,
+            versions: Vec::new(),
+            warnings,
+        };
+    }
+    let client = match version {
+        None => session.base.clone(),
+        Some(version) if session.base.network().http_version == version => session.base.clone(),
+        Some(version) => {
+            if let Some(found) = session
+                .versions
+                .iter()
+                .find(|c| c.network().http_version == version)
+            {
+                found.clone()
+            } else {
+                let built = session.base.with_http_version(version)?;
+                session.versions.push(built.clone());
+                built
+            }
+        }
+    };
+    Ok((client, session.warnings.clone()))
 }
 
 /// Snapshot before running collection scripts, just like the HTTP engine.
 pub fn interactive(root: Option<&Path>, dotenv: &Dotenv) -> Result<Client> {
     let settings = Settings::read(&settings_path()?)?;
     Ok(Client::with_network(settings.resolve(root, dotenv)?)?)
+}
+
+/// Whether this device overrides the collection's network settings.
+pub fn has_local_override(root: &Path) -> bool {
+    settings_path()
+        .and_then(|path| Settings::read(&path))
+        .is_ok_and(|settings| settings.collections.contains_key(root))
+}
+
+/// A `{{process.env.NAME}}` reference, the only form network secrets take.
+pub fn is_dotenv_reference(value: &str) -> bool {
+    reference(value).is_some()
 }
 
 fn settings_path() -> Result<PathBuf> {
@@ -397,6 +456,17 @@ impl Settings {
     }
 
     fn resolve(&self, root: Option<&Path>, dotenv: &Dotenv) -> Result<Network> {
+        Ok(self.resolve_with_warnings(root, dotenv)?.0)
+    }
+
+    /// The network settings, and a note for each client certificate that
+    /// was skipped because Bruno Native cannot use its domain. Like Bruno,
+    /// one unusable certificate never fails every request.
+    fn resolve_with_warnings(
+        &self,
+        root: Option<&Path>,
+        dotenv: &Dotenv,
+    ) -> Result<(Network, Vec<String>)> {
         let local = root.and_then(|root| self.collections.get(root));
         let file;
         let collection = if let Some(settings) = local {
@@ -431,27 +501,37 @@ impl Settings {
             None
         };
         let mut certificates = Vec::new();
-        for cert in collection
+        let mut warnings = Vec::new();
+        let collection_certs = collection
             .client_certificates
             .certs
             .iter()
             .filter(|c| !c.disabled)
-        {
-            certificates.push(cert.resolve(root, local.is_some(), dotenv)?);
-        }
-        for cert in self
+            .map(|cert| (cert, root, local.is_some()));
+        let app_certs = self
             .request
             .client_certificates
             .certs
             .iter()
             .filter(|c| !c.disabled)
-        {
-            certificates.push(cert.resolve(None, true, dotenv)?);
+            .map(|cert| (cert, None, true));
+        for (cert, root, local) in collection_certs.chain(app_certs) {
+            match cert.resolve(root, local, dotenv) {
+                Ok(cert) => certificates.push(cert),
+                Err(error) => warnings.push(format!(
+                    "Client certificate for {} skipped: {error}",
+                    cert.domain
+                )),
+            }
         }
-        Ok(Network {
-            proxy,
-            ca_bundle,
-            certificates,
-        })
+        Ok((
+            Network {
+                proxy,
+                ca_bundle,
+                certificates,
+                ..Default::default()
+            },
+            warnings,
+        ))
     }
 }

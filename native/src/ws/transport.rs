@@ -245,8 +245,13 @@ fn pairs(fields: &[Field]) -> impl Iterator<Item = (String, String)> + '_ {
         .map(|f| (f.name.clone(), f.value.clone()))
 }
 
+/// Like Bruno's mergeHeaders, only enabled rows replace inherited ones.
 fn overlay(headers: &mut Vec<(String, String)>, layer: &[Field]) {
-    headers.retain(|(name, _)| !layer.iter().any(|f| f.name.eq_ignore_ascii_case(name)));
+    headers.retain(|(name, _)| {
+        !layer
+            .iter()
+            .any(|f| f.enabled && f.name.eq_ignore_ascii_case(name))
+    });
     headers.extend(pairs(layer));
 }
 
@@ -556,7 +561,7 @@ async fn run(
             .max_frame_size(Some(MAX_FRAME))
             .max_message_size(Some(MAX_FRAME));
         let url = Url::parse(&request.uri().to_string())?;
-        let stream = client.socket(&url, bruno_http::Protocol::Http1).await?;
+        let stream = client.socket(&url, bruno_http::Protocol::WebSocket).await?;
         let (socket, _) = client_async_with_config(request, stream, Some(config)).await?;
         Ok::<_, anyhow::Error>((socket, vars))
     };

@@ -31,7 +31,21 @@ pub type Socket = Box<dyn Stream>;
 #[derive(Clone, Copy, PartialEq)]
 pub enum Protocol {
     Http1,
+    /// HTTP/1.1 for a ws:// or wss:// request, so `wss://` certificate
+    /// domains apply.
+    WebSocket,
     Grpc,
+}
+
+impl Protocol {
+    /// The secure scheme a certificate domain names for this protocol.
+    fn scheme(self) -> &'static str {
+        match self {
+            Self::Http1 => "https",
+            Self::WebSocket => "wss",
+            Self::Grpc => "grpcs",
+        }
+    }
 }
 
 impl Proxy {
@@ -88,8 +102,11 @@ impl Network {
             .with_safe_default_protocol_versions()
             .map_err(|_| invalid())?
             .with_root_certificates(roots);
-        let identity = destination
-            .and_then(|target| self.certificates.iter().find(|c| c.target.matches(target)));
+        let identity = destination.and_then(|target| {
+            self.certificates
+                .iter()
+                .find(|c| c.target.matches(target, protocol.scheme()))
+        });
         let mut config = if let Some(cert) = identity {
             let pem = cert.pem()?;
             let chain = CertificateDer::pem_slice_iter(&pem)
@@ -104,7 +121,7 @@ impl Network {
         };
         config.alpn_protocols.push(match protocol {
             Protocol::Grpc => b"h2".to_vec(),
-            Protocol::Http1 => b"http/1.1".to_vec(),
+            Protocol::Http1 | Protocol::WebSocket => b"http/1.1".to_vec(),
         });
         Ok(TlsConnector::from(Arc::new(config)))
     }

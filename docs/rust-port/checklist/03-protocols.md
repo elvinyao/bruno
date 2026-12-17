@@ -80,7 +80,7 @@ JS 来源路径均相对 `packages/bruno-app/src/components/`（Docs Explorer �
 | PR-072 | Docs Explorer › 字段页（`arguments`、`deprecated arguments`、`directives`、`type`、默认值） | DocExplorer/FieldDoc.tsx | 字段详情 | 缺失 | — |
 | PR-073 | Docs Explorer › Markdown 描述渲染 | DocExplorer/MarkdownContent.tsx | 渲染描述 markdown | 部分 | 纯文本显示 |
 | PR-074 | Docs Explorer › 状态 `Error fetching schema` / `No Schema Available` / 加载 spinner | DocExplorer.tsx | 状态提示 | 部分 | `Fetch the schema to browse types and fields.` / 红字错误；无 spinner |
-| PR-075 | 集合设置 › `GraphQL Settings` › `HTTP Version`（Inherit/Auto/HTTP/1.1/HTTP/2，Beta）+ `Save` | CollectionSettings/GraphqlSettings | 为集合内 GraphQL 请求指定 HTTP 版本 | 缺失 | native 无 HTTP 版本设置 |
+| PR-075 | 集合设置 › `GraphQL Settings` › `HTTP Version`（Inherit/Auto/HTTP/1.1/HTTP/2，Beta）+ `Save` | CollectionSettings/GraphqlSettings | 为集合内 GraphQL 请求指定 HTTP 版本 | 已有 | B5：见 ST-145（集合设置 GraphQL 页，Inherit = HTTP/1.1） |
 | PR-076 | gRPC › 地址栏协议标识 `gRPC` | RequestPane/GrpcQueryUrl | 左侧彩色 gRPC 标记 | 已有 | grpc/mod.rs controls `ui.strong("gRPC")` |
 | PR-077 | gRPC › URL 输入（变量高亮/补全、Enter 发送、Cmd+S 保存） | GrpcQueryUrl SingleLineEditor | 编辑服务器地址 | 部分 | grpc/mod.rs 纯 TextEdit，占位 `grpc://host:port`；无变量高亮/补全 |
 | PR-078 | gRPC › URL 变化自动反射（防抖） | GrpcQueryUrl onUrlChange、useReflectionManagement | 未选 proto 时自动调用反射加载方法 | 缺失 | native 需手动点 `Reflect` |

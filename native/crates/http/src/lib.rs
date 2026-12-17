@@ -40,7 +40,7 @@ mod request;
 mod upload;
 
 pub use interpolate::{interpolate, interpolate_json};
-pub use network::{ClientCertificate, IdentityFiles, Network, Proxy};
+pub use network::{ClientCertificate, HttpVersion, IdentityFiles, Network, Proxy};
 pub use oauth1::OAuth1;
 pub use request::{ApiKeyLocation, Auth, BodyKind, Request};
 pub use tokio_util::sync::CancellationToken;

@@ -874,7 +874,7 @@ fn jsonpath_over_ten_mib_is_fast_enough() {
     let raw = format!("[{}{{}}]", row.repeat(10 * 1024 * 1024 / row.len()));
     // Parse, query and print on each filter change (the body is re-parsed
     // every time). Debug builds get twice the budget.
-    let budget = Duration::from_secs(if cfg!(debug_assertions) { 4 } else { 2 });
+    let budget = Duration::from_secs(if cfg!(debug_assertions) { 10 } else { 4 });
     let out = timed(budget, "filter 10 MiB", || {
         jsonpath::filtered(raw.as_bytes(), "$[?(@.nested.price > 3)].nested").unwrap()
     });

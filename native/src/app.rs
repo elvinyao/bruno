@@ -8,6 +8,7 @@ mod env_io;
 mod env_space;
 mod env_table;
 mod environment;
+mod folder;
 mod items;
 mod snapshot;
 mod tab_close;
@@ -166,6 +167,8 @@ enum Page {
     WebSocket,
     Grpc,
     Git,
+    /// The open folder's Folder Settings.
+    Folder,
 }
 
 pub(crate) enum FileAction {
@@ -233,8 +236,15 @@ pub struct App {
     hide_sidebar: bool,
     stacked: bool,
     collection_section: collection::Section,
+    /// The Settings tab's section, remembered per collection.
+    settings_section: crate::collconfig::SettingsSection,
     settings: collection::Editor,
+    config_page: collection::ConfigPage,
     collection_auth: auth_editor::Editor,
+    /// The open Folder Settings tab.
+    folder: Option<folder::FolderPage>,
+    /// The Folder Settings tab last shown for each folder.
+    folder_tabs: HashMap<PathBuf, crate::folderconfig::FolderTab>,
     env_editor: env_editor::Editor,
     viewed_environment: Option<String>,
     env_list: env_dialogs::EnvList,
@@ -309,8 +319,12 @@ impl App {
             hide_sidebar: false,
             stacked: false,
             collection_section: Default::default(),
+            settings_section: Default::default(),
             settings: Default::default(),
+            config_page: Default::default(),
             collection_auth: Default::default(),
+            folder: None,
+            folder_tabs: HashMap::new(),
             env_editor: Default::default(),
             viewed_environment: None,
             env_list: Default::default(),
@@ -440,6 +454,16 @@ impl App {
                         Ok(tree) => {
                             self.collection_auth.scanned(&path);
                             self.settings.scanned(&path);
+                            self.config_page.scanned(&path);
+                            if let Some(folder) = &mut self.folder {
+                                folder.scanned();
+                                if !folder.dir.is_dir() && !folder.dirty() {
+                                    self.folder = None;
+                                    if self.page == Page::Folder {
+                                        self.page = Page::Overview;
+                                    }
+                                }
+                            }
                             if self.root.as_ref() != Some(&path) {
                                 if let Err(e) = self.reset_session() {
                                     self.error = Some(e.to_string());
@@ -449,12 +473,17 @@ impl App {
                                     self.clear_tabs();
                                 }
                                 self.sidebar = Sidebar::default();
-                                self.selection = self
-                                    .prefs
-                                    .selections
-                                    .get(&path)
-                                    .cloned()
-                                    .unwrap_or_default();
+                                self.selection = match self.prefs.selections.get(&path) {
+                                    Some(selection) => selection.clone(),
+                                    // First open: the presets' Default Environment.
+                                    None => crate::workspace::Selection {
+                                        environment: crate::collconfig::default_environment(
+                                            &path,
+                                            &tree.environments,
+                                        ),
+                                        ..Default::default()
+                                    },
+                                };
                                 self.root = Some(path);
                                 self.git = None;
                                 self.other_git = None;
@@ -462,6 +491,7 @@ impl App {
                                     self.page = Page::Overview;
                                 }
                                 self.collection_section = Default::default();
+                                self.settings_section = Default::default();
                                 if self.tabs.len() == 1
                                     && self.tabs[0].empty()
                                     && self.page == Page::Requests
@@ -601,7 +631,9 @@ impl App {
             .as_ref()
             .is_some_and(crate::dotenv::Manager::dirty)
             || self.settings.dirty()
+            || self.config_page.dirty()
             || self.collection_auth.dirty()
+            || self.folder.as_ref().is_some_and(folder::FolderPage::dirty)
             || self.env_editor.dirty()
             || self.dotenv_pane.dirty()
             || self.global.dirty()
@@ -613,6 +645,11 @@ impl App {
     fn clear_tabs(&mut self) {
         self.settings = Default::default();
         self.collection_auth = Default::default();
+        self.folder = None;
+        self.folder_tabs.clear();
+        if self.page == Page::Folder {
+            self.page = Page::Overview;
+        }
         self.env_editor = Default::default();
         self.viewed_environment = None;
         self.env_list = Default::default();
@@ -971,6 +1008,10 @@ impl App {
             self.overview(ui);
             return;
         }
+        if self.page == Page::Folder {
+            self.folder_settings(ui);
+            return;
+        }
         if self.page == Page::WebSocket {
             self.ws
                 .show(ui, &self.runtime, self.root.as_deref(), &self.selection);
@@ -984,6 +1025,10 @@ impl App {
                 .show(ui, &self.runtime, self.root.as_deref(), &self.selection);
             if let Some(action) = self.grpc.file_action.take() {
                 self.protocol_file(ui.ctx(), action);
+            }
+            if std::mem::take(&mut self.grpc.open_protobuf_settings) && self.root.is_some() {
+                self.page = Page::Overview;
+                self.collection_section = collection::Section::Protobuf;
             }
             return;
         }
@@ -1193,6 +1238,10 @@ impl App {
             match self.sidebar.focused(ctx) {
                 Some((path, true)) if self.root.is_some() => self.new_request_dialog(path),
                 _ => self.new_tab(),
+            }
+        } else if self.page == Page::Folder {
+            if pressed(Key::W) {
+                self.close_folder_settings();
             }
         } else if self.page == Page::Requests {
             if pressed(Key::S) && self.tabs[self.active].dirty {

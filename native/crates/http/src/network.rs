@@ -20,6 +20,18 @@ pub struct Network {
     pub ca_bundle: Option<PathBuf>,
     /// First matching rule wins. Only HTTPS destinations use an identity.
     pub certificates: Vec<ClientCertificate>,
+    pub http_version: HttpVersion,
+}
+
+/// Bruno's HTTP version modes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HttpVersion {
+    /// Offer HTTP/2 and HTTP/1.1 in TLS negotiation.
+    #[default]
+    Auto,
+    Http1,
+    /// HTTP/2 only, with prior knowledge on plain HTTP.
+    Http2,
 }
 
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -39,7 +51,7 @@ pub struct ManualProxy {
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct ClientCertificate {
-    target: HostRule,
+    target: CertTarget,
     files: IdentityFiles,
     passphrase: Zeroizing<String>,
 }
@@ -115,6 +127,92 @@ impl HostRule {
     }
 }
 
+/// Where a client certificate applies, as Bruno's cert-utils matches it:
+/// an optional `https://`, `grpcs://` or `wss://` (or plain `grpc://`,
+/// `ws://`) prefix that limits the scheme, a host in which `*` stands for
+/// any text, and an optional port (`*` for any). Unlike Bruno's unanchored
+/// regex, the whole host must match.
+#[derive(Clone, PartialEq, Eq)]
+struct CertTarget {
+    scheme: Option<String>,
+    host: String,
+    port: Option<u16>,
+}
+
+impl CertTarget {
+    fn parse(input: &str) -> Result<Self, Error> {
+        let text = input.trim().to_ascii_lowercase();
+        let (scheme, rest) = match text.split_once("://") {
+            Some((scheme, rest)) => {
+                if !matches!(scheme, "https" | "grpcs" | "wss" | "grpc" | "ws") {
+                    return Err(Invalid(
+                        "Certificate domains start with https://, grpcs:// or wss://",
+                    ));
+                }
+                (Some(scheme.to_owned()), rest)
+            }
+            None => (None, text.as_str()),
+        };
+        let rest = rest.strip_suffix('/').unwrap_or(rest);
+        let (host, port) = match rest.rsplit_once(':') {
+            Some((host, "*")) if !rest.ends_with(']') => (host, None),
+            Some((host, port)) if !rest.ends_with(']') => {
+                let port = port
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|p| *p != 0)
+                    .ok_or(Invalid("Expected a port from 1 to 65535"))?;
+                (host, Some(port))
+            }
+            _ => (rest, None),
+        };
+        if !valid_host(&host.replace('*', "a")) {
+            return Err(Invalid(
+                "Expected a host, with * for any text, and an optional port",
+            ));
+        }
+        Ok(Self {
+            scheme,
+            host: host.to_owned(),
+            port,
+        })
+    }
+
+    /// `scheme` is the request's own scheme: https, wss or grpcs.
+    fn matches(&self, url: &Url, scheme: &str) -> bool {
+        if self.scheme.as_deref().is_some_and(|s| s != scheme) {
+            return false;
+        }
+        if self.port.is_some() && self.port != url.port_or_known_default() {
+            return false;
+        }
+        url.host_str()
+            .is_some_and(|host| glob(self.host.as_bytes(), host.as_bytes()))
+    }
+}
+
+/// `*` matches any run of bytes, everything else itself.
+fn glob(pattern: &[u8], text: &[u8]) -> bool {
+    let (mut p, mut t) = (0, 0);
+    let mut star: Option<(usize, usize)> = None;
+    while t < text.len() {
+        if p < pattern.len() && pattern[p] == b'*' {
+            star = Some((p, t));
+            p += 1;
+        } else if p < pattern.len() && pattern[p] == text[t] {
+            p += 1;
+            t += 1;
+        } else if let Some((sp, st)) = star {
+            p = sp + 1;
+            t = st + 1;
+            star = Some((sp, st + 1));
+        } else {
+            return false;
+        }
+    }
+    pattern[p..].iter().all(|b| *b == b'*')
+}
+
 fn valid_host(host: &str) -> bool {
     if host.starts_with('[') && host.ends_with(']') {
         return host[1..host.len() - 1]
@@ -166,11 +264,14 @@ impl Proxy {
                 .set_password(Some(&password.replace('%', "%25")))
                 .map_err(|_| invalid())?;
         }
+        // Like Bruno's shouldUseProxy, an entry that is not a host, a
+        // suffix or `*` (such as `192.168.*`, `<local>` or a CIDR range)
+        // never matches and never fails the request.
         let bypass = bypass
             .split(|ch: char| ch == ',' || ch == ';' || ch.is_whitespace())
             .filter(|entry| !entry.is_empty())
-            .map(|entry| HostRule::parse(entry, true))
-            .collect::<Result<_, _>>()?;
+            .filter_map(|entry| HostRule::parse(entry, true).ok())
+            .collect();
         Ok(Self::Manual(ManualProxy { endpoint, bypass }))
     }
 
@@ -225,12 +326,12 @@ impl Proxy {
 
 impl ClientCertificate {
     pub fn validate_domain(domain: &str) -> Result<(), Error> {
-        HostRule::parse(domain, false).map(|_| ())
+        CertTarget::parse(domain).map(|_| ())
     }
 
     pub fn new(domain: &str, files: IdentityFiles, passphrase: String) -> Result<Self, Error> {
         Ok(Self {
-            target: HostRule::parse(domain, false)?,
+            target: CertTarget::parse(domain)?,
             files,
             passphrase: Zeroizing::new(passphrase),
         })
@@ -303,6 +404,11 @@ impl Network {
         if has_fallback {
             builder = builder.connect_timeout(ROUTE_TIMEOUT);
         }
+        builder = match self.http_version {
+            HttpVersion::Auto => builder,
+            HttpVersion::Http1 => builder.http1_only(),
+            HttpVersion::Http2 => builder.http2_prior_knowledge(),
+        };
         builder = self.proxy.apply(builder, mtls.map(|(url, _)| url))?;
         if let Some(path) = &self.ca_bundle {
             let bytes = fs::read(path).map_err(|_| Invalid("Cannot read CA bundle"))?;
@@ -334,6 +440,22 @@ impl Client {
             network: Arc::new(network),
             pac: Arc::default(),
             jar,
+        })
+    }
+
+    /// The same session (cookies, proxy, trust roots and identities) with
+    /// another HTTP version. Reads optional CA roots synchronously.
+    pub fn with_http_version(&self, version: HttpVersion) -> Result<Self, Error> {
+        if self.network.http_version == version {
+            return Ok(self.clone());
+        }
+        let mut network = (*self.network).clone();
+        network.http_version = version;
+        Ok(Self {
+            inner: network.build(self.jar.clone(), None, false)?,
+            network: Arc::new(network),
+            pac: self.pac.clone(),
+            jar: self.jar.clone(),
         })
     }
 
@@ -378,7 +500,7 @@ impl Client {
         self.network
             .certificates
             .iter()
-            .find(|cert| url.scheme() == "https" && cert.target.matches(url))
+            .find(|cert| url.scheme() == "https" && cert.target.matches(url, "https"))
     }
 
     async fn transport(
@@ -481,20 +603,99 @@ mod tests {
             ("[::1]:8443", "https://[::1]:8444", false),
         ];
         for (pattern, url, expected) in cases {
-            for bypass in [false, true] {
-                assert_eq!(
-                    HostRule::parse(pattern, bypass)
-                        .unwrap()
-                        .matches(&Url::parse(url).unwrap()),
-                    expected
-                );
-            }
+            let url = Url::parse(url).unwrap();
+            assert_eq!(
+                HostRule::parse(pattern, true).unwrap().matches(&url),
+                expected
+            );
+            assert_eq!(
+                CertTarget::parse(pattern).unwrap().matches(&url, "https"),
+                expected
+            );
         }
         assert!(HostRule::parse("*", true)
             .unwrap()
             .matches(&Url::parse("http://localhost").unwrap()));
-        assert!(HostRule::parse("*", false).is_err());
-        assert!(HostRule::parse("example.org/path", false).is_err());
+        assert!(CertTarget::parse("example.org/path").is_err());
+    }
+
+    /// Bruno's cert-utils regex: optional scheme prefix, `*` for any text.
+    #[test]
+    fn certificate_domains_follow_brunos_patterns() {
+        let cases = [
+            (
+                "api-*.example.org",
+                "https://api-v2.example.org",
+                "https",
+                true,
+            ),
+            (
+                "api-*.example.org",
+                "https://web.example.org",
+                "https",
+                false,
+            ),
+            ("wss://example.org", "https://example.org", "wss", true),
+            ("wss://example.org", "https://example.org", "https", false),
+            (
+                "grpcs://example.org:50051",
+                "https://example.org:50051",
+                "grpcs",
+                true,
+            ),
+            ("https://example.org/", "https://example.org", "https", true),
+            ("localhost:*", "https://localhost:8443", "https", true),
+            ("*", "https://any.where", "https", true),
+        ];
+        for (pattern, url, scheme, expected) in cases {
+            assert_eq!(
+                CertTarget::parse(pattern)
+                    .unwrap()
+                    .matches(&Url::parse(url).unwrap(), scheme),
+                expected,
+                "{pattern} {url} {scheme}"
+            );
+        }
+        for bad in ["ftp://example.org", "a b", "(x).org", ""] {
+            assert!(CertTarget::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn http_version_modes_select_the_wire_protocol() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+        tokio::spawn(async move {
+            loop {
+                let (mut conn, _) = listener.accept().await.unwrap();
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 1024];
+                    let n = conn.read(&mut buf).await.unwrap_or(0);
+                    if buf[..n].starts_with(b"GET / HTTP/1.1") {
+                        let _ = conn
+                            .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok")
+                            .await;
+                    }
+                });
+            }
+        });
+        let client = Client::with_network(Network::default()).unwrap();
+        let http1 = client.with_http_version(HttpVersion::Http1).unwrap();
+        assert_eq!(http1.network().http_version, HttpVersion::Http1);
+        let status = http1
+            .inner()
+            .get(url.clone())
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(status, 200);
+        // HTTP/2 with prior knowledge sends the h2 preface, which an
+        // HTTP/1.1-only server does not answer.
+        let http2 = client.with_http_version(HttpVersion::Http2).unwrap();
+        assert!(http2.inner().get(url).send().await.is_err());
+        assert!(Arc::ptr_eq(&http2.jar, &client.jar));
     }
 
     #[tokio::test]

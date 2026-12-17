@@ -141,6 +141,8 @@ pub struct Workspace {
     session: hooks::Session,
     pub(crate) doc: Document,
     pub(crate) file_action: Option<FileAction>,
+    /// Set when the user asks for the collection's Protobuf settings.
+    pub(crate) open_protobuf_settings: bool,
     include: String,
     methods: Vec<Method>,
     auto_load: bool,
@@ -150,6 +152,9 @@ pub struct Workspace {
     job: Option<Job>,
     response: Response,
     error: String,
+    /// The collection's proto files (stored path, name, exists), read from
+    /// bruno.json once each time the Collection menu opens.
+    collection_protos: Option<Vec<(String, String, bool)>>,
 }
 
 impl Default for Workspace {
@@ -158,6 +163,7 @@ impl Default for Workspace {
             doc: Document::new(),
             session: Default::default(),
             file_action: None,
+            open_protobuf_settings: false,
             include: String::new(),
             methods: Vec::new(),
             auto_load: false,
@@ -167,11 +173,71 @@ impl Default for Workspace {
             job: None,
             response: Response::default(),
             error: String::new(),
+            collection_protos: None,
         }
     }
 }
 
 impl Workspace {
+    /// Bruno's proto file picker: the collection's proto files, and a way
+    /// to its Protobuf settings.
+    fn collection_protos(&mut self, ui: &mut Ui, root: &Path) {
+        let menu = ui.menu_button("Collection", |ui| {
+            ui.set_min_width(220.);
+            ui.weak("Collection proto files");
+            let protos = self.collection_protos.get_or_insert_with(|| {
+                crate::collconfig::read(root)
+                    .map(|config| config.protobuf.proto_files)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|path| {
+                        let exists = crate::collconfig::proto_file_exists(root, &path);
+                        let name = crate::collconfig::resolved_name(root, &path);
+                        (path, name, exists)
+                    })
+                    .collect()
+            });
+            if protos.is_empty() {
+                ui.weak("No proto files added");
+            }
+            for (path, name, exists) in protos.iter() {
+                let exists = *exists;
+                let name = name.clone();
+                let label = if exists {
+                    egui::RichText::new(name)
+                } else {
+                    egui::RichText::new(format!("{name}  !")).color(crate::theme::RED)
+                };
+                let selected = self.doc.request.proto == *path;
+                let response = ui
+                    .selectable_label(selected, label)
+                    .on_hover_text(if exists {
+                        path.clone()
+                    } else {
+                        format!("{path} — Proto file not found")
+                    });
+                if response.clicked() {
+                    if exists {
+                        self.doc.request.proto.clone_from(path);
+                        self.methods.clear();
+                        self.auto_load = true;
+                    } else {
+                        self.error = "Proto file not found".into();
+                    }
+                    ui.close();
+                }
+            }
+            ui.separator();
+            if ui.button("Protobuf settings").clicked() {
+                self.open_protobuf_settings = true;
+                ui.close();
+            }
+        });
+        if menu.inner.is_none() {
+            self.collection_protos = None;
+        }
+    }
+
     pub fn dirty(&self) -> bool {
         self.doc.dirty()
     }
@@ -431,6 +497,9 @@ impl Workspace {
                         self.doc.request.proto = file.to_string_lossy().into_owned();
                         self.auto_load = true;
                     }
+                }
+                if let Some(root) = collection.root.clone() {
+                    self.collection_protos(ui, &root);
                 }
                 let width = (ui.available_width() - 185.).max(100.) * 0.5;
                 let proto = ui.add(

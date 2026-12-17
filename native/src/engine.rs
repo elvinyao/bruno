@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 #[derive(Clone)]
 pub struct Engine {
     pub uploads: crate::uploads::Uploads,
-    client: Arc<Mutex<Client>>,
+    client: Arc<Mutex<crate::network::Session>>,
     pub on_sse: Option<bruno_http::StreamObserver>,
     session: Arc<Mutex<Variables>>,
     tokens: crate::oauth2::Tokens,
@@ -195,7 +195,7 @@ fn pairs(fields: &[Field]) -> Vec<(String, String)> {
 impl Engine {
     pub fn new() -> Result<Self> {
         Ok(Self {
-            client: Arc::new(Mutex::new(Client::try_new()?)),
+            client: Arc::new(Mutex::new(crate::network::Session::new()?)),
             on_sse: None,
             uploads: Default::default(),
             session: Default::default(),
@@ -250,7 +250,9 @@ impl Engine {
             wire.method = "POST".into();
             wire.body_kind = BodyKind::Json;
             wire.body = serde_json::json!({"query": graphql::INTROSPECTION}).to_string();
-            let client = crate::network::client(&cache, root.as_deref(), &dotenv)?;
+            let version = collection_http_version(root.as_deref(), true);
+            let (client, _) =
+                crate::network::client(&cache, root.as_deref(), &dotenv, Some(version))?;
             Ok::<_, anyhow::Error>((client, wire, oauth))
         })
         .await??;
@@ -276,7 +278,7 @@ impl Engine {
             bail!("No OAuth 2.0 settings in this request or its parent scopes");
         }
         self.session.lock().unwrap().apply(&mut state);
-        let client = crate::network::client(&self.client, root, &dotenv)?;
+        let (client, _) = crate::network::client(&self.client, root, &dotenv, None)?;
         let account = self
             .tokens
             .account(fields, &variables(&state), root, &selection)?;
@@ -367,8 +369,14 @@ impl Engine {
                 }
                 other => bail!("Unsupported request body format: {other}"),
             };
+            let graphql = req.body_type == "graphql";
             let scripts = response_scripts(req, scopes, root.as_deref())?;
-            let client = crate::network::client(&cache, root.as_deref(), &dotenv)?;
+            let version = collection_http_version(root.as_deref(), graphql);
+            let (client, warnings) =
+                crate::network::client(&cache, root.as_deref(), &dotenv, Some(version))?;
+            for warning in warnings {
+                writeln!(log.text, "Warning: {warning}")?;
+            }
             Ok::<_, anyhow::Error>(((client, wire, oauth), state, log, scripts))
         })
         .await??;
@@ -434,6 +442,15 @@ fn transport(req: &Request) -> bruno_http::Request {
 }
 
 type Script = (String, &'static str);
+
+/// The collection's HTTP or GraphQL HTTP version (Settings > HTTP /
+/// GraphQL); Inherit, or no collection, takes Bruno's default.
+fn collection_http_version(root: Option<&Path>, graphql: bool) -> bruno_http::HttpVersion {
+    root.and_then(|root| crate::collconfig::read(root).ok())
+        .map_or(crate::collconfig::INHERITED_HTTP_VERSION, |config| {
+            config.version_for(graphql)
+        })
+}
 
 fn response_scripts(
     req: Request,
@@ -568,8 +585,13 @@ pub(crate) fn auth(kind: &str, fields: &[Field]) -> Result<bruno_http::Auth> {
     })
 }
 
+/// Like Bruno's mergeHeaders, only enabled rows replace an inherited header.
 fn overlay_headers(base: &mut Vec<(String, String)>, fields: &[Field]) {
-    base.retain(|(name, _)| !fields.iter().any(|f| f.name.eq_ignore_ascii_case(name)));
+    base.retain(|(name, _)| {
+        !fields
+            .iter()
+            .any(|f| f.enabled && f.name.eq_ignore_ascii_case(name))
+    });
     base.extend(pairs(fields));
 }
 
@@ -695,6 +717,61 @@ mod tests {
         assert_eq!(vars["host"], "env");
         assert_eq!(vars["only"], "global");
         assert_eq!(vars["folder"], "collection");
+    }
+
+    #[test]
+    fn folder_settings_apply_between_collection_and_request() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        let inner = root.join("a/b");
+        fs::create_dir_all(&inner)?;
+        fs::write(
+            root.join("collection.bru"),
+            "headers {\n  X: c\n  Y: c\n}\n\nvars:pre-request {\n  v: c\n}\n\nauth {\n  mode: bearer\n}\n\nauth:bearer {\n  token: t\n}\n\ntests {\n  // ct\n}\n",
+        )?;
+        fs::write(
+            root.join("a/folder.bru"),
+            "meta {\n  name: A\n}\n\nheaders {\n  X: a\n}\n\nvars:pre-request {\n  v: a\n}\n\nauth {\n  mode: inherit\n}\n\ntests {\n  // at\n}\n",
+        )?;
+        fs::write(
+            inner.join("folder.yml"),
+            "info:\n  name: B\n  type: folder\nrequest:\n  headers:\n    - name: Z\n      value: b\n  auth:\n    type: basic\n    username: u\n    password: p\n",
+        )?;
+        let req = Request {
+            auth_type: "inherit".into(),
+            headers: vec![Field {
+                name: "Y".into(),
+                value: "r".into(),
+                ..Field::default()
+            }],
+            tests: "// rt".into(),
+            ..Request::default()
+        };
+        let mut state = State::default();
+        let (scopes, _) = load_scopes(
+            Some(root),
+            Some(&inner.join("req.bru")),
+            &Selection::default(),
+            &req,
+            &mut state,
+        )?;
+        let header = |name: &str| {
+            state
+                .headers
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.as_str())
+        };
+        assert_eq!(header("X"), Some("a"));
+        assert_eq!(header("Y"), Some("r"));
+        assert_eq!(header("Z"), Some("b"));
+        assert_eq!(state.scopes.collection["v"], "c");
+        assert_eq!(state.scopes.folder["v"], "a");
+        assert_eq!(effective_auth(&req, &scopes).0, "basic");
+        let scripts = response_scripts(req, scopes, Some(root))?;
+        let order: Vec<_> = scripts.iter().map(|(s, _)| s.trim()).collect();
+        assert_eq!(order, ["// rt", "// at", "// ct"]);
+        Ok(())
     }
 
     #[test]
@@ -1201,3 +1278,7 @@ info:
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "engine/b5_qa_tests.rs"]
+mod b5_qa_tests;

@@ -4,11 +4,14 @@ use eframe::egui::*;
 
 mod oauth1;
 
+pub(crate) mod bulk;
 mod logic;
 mod settings;
 
-use logic::SortMode;
+pub(crate) use logic::{auth_mode_label, AUTH_MODES};
 pub use logic::{inherited_auth, Sort};
+use logic::{Cell, SortMode};
+pub(crate) use settings::tag_list;
 
 #[derive(
     Default, Copy, Clone, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize,
@@ -90,6 +93,8 @@ struct Columns<'a> {
     /// Variables a whole `{{reference}}` value resolves against, most
     /// specific first, for the data type warning.
     resolvable: Vec<&'a crate::vartype::Resolvable>,
+    /// Bruno's per-cell row check (`getRowError`).
+    row_error: Option<fn(&Field, Cell) -> Option<&'static str>>,
 }
 
 impl Columns<'_> {
@@ -102,6 +107,7 @@ impl Columns<'_> {
             typed: false,
             sort: None,
             resolvable: vec![],
+            row_error: None,
         }
     }
 }
@@ -186,7 +192,15 @@ fn table_with(ui: &mut Ui, rows: &mut Vec<Field>, mut columns: Columns<'_>) -> T
         .max(if descriptions { 324. } else { 265. });
     let left = if columns.fixed { 0. } else { 30. };
     let right = if columns.fixed { 0. } else { 34. };
-    let key_width = (width - left - right) * if descriptions { 0.23 } else { 0.4 };
+    // Column widths are fractions of the row, dragged at the header's
+    // dividers and remembered per table.
+    let widths_id = ui.id().with("column-widths");
+    let default_widths = [if descriptions { 0.23 } else { 0.4 }, 0.32];
+    let mut widths: [f32; 2] = ui
+        .data_mut(|d| d.get_persisted(widths_id))
+        .unwrap_or(default_widths);
+    let inner = width - left - right;
+    let key_width = inner * widths[0];
     let mut blank = Field::default();
     let count = rows.len();
     let order = match columns.sort.as_deref_mut() {
@@ -210,10 +224,35 @@ fn table_with(ui: &mut Ui, rows: &mut Vec<Field>, mut columns: Columns<'_>) -> T
         let value_x = key_x + key_width;
         let end = header.right() - right;
         let description_x = if descriptions {
-            end - (width - left - right) * 0.32
+            end - inner * widths[1]
         } else {
             end
         };
+        for (handle, x) in [(0, value_x), (1, description_x)] {
+            if handle == 1 && !descriptions {
+                continue;
+            }
+            let grip = Rect::from_x_y_ranges(x - 4. ..=x + 4., header.y_range());
+            let drag = ui
+                .interact(grip, ui.id().with(("resize", handle)), Sense::drag())
+                .on_hover_cursor(CursorIcon::ResizeColumn);
+            if drag.hovered() || drag.dragged() {
+                painter.vline(x, header.y_range(), Stroke::new(2_f32, EDGE));
+            }
+            if drag.dragged() {
+                let delta = drag.drag_delta().x / inner.max(1.);
+                if handle == 0 {
+                    widths[0] = (widths[0] + delta).clamp(0.1, 0.6);
+                } else {
+                    widths[1] = (widths[1] - delta).clamp(0.1, 0.6);
+                }
+                ui.data_mut(|d| d.insert_persisted(widths_id, widths));
+            }
+            if drag.double_clicked() {
+                widths = default_widths;
+                ui.data_mut(|d| d.insert_persisted(widths_id, widths));
+            }
+        }
         let headings = [
             (key_x, "Name"),
             (value_x, columns.value),
@@ -307,6 +346,10 @@ fn table_with(ui: &mut Ui, rows: &mut Vec<Field>, mut columns: Columns<'_>) -> T
                 }
             }
             let typed = columns.typed && i < count;
+            let errors = match columns.row_error {
+                Some(check) if i < count => (check(field, Cell::Name), check(field, Cell::Value)),
+                _ => (None, None),
+            };
             for (x, end, hint, value) in [
                 (key_x, value_x, "Name", &mut field.name),
                 (value_x, description_x, columns.value, &mut field.value),
@@ -331,6 +374,28 @@ fn table_with(ui: &mut Ui, rows: &mut Vec<Field>, mut columns: Columns<'_>) -> T
                     .vertical_align(Align::Center)
                     .hint_text(RichText::new(hint).color(Color32::from_gray(185)));
                 let response = ui.put(cell, edit);
+                let checked = match hint {
+                    "Name" => Some(Cell::Name),
+                    "Description" => None,
+                    _ => Some(Cell::Value),
+                };
+                let error = match checked {
+                    Some(Cell::Name) => errors.0,
+                    Some(Cell::Value) => errors.1,
+                    None => None,
+                };
+                {
+                    if let Some(message) = error {
+                        let at = pos2(cell.right() - 7., cell.center().y);
+                        let hover = ui.interact(
+                            Rect::from_center_size(at, vec2(16., 16.)),
+                            ui.id().with(("row-error", hint, i)),
+                            Sense::hover(),
+                        );
+                        Icon::AlertTriangle.paint(ui, at, 13., RED);
+                        hover.on_hover_text(message);
+                    }
+                }
                 if hint == "Description" {
                     edit_result.description |= response.changed();
                 } else {
@@ -374,7 +439,14 @@ fn table_with(ui: &mut Ui, rows: &mut Vec<Field>, mut columns: Columns<'_>) -> T
 pub(crate) fn variables(ui: &mut Ui, pre: &mut Vec<Field>, post: &mut Vec<Field>) -> bool {
     let id = ui.id().with("vars-sort");
     let mut sorts = ui.data(|d| d.get_temp::<[Sort; 2]>(id)).unwrap_or_default();
-    let changed = sorted_variables(ui, pre, post, &mut sorts, None);
+    let changed = sorted_variables(
+        ui,
+        pre,
+        post,
+        &mut sorts,
+        None,
+        "You can write any valid JS Template Literal here",
+    );
     ui.data_mut(|d| d.insert_temp(id, sorts));
     changed
 }
@@ -386,6 +458,7 @@ fn sorted_variables(
     post: &mut Vec<Field>,
     sorts: &mut [Sort; 2],
     scopes: Option<&crate::vartype::Resolvable>,
+    expr_tip: &str,
 ) -> bool {
     let mut changed = false;
     // The variables of this table resolve references before outer scopes.
@@ -402,11 +475,12 @@ fn sorted_variables(
             let columns = Columns {
                 descriptions: true,
                 value: if post { "Expr" } else { "Value" },
-                value_tip: post.then_some("You can write any valid JS expression here"),
+                value_tip: post.then_some(expr_tip),
                 fixed: false,
                 typed: !post,
                 sort: Some(sort),
                 resolvable: [Some(&local), scopes].into_iter().flatten().collect(),
+                row_error: Some(logic::variable_error),
             };
             changed |= table_with(ui, fields, columns).changed();
         });
@@ -415,9 +489,66 @@ fn sorted_variables(
     changed
 }
 
+fn header_columns() -> Columns<'static> {
+    Columns {
+        row_error: Some(logic::header_error),
+        ..Columns::plain(true)
+    }
+}
+
 pub(crate) fn headers(ui: &mut Ui, rows: &mut Vec<Field>) -> bool {
-    let edited = table(ui, rows, true).changed();
+    let edited = table_with(ui, rows, header_columns()).changed();
     bulk(ui, rows) || edited
+}
+
+/// Headers with Bruno's in-place Bulk Edit: the table, or a text editor of
+/// `name:value` lines, switched by the link under it. `bulk` holds the text
+/// while in bulk mode.
+pub(crate) fn headers_inline(
+    ui: &mut Ui,
+    rows: &mut Vec<Field>,
+    bulk: &mut Option<bulk::Bulk>,
+) -> bool {
+    let mut changed = false;
+    let toggle;
+    if let Some(state) = bulk {
+        ui.push_id("bulk-text", |ui| {
+            let frame = Frame::new()
+                .stroke(Stroke::new(1_f32, EDGE))
+                .corner_radius(6)
+                .inner_margin(6.);
+            frame.show(ui, |ui| {
+                ui.set_min_height(190.);
+                if code(ui, &mut state.text, "name:value") {
+                    let parsed = state.rows();
+                    if parsed != *rows {
+                        *rows = parsed;
+                        changed = true;
+                    }
+                }
+            });
+        });
+        toggle = "Key/Value Edit";
+    } else {
+        changed |= table_with(ui, rows, header_columns()).changed();
+        toggle = "Bulk Edit";
+    }
+    ui.allocate_ui_with_layout(
+        vec2(ui.available_width(), 26.),
+        Layout::right_to_left(Align::Center),
+        |ui| {
+            if ui
+                .link(RichText::new(toggle).size(12.).color(BLUE))
+                .clicked()
+            {
+                *bulk = match bulk {
+                    Some(_) => None,
+                    None => Some(bulk::Bulk::enter(rows)),
+                };
+            }
+        },
+    );
+    changed
 }
 
 fn bulk(ui: &mut Ui, rows: &mut Vec<Field>) -> bool {
@@ -548,29 +679,87 @@ pub(crate) fn code(ui: &mut Ui, text: &mut String, hint: &str) -> bool {
     .inner
 }
 
+/// A menu row with Bruno's check mark beside the selected item.
+pub(crate) fn checked_item(ui: &mut Ui, label: &str, selected: bool) -> Response {
+    let response = ui.add(
+        Button::new(label)
+            .frame(false)
+            .min_size(vec2(ui.available_width().max(150.), 24.)),
+    );
+    if selected {
+        Icon::Check.paint(
+            ui,
+            response.rect.right_center() - vec2(10., 0.),
+            14.,
+            ACCENT,
+        );
+    }
+    response
+        .widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, label));
+    response
+}
+
+/// Bruno's authentication mode dropdown: readable names with a check mark
+/// beside the current mode.
+fn auth_mode_menu(ui: &mut Ui, mode: &mut String, collection: bool) -> bool {
+    let mut changed = false;
+    let label = auth_mode_label(mode).to_owned();
+    let picker = dropdown(ui, &label, 0., false);
+    Popup::menu(&picker).width(190.).show(|ui| {
+        for (id, name, available) in AUTH_MODES {
+            if !available || (collection && id == "inherit") {
+                continue;
+            }
+            if checked_item(ui, name, mode == id).clicked() && mode != id {
+                *mode = id.into();
+                changed = true;
+            }
+        }
+    });
+    changed
+}
+
+/// Where an authentication form is edited.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AuthOwner {
+    Request,
+    /// The collection: no Inherit mode.
+    Collection,
+    /// A folder: Inherit shows only the mode, since the caller names the
+    /// source it inherits from.
+    Folder,
+}
+
 pub(crate) fn auth_panel(
     ui: &mut Ui,
     req: &mut Request,
     oauth: &mut crate::oauth2::Controls<'_>,
     collection: bool,
 ) -> bool {
+    let owner = if collection {
+        AuthOwner::Collection
+    } else {
+        AuthOwner::Request
+    };
+    auth_form(ui, req, oauth, owner)
+}
+
+pub(crate) fn auth_form(
+    ui: &mut Ui,
+    req: &mut Request,
+    oauth: &mut crate::oauth2::Controls<'_>,
+    owner: AuthOwner,
+) -> bool {
     let mut changed = false;
     let before = req.auth_type.clone();
-    ComboBox::from_id_salt("authorization")
-        .selected_text(&before)
-        .show_ui(ui, |ui| {
-            for mode in [
-                "none", "inherit", "basic", "bearer", "apikey", "oauth1", "oauth2",
-            ] {
-                if collection && mode == "inherit" {
-                    continue;
-                }
-                changed |= ui
-                    .selectable_value(&mut req.auth_type, mode.into(), mode)
-                    .changed();
-            }
-        });
-    if before != req.auth_type || collection {
+    changed |= auth_mode_menu(ui, &mut req.auth_type, owner == AuthOwner::Collection);
+    if owner == AuthOwner::Folder && req.auth_type == "inherit" {
+        if before != req.auth_type {
+            req.auth.clear();
+        }
+        return changed;
+    }
+    if before != req.auth_type || owner != AuthOwner::Request {
         let names: &[&str] = match req.auth_type.as_str() {
             "basic" => &["username", "password"],
             "bearer" => &["token"],
@@ -606,15 +795,28 @@ pub(crate) fn auth_panel(
     if req.auth_type == "oauth1" {
         return oauth1::panel(ui, &mut req.auth) || changed;
     }
-    Grid::new("auth").show(ui, |ui| {
+    ui.add_space(6.);
+    Grid::new("auth").spacing([14., 10.]).show(ui, |ui| {
         for field in &mut req.auth {
-            ui.label(&field.name);
+            ui.label(logic::auth_field_label(&field.name));
             if field.name == "placement" {
-                ui.horizontal(|ui| {
+                let label = |id: &str| {
+                    if id == "query" {
+                        "Query Params"
+                    } else {
+                        "Header"
+                    }
+                };
+                let current = label(&field.value);
+                let picker = dropdown(ui, current, 140., true);
+                Popup::menu(&picker).show(|ui| {
                     for mode in ["header", "query"] {
-                        changed |= ui
-                            .selectable_value(&mut field.value, mode.into(), mode)
-                            .changed();
+                        if checked_item(ui, label(mode), field.value == mode).clicked()
+                            && field.value != mode
+                        {
+                            field.value = mode.into();
+                            changed = true;
+                        }
                     }
                 });
             } else {
@@ -819,6 +1021,7 @@ pub fn editor(
                         &mut req.post_vars,
                         &mut pane.vars_sort,
                         Some(&context.variables),
+                        "You can write any valid JS expression here",
                     ),
                     Settings => settings::panel(ui, req, context),
                     Docs => docs(ui, req, pane),

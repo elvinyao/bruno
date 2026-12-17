@@ -390,7 +390,7 @@ fn unique_rename_path(old: &Path, desired: &Path, directory: bool) -> Result<Pat
     found.ok_or_else(|| too_many(&base))
 }
 
-fn replace(path: &Path, text: &str) -> Result<()> {
+pub(crate) fn replace(path: &Path, text: &str) -> Result<()> {
     let dir = path.parent().context("No parent folder")?;
     let mut temp = tempfile::NamedTempFile::new_in(dir)?;
     temp.write_all(text.as_bytes())?;
@@ -428,6 +428,19 @@ fn new_folder_text(format: Format, name: &str, seq: Option<usize>) -> Result<Str
             format!("{info}\nrequest:\n  auth: inherit\n")
         }
     })
+}
+
+/// The folder file Bruno would write for `dir` in this collection, as a
+/// file name and its first text: used by Folder Settings to create the file
+/// on the first save of a folder that has none.
+pub fn folder_seed(root: &Path, dir: &Path) -> Result<(&'static str, String)> {
+    let format = Format::of(root);
+    let name = dir.file_name().unwrap_or_default().to_string_lossy();
+    let file = match format {
+        Format::Bru => "folder.bru",
+        Format::Yml => "folder.yml",
+    };
+    Ok((file, new_folder_text(format, &name, None)?))
 }
 
 /// Write or update a folder's metadata file. A new folder file takes `name`,

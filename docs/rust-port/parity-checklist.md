@@ -14,13 +14,13 @@
 |---|---|---|---|---|---|
 | 外壳、侧栏、菜单、快捷键 | [checklist/01-shell-sidebar.md](checklist/01-shell-sidebar.md) | 228 | 45 | 44 | 139 |
 | HTTP 请求编辑 | [checklist/02-http-request.md](checklist/02-http-request.md) | 162 | 49 | 51 | 62 |
-| GraphQL / gRPC / WebSocket / SSE | [checklist/03-protocols.md](checklist/03-protocols.md) | 213 | 51 | 71 | 91 |
+| GraphQL / gRPC / WebSocket / SSE | [checklist/03-protocols.md](checklist/03-protocols.md) | 213 | 52 | 71 | 90 |
 | 响应面板、Runner、Devtools、Cookies | [checklist/04-response-runner.md](checklist/04-response-runner.md) | 212 | 49 | 42 | 121 |
 | 环境、变量、.env | [checklist/05-environments.md](checklist/05-environments.md) | 180 | 128 | 19 | 33 |
-| 集合设置、文件夹设置、偏好设置 | [checklist/06-settings.md](checklist/06-settings.md) | 254 | 39 | 69 | 146 |
+| 集合设置、文件夹设置、偏好设置 | [checklist/06-settings.md](checklist/06-settings.md) | 254 | 123 | 43 | 88 |
 | Git | [checklist/07-git.md](checklist/07-git.md) | 151 | 32 | 53 | 66 |
 | 其他（导入导出、API Spec、Mock、AI 等） | [checklist/08-misc.md](checklist/08-misc.md) | 340 | 4 | 30 | 306 |
-| **合计** | | **1740** | **397** | **379** | **964** |
+| **合计** | | **1740** | **482** | **353** | **905** |
 
 各分区文件末尾的 Notes 记录了 egui 难点和需要取舍的地方。
 
@@ -47,7 +47,7 @@
 | B2 | 请求数据模型补齐 | Docs 页签（Markdown 编辑/预览）、Tags、变量 dataType、请求 Settings 余项 | 完成 |
 | B3 | 响应面板 | 格式/预览模式切换、JSON 美化、Headers/Timeline、保存/下载/清空、大响应提示、响应过滤 | 完成（Timeline、错误卡片、未解析变量移到后续批次） |
 | B4 | 环境 | 改名、复制、颜色、Secret、导入/导出、全局环境 | 完成（Secret 值存储、变量侧栏与悬停提示待后续） |
-| B5 | 集合设置 / 文件夹设置 | FolderSettings 全部页签、集合设置余项、Presets、Protobuf | 待做 |
+| B5 | 集合设置 / 文件夹设置 | FolderSettings 全部页签、集合设置余项、Presets、Protobuf | 完成（Rich Text、AI、Share/Generate Docs、AWS/Digest/NTLM/WSSE/EdgeGrid 认证留到后续批次） |
 | B6 | Runner 页面 | 页面形态、delay、tags 过滤、结果筛选、Run Again、Reset、详情面板 | 待做 |
 | B7 | 共享代码编辑器 | 变量着色、`{{` 补全、悬停提示、查找替换、折叠、语法高亮 | 待做 |
 | B8 | 认证补齐 | Digest、NTLM、AWS SigV4、WSSE、EdgeGrid（UI + 引擎） | 待做 |
@@ -81,3 +81,4 @@
 | 2026-12-17 | B2 | 9090f12 | 11 项改为已有、4 项部分：Docs 页签与 Markdown 预览、子标签计数/圆点、Tags、变量类型与排序、Expr 列、Forward Authorization on Redirect、可继承超时、Path 参数只读、密值显隐；.bru/.yml 读写 docs、tags、dataType | 441 通过、0 失败、3 忽略；clippy 0 警告；QA 新增 64 个测试，评审 7 条、QA 12 条意见处理完（D9 保留） |
 | 2026-12-17 | B3 | 3834780 | 响应面板 62 项（已有 +48）：格式选择与预览开关、JSON/XML 树、语法着色、JSONPath 过滤、大响应提示、更多操作菜单、复制/下载/清空、Cmd/Ctrl+J 切换布局、取消请求、Tests 分组；HTML/PDF/音视频按 D3 用系统浏览器或默认程序打开 | 528 通过、0 失败、9 忽略（6 项为接受的差异）；clippy 0 警告；QA 新增 65 个测试，评审 2 个崩溃和 7 条应修意见全部修复 |
 | 2026-12-17 | B4 | 1e9a133 | 环境 124 项（已有 29→128）：环境选择器搜索/颜色/空状态、设置页列表（搜索、行内新建与改名、多选、右键菜单、快捷键）、颜色选择器、继承、Variables/Secrets 页签、变量排序/列宽/类型、导入导出（Bruno/Postman）、.env 文件管理（表格/原文）、全局环境；Secret 值存储待用户决定 | 647 通过、0 失败、10 忽略；clippy 0 警告；QA 新增约 80 个测试，评审 5 条应修和 QA 21 处不一致已修复（CSS 颜色名为接受的差异） |
+| 2026-12-17 | B5 | (见下一次提交) | 集合设置与文件夹设置：Overview、Docs、Headers（批量编辑、校验）、Vars（类型、Expr）、Auth（现有模式与继承来源）、Script/Tests、Presets、集合代理、客户端证书、HTTP/GraphQL 版本、Protobuf 文件与导入路径、文件夹设置全部页签（含未保存确认） | 727 通过、0 失败、10 忽略；clippy 0 警告；QA 新增 38 个测试，评审 1 个阻断问题与 8 条应修、QA 10 处问题全部修复 |
