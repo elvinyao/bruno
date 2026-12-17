@@ -3,6 +3,7 @@ use std::fs;
 
 fn field(key: &str, value: &str) -> Field {
     Field {
+        data_type: String::new(),
         description: String::new(),
         name: key.into(),
         value: value.into(),

@@ -112,12 +112,23 @@ fn auth(ui: &mut Ui, request: &mut Request) {
                 if field.is_some_and(|f| !f.enabled) {
                     ui.weak("Disabled in source. Editing enables this field.");
                 }
-                let input = TextEdit::singleline(&mut value)
-                    .id_salt(("grpc-auth", name))
-                    .password(matches!(name, "password" | "token" | "value"))
-                    .hint_text("{{variable}}")
-                    .desired_width(f32::INFINITY);
-                if ui.add(input).changed() {
+                let response = if matches!(name, "password" | "token" | "value") {
+                    let width = ui.available_width();
+                    crate::theme::secret_edit(
+                        ui,
+                        ("grpc-auth", name),
+                        &mut value,
+                        "{{variable}}",
+                        width,
+                    )
+                } else {
+                    let input = TextEdit::singleline(&mut value)
+                        .id_salt(("grpc-auth", name))
+                        .hint_text("{{variable}}")
+                        .desired_width(f32::INFINITY);
+                    ui.add(input)
+                };
+                if response.changed() {
                     request.set_auth_field(name, value);
                 }
             }

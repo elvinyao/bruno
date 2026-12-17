@@ -47,8 +47,8 @@ pub use tokio_util::sync::CancellationToken;
 pub use upload::{UploadPart, MAX_UPLOAD_BYTES, MAX_UPLOAD_PARTS};
 
 use reqwest::header::{
-    ACCEPT, ACCEPT_ENCODING, ACCEPT_LANGUAGE, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE,
-    LOCATION, TRANSFER_ENCODING, USER_AGENT,
+    ACCEPT, ACCEPT_ENCODING, ACCEPT_LANGUAGE, AUTHORIZATION, CONTENT_ENCODING, CONTENT_LENGTH,
+    CONTENT_TYPE, LOCATION, PROXY_AUTHORIZATION, TRANSFER_ENCODING, USER_AGENT,
 };
 use reqwest::{Method, StatusCode, Url};
 use std::sync::Arc;
@@ -175,15 +175,17 @@ impl Client {
             if redirects >= max_redirects {
                 return Err(Error::TooManyRedirects);
             }
-            if !forward_authorization || outgoing.url().origin() != target.origin() {
+            if outgoing.url().origin() != target.origin() {
+                // A signature is bound to the signed URL, as Bruno skips
+                // re-signing AWS SigV4 requests across origins.
                 oauth1 = None;
             }
-            follow(&mut outgoing, response.status(), target);
-            if !forward_authorization {
-                outgoing
-                    .headers_mut()
-                    .remove(reqwest::header::AUTHORIZATION);
-            }
+            follow(
+                &mut outgoing,
+                response.status(),
+                target,
+                forward_authorization,
+            );
             redirects += 1;
         };
 
@@ -257,12 +259,18 @@ fn redirect_target(response: &reqwest::Response) -> Result<Option<Url>, Error> {
     Ok(Some(url))
 }
 
-fn follow(request: &mut reqwest::Request, status: StatusCode, target: Url) {
-    let to_get = match status.as_u16() {
-        301 | 302 => request.method() == Method::POST,
-        303 => request.method() != Method::HEAD,
-        _ => false,
-    };
+/// Bruno's "Forward Authorization on Redirect": same-origin redirects keep
+/// every header; a cross-origin redirect carries Authorization and
+/// Proxy-Authorization only when `forward_authorization` is set.
+fn follow(
+    request: &mut reqwest::Request,
+    status: StatusCode,
+    target: Url,
+    forward_authorization: bool,
+) {
+    // Bruno's redirect handler: 301, 302 and 303 turn every method but HEAD
+    // into a GET without a body.
+    let to_get = matches!(status.as_u16(), 301..=303) && request.method() != Method::HEAD;
     if to_get {
         *request.method_mut() = Method::GET;
         *request.body_mut() = None;
@@ -289,6 +297,13 @@ fn follow(request: &mut reqwest::Request, status: StatusCode, target: Url) {
         ] {
             for value in request.headers().get_all(&name) {
                 if !value.is_sensitive() {
+                    safe.append(name.clone(), value.clone());
+                }
+            }
+        }
+        if forward_authorization {
+            for name in [AUTHORIZATION, PROXY_AUTHORIZATION] {
+                for value in request.headers().get_all(&name) {
                     safe.append(name.clone(), value.clone());
                 }
             }

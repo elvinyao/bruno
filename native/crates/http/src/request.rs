@@ -63,7 +63,9 @@ pub struct Request {
     pub timeout: Duration,
     /// Apply Bruno's component encoding before appending authentication.
     pub encode_url: bool,
-    /// Whether to retain authorization when redirecting within an origin.
+    /// Whether a cross-origin redirect still sends Authorization and
+    /// Proxy-Authorization (Bruno's "Forward Authorization on Redirect").
+    /// Same-origin redirects always keep them.
     pub forward_authorization: bool,
     /// Zero returns the first redirect response to the caller.
     pub max_redirects: usize,

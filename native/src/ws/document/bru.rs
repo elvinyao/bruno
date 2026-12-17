@@ -70,6 +70,7 @@ fn rows(inner: &str, replacing: bool) -> Result<Vec<Field>> {
             value = body.join("\n");
         }
         rows.push(Field {
+            data_type: String::new(),
             description: String::new(),
             name: name.to_owned(),
             value,

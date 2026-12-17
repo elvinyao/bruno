@@ -6,6 +6,7 @@ use std::{
     fs,
     io::{Read, Write},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
 };
 
 #[derive(Default, Serialize, Deserialize)]
@@ -65,6 +66,60 @@ impl Selection {
                 .insert(format!("process.env.{}", field.name), field.value);
         }
         Ok(())
+    }
+
+    /// The variables a whole `{{reference}}` in the editor resolves against,
+    /// layered as Bruno's `getAllVariables`: collection, environment, then
+    /// folders outermost first (`scopes` as `read_inheritance` returns
+    /// them), and `process.env`. Unreadable sources are skipped.
+    pub fn editor_variables(
+        &self,
+        root: &Path,
+        scopes: &[bruno_files::Scope],
+    ) -> crate::vartype::Resolvable {
+        use crate::vartype::add_fields;
+        let mut vars = crate::vartype::Resolvable::new();
+        let has_collection = [
+            "collection.bru",
+            "opencollection.yml",
+            "opencollection.yaml",
+        ]
+        .iter()
+        .any(|name| root.join(name).is_file());
+        let split = usize::from(has_collection && !scopes.is_empty());
+        let (collection, folders) = scopes.split_at(split);
+        for scope in collection {
+            add_fields(&mut vars, &scope.vars);
+        }
+        if let Some(name) = &self.environment {
+            if Path::new(name).file_name() == Some(name.as_ref()) {
+                let path = root.join("environments").join(name);
+                if let Ok(fields) = bruno_files::read_environment(&path) {
+                    add_fields(&mut vars, &fields);
+                }
+            }
+        }
+        for scope in folders {
+            add_fields(&mut vars, &scope.vars);
+        }
+        let mut env = serde_json::Map::new();
+        for name in &self.system_keys {
+            if let Ok(value) = std::env::var(name) {
+                env.insert(name.clone(), value.into());
+            }
+        }
+        let workspace = workspace_dir(root)
+            .and_then(|dir| dotenv(&dir, ".env").ok())
+            .unwrap_or_default();
+        let selected = self.dotenv_fields(root).unwrap_or_default();
+        for field in workspace.into_iter().chain(selected) {
+            env.insert(field.name, field.value.into());
+        }
+        vars.insert(
+            "process".into(),
+            serde_json::json!({ "env": serde_json::Value::Object(env) }),
+        );
+        vars
     }
 
     // A removed selection stays selected. Reload on every send so a restored
@@ -143,7 +198,14 @@ pub struct Tree {
     pub rows: Vec<Row>,
     pub environments: Vec<String>,
     pub dotenv: Vec<String>,
+    /// Every tag in the collection, gathered once per scan.
+    tags: Arc<[String]>,
+    /// The tags last looked up for one request, kept between frames.
+    inherited: Mutex<Option<(PathBuf, InheritedTags)>>,
 }
+
+/// Tags with the title of the folder that sets each.
+pub type InheritedTags = Arc<[(String, String)]>;
 
 pub struct Row {
     pub path: PathBuf,
@@ -153,6 +215,8 @@ pub struct Row {
     pub method: String,
     pub depth: usize,
     pub search: String,
+    /// Request or folder tags (`meta.tags` / `info.tags`).
+    pub tags: Vec<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -162,6 +226,38 @@ struct Info {
     seq: String,
     #[serde(rename = "type")]
     kind: String,
+    tags: Tags,
+}
+
+/// Tags read leniently: a malformed list must not hide the item's label.
+#[derive(Default)]
+struct Tags(Vec<String>);
+
+impl<'de> Deserialize<'de> for Tags {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Item {
+            Text(String),
+            Other(serde::de::IgnoredAny),
+        }
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum List {
+            Items(Vec<Item>),
+            Other(serde::de::IgnoredAny),
+        }
+        Ok(Self(match List::deserialize(deserializer)? {
+            List::Items(items) => items
+                .into_iter()
+                .filter_map(|item| match item {
+                    Item::Text(tag) if !tag.trim().is_empty() => Some(tag),
+                    _ => None,
+                })
+                .collect(),
+            List::Other(_) => vec![],
+        }))
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -213,7 +309,26 @@ impl Label {
     fn bru(text: &str) -> Self {
         let mut label = Self::default();
         let mut block = "";
+        // Tags of a `tags: [` list, kept only once its `]` closes it.
+        let mut tags: Option<Vec<String>> = None;
         for line in text.lines() {
+            if let Some(list) = tags.as_mut() {
+                let item = line.trim();
+                if item == "]" {
+                    label.info.tags.0 = tags.take().unwrap_or_default();
+                    continue;
+                }
+                if item.is_empty() {
+                    continue;
+                }
+                if bruno_files::valid_list_item(item) {
+                    list.push(item.into());
+                    continue;
+                }
+                // Not a list item: the list was never closed, so this line is
+                // read as the file's own again.
+                tags = None;
+            }
             if block.is_empty() {
                 let line = line.trim();
                 if line.starts_with('#') || line.starts_with("//") {
@@ -246,6 +361,7 @@ impl Label {
                 match (block, key.trim()) {
                     ("meta", "name") => label.info.name = value.into(),
                     ("meta", "seq") => label.info.seq = value.into(),
+                    ("meta", "tags") if value == "[" => tags = Some(vec![]),
                     ("meta", "type") => label.info.kind = value.into(),
                     ("http", "method") => label.http.method = value.into(),
                     (_, "body") if block != "skip" && value == "graphql" => {
@@ -372,12 +488,58 @@ impl Row {
             method,
             depth,
             search,
+            tags: label.info.tags.0,
         };
         Ok((seq, row))
     }
 }
 
 impl Tree {
+    /// Every tag used by a request or folder, for tag suggestions.
+    pub fn all_tags(&self) -> Arc<[String]> {
+        self.tags.clone()
+    }
+
+    fn gather_tags(&self) -> Arc<[String]> {
+        let mut tags: Vec<String> = self.rows.iter().flat_map(|row| row.tags.clone()).collect();
+        tags.sort();
+        tags.dedup();
+        tags.into()
+    }
+
+    /// Tags a request inherits from its folders, outermost first, each with
+    /// the title of the first folder that sets it. The last answer is kept, so
+    /// asking every frame for the same request does not walk the tree again.
+    pub fn inherited_tags(&self, request: &Path) -> Arc<[(String, String)]> {
+        let mut cached = self.inherited.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((path, tags)) = cached.as_ref() {
+            if path == request {
+                return tags.clone();
+            }
+        }
+        let tags: Arc<[(String, String)]> = self.find_inherited_tags(request).into();
+        *cached = Some((request.to_path_buf(), tags.clone()));
+        tags
+    }
+
+    fn find_inherited_tags(&self, request: &Path) -> Vec<(String, String)> {
+        let mut sources: Vec<(String, String)> = vec![];
+        let mut folders: Vec<&Row> = self
+            .rows
+            .iter()
+            .filter(|row| row.directory && request.starts_with(&row.path) && request != row.path)
+            .collect();
+        folders.sort_by_key(|row| row.path.components().count());
+        for folder in folders {
+            for tag in &folder.tags {
+                if !sources.iter().any(|(known, _)| known == tag) {
+                    sources.push((tag.clone(), folder.title.clone()));
+                }
+            }
+        }
+        sources
+    }
+
     pub fn scan(root: &Path) -> Result<Self> {
         let config = Label::scope(
             root,
@@ -402,6 +564,7 @@ impl Tree {
             Err(error) => tree.scope_error = Some(error.to_string()),
         }
         tree.visit(root, root, 0)?;
+        tree.tags = tree.gather_tags();
         tree.environments.sort();
         tree.dotenv.sort();
         Ok(tree)
@@ -594,6 +757,56 @@ mod tests {
         let closed = HashSet::from([root.join("api")]);
         assert_eq!(tree.visible("", &closed), [0]);
         assert_eq!(tree.visible("EXAMPLE", &closed), [1]);
+        Ok(())
+    }
+
+    #[test]
+    fn unterminated_tag_list_keeps_the_rest_of_the_file() {
+        let label = Label::bru(
+            "meta {\n  name: Open\n  tags: [\n    auth\n}\n\npost {\n  url: https://x\n}\n",
+        );
+        assert_eq!(label.info.name, "Open");
+        assert_eq!(label.http.method, "post");
+        assert!(label.info.tags.0.is_empty());
+        let label = Label::bru("meta {\n  name: A\n  tags: [\n    x\n\n    y\n  ]\n}\nget {\n}\n");
+        assert_eq!(label.info.tags.0, ["x", "y"]);
+    }
+
+    #[test]
+    fn tags_feed_suggestions_and_folder_inheritance() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        fs::create_dir_all(root.join("users/admin"))?;
+        fs::write(
+            root.join("users/folder.bru"),
+            "meta {\n  name: Users\n  tags: [\n    auth\n    smoke\n  ]\n}\n",
+        )?;
+        fs::write(
+            root.join("users/admin/folder.yml"),
+            "info:\n  name: Admin\n  tags: [smoke, admin, 3]\n",
+        )?;
+        fs::write(
+            root.join("users/admin/list.bru"),
+            "meta {\n  name: List\n  tags: [\n    ready\n  ]\n}\nget {\n  url: https://x\n}\n",
+        )?;
+        fs::write(
+            root.join("loose.yml"),
+            "info:\n  name: Loose\n  tags: {odd: map}\nhttp:\n  method: get\n",
+        )?;
+        let tree = Tree::scan(root)?;
+        assert_eq!(tree.all_tags()[..], ["admin", "auth", "ready", "smoke"]);
+        assert!(tree
+            .rows
+            .iter()
+            .any(|row| row.title == "Loose" && row.method == "GET"));
+        assert_eq!(
+            tree.inherited_tags(&root.join("users/admin/list.bru"))[..],
+            [
+                ("auth".to_owned(), "Users".to_owned()),
+                ("smoke".to_owned(), "Users".to_owned()),
+                ("admin".to_owned(), "Admin".to_owned()),
+            ]
+        );
         Ok(())
     }
 

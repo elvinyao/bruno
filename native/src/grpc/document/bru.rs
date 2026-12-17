@@ -112,6 +112,7 @@ pub(super) fn parse(text: &str) -> Result<Request> {
             .into_iter()
             .filter(|r| auth_keys(&req.auth).contains(&r.name.as_str()))
             .map(|r| bruno_files::Field {
+                data_type: String::new(),
                 description: String::new(),
                 name: r.name,
                 value: r.value,

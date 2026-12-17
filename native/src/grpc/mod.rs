@@ -570,7 +570,10 @@ impl Workspace {
         ui.separator();
         ui.columns(2, |columns| {
             let left = &mut columns[0];
-            self.edit_request(left);
+            // Per-document ids, so masked fields and editors of one file do
+            // not carry their state over to the next.
+            let key = self.doc.path.clone();
+            left.push_id(("grpc-doc", key), |ui| self.edit_request(ui));
             self.response.show(&mut columns[1]);
         });
     }

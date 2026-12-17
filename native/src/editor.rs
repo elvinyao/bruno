@@ -4,7 +4,15 @@ use eframe::egui::*;
 
 mod oauth1;
 
-#[derive(Default, Copy, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+mod logic;
+mod settings;
+
+use logic::SortMode;
+pub use logic::{inherited_auth, Sort};
+
+#[derive(
+    Default, Copy, Clone, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize,
+)]
 pub enum Section {
     #[default]
     Params,
@@ -16,7 +24,43 @@ pub enum Section {
     Post,
     Assertions,
     Tests,
+    Docs,
     Settings,
+}
+
+/// What the request editor needs to know about the collection around it.
+pub struct Context {
+    /// Tags used anywhere in the collection, offered as suggestions.
+    pub all_tags: std::sync::Arc<[String]>,
+    /// Tags inherited from parent folders, with the folder that sets each.
+    pub inherited_tags: std::sync::Arc<[(String, String)]>,
+    /// The request is a .bru file, whose tags allow no spaces.
+    pub bru: bool,
+    /// An inheriting request resolves to some authentication.
+    pub inherited_auth: bool,
+    /// Collection, environment, folder and process variables, for whole
+    /// `{{reference}}` values in the Vars tab.
+    pub variables: std::sync::Arc<crate::vartype::Resolvable>,
+}
+
+impl Default for Context {
+    fn default() -> Self {
+        Self {
+            all_tags: Default::default(),
+            inherited_tags: Default::default(),
+            bru: true,
+            inherited_auth: false,
+            variables: Default::default(),
+        }
+    }
+}
+
+/// Per-tab editor state that Bruno keeps with the request tab.
+#[derive(Default)]
+pub struct Pane {
+    pub docs_editing: bool,
+    /// Name column sort of the Pre Request and Post Response tables.
+    pub vars_sort: [Sort; 2],
 }
 
 #[derive(Default)]
@@ -31,15 +75,124 @@ impl TableEdit {
     }
 }
 
+/// Columns and behaviour of an editable key/value table.
+struct Columns<'a> {
+    descriptions: bool,
+    /// Heading and placeholder of the value column.
+    value: &'a str,
+    value_tip: Option<&'a str>,
+    /// Rows come from elsewhere: names are read-only and rows cannot be
+    /// toggled, removed or added (path parameters).
+    fixed: bool,
+    /// Show Bruno's data type selector in the value cell.
+    typed: bool,
+    sort: Option<&'a mut Sort>,
+    /// Variables a whole `{{reference}}` value resolves against, most
+    /// specific first, for the data type warning.
+    resolvable: Vec<&'a crate::vartype::Resolvable>,
+}
+
+impl Columns<'_> {
+    fn plain(descriptions: bool) -> Self {
+        Columns {
+            descriptions,
+            value: "Value",
+            value_tip: None,
+            fixed: false,
+            typed: false,
+            sort: None,
+            resolvable: vec![],
+        }
+    }
+}
+
 fn table(ui: &mut Ui, rows: &mut Vec<Field>, descriptions: bool) -> TableEdit {
+    table_with(ui, rows, Columns::plain(descriptions))
+}
+
+/// Up or down arrow of a sorted column header.
+fn paint_arrow(ui: &Ui, center: Pos2, up: bool, color: Color32) {
+    let stroke = Stroke::new(1.3_f32, color);
+    let dir = if up { -1. } else { 1. };
+    let tip = center + vec2(0., 4. * dir);
+    ui.painter()
+        .line_segment([center - vec2(0., 4. * dir), tip], stroke);
+    ui.painter()
+        .line_segment([tip, tip + vec2(-3., -3. * dir)], stroke);
+    ui.painter()
+        .line_segment([tip, tip + vec2(3., -3. * dir)], stroke);
+}
+
+/// The data type menu of a variable, with Bruno's validation warning.
+fn type_selector(
+    ui: &mut Ui,
+    rect: Rect,
+    field: &mut Field,
+    index: usize,
+    resolvable: &[&crate::vartype::Resolvable],
+) -> bool {
+    let mut changed = false;
+    let kind = if field.data_type.is_empty() {
+        "string".to_owned()
+    } else {
+        field.data_type.clone()
+    };
+    let kind = kind.as_str();
+    let warning = crate::vartype::validate_with(&field.value, kind, resolvable);
+    let label_rect = Rect::from_min_max(pos2(rect.right() - 62., rect.top()), rect.right_bottom());
+    let response = ui.interact(label_rect, ui.id().with(("type", index)), Sense::click());
+    let color = if response.hovered() { INK } else { MUTED };
+    ui.painter().text(
+        label_rect.right_center() - vec2(14., 0.),
+        Align2::RIGHT_CENTER,
+        kind,
+        FontId::proportional(12.),
+        color,
+    );
+    Icon::ChevronDown.paint(ui, label_rect.right_center() - vec2(6., 0.), 11., color);
+    response.widget_info(|| {
+        WidgetInfo::labeled(WidgetType::ComboBox, true, format!("Data type: {kind}"))
+    });
+    Popup::menu(&response).width(110.).show(|ui| {
+        for name in bruno_files::DATA_TYPES {
+            if ui.selectable_label(kind == name, name).clicked() {
+                let stored = bruno_files::stored_data_type(name);
+                if field.data_type != stored {
+                    field.data_type = stored.into();
+                    changed = true;
+                }
+            }
+        }
+    });
+    if let Some(warning) = warning {
+        let at = pos2(label_rect.left() - 4., rect.center().y);
+        let hover = ui.interact(
+            Rect::from_center_size(at, vec2(16., 16.)),
+            ui.id().with(("type-warning", index)),
+            Sense::hover(),
+        );
+        Icon::AlertTriangle.paint(ui, at, 13., ACCENT);
+        hover.on_hover_text(warning);
+    }
+    changed
+}
+
+fn table_with(ui: &mut Ui, rows: &mut Vec<Field>, mut columns: Columns<'_>) -> TableEdit {
+    let descriptions = columns.descriptions;
     let mut edit_result = TableEdit::default();
     let mut remove = None;
     let width = ui
         .available_width()
         .max(if descriptions { 324. } else { 265. });
-    let key_width = (width - 64.) * if descriptions { 0.23 } else { 0.4 };
+    let left = if columns.fixed { 0. } else { 30. };
+    let right = if columns.fixed { 0. } else { 34. };
+    let key_width = (width - left - right) * if descriptions { 0.23 } else { 0.4 };
     let mut blank = Field::default();
     let count = rows.len();
+    let order = match columns.sort.as_deref_mut() {
+        Some(sort) => sort.display(rows),
+        None => (0..count).collect(),
+    };
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         let (header, _) = ui.allocate_exact_size(vec2(width, 30.), Sense::hover());
@@ -53,38 +206,88 @@ fn table(ui: &mut Ui, rows: &mut Vec<Field>, descriptions: bool) -> TableEdit {
             },
             RAIL,
         );
-        let key_x = header.left() + 30.;
+        let key_x = header.left() + left;
         let value_x = key_x + key_width;
-        let end = header.right() - 34.;
+        let end = header.right() - right;
         let description_x = if descriptions {
-            end - (width - 64.) * 0.32
+            end - (width - left - right) * 0.32
         } else {
             end
         };
         let headings = [
             (key_x, "Name"),
-            (value_x, "Value"),
+            (value_x, columns.value),
             (description_x, "Description"),
         ];
-        for &(x, label) in &headings[..if descriptions { 3 } else { 2 }] {
-            painter.text(
+        for (column, &(x, label)) in headings[..if descriptions { 3 } else { 2 }]
+            .iter()
+            .enumerate()
+        {
+            let text = painter.text(
                 pos2(x + 6., header.center().y),
                 Align2::LEFT_CENTER,
                 label,
                 FontId::proportional(13.),
                 MUTED,
             );
+            if column == 0 {
+                if let Some(sort) = columns.sort.as_deref_mut() {
+                    let area = Rect::from_x_y_ranges(x..=value_x, header.y_range());
+                    let click = ui.interact(area, ui.id().with("sort"), Sense::click());
+                    if sort.mode != SortMode::Default {
+                        paint_arrow(
+                            ui,
+                            pos2(text.right() + 10., header.center().y),
+                            sort.mode == SortMode::Asc,
+                            if click.hovered() { INK } else { MUTED },
+                        );
+                    }
+                    let label = sort.mode.label();
+                    click.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
+                    if click.on_hover_text(label).clicked() {
+                        sort.cycle(rows);
+                    }
+                }
+            }
+            if column == 1 {
+                if let Some(tip) = columns.value_tip {
+                    let center = pos2(text.right() + 10., header.center().y);
+                    let hover = ui.interact(
+                        Rect::from_center_size(center, vec2(16., 16.)),
+                        ui.id().with("value-tip"),
+                        Sense::hover(),
+                    );
+                    let color = if hover.hovered() { INK } else { MUTED };
+                    painter.circle_stroke(center, 6., Stroke::new(1.2_f32, color));
+                    painter.text(
+                        center + vec2(0., 0.5),
+                        Align2::CENTER_CENTER,
+                        "i",
+                        bold(9.),
+                        color,
+                    );
+                    hover.on_hover_text(tip);
+                }
+            }
         }
         let mut area = header;
-        for (i, field) in rows
-            .iter_mut()
-            .chain(std::iter::once(&mut blank))
-            .enumerate()
-        {
+        let shown: Vec<usize> = if columns.fixed {
+            order.clone()
+        } else {
+            order
+                .iter()
+                .copied()
+                .chain(std::iter::once(count))
+                .collect()
+        };
+        let mut cells: Vec<&mut Field> =
+            rows.iter_mut().chain(std::iter::once(&mut blank)).collect();
+        for &i in &shown {
+            let field = &mut *cells[i];
             let (rect, _) = ui.allocate_exact_size(vec2(width, 34.), Sense::hover());
             area = area.union(rect);
             painter.hline(rect.x_range(), rect.top(), Stroke::new(1_f32, LIFT));
-            if i < count {
+            if i < count && !columns.fixed {
                 let checkbox =
                     Rect::from_center_size(rect.left_center() + vec2(15., 0.), vec2(18., 20.));
                 edit_result.data |= ui
@@ -103,15 +306,24 @@ fn table(ui: &mut Ui, rows: &mut Vec<Field>, descriptions: bool) -> TableEdit {
                     remove = Some(i);
                 }
             }
+            let typed = columns.typed && i < count;
             for (x, end, hint, value) in [
                 (key_x, value_x, "Name", &mut field.name),
-                (value_x, description_x, "Value", &mut field.value),
+                (value_x, description_x, columns.value, &mut field.value),
                 (description_x, end, "Description", &mut field.description),
             ] {
                 if x >= end {
                     continue;
                 }
-                let cell = Rect::from_x_y_ranges(x + 5. ..=end - 5., rect.y_range());
+                let reserve = if typed && x == value_x { 66. } else { 0. };
+                let cell = Rect::from_x_y_ranges(x + 5. ..=end - 5. - reserve, rect.y_range());
+                if columns.fixed && hint == "Name" {
+                    ui.put(
+                        cell,
+                        Label::new(RichText::new(value.as_str()).color(INK)).truncate(),
+                    );
+                    continue;
+                }
                 let edit = TextEdit::singleline(value)
                     .id(ui.id().with((hint, i)))
                     .frame(false)
@@ -128,17 +340,29 @@ fn table(ui: &mut Ui, rows: &mut Vec<Field>, descriptions: bool) -> TableEdit {
                     response.on_hover_text(value.as_str());
                 }
             }
+            if typed {
+                let cell = Rect::from_x_y_ranges(value_x..=description_x - 4., rect.y_range());
+                edit_result.data |= type_selector(ui, cell, field, i, &columns.resolvable);
+            }
         }
         if descriptions {
             painter.vline(description_x, area.y_range(), Stroke::new(1_f32, LIFT));
         }
-        for x in [value_x, end] {
+        let lines: &[f32] = if columns.fixed {
+            &[value_x]
+        } else {
+            &[value_x, end]
+        };
+        for &x in lines {
             painter.vline(x, area.y_range(), Stroke::new(1_f32, LIFT));
         }
         painter.rect_stroke(area, 6, Stroke::new(1_f32, LIFT), StrokeKind::Inside);
     });
     if let Some(i) = remove {
         rows.remove(i);
+        if let Some(sort) = columns.sort {
+            sort.removed(i);
+        }
         edit_result.data = true;
     }
     if !blank.name.is_empty() || !blank.value.is_empty() || !blank.description.is_empty() {
@@ -148,12 +372,43 @@ fn table(ui: &mut Ui, rows: &mut Vec<Field>, descriptions: bool) -> TableEdit {
 }
 
 pub(crate) fn variables(ui: &mut Ui, pre: &mut Vec<Field>, post: &mut Vec<Field>) -> bool {
+    let id = ui.id().with("vars-sort");
+    let mut sorts = ui.data(|d| d.get_temp::<[Sort; 2]>(id)).unwrap_or_default();
+    let changed = sorted_variables(ui, pre, post, &mut sorts, None);
+    ui.data_mut(|d| d.insert_temp(id, sorts));
+    changed
+}
+
+/// Bruno's Pre Request and Post Response variable tables.
+fn sorted_variables(
+    ui: &mut Ui,
+    pre: &mut Vec<Field>,
+    post: &mut Vec<Field>,
+    sorts: &mut [Sort; 2],
+    scopes: Option<&crate::vartype::Resolvable>,
+) -> bool {
     let mut changed = false;
-    for (title, fields) in [("Pre Request", pre), ("Post Response", post)] {
+    // The variables of this table resolve references before outer scopes.
+    let mut local = crate::vartype::Resolvable::new();
+    crate::vartype::add_fields(&mut local, pre);
+    let [pre_sort, post_sort] = sorts;
+    for (title, fields, sort, post) in [
+        ("Pre Request", pre, pre_sort, false),
+        ("Post Response", post, post_sort, true),
+    ] {
         ui.push_id(title, |ui| {
             ui.weak(title);
             ui.add_space(5.);
-            changed |= table(ui, fields, true).changed();
+            let columns = Columns {
+                descriptions: true,
+                value: if post { "Expr" } else { "Value" },
+                value_tip: post.then_some("You can write any valid JS expression here"),
+                fixed: false,
+                typed: !post,
+                sort: Some(sort),
+                resolvable: [Some(&local), scopes].into_iter().flatten().collect(),
+            };
+            changed |= table_with(ui, fields, columns).changed();
         });
         ui.add_space(12.);
     }
@@ -210,6 +465,7 @@ fn bulk(ui: &mut Ui, rows: &mut Vec<Field>) -> bool {
                     return None;
                 }
                 Some(Field {
+                    data_type: String::new(),
                     description: String::new(),
                     name: name.trim().into(),
                     value: value.strip_prefix(' ').unwrap_or(value).into(),
@@ -332,6 +588,7 @@ pub(crate) fn auth_panel(
                 continue;
             }
             req.auth.push(Field {
+                data_type: String::new(),
                 description: String::new(),
                 name: name.into(),
                 value: if name == "placement" {
@@ -361,16 +618,23 @@ pub(crate) fn auth_panel(
                     }
                 });
             } else {
-                let mask = matches!(field.name.as_str(), "password" | "token" | "value")
-                    && !field.value.starts_with("{{");
-                changed |= ui
-                    .add(
+                let secret = matches!(field.name.as_str(), "password" | "token" | "value");
+                let response = if secret {
+                    secret_edit(
+                        ui,
+                        &field.name,
+                        &mut field.value,
+                        "Value or {{variable}}",
+                        350.,
+                    )
+                } else {
+                    ui.add(
                         TextEdit::singleline(&mut field.value)
-                            .password(mask)
                             .hint_text("Value or {{variable}}")
                             .desired_width(350.),
                     )
-                    .changed();
+                };
+                changed |= response.changed();
             }
             ui.end_row();
         }
@@ -378,10 +642,34 @@ pub(crate) fn auth_panel(
     changed
 }
 
+/// The Docs sub-tab: a Markdown editor, or its preview where a double
+/// click starts editing.
+fn docs(ui: &mut Ui, req: &mut Request, pane: &mut Pane) -> bool {
+    if pane.docs_editing {
+        return code(ui, &mut req.docs, "");
+    }
+    let area = ui.available_rect_before_wrap();
+    crate::markdown::view(ui, &req.docs);
+    ui.allocate_space(vec2(ui.available_width(), ui.available_height().max(40.)));
+    let double = ui.input(|i| {
+        i.pointer.button_double_clicked(PointerButton::Primary)
+            && i.pointer.interact_pos().is_some_and(|p| area.contains(p))
+    });
+    if double && ui.ui_contains_pointer() {
+        pane.docs_editing = true;
+    }
+    false
+}
+
+const PATH_TIP: &str = "Path variables are automatically added whenever the :name template is used in the URL.\nFor example: https://example.com/v1/users/:id";
+
+#[allow(clippy::too_many_arguments)]
 pub fn editor(
     ui: &mut Ui,
     req: &mut Request,
     selected: &mut Section,
+    pane: &mut Pane,
+    context: &Context,
     uploads: &mut crate::uploads::Uploads,
     oauth: &mut crate::oauth2::Controls<'_>,
     graphql: &mut crate::graphql::Panel,
@@ -404,19 +692,26 @@ pub fn editor(
         (Pre, "Script"),
         (Assertions, "Assert"),
         (Tests, "Tests"),
+        (Docs, "Docs"),
         (Settings, "Settings"),
     ];
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 18.;
-        let shown = if ui.available_width() >= 540. {
-            9
-        } else if ui.available_width() >= 350. {
+        let docs_action = if *selected == Docs { 74. } else { 0. };
+        let width = ui.available_width() - docs_action;
+        let shown = if width >= 640. {
+            10
+        } else if width >= 560. {
+            8
+        } else if width >= 380. {
             6
         } else {
             4
         };
         for &(s, title) in &sections[..shown] {
-            if tab(ui, title, *selected == s || (s == Pre && *selected == Post)).clicked() {
+            let active = *selected == s || (s == Pre && *selected == Post);
+            let mark = logic::mark(req, s, context.inherited_auth);
+            if tab_marked(ui, title, active, mark).clicked() {
                 *selected = s;
             }
         }
@@ -430,6 +725,17 @@ pub fn editor(
             if let Some((_, title)) = sections[shown..].iter().find(|(s, _)| *s == *selected) {
                 ui.label(RichText::new(*title).color(ACCENT).size(12.));
             }
+        }
+        if *selected == Docs {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let label = if pane.docs_editing { "Preview" } else { "Edit" };
+                if ui
+                    .add(Button::new(RichText::new(label).size(12.).color(MUTED)).frame(false))
+                    .clicked()
+                {
+                    pane.docs_editing = !pane.docs_editing;
+                }
+            });
         }
     });
     ui.add_space(12.);
@@ -478,50 +784,44 @@ pub fn editor(
                     Params => {
                         ui.label(RichText::new("Query").color(MUTED).size(12.));
                         ui.add_space(5.);
-                        let query = ui.push_id("query", |ui| {
-                            let mut edits = table(ui, &mut req.params, true);
-                            edits.data |= bulk(ui, &mut req.params);
-                            edits
-                        }).inner;
+                        let query = ui
+                            .push_id("query", |ui| {
+                                let mut edits = table(ui, &mut req.params, true);
+                                edits.data |= bulk(ui, &mut req.params);
+                                edits
+                            })
+                            .inner;
                         if query.data {
                             crate::query::from_table(req);
                         }
-                        let path_changed = ui.push_id("path", |ui| {
-                            if req.path_params.is_empty() {
-                                CollapsingHeader::new("Path")
-                                    .show(ui, |ui| table(ui, &mut req.path_params, true).changed())
-                                    .body_returned.unwrap_or(false)
-                            } else {
-                                ui.label(RichText::new("Path").size(12.).color(MUTED));
-                                table(ui, &mut req.path_params, true).changed()
-                            }
-                        }).inner;
+                        ui.add_space(8.);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.;
+                            ui.label(RichText::new("Path").size(12.).color(MUTED));
+                            info_tip(ui, PATH_TIP);
+                        });
+                        ui.add_space(5.);
+                        let path_changed = !req.path_params.is_empty()
+                            && ui
+                                .push_id("path", |ui| {
+                                    let mut columns = Columns::plain(true);
+                                    columns.fixed = true;
+                                    table_with(ui, &mut req.path_params, columns).changed()
+                                })
+                                .inner;
                         query.changed() || path_changed
                     }
                     Headers => headers(ui, &mut req.headers),
                     Auth => auth_panel(ui, req, oauth, false),
-                    Vars => variables(ui, &mut req.vars, &mut req.post_vars),
-                    Settings => {
-                        let settings = &mut req.settings;
-                        let mut changed = false;
-                        ui.horizontal(|ui|{
-                            ui.label("Timeout");
-                            changed |= ui.add(DragValue::new(&mut settings.timeout_ms)
-                                .suffix(" ms").speed(100)).changed();
-                            ui.weak("0 disables the timeout");
-                        });
-                        changed |= ui.checkbox(&mut settings.encode_url, "Encode URL").changed();
-                        changed |= ui.checkbox(&mut settings.follow_redirects,"Follow redirects").changed();
-                        ui.add_enabled_ui(settings.follow_redirects,|ui|{
-                            ui.horizontal(|ui|{
-                                ui.label("Maximum redirects");
-                                changed |= ui.add(DragValue::new(&mut settings.max_redirects)).changed();
-                            });
-                            changed |= ui.checkbox(&mut settings.forward_authorization,
-                                "Keep Authorization on same-origin redirects").changed();
-                        });
-                        changed
-                    }
+                    Vars => sorted_variables(
+                        ui,
+                        &mut req.vars,
+                        &mut req.post_vars,
+                        &mut pane.vars_sort,
+                        Some(&context.variables),
+                    ),
+                    Settings => settings::panel(ui, req, context),
+                    Docs => docs(ui, req, pane),
                     Assertions => {
                         ui.weak("Enter a response expression and condition, e.g. res.status and eq 200.");
                         table(ui, &mut req.assertions, false).changed()

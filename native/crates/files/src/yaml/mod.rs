@@ -46,11 +46,61 @@ fn read_field(row: &Value) -> Result<Field> {
         value
     };
     Ok(Field {
-        description: String::new(),
         name: scalar(&row["name"], "")?,
         value: scalar(value, "")?,
         enabled: row["disabled"] != true,
+        ..Field::default()
     })
+}
+
+fn data_type(row: &Value) -> String {
+    row["value"]
+        .get("type")
+        .and_then(Value::as_str)
+        .map_or("", stored_data_type)
+        .to_owned()
+}
+
+/// A described variable with the data type of a `{type, data}` value.
+fn typed_field(row: &Value) -> Result<Field> {
+    let mut field = described_field(row)?;
+    field.data_type = data_type(row);
+    Ok(field)
+}
+
+fn variables(v: &Value) -> Result<Vec<Field>> {
+    list(v)?.iter().map(typed_field).collect()
+}
+
+// A typed value is metadata the editor shows, like a plain value.
+fn typed_value(v: &Value) -> bool {
+    v.as_mapping().is_some_and(|map| {
+        map.len() == 2
+            && map.contains_key("type")
+            && map.contains_key("data")
+            && !map.values().any(|v| v.is_mapping() || v.is_sequence())
+    })
+}
+
+fn tags(info: &Value) -> Vec<String> {
+    info["tags"]
+        .as_sequence()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| scalar(item, "").ok())
+                .filter(|tag| !tag.trim().is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn docs(root: &Value) -> String {
+    root["docs"]
+        .as_str()
+        .or_else(|| root["docs"]["content"].as_str())
+        .unwrap_or_default()
+        .into()
 }
 
 fn fields(v: &Value) -> Result<Vec<Field>> {
@@ -117,14 +167,13 @@ fn auth(v: &Value, default: &str) -> Result<(String, Vec<Field>)> {
         for (key, val) in mapping {
             if let Some(k) = key.as_str().filter(|k| auth_keys(&mode).contains(k)) {
                 fields.push(Field {
-                    description: String::new(),
                     name: k.into(),
                     value: if mode == "oauth1" && k == "privateKey" && val.is_mapping() {
                         oauth1::read_key(val)?
                     } else {
                         scalar(val, "")?
                     },
-                    enabled: true,
+                    ..Field::default()
                 });
             }
         }
@@ -148,7 +197,7 @@ pub(super) fn environment(text: &str, editing: bool) -> Result<scope::Environmen
         }
         if row["secret"] != true {
             env.fields.push(if editing {
-                described_field(row)?
+                typed_field(row)?
             } else {
                 read_field(row)?
             });
@@ -182,7 +231,7 @@ pub(super) fn edit_environment(
                 removed.push(true);
                 continue;
             };
-            let before = described_field(&row)?;
+            let before = typed_field(&row)?;
             // Environment rows have stable source slots, so a rename cannot
             // accidentally transfer metadata to a different variable.
             if field.name != before.name {
@@ -213,13 +262,9 @@ pub(super) fn scope(text: &str) -> Result<Scope> {
     let [pre_script, post_script, tests] = scripts(request)?;
     let (auth_type, auth) = auth(&request["auth"], "inherit")?;
     Ok(Scope {
-        docs: root["docs"]
-            .as_str()
-            .or_else(|| root["docs"]["content"].as_str())
-            .unwrap_or_default()
-            .into(),
+        docs: docs(&root),
         headers: described_fields(&request["headers"])?,
-        vars: described_fields(&request["variables"])?,
+        vars: variables(&request["variables"])?,
         post_vars: actions::read(&request["actions"])?,
         auth_type,
         auth,
@@ -310,10 +355,10 @@ pub(super) fn request(text: &str) -> Result<Request> {
         let operator = scalar(&row["operator"], "")?;
         let expected = scalar(&row["value"], "")?;
         assertions.push(Field {
-            description: String::new(),
             name: scalar(&row["expression"], "")?,
             value: format!("{operator} {expected}").trim_end().into(),
             enabled: row["disabled"] != true,
+            ..Field::default()
         });
     }
     let body = if raw(&body_type) {
@@ -324,15 +369,27 @@ pub(super) fn request(text: &str) -> Result<Request> {
     let [pre_script, post_script, tests] = scripts(runtime)?;
     let (auth_type, auth) = auth(&http["auth"], "none")?;
     Ok(Request {
-        settings: Settings::read(|key| {
+        docs: docs(&root),
+        tags: tags(info),
+        settings: Settings::read(root["settings"].is_mapping(), |key| {
             // OpenCollection defaults encoding on inside a settings map.
+            // Like filestore: flags are `toBool(value, default)`, and only a
+            // YAML number or `inherit` is kept as the timeout (else 0).
             let settings = &root["settings"];
             let fallback = if key == "encodeUrl" && settings.is_mapping() {
                 "true"
             } else {
                 ""
             };
-            scalar(&settings[key], fallback)
+            Ok(match (&settings[key], key) {
+                (
+                    Value::Bool(b),
+                    "encodeUrl" | "followRedirects" | "forwardAuthorizationHeader",
+                ) => b.to_string(),
+                (Value::Number(n), "timeout" | "maxRedirects") => n.to_string(),
+                (Value::String(s), "timeout") if s == "inherit" => s.clone(),
+                _ => fallback.into(),
+            })
         })?,
         name: scalar(&info["name"], "")?,
         method,
@@ -349,7 +406,7 @@ pub(super) fn request(text: &str) -> Result<Request> {
         body,
         auth_type,
         auth,
-        vars: described_fields(&runtime["variables"])?,
+        vars: variables(&runtime["variables"])?,
         post_vars: actions::read(&runtime["actions"])?,
         pre_script,
         post_script,
@@ -360,18 +417,39 @@ pub(super) fn request(text: &str) -> Result<Request> {
 fn simple(row: &Value, keys: &[&str]) -> bool {
     row.as_mapping().is_some_and(|map| {
         map.iter().all(|(k, v)| {
-            k.as_str().is_some_and(|s| keys.contains(&s)) && !v.is_mapping() && !v.is_sequence()
+            k.as_str().is_some_and(|s| keys.contains(&s))
+                && ((!v.is_mapping() && !v.is_sequence()) || (k == "value" && typed_value(v)))
         })
     })
 }
 
 fn set_field(row: &mut Value, f: &Field) -> Result<()> {
-    let before = read_field(row)?;
+    let mut before = read_field(row)?;
+    before.data_type = data_type(row);
     if before.name != f.name {
-        if !simple(row, &["type", "name", "value", "disabled"]) {
+        if !simple(row, &["type", "name", "value", "disabled", "description"]) {
             return Err(Unsupported("renaming a field with metadata"));
         }
         row["name"] = f.name.clone().into();
+    }
+    if before.data_type != f.data_type {
+        let kind = stored_data_type(&f.data_type);
+        if kind != f.data_type && f.data_type != "string" {
+            return Err(Invalid("unknown variable data type"));
+        }
+        if kind.is_empty() {
+            // Bruno writes plain strings for the implicit string type.
+            if row["value"].is_mapping() {
+                row["value"] = f.value.clone().into();
+            }
+        } else if row["value"].is_mapping() {
+            row["value"]["type"] = kind.into();
+        } else {
+            let data = std::mem::take(&mut row["value"]);
+            row["value"] = Value::Mapping(Mapping::new());
+            row["value"]["type"] = kind.into();
+            row["value"]["data"] = data;
+        }
     }
     if before.value != f.value {
         if row["value"].is_mapping() {
@@ -409,7 +487,7 @@ fn set_fields(node: &mut Value, kind: Option<&str>, old: &[Field], new: &[Field]
                 }
                 rows.push(row);
             }
-            None if !simple(&row, &["type", "name", "value", "disabled"]) => {
+            None if !simple(&row, &["type", "name", "value", "disabled", "description"]) => {
                 return Err(Unsupported("deleting a field with metadata"))
             }
             None => {}
@@ -425,7 +503,13 @@ fn set_fields(node: &mut Value, kind: Option<&str>, old: &[Field], new: &[Field]
 fn new_field(f: &Field, kind: Option<&str>) -> Result<Value> {
     let mut row = Value::Mapping(Mapping::new());
     row["name"] = f.name.clone().into();
-    row["value"] = f.value.clone().into();
+    let kind_name = stored_data_type(&f.data_type);
+    if kind_name.is_empty() {
+        row["value"] = f.value.clone().into();
+    } else {
+        row["value"]["type"] = kind_name.into();
+        row["value"]["data"] = f.value.clone().into();
+    }
     if let Some(k) = kind {
         row["type"] = k.into();
     }
@@ -550,11 +634,17 @@ fn set_auth(http: &mut Value, old: &Request, new: &Request) -> Result<()> {
 fn update(root: &mut Value, old: &Request, new: &Request) -> Result<()> {
     let before = &old.settings;
     let after = &new.settings;
-    if before.encode_url != after.encode_url || (before != after && root["settings"].is_null()) {
+    let fresh = root["settings"].is_null();
+    if before.encode_url != after.encode_url || (before != after && fresh) {
         root["settings"]["encodeUrl"] = after.encode_url.into();
     }
-    if before.timeout_ms != after.timeout_ms {
-        root["settings"]["timeout"] = after.timeout_ms.into();
+    if before.timeout_ms != after.timeout_ms
+        || (before != after && after.timeout_ms.is_none() && fresh)
+    {
+        root["settings"]["timeout"] = match after.timeout_ms {
+            Some(ms) => ms.into(),
+            None => "inherit".into(),
+        };
     }
     if before.max_redirects != after.max_redirects {
         root["settings"]["maxRedirects"] = (after.max_redirects as u64).into();
@@ -567,6 +657,35 @@ fn update(root: &mut Value, old: &Request, new: &Request) -> Result<()> {
     }
     if old.name != new.name {
         root["info"]["name"] = new.name.clone().into();
+    }
+    if old.tags != new.tags {
+        if new.tags.is_empty() {
+            if let Some(info) = root["info"].as_mapping_mut() {
+                info.remove("tags");
+            }
+        } else {
+            root["info"]["tags"] =
+                Value::Sequence(new.tags.iter().map(|t| t.clone().into()).collect());
+        }
+    }
+    if old.docs != new.docs {
+        // The source patcher cannot delete text with a `#`, which it cannot
+        // tell from a comment. An empty string reads as no docs in Bruno too.
+        let removable = (root["docs"].is_string() || simple(&root["docs"], &["type", "content"]))
+            && !old.docs.contains('#');
+        let docs = &mut root["docs"];
+        if new.docs.is_empty() && removable {
+            if let Some(map) = root.as_mapping_mut() {
+                map.remove("docs");
+            }
+        } else if docs.is_mapping() {
+            if !docs["content"].is_null() && !docs["content"].is_string() {
+                return Err(Unsupported("non-text request documentation"));
+            }
+            docs["content"] = new.docs.clone().into();
+        } else {
+            *docs = new.docs.clone().into();
+        }
     }
     let kind = if new.body_type == "graphql" {
         "graphql"

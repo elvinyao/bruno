@@ -58,6 +58,17 @@ impl Patch<'_> {
         start..end
     }
 
+    /// The byte of the `:` before a scalar written on its block key's line,
+    /// as in `key: value` (not inside a flow collection).
+    fn block_value_start(&self, node: Node<'_>) -> Option<usize> {
+        let span = self.span(node);
+        let start = self.lines(node).start;
+        let before = &self.text[start..span.start];
+        let trimmed = before.trim_end();
+        (trimmed.ends_with(':') && !before.contains(['{', '[', '#']))
+            .then(|| start + trimmed.len() - 1)
+    }
+
     fn delete(&mut self, node: Node<'_>) -> Result<()> {
         let span = self.lines(node);
         if self.text[span.clone()].contains('#')
@@ -240,6 +251,44 @@ impl Patch<'_> {
             {
                 self.sequence(node, a, b)
             }
+            (a, Value::Mapping(map))
+                if !map.is_empty()
+                    && !a.is_mapping()
+                    && !a.is_sequence()
+                    && node.kind() != "block_scalar"
+                    && self.block_value_start(node).is_some() =>
+            {
+                // A plain value that becomes a `{type, data}` value: write it
+                // as a nested block, as Bruno's YAML writer does.
+                let colon = self.block_value_start(node).ok_or(UNSUPPORTED)?;
+                let span = self.span(node);
+                let line = &self.text[self.lines(node).start..colon];
+                let pad = " ".repeat(key_column(line) + 2);
+                let block = serde_yaml_ng::to_string(b).map_err(|_| UNSUPPORTED)?;
+                let mut out = String::new();
+                for row in block.lines() {
+                    out.push_str(self.nl);
+                    out.push_str(&pad);
+                    out.push_str(row);
+                }
+                self.edits.push((colon + 1..span.end, out));
+                Ok(())
+            }
+            (Value::Mapping(_), b)
+                if !b.is_mapping() && !b.is_sequence() && node.kind() == "block_mapping" =>
+            {
+                // A `{type, data}` block that becomes a plain value goes back
+                // onto the key's line.
+                let span = self.span(node);
+                let before = self.text[..span.start].trim_end();
+                let src = &self.text[span.clone()];
+                if !before.ends_with(':') || src.contains('#') {
+                    return Err(Unsupported("replacing YAML with comments"));
+                }
+                self.edits
+                    .push((before.len()..span.end, format!(" {}", flow(b)?)));
+                Ok(())
+            }
             _ => {
                 let span = self.span(node);
                 let src = &self.text[span.clone()];
@@ -270,6 +319,15 @@ impl Patch<'_> {
             }
         }
     }
+}
+
+/// The column where the key of a `key:` line starts, past any `- ` dashes.
+fn key_column(line: &str) -> usize {
+    let mut rest = line.trim_start_matches(' ');
+    while let Some(after) = rest.strip_prefix("- ") {
+        rest = after.trim_start_matches(' ');
+    }
+    line.len() - rest.len()
 }
 
 pub(super) fn render(

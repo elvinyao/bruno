@@ -62,6 +62,10 @@ pub struct Scopes {
     pub collection: BTreeMap<String, String>,
     pub folder: BTreeMap<String, String>,
     pub request: BTreeMap<String, String>,
+    /// `(scope, name)` of collection, folder and request variables whose
+    /// value is the JSON text of a typed (`@number`, `@boolean`, `@object`)
+    /// variable. Scripts read these as numbers, booleans and objects.
+    pub typed: std::collections::BTreeSet<(String, String)>,
     pub env_name: Option<String>,
     pub global_env_name: Option<String>,
     pub collection_name: Option<String>,

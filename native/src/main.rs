@@ -7,6 +7,7 @@ mod engine;
 mod fsops;
 mod graphql;
 mod grpc;
+mod markdown;
 mod network;
 mod oauth2;
 mod query;
@@ -17,6 +18,7 @@ mod sse;
 mod theme;
 mod toast;
 mod uploads;
+mod vartype;
 mod workspace;
 mod ws;
 

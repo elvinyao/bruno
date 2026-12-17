@@ -8,8 +8,10 @@ mod collection_settings;
 mod environment;
 mod oauth1;
 mod scope;
+pub mod unicode;
 mod yaml;
 
+pub use bru::valid_list_item;
 pub use collection_auth::CollectionAuth;
 pub use collection_settings::CollectionSettings;
 pub use environment::EnvironmentDocument;
@@ -61,6 +63,9 @@ pub struct Field {
     pub name: String,
     pub value: String,
     pub enabled: bool,
+    /// Bruno variable data type of pre-request variables: `number`, `boolean`
+    /// or `object`. Empty is the implicit `string` and is never written.
+    pub data_type: String,
 }
 
 impl Default for Field {
@@ -70,14 +75,27 @@ impl Default for Field {
             name: String::new(),
             value: String::new(),
             enabled: true,
+            data_type: String::new(),
         }
+    }
+}
+
+/// Data types that Bruno stores for variables, in its selector order.
+pub const DATA_TYPES: [&str; 4] = ["string", "number", "boolean", "object"];
+
+/// The stored form of a data type: `string` and unknown names are implicit.
+pub fn stored_data_type(name: &str) -> &str {
+    match name {
+        "number" | "boolean" | "object" => name,
+        _ => "",
     }
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Settings {
     pub encode_url: bool,
-    pub timeout_ms: u64,
+    /// None inherits the application timeout (`timeout: inherit`).
+    pub timeout_ms: Option<u64>,
     pub follow_redirects: bool,
     pub max_redirects: usize,
     pub forward_authorization: bool,
@@ -87,7 +105,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             encode_url: false,
-            timeout_ms: 0,
+            timeout_ms: None,
             follow_redirects: true,
             max_redirects: 5,
             forward_authorization: true,
@@ -96,7 +114,12 @@ impl Default for Settings {
 }
 
 impl Settings {
-    fn read(get: impl Fn(&str) -> Result<String>) -> Result<Self> {
+    /// `present` tells whether the file has a settings block. Bruno reads a
+    /// missing timeout inside one as 0 and a missing block as inherited.
+    /// Values are read as leniently as bru-lang: flags are `toBool`
+    /// (anything but `true` is false), the timeout is `parseInt` (NaN reads
+    /// as 0) and an unusable redirect limit keeps the default.
+    fn read(present: bool, get: impl Fn(&str) -> Result<String>) -> Result<Self> {
         let mut settings = Self::default();
         for (key, value) in [
             ("encodeUrl", &mut settings.encode_url),
@@ -108,25 +131,44 @@ impl Settings {
         ] {
             let text = get(key)?;
             if !text.is_empty() {
-                *value = text
-                    .parse()
-                    .map_err(|_| Invalid("expected a boolean request setting"))?;
+                *value = text == "true";
             }
         }
         let timeout = get("timeout")?;
-        if !timeout.is_empty() {
-            settings.timeout_ms = timeout
-                .parse()
-                .map_err(|_| Invalid("expected a timeout in milliseconds"))?;
+        if timeout == "inherit" {
+            settings.timeout_ms = None;
+        } else if let Some(ms) = parse_int(&timeout) {
+            settings.timeout_ms = Some(ms.max(0) as u64);
+        } else if present {
+            settings.timeout_ms = Some(0);
         }
         let redirects = get("maxRedirects")?;
-        if !redirects.is_empty() {
-            settings.max_redirects = redirects
-                .parse()
-                .map_err(|_| Invalid("expected a redirect limit"))?;
+        if let Ok(limit) = redirects.trim().parse::<f64>() {
+            if limit.is_finite() && limit >= 0.0 && !redirects.trim().is_empty() {
+                settings.max_redirects = limit.trunc() as usize;
+            }
         }
         Ok(settings)
     }
+}
+
+/// JavaScript `parseInt(text, 10)`: optional leading whitespace and sign,
+/// then the longest run of ASCII digits; None where JS gives NaN.
+pub fn parse_int(text: &str) -> Option<i64> {
+    let text = text.trim_start();
+    let (negative, digits) = match text.as_bytes().first() {
+        Some(b'-') => (true, &text[1..]),
+        Some(b'+') => (false, &text[1..]),
+        _ => (false, text),
+    };
+    let end = digits
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(digits.len());
+    if end == 0 {
+        return None;
+    }
+    let value = digits[..end].parse::<i64>().unwrap_or(i64::MAX);
+    Some(if negative { -value } else { value })
 }
 
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
@@ -188,6 +230,15 @@ pub struct Request {
     /// Literal pre-request values. Typed data is exposed as text.
     pub vars: Vec<Field>,
     pub post_vars: Vec<Field>,
+    /// Markdown documentation (`docs` block / OpenCollection `docs`).
+    pub docs: String,
+    /// Request tags (`meta.tags` / OpenCollection `info.tags`).
+    pub tags: Vec<String>,
+}
+
+/// The timeout text Bruno stores for a request setting.
+fn timeout_text(timeout: Option<u64>) -> String {
+    timeout.map_or_else(|| "inherit".into(), |ms| ms.to_string())
 }
 
 impl Default for Request {
@@ -214,6 +265,8 @@ impl Default for Request {
             pre_script: String::new(),
             post_script: String::new(),
             tests: String::new(),
+            docs: String::new(),
+            tags: vec![],
         }
     }
 }

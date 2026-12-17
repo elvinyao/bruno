@@ -15,6 +15,7 @@ fn fixtures() -> &'static Path {
 }
 fn field(name: &str, value: &str) -> Field {
     Field {
+        data_type: String::new(),
         description: String::new(),
         name: name.into(),
         value: value.into(),
@@ -43,7 +44,7 @@ fn edit_http_settings_preserves_other_keys_and_roundtrips() {
         let (_dir, mut d) = doc(name, input);
         d.request.settings = Settings {
             encode_url: d.request.settings.encode_url,
-            timeout_ms: 1250,
+            timeout_ms: Some(1250),
             follow_redirects: false,
             max_redirects: 2,
             forward_authorization: false,
@@ -326,9 +327,13 @@ fn bru_source_spans_preserve_examples_decorators_and_unknowns() {
     d.request.post_script = "if (x) {\n  log('}');\n}\n".into();
     let out = save(&mut d);
     assert!(out.contains(BRU.split_once("example {").unwrap().1));
+    // A deleted row takes its description annotation with it.
     d.request.headers.remove(0);
-    assert!(matches!(d.save(), Err(Error::Unsupported(_))));
-    assert_eq!(fs::read_to_string(d.path()).unwrap(), out);
+    let removed = save(&mut d);
+    assert_eq!(
+        removed,
+        out.replace("  @description(\"a: b\")\n  ~X-A: first\n", "")
+    );
 }
 
 #[test]
@@ -408,7 +413,13 @@ runtime:
 #[test]
 fn yaml_typed_values_nested_changes_and_scope_chain() {
     let (_dir, mut d) = doc("types.yml", TYPED);
-    assert_eq!(d.request.vars[1], field("req_num", "42"));
+    assert_eq!(
+        d.request.vars[1],
+        Field {
+            data_type: "number".into(),
+            ..field("req_num", "42")
+        }
+    );
     d.request.vars[1].value = "43".into();
     d.request.body = "{\n  \"x\": 5\n}".into();
     d.request.headers[1].enabled = false;
@@ -421,8 +432,12 @@ fn yaml_typed_values_nested_changes_and_scope_chain() {
     )
     .unwrap();
     assert_eq!(scopes.len(), 2);
-    assert_eq!(scopes[0].vars[1], field("coll_num", "100"));
-    assert_eq!(scopes[1].vars[1], field("fold_num", "200"));
+    let number = |name, value| Field {
+        data_type: "number".into(),
+        ..field(name, value)
+    };
+    assert_eq!(scopes[0].vars[1], number("coll_num", "100"));
+    assert_eq!(scopes[1].vars[1], number("fold_num", "200"));
 }
 
 #[test]

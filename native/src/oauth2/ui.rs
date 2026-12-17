@@ -211,6 +211,7 @@ impl Panel {
 
 fn field(key: &str, value: &str) -> Field {
     Field {
+        data_type: String::new(),
         description: String::new(),
         name: key.into(),
         value: value.into(),
@@ -249,14 +250,16 @@ fn input(
     let mut text = value(fields, key, default).to_owned();
     ui.label(label);
     let changed = if options.is_empty() {
-        let mask = matches!(key, "client_secret" | "password") && !text.starts_with("{{");
-        ui.add(
-            TextEdit::singleline(&mut text)
-                .desired_width(340.)
-                .hint_text("Value or {{variable}}")
-                .password(mask),
-        )
-        .changed()
+        if matches!(key, "client_secret" | "password") {
+            crate::theme::secret_edit(ui, key, &mut text, "Value or {{variable}}", 340.).changed()
+        } else {
+            ui.add(
+                TextEdit::singleline(&mut text)
+                    .desired_width(340.)
+                    .hint_text("Value or {{variable}}"),
+            )
+            .changed()
+        }
     } else {
         let mut changed = false;
         ComboBox::from_id_salt(key)

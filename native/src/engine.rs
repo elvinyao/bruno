@@ -143,6 +143,33 @@ fn variables(state: &State) -> BTreeMap<String, String> {
     .collect()
 }
 
+/// Load enabled variables into one read-only scope, converting typed values
+/// as Bruno does at request time and recording which ones are typed.
+fn load_vars(state: &mut State, scope: &str, fields: &[Field]) {
+    let values = match scope {
+        "collection" => &mut state.scopes.collection,
+        "folder" => &mut state.scopes.folder,
+        _ => &mut state.scopes.request,
+    };
+    let typed = &mut state.scopes.typed;
+    for field in fields
+        .iter()
+        .filter(|x| x.enabled && !x.name.trim().is_empty())
+    {
+        let key = (scope.to_owned(), field.name.clone());
+        match crate::vartype::runtime_text(&field.value, &field.data_type) {
+            Some(text) => {
+                values.insert(field.name.clone(), text);
+                typed.insert(key);
+            }
+            None => {
+                values.insert(field.name.clone(), field.value.clone());
+                typed.remove(&key);
+            }
+        }
+    }
+}
+
 fn pairs(fields: &[Field]) -> Vec<(String, String)> {
     fields
         .iter()
@@ -366,10 +393,17 @@ impl Engine {
     }
 }
 
+/// The timeout an inheriting request uses. Bruno takes it from Preferences >
+/// General, whose default of 0 disables the timeout; Bruno Native has no such
+/// preference yet.
+pub const INHERITED_TIMEOUT_MS: u64 = 0;
+
 fn transport(req: &Request) -> bruno_http::Request {
     bruno_http::Request {
         encode_url: req.settings.encode_url,
-        timeout: std::time::Duration::from_millis(req.settings.timeout_ms),
+        timeout: std::time::Duration::from_millis(
+            req.settings.timeout_ms.unwrap_or(INHERITED_TIMEOUT_MS),
+        ),
         max_redirects: if req.settings.follow_redirects {
             req.settings.max_redirects
         } else {
@@ -566,13 +600,13 @@ fn load_scopes(
     for (index, scope) in scopes.iter().enumerate() {
         overlay_headers(&mut state.headers, &scope.headers);
         if index == 0 && collection_layer {
-            state.scopes.collection.extend(pairs(&scope.vars));
+            load_vars(state, "collection", &scope.vars);
         } else {
-            state.scopes.folder.extend(pairs(&scope.vars));
+            load_vars(state, "folder", &scope.vars);
         }
     }
     overlay_headers(&mut state.headers, &req.headers);
-    state.scopes.request.extend(pairs(&req.vars));
+    load_vars(state, "request", &req.vars);
     if !req.settings.encode_url {
         state.url = substitute_path(&state.url, &req.path_params, None);
     }
@@ -624,6 +658,34 @@ mod tests {
     use std::fs;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::TcpListener;
+
+    #[test]
+    fn typed_variables_convert_at_request_time() {
+        let mut state = State::default();
+        let row = |name: &str, value: &str, kind: &str| Field {
+            name: name.into(),
+            value: value.into(),
+            data_type: kind.into(),
+            ..Field::default()
+        };
+        load_vars(
+            &mut state,
+            "request",
+            &[
+                row("port", " 0x1F ", "number"),
+                row("flag", "yes", "boolean"),
+                row("body", "{ \"a\": [1, 2] }", "object"),
+                row("plain", "42", ""),
+            ],
+        );
+        let request = &state.scopes.request;
+        assert_eq!(request["port"], "31");
+        assert_eq!(request["flag"], "yes");
+        assert_eq!(request["body"], "{\"a\":[1,2]}");
+        assert_eq!(request["plain"], "42");
+        let typed: Vec<_> = state.scopes.typed.iter().map(|(_, n)| n.as_str()).collect();
+        assert_eq!(typed, ["body", "port"]);
+    }
 
     #[test]
     fn commonjs_loads_collection_helpers_and_pure_js_packages_only_when_enabled() -> Result<()> {
@@ -753,18 +815,21 @@ mod tests {
                 .into(),
             assertions: vec![
                 Field {
+                    data_type: String::new(),
                     description: String::new(),
                     name: "res.status".into(),
                     value: "eq 200".into(),
                     enabled: true,
                 },
                 Field {
+                    data_type: String::new(),
                     description: String::new(),
                     name: "res.body.id".into(),
                     value: "eq 7".into(),
                     enabled: true,
                 },
                 Field {
+                    data_type: String::new(),
                     description: String::new(),
                     name: "res.status".into(),
                     value: "eq 500".into(),
@@ -811,6 +876,7 @@ mod tests {
         for format in ["bru", "yml"] {
             let path = dir.path().join(format!("form.{format}"));
             let field = Field {
+                data_type: String::new(),
                 description: String::new(),
                 name: "tag".into(),
                 value: "one".into(),

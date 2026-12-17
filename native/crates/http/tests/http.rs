@@ -286,6 +286,7 @@ async fn temporary_redirect_replays_body_but_drops_credentials_on_origin_change(
             ("Cookie".into(), "custom=yes".into()),
             ("Authorization".into(), "test".into()),
         ],
+        forward_authorization: false,
         ..get(&src)
     };
     Client::new().execute(req).await.unwrap();
@@ -300,7 +301,7 @@ async fn temporary_redirect_replays_body_but_drops_credentials_on_origin_change(
 }
 
 #[tokio::test]
-async fn authorization_forwarding_can_be_disabled_on_same_origin() {
+async fn same_origin_redirects_keep_authorization_even_when_forwarding_is_off() {
     let (base, task) = server(vec![reply("302 Found", "Location: /next\r\n", b""), ok()]).await;
     let mut req = get(&base);
     req.auth = Auth::Bearer("example".into());
@@ -309,7 +310,37 @@ async fn authorization_forwarding_can_be_disabled_on_same_origin() {
     assert_eq!(Client::new().execute(req).await.unwrap().status, 200);
     let sent = task.await.unwrap();
     assert_eq!(sent[0].values("authorization"), ["Bearer example"]);
-    assert!(sent[1].values("authorization").is_empty());
+    assert_eq!(sent[1].values("authorization"), ["Bearer example"]);
+}
+
+#[tokio::test]
+async fn cross_origin_redirects_forward_authorization_by_default() {
+    let (dst, target) = server(vec![ok()]).await;
+    let (src, source) = server(vec![reply(
+        "302 Found",
+        &format!("Location: {dst}/new\r\n"),
+        b"",
+    )])
+    .await;
+    let req = Request {
+        auth: Auth::Basic {
+            username: "user".into(),
+            password: "pass".into(),
+        },
+        headers: vec![
+            ("Proxy-Authorization".into(), "Basic proxy".into()),
+            ("X-Private".into(), "secret".into()),
+        ],
+        ..get(&src)
+    };
+    assert!(req.forward_authorization);
+    Client::new().execute(req).await.unwrap();
+    source.await.unwrap();
+    let second = target.await.unwrap();
+    assert_eq!(second[0].values("authorization"), ["Basic dXNlcjpwYXNz"]);
+    assert_eq!(second[0].values("proxy-authorization"), ["Basic proxy"]);
+    // Other custom headers still stay with their origin.
+    assert!(second[0].values("x-private").is_empty());
 }
 
 #[tokio::test]

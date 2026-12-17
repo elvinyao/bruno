@@ -43,6 +43,7 @@ pub fn from_url(req: &mut Request) {
     {
         let (name, value) = part.split_once('=').unwrap_or((part, ""));
         rows.push(Field {
+            data_type: String::new(),
             description: String::new(),
             name: name.into(),
             value: value.into(),

@@ -234,6 +234,7 @@ pub fn read_dotenv(path: &Path) -> Result<Vec<Field>> {
             f.value = value;
         } else {
             fields.push(Field {
+                data_type: String::new(),
                 description: String::new(),
                 name: key.into(),
                 value,

@@ -48,9 +48,13 @@
   const vars = new Map(Object.entries(state.vars));
   const env = new Map(Object.entries(state.env));
   const globalEnv = new Map(Object.entries(state.scopes.global_env));
-  const collection = new Map(Object.entries(state.scopes.collection));
-  const folder = new Map(Object.entries(state.scopes.folder));
-  const request = new Map(Object.entries(state.scopes.request));
+  // Typed variables arrive as JSON text and read back as typed values.
+  const typed = new Set(state.scopes.typed.map(([scope, name]) => scope + "\u0000" + name));
+  const scopeMap = scope => new Map(Object.entries(state.scopes[scope]).map(([key, value]) =>
+    [key, typed.has(scope + "\u0000" + key) ? parse(value) : value]));
+  const collection = scopeMap("collection");
+  const folder = scopeMap("folder");
+  const request = scopeMap("request");
   const scopes = [vars, request, folder, env, collection, globalEnv];
 
   function interpolate(value, depth = 0) {

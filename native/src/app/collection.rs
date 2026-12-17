@@ -223,16 +223,5 @@ fn info(ui: &mut Ui, icon: Icon, color: Color32, label: &str, content: impl FnOn
 }
 
 fn documentation(ui: &mut Ui, docs: &str) {
-    for line in docs.lines() {
-        if line.starts_with("# ") || line.starts_with("## ") {
-            ui.label(RichText::new(line.trim_start_matches('#').trim_start()).font(bold(18.)));
-            ui.separator();
-        } else if let Some(item) = line.strip_prefix("- ") {
-            ui.label(format!("•  {item}"));
-        } else if line.is_empty() {
-            ui.add_space(6.);
-        } else {
-            ui.label(line);
-        }
-    }
+    crate::markdown::view(ui, docs);
 }

@@ -21,6 +21,7 @@ use tokio_tungstenite::{
 
 fn field(name: &str, value: &str) -> Field {
     Field {
+        data_type: String::new(),
         description: String::new(),
         name: name.into(),
         value: value.into(),

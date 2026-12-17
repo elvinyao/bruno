@@ -266,3 +266,33 @@ fn modules_are_closed_bounded_and_per_run() {
     assert!(run(&mut state, "bru.setVar('x',1); require('fs')").is_err());
     assert!(state.vars.is_empty());
 }
+
+#[test]
+fn typed_scope_variables_read_back_as_typed_values() {
+    let mut state = State::default();
+    for (scope, name, value) in [
+        ("request", "count", "42"),
+        ("request", "flag", "true"),
+        ("folder", "config", "{\"a\":[1,2]}"),
+    ] {
+        let map = if scope == "request" {
+            &mut state.scopes.request
+        } else {
+            &mut state.scopes.folder
+        };
+        map.insert(name.into(), value.into());
+        state.scopes.typed.insert((scope.into(), name.into()));
+    }
+    state.scopes.request.insert("text".into(), "42".into());
+    run(
+        &mut state,
+        r#"
+        expect(bru.getRequestVar("count")).to.equal(42);
+        expect(bru.getRequestVar("flag")).to.equal(true);
+        expect(bru.getRequestVar("text")).to.equal("42");
+        expect(bru.getFolderVar("config")).to.eql({a: [1, 2]});
+        expect(bru.interpolate("{{count}}-{{config}}")).to.equal('42-{"a":[1,2]}');
+    "#,
+    )
+    .unwrap();
+}

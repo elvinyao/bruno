@@ -13,14 +13,14 @@
 | 分区 | 文件 | 行数 | 已有 | 部分 | 缺失 |
 |---|---|---|---|---|---|
 | 外壳、侧栏、菜单、快捷键 | [checklist/01-shell-sidebar.md](checklist/01-shell-sidebar.md) | 228 | 45 | 44 | 139 |
-| HTTP 请求编辑 | [checklist/02-http-request.md](checklist/02-http-request.md) | 162 | 38 | 55 | 69 |
+| HTTP 请求编辑 | [checklist/02-http-request.md](checklist/02-http-request.md) | 162 | 49 | 51 | 62 |
 | GraphQL / gRPC / WebSocket / SSE | [checklist/03-protocols.md](checklist/03-protocols.md) | 213 | 51 | 71 | 91 |
 | 响应面板、Runner、Devtools、Cookies | [checklist/04-response-runner.md](checklist/04-response-runner.md) | 212 | 1 | 55 | 156 |
 | 环境、变量、.env | [checklist/05-environments.md](checklist/05-environments.md) | 180 | 29 | 54 | 97 |
 | 集合设置、文件夹设置、偏好设置 | [checklist/06-settings.md](checklist/06-settings.md) | 254 | 39 | 69 | 146 |
 | Git | [checklist/07-git.md](checklist/07-git.md) | 151 | 32 | 53 | 66 |
 | 其他（导入导出、API Spec、Mock、AI 等） | [checklist/08-misc.md](checklist/08-misc.md) | 340 | 4 | 30 | 306 |
-| **合计** | | **1740** | **239** | **431** | **1070** |
+| **合计** | | **1740** | **250** | **427** | **1063** |
 
 各分区文件末尾的 Notes 记录了 egui 难点和需要取舍的地方。
 
@@ -44,8 +44,8 @@
 |---|---|---|---|
 | B0 | 清单与计划 | 本文件 + checklist/ | 完成 |
 | B1 | 侧栏与标签页操作 | 公共 toast；侧栏集合/文件夹/请求右键菜单（New Request、New Folder、Clone、Rename、Delete、Show in Folder、Run、Settings、Copy path 等）及对应弹窗；请求标签右键菜单（Close、Close Others、Close to the Left/Right、Close Saved、Close All）；补齐 TRACE / CONNECT 方法 | 完成 |
-| B2 | 请求数据模型补齐 | Docs 页签（Markdown 编辑/预览）、Tags、变量 dataType、请求 Settings 余项 | 进行中 |
-| B3 | 响应面板 | 格式/预览模式切换、JSON 美化、Headers/Timeline、保存/下载/清空、大响应提示、响应过滤 | 待做 |
+| B2 | 请求数据模型补齐 | Docs 页签（Markdown 编辑/预览）、Tags、变量 dataType、请求 Settings 余项 | 完成 |
+| B3 | 响应面板 | 格式/预览模式切换、JSON 美化、Headers/Timeline、保存/下载/清空、大响应提示、响应过滤 | 进行中 |
 | B4 | 环境 | 改名、复制、颜色、Secret、导入/导出、全局环境 | 待做 |
 | B5 | 集合设置 / 文件夹设置 | FolderSettings 全部页签、集合设置余项、Presets、Protobuf | 待做 |
 | B6 | Runner 页面 | 页面形态、delay、tags 过滤、结果筛选、Run Again、Reset、详情面板 | 待做 |
@@ -69,6 +69,7 @@
 | D5 | Rust 独有的安全/确认设计（上传文件授权、OAuth2 Review、Git 额外确认、子目录集合禁止 push 等） | 保留，不为对齐而删除 |
 | D6 | Rust 遇到失败就停止 Runner，JS 默认跑完 | 对齐 JS |
 | D8 | 有未保存改动时关闭标签：JS 静默保存，Rust 弹确认 | 保留 Rust 的确认（同 D5） |
+| D9 | 跨源重定向：JS 只去掉 Authorization 等认证头，Rust 去掉全部自定义头（如 X-Api-Key） | 保留 Rust 的做法 |
 | D7 | 代理/证书密码写入集合文件（JS 写明文到 bruno.json） | 保持 Rust 的本机覆盖做法 |
 
 ## 进度记录
@@ -76,4 +77,5 @@
 | 日期 | 批次 | 提交 | 完成条目 | 测试 |
 |---|---|---|---|---|
 | 2026-12-16 | B0 | 4d985b3 | 清单 1740 项 | 基线 `cargo test --workspace` 全部通过 |
-| 2026-12-17 | B1 | （本提交） | 41 项：侧栏右键菜单与弹窗、标签右键菜单、未保存确认、toast、Cmd+Shift+W/T、TRACE/CONNECT | 350 通过、0 失败、2 忽略；clippy 0 警告；QA 新增 73 个测试，评审 11 条意见已全部处理 |
+| 2026-12-17 | B1 | 21a00bb | 41 项：侧栏右键菜单与弹窗、标签右键菜单、未保存确认、toast、Cmd+Shift+W/T、TRACE/CONNECT | 350 通过、0 失败、2 忽略；clippy 0 警告；QA 新增 73 个测试，评审 11 条意见已全部处理 |
+| 2026-12-17 | B2 | （本提交） | 11 项改为已有、4 项部分：Docs 页签与 Markdown 预览、子标签计数/圆点、Tags、变量类型与排序、Expr 列、Forward Authorization on Redirect、可继承超时、Path 参数只读、密值显隐；.bru/.yml 读写 docs、tags、dataType | 441 通过、0 失败、3 忽略；clippy 0 警告；QA 新增 64 个测试，评审 7 条、QA 12 条意见处理完（D9 保留） |

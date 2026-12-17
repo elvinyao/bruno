@@ -78,15 +78,22 @@ fn edit(ui: &mut Ui, name: &str, value: &mut String) -> bool {
             let mask = matches!(
                 name,
                 "consumerSecret" | "accessToken" | "accessTokenSecret" | "privateKey" | "verifier"
-            ) && !value.starts_with("{{")
-                && !(name == "privateKey" && value.starts_with("@file("));
-            let input = if name == "privateKey" {
-                TextEdit::multiline(value).desired_rows(2)
+            ) && !(name == "privateKey"
+                && (value.starts_with("{{") || value.starts_with("@file(")));
+            if name == "privateKey" {
+                let input = TextEdit::multiline(value).desired_rows(2);
+                ui.add(input.hint_text(hint).password(mask).desired_width(350.))
+                    .changed()
+            } else if mask {
+                crate::theme::secret_edit(ui, name, value, hint, 350.).changed()
             } else {
-                TextEdit::singleline(value)
-            };
-            ui.add(input.hint_text(hint).password(mask).desired_width(350.))
+                ui.add(
+                    TextEdit::singleline(value)
+                        .hint_text(hint)
+                        .desired_width(350.),
+                )
                 .changed()
+            }
         }
     }
 }

@@ -10,6 +10,7 @@ fn request(base: &str, grant: &str, extra: &[(&str, &str)]) -> Request {
     .into_iter()
     .chain(extra.iter().copied())
     .map(|(name, value)| Field {
+        data_type: String::new(),
         description: String::new(),
         name: name.into(),
         value: value.into(),
@@ -175,7 +176,7 @@ async fn send_timeout_includes_the_token_exchange() -> Result<()> {
     let base = format!("http://{}", listener.local_addr()?);
     let engine = Engine::new()?;
     let mut req = request(&base, "client_credentials", &[]);
-    req.settings.timeout_ms = 50;
+    req.settings.timeout_ms = Some(50);
     let account = engine.review_oauth(&req, None, None, Selection::default())?;
     // Leave the token endpoint connected without returning a response.
     let result = timeout(

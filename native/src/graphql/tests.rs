@@ -77,6 +77,7 @@ async fn graphql_post_runs_scripts_and_assertions() -> Result<()> {
     });"#
         .into();
     req.assertions.push(Field {
+        data_type: String::new(),
         description: String::new(),
         name: "res.body.data.person.name".into(),
         value: "eq Ann".into(),
@@ -191,6 +192,7 @@ async fn graphql_introspection_shares_auth_but_skips_scripts() -> Result<()> {
     req.pre_script = "throw new Error('should not run')".into();
     req.auth_type = "bearer".into();
     req.auth.push(Field {
+        data_type: String::new(),
         description: String::new(),
         name: "token".into(),
         value: "synthetic".into(),
@@ -226,6 +228,7 @@ async fn subscription_negotiates_sse_and_streams_the_selected_operation() -> Res
     req.graphql.query = "query One { a } subscription Two { a }".into();
     req.graphql.variables.clear();
     req.headers.push(Field {
+        data_type: String::new(),
         description: String::new(),
         name: "accept".into(),
         value: "application/json".into(),
@@ -277,6 +280,7 @@ async fn subscription_websocket_negotiates_both_protocols_and_streams_before_com
         req.tests = "test('data',()=>expect(res.getBody()[0].data.record).to.equal(7))".into();
         if protocol == "graphql-ws" {
             req.headers.push(Field {
+                data_type: String::new(),
                 description: String::new(),
                 name: "Sec-WebSocket-Protocol".into(),
                 value: protocol.into(),

@@ -110,18 +110,55 @@ pub fn primary(ui: &mut Ui, label: &str) -> Response {
     )
 }
 
+/// A request sub-tab indicator, as Bruno's tab labels show them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mark {
+    None,
+    /// A superscript count of enabled rows.
+    Count(usize),
+    /// A status dot for a panel with content.
+    Dot,
+}
+
 pub fn tab(ui: &mut Ui, title: &str, selected: bool) -> Response {
-    let text = ui.painter().layout_no_wrap(
-        title.into(),
-        FontId::proportional(12.),
-        if selected { INK } else { MUTED },
-    );
-    let (rect, response) = ui.allocate_exact_size(vec2(text.size().x, 32.), Sense::click());
+    tab_marked(ui, title, selected, Mark::None)
+}
+
+pub fn tab_marked(ui: &mut Ui, title: &str, selected: bool, mark: Mark) -> Response {
+    let color = if selected { INK } else { MUTED };
+    let text = ui
+        .painter()
+        .layout_no_wrap(title.into(), FontId::proportional(12.), color);
+    let count = match mark {
+        Mark::Count(n) => Some(ui.painter().layout_no_wrap(
+            n.to_string(),
+            bold(9.),
+            color.gamma_multiply(0.9),
+        )),
+        _ => None,
+    };
+    let extra = match (&count, mark) {
+        (Some(galley), _) => galley.size().x + 2.,
+        (None, Mark::Dot) => 7.,
+        _ => 0.,
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(text.size().x + extra, 32.), Sense::click());
     if response.hovered() {
         ui.painter().rect_filled(rect, 4, LIFT);
     }
-    ui.painter()
-        .galley(rect.center() - text.size() / 2., text, INK);
+    let origin = pos2(rect.left(), rect.center().y - text.size().y / 2.);
+    let title_end = origin.x + text.size().x;
+    ui.painter().galley(origin, text, INK);
+    if let Some(galley) = count {
+        ui.painter()
+            .galley(pos2(title_end + 2., origin.y - 3.), galley, INK);
+    } else if mark == Mark::Dot {
+        ui.painter().circle_filled(
+            pos2(title_end + 4., origin.y + 2.),
+            2.2,
+            color.gamma_multiply(0.8),
+        );
+    }
     if selected {
         ui.painter().line_segment(
             [rect.left_bottom(), rect.right_bottom()],
@@ -208,4 +245,87 @@ pub fn rule(ui: &Ui, rect: Rect) {
 
 pub fn section(ui: &mut Ui, title: &str) {
     ui.label(egui::RichText::new(title).color(MUTED).size(11.).strong());
+}
+
+/// Bruno's InfoTip: an info-circle icon whose tooltip explains a field.
+pub fn info_tip(ui: &mut Ui, text: &str) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(16., 16.), Sense::hover());
+    let color = if response.hovered() { INK } else { MUTED };
+    let center = rect.center();
+    ui.painter()
+        .circle_stroke(center, 6., Stroke::new(1.2_f32, color));
+    ui.painter().text(
+        center + vec2(0., 0.5),
+        Align2::CENTER_CENTER,
+        "i",
+        bold(9.),
+        color,
+    );
+    response.on_hover_text(text)
+}
+
+/// The eye (shown) and eye-off (masked) icons of Bruno's secret toggle.
+pub fn paint_eye(ui: &Ui, center: Pos2, size: f32, color: Color32, open: bool) {
+    let stroke = Stroke::new(1.4_f32, color);
+    let half = size * 0.45;
+    let lift = size * 0.42;
+    for dy in [-lift, lift] {
+        ui.painter()
+            .add(epaint::QuadraticBezierShape::from_points_stroke(
+                [
+                    center - vec2(half, 0.),
+                    center + vec2(0., dy),
+                    center + vec2(half, 0.),
+                ],
+                false,
+                Color32::TRANSPARENT,
+                stroke,
+            ));
+    }
+    ui.painter().circle_stroke(center, size * 0.13, stroke);
+    if !open {
+        let reach = size * 0.4;
+        ui.painter().line_segment(
+            [center - vec2(reach, reach), center + vec2(reach, reach)],
+            stroke,
+        );
+    }
+}
+
+/// A single-line secret input that starts masked, with Bruno's eye button
+/// to show or hide the value. `id` names the field within the surrounding
+/// ui, whose id already carries the tab or document being edited, so each
+/// field instance keeps its own shown state and text cursor.
+pub fn secret_edit(
+    ui: &mut Ui,
+    id: impl std::hash::Hash,
+    value: &mut String,
+    hint: &str,
+    width: f32,
+) -> Response {
+    let id = ui.id().with(("secret", id));
+    let mut shown = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    let response = ui
+        .horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.;
+            let response = ui.add(
+                TextEdit::singleline(value)
+                    .id(id.with("input"))
+                    .password(!shown)
+                    .hint_text(hint)
+                    .desired_width((width - 26.).max(60.)),
+            );
+            let (rect, eye) = ui.allocate_exact_size(vec2(24., 22.), Sense::click());
+            let color = if eye.hovered() { INK } else { MUTED };
+            paint_eye(ui, rect.center(), 16., color, shown);
+            let tip = if shown { "Hide secret" } else { "Show secret" };
+            eye.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), tip));
+            if eye.on_hover_text(tip).clicked() {
+                shown = !shown;
+            }
+            response
+        })
+        .inner;
+    ui.data_mut(|d| d.insert_temp(id, shown));
+    response
 }

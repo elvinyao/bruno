@@ -418,6 +418,7 @@ fn auth_panel(ui: &mut Ui, req: &mut Request) {
         for &name in document::auth_keys(&req.auth_type) {
             ui.label(name);
             let mut missing = Field {
+                data_type: String::new(),
                 description: String::new(),
                 name: name.into(),
                 value: String::new(),
@@ -447,12 +448,21 @@ fn auth_panel(ui: &mut Ui, req: &mut Request) {
                     }
                 });
             } else {
-                ui.add(
-                    TextEdit::singleline(&mut field.value)
-                        .password(matches!(name, "password" | "token" | "value"))
-                        .hint_text("Value or {{variable}}")
-                        .desired_width(350.),
-                );
+                if matches!(name, "password" | "token" | "value") {
+                    crate::theme::secret_edit(
+                        ui,
+                        ("ws-auth", name),
+                        &mut field.value,
+                        "Value or {{variable}}",
+                        350.,
+                    );
+                } else {
+                    ui.add(
+                        TextEdit::singleline(&mut field.value)
+                            .hint_text("Value or {{variable}}")
+                            .desired_width(350.),
+                    );
+                }
             }
             if !missing.value.is_empty() {
                 req.auth.push(missing);

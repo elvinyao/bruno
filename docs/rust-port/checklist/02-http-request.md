@@ -61,19 +61,19 @@ JS 来源路径相对于 `packages/bruno-app/src/components/`（`ui/`、`provide
 | RQ-055 | `Generate Code` 按钮（代码图标，空 URL 时 toast "URL is required"） | RequestPane/QueryUrl/index.js | 打开生成代码弹窗 | 缺失 | — |
 | RQ-056 | 保存按钮（软盘图标，tooltip "Save (Ctrl + S)"，有改动时变色） | RequestPane/QueryUrl/index.js | 有改动才可保存 | 部分 | editor.rs `Icon::DeviceFloppy` "Save request"；无变色、tooltip 无快捷键 |
 | RQ-057 | `Send` / `Cancel` 按钮 | RequestPane/SendButton | 运行中显示 Cancel（本 fork 中 HTTP 的 cancel 处理为空函数） | 已有 | editor.rs `primary(... "Send"/"Cancel")`，Rust Cancel 会真正中止任务 |
-| RQ-058 | 请求子标签：`Params` `Body` `Headers` `Auth` `Vars` `Script` `Assert` `Tests` `Docs` `App` `Settings` | RequestPane/HttpRequestPane/index.js `TAB_CONFIG` | 切换请求编辑面板，按请求标签记忆 | 部分 | editor.rs `editor()`：缺 Docs、App；GraphQL 时 Body 改名 "GraphQL" |
-| RQ-059 | 子标签指示：Params/Headers/Vars/Assert 启用数上标；Body/Auth/Script/Tests/Docs/App/Settings 圆点；脚本/测试错误红点 | HttpRequestPane `indicators` + StatusDot | 一眼看出哪些面板有内容 | 缺失 | — |
+| RQ-058 | 请求子标签：`Params` `Body` `Headers` `Auth` `Vars` `Script` `Assert` `Tests` `Docs` `App` `Settings` | RequestPane/HttpRequestPane/index.js `TAB_CONFIG` | 切换请求编辑面板，按请求标签记忆 | 部分 | B2：editor.rs `editor()` 新增 Docs；App 标签（RQ-134）不在范围；GraphQL 时 Body 改名 "GraphQL" |
+| RQ-059 | 子标签指示：Params/Headers/Vars/Assert 启用数上标；Body/Auth/Script/Tests/Docs/App/Settings 圆点；脚本/测试错误红点 | HttpRequestPane `indicators` + StatusDot | 一眼看出哪些面板有内容 | 部分 | B2：editor/logic.rs `mark()` + theme.rs `tab_marked()`：计数上标与圆点同 JS；Auth 继承时按集合/文件夹解析；无脚本/测试错误红点 |
 | RQ-060 | 子标签溢出 `>>` 菜单（ResponsiveTabs，测量宽度，激活项换入可见区） | ui/ResponsiveTabs | 窄宽度下多余标签进入下拉 | 部分 | editor.rs 按固定阈值显示 9/6/4 个 + ChevronsRight 菜单，激活溢出项以文字提示 |
 | RQ-061 | Params：`Query` 表（Name / Value / Description，Value 为多行编辑器带变量补全） | RequestPane/QueryParams | 编辑查询参数 | 部分 | editor.rs `table()` 单行纯文本，Description 有 |
 | RQ-062 | Params：`Bulk Edit` ↔ `Key/Value Edit` 切换 | QueryParams + BulkEditor | 原位切换为文本编辑，`name:value` 每行，`//` 前缀=禁用 | 部分 | editor.rs `bulk()`：弹窗+`Apply`/`Cancel`，只编辑启用行（禁用行保留不显示），无 `//` 语法 |
-| RQ-063 | Params：`Path` 标题 + InfoTip（说明 `:name` 用法） | QueryParams | 解释路径变量 | 部分 | editor.rs：Path 标题/空时可折叠，无 InfoTip |
-| RQ-064 | Params：Path 表（名称只读，无勾选/删除/新增行） | QueryParams `pathColumns` | 只能填值 | 部分 | Rust Path 表名称可编辑、可勾选/删除/新增 |
+| RQ-063 | Params：`Path` 标题 + InfoTip（说明 `:name` 用法） | QueryParams | 解释路径变量 | 已有 | B2：editor.rs Path 标题 + `info_tip`（JS 文案） |
+| RQ-064 | Params：Path 表（名称只读，无勾选/删除/新增行） | QueryParams `pathColumns` | 只能填值 | 已有 | B2：`Columns.fixed`：名称只读，无勾选/删除/新增行；无路径参数时仅显示标题 |
 | RQ-065 | 表格：启用勾选框 | EditableTable | 每行启用/禁用 | 已有 | editor.rs `table()` Checkbox |
 | RQ-066 | 表格：删除行（垃圾桶） | EditableTable | 删除该行 | 已有 | editor.rs Trash 图标 "Remove row" |
 | RQ-067 | 表格：末尾空行自动新增 | EditableTable `createEmptyRow` | 在空行输入即新增 | 已有 | editor.rs `blank` 行 |
 | RQ-068 | 表格：拖拽排序（grip 手柄） | EditableTable + useMouseRowDrag | 行重排 | 缺失 | — |
 | RQ-069 | 表格：列宽拖动调整（按标签持久化） | EditableTable `resize-handle` | 调整列宽 | 缺失 | 列宽按比例固定 |
-| RQ-070 | 表格：可排序列头（A-Z / Z-A 循环，Vars 名称列） | EditableTable/ColumnSortHeader + hooks/useSortCycle | "Sorted A-Z"/"Sorted Z-A" | 缺失 | — |
+| RQ-070 | 表格：可排序列头（A-Z / Z-A 循环，Vars 名称列） | EditableTable/ColumnSortHeader + hooks/useSortCycle | "Sorted A-Z"/"Sorted Z-A" | 部分 | B2：Vars 名称列 A-Z/Z-A/原顺序循环（editor/logic.rs `Sort`，按标签页记忆）；其他表格未启用排序 |
 | RQ-071 | 表格：Description 列（多行编辑器，`{{` 补全） | EditableTable/descriptionColumn.js | 每行备注 | 部分 | editor.rs 单行，长文本 hover 显示 |
 | RQ-072 | BulkEditor 元数据保留（description 按名称+邻近匹配） | BulkEditor `preserveMetadata` | 批量编辑后不丢备注 | 已有 | src/query.rs `preserve_descriptions` |
 | RQ-073 | Body 模式选择器（分组下拉）：Form → `Multipart Form` `Form URL Encoded`；Raw → `JSON` `XML` `TEXT` `SPARQL`；Other → `File / Binary` `No Body`；位于子标签栏右侧 | RequestPane/RequestBody/RequestBodyMode, BodyModeSelector | 切换 body 模式 | 部分 | editor.rs "FORMAT" ComboBox，平铺原始 id（none/json/…），位置在面板内 |
@@ -122,31 +122,31 @@ JS 来源路径相对于 `packages/bruno-app/src/components/`（`ui/`、`provide
 | RQ-116 | 敏感字段警告图标（secret 字段明文时） | SensitiveFieldWarning/index.js | 提示应改为 secret 变量 | 缺失 | — |
 | RQ-117 | 敏感警告浮层动作：`Save as secret variable` / `Mark as secret` / `Move to environment` | SensitiveFieldWarning/SensitiveWarningPopover | 一键转为 secret | 缺失 | — |
 | RQ-118 | Secret 变量表单："Save as a secret variable"、from {source}、`Name`、`Value`、`Save to`（Collection Environment / Global Environment）、`Close` | SensitiveWarningPopover/SecretVariableForm | 创建 secret 变量并替换字段为 `{{name}}` | 缺失 | — |
-| RQ-119 | Vars `Pre Request` 表（Name 可排序 / Value / Description） | RequestPane/Vars/VarsTable | 请求级变量 | 部分 | editor.rs `variables()` "Pre Request"，无排序 |
-| RQ-120 | Vars 数据类型选择器（`string` `number` `boolean` `object`） | DataTypeSelector | 指定变量类型并校验 | 缺失 | — |
+| RQ-119 | Vars `Pre Request` 表（Name 可排序 / Value / Description） | RequestPane/Vars/VarsTable | 请求级变量 | 已有 | B2：editor.rs `sorted_variables()`，Name 可排序 |
+| RQ-120 | Vars 数据类型选择器（`string` `number` `boolean` `object`） | DataTypeSelector | 指定变量类型并校验 | 已有 | B2：值单元格右侧类型菜单 + 校验警告（vartype.rs）；发送时按 JS 规则转换（engine.rs `load_vars`）；整串 {{ref}} 不警告 |
 | RQ-121 | Vars 明文变量警告浮层（plainVariableUsageWarning） | VarsTable + SensitiveWarningPopover | 名称像敏感值时提示 | 缺失 | — |
-| RQ-122 | Vars `Post Response` 表（Name / `Expr` + InfoTip "You can write any valid JS expression here" / Description） | Vars/VarsTable | 响应后变量 | 部分 | editor.rs "Post Response" 列名仍为 Value，无 InfoTip |
+| RQ-122 | Vars `Post Response` 表（Name / `Expr` + InfoTip "You can write any valid JS expression here" / Description） | Vars/VarsTable | 响应后变量 | 已有 | B2：列名 "Expr" + InfoTip "You can write any valid JS expression here" |
 | RQ-123 | Script 子标签 `Pre Request` / `Post Response`（各带状态点/错误点） | RequestPane/Script | 切换前置/后置脚本 | 部分 | editor.rs selectable_value，无状态点 |
 | RQ-124 | 脚本编辑器：JS 高亮、bru/req/res API 自动补全（含详情面板）、lint、折叠、搜索 | Script → CodeEditor mode=javascript, utils/codemirror/autocomplete.js | 写脚本 | 部分 | editor.rs `code()` 纯文本 + 行号 |
 | RQ-125 | AI 助手按钮（Script / Tests / Docs / App 子标签栏右侧） | RequestPane/TabBarAiAssist + AIAssist | AI 生成/修改脚本并应用 | 缺失 | — |
 | RQ-126 | Assert 表（`Expr` / `Operator` 下拉 / `Value` / Description / 启用 / 删除 / 排序） | RequestPane/Assertions | 断言 | 部分 | editor.rs Name/Value 两列自由文本（如 `res.status` + `eq 200`） |
 | RQ-127 | Assert 运算符下拉：eq neq gt gte lt lte in notIn contains notContains length matches notMatches startsWith endsWith between isEmpty isNotEmpty isNull isUndefined isDefined isTruthy isFalsy isJson isNumber isString isBoolean isArray | Assertions/AssertionOperator | 选择运算符（一元运算符禁用值输入） | 缺失 | 需手写在 Value |
 | RQ-128 | Tests 编辑器 | RequestPane/Tests | JS 测试脚本 | 部分 | editor.rs `code()`，placeholder 示例 |
-| RQ-129 | Docs 子标签 + `Edit` / `Preview` 切换按钮 | Documentation, Documentation/DocsAction | 请求文档 | 缺失 | bruno_files::Request 无 docs 字段 |
+| RQ-129 | Docs 子标签 + `Edit` / `Preview` 切换按钮 | Documentation, Documentation/DocsAction | 请求文档 | 已有 | B2：Docs 子标签，右侧 `Edit`/`Preview` 按钮（按标签页记忆） |
 | RQ-130 | Docs 编辑模式切换 `Rich Text` / `Markdown` | ModeSwitch, Documentation/DocsEditor | 富文本或 GFM 源码编辑 | 缺失 | — |
 | RQ-131 | Docs 富文本工具栏：段落 `Normal`/`Heading 1`–`Heading 6`、bold、italic、strike、link（编辑/打开浮层）、bullet/ordered/task list、table、code、code block、blockquote、undo、redo、`More formatting options` | ui/RichTextEditor | 所见即所得编辑 | 缺失 | — |
 | RQ-132 | Docs 表格菜单：`Delete table`、`Add row above`、`Add row below`、`Delete row`、`Add column left`、`Add column right`、`Delete column` | ui/RichTextEditor/components/EditorTableMenu | 表格编辑 | 缺失 | — |
-| RQ-133 | Docs 预览（渲染 markdown，双击进入编辑） | Documentation/DocsEditor | 只读查看 | 缺失 | — |
+| RQ-133 | Docs 预览（渲染 markdown，双击进入编辑） | Documentation/DocsEditor | 只读查看 | 已有 | B2：src/markdown.rs 预览（标题、段落、粗/斜/删除线、行内代码、代码块、列表/任务列表、链接→浏览器、引用、分割线、表格）；双击进入编辑；集合文档共用 |
 | RQ-134 | `App` 子标签（HTML 编辑器，Settings 中 `Enable App` 开启后出现） | RequestPane/AppCodeEditor | 请求内嵌 App 代码 | 缺失 | — |
-| RQ-135 | Settings 说明文案 "Configure request settings for this item." | RequestPane/Settings | 面板说明 | 缺失 | — |
-| RQ-136 | Settings `Tags`（TagList：标签 chip、`Remove tag`、输入 "e.g. Production ready"、按集合已有标签补全、可展开的继承文件夹标签） | RequestPane/Settings/Tags, TagList | 给请求打标签（用于 Runner 过滤） | 缺失 | Request 无 tags 字段 |
-| RQ-137 | Settings `URL Encoding` 开关 | RequestPane/Settings | 自动编码 URL 查询参数 | 已有 | editor.rs "Encode URL" checkbox |
-| RQ-138 | Settings `Automatically Follow Redirects` 开关 | RequestPane/Settings | 跟随重定向 | 已有 | editor.rs "Follow redirects" |
-| RQ-139 | Settings `Forward Authorization on Redirect`（跨源时也发送 Authorization/Proxy-Authorization） | RequestPane/Settings | 重定向转发认证头 | 部分 | editor.rs "Keep Authorization on same-origin redirects"，语义不同（同源） |
+| RQ-135 | Settings 说明文案 "Configure request settings for this item." | RequestPane/Settings | 面板说明 | 已有 | B2：editor/settings.rs 说明文案 |
+| RQ-136 | Settings `Tags`（TagList：标签 chip、`Remove tag`、输入 "e.g. Production ready"、按集合已有标签补全、可展开的继承文件夹标签） | RequestPane/Settings/Tags, TagList | 给请求打标签（用于 Runner 过滤） | 已有 | B2：editor/settings.rs `tags()`：chip + "Remove tag"、"e.g. Production ready"、Enter 添加、JS 校验文案、集合标签补全、"N Inherited from parent" 文件夹标签 |
+| RQ-137 | Settings `URL Encoding` 开关 | RequestPane/Settings | 自动编码 URL 查询参数 | 已有 | B2：开关 "URL Encoding" + 说明 |
+| RQ-138 | Settings `Automatically Follow Redirects` 开关 | RequestPane/Settings | 跟随重定向 | 已有 | B2：开关 "Automatically Follow Redirects" + 说明 |
+| RQ-139 | Settings `Forward Authorization on Redirect`（跨源时也发送 Authorization/Proxy-Authorization） | RequestPane/Settings | 重定向转发认证头 | 已有 | B2：开关 "Forward Authorization on Redirect"（默认开）；同源始终保留，跨源关闭时去掉 Authorization/Proxy-Authorization（crates/http `follow()`） |
 | RQ-140 | Settings `Enable App` 开关 | RequestPane/Settings | 显示 App 标签与 App 视图 | 缺失 | — |
-| RQ-141 | Settings `Max Redirects` 输入 | RequestPane/Settings + SettingsInput | 最大重定向次数 | 已有 | editor.rs DragValue "Maximum redirects"（跟随关闭时禁用） |
-| RQ-142 | Settings `Timeout (ms)`（可继承集合值，InheritableSettingsInput） | RequestPane/Settings + InheritableSettingsInput | 超时，留空继承 | 部分 | editor.rs DragValue "Timeout" ms，"0 disables the timeout"，无继承 |
-| RQ-143 | 单行/多行编辑器 secret 掩码 + 眼睛显隐按钮 | SingleLineEditor `secretEye`, MultiLineEditor/SecretEyeButton | 查看/隐藏敏感值 | 部分 | Rust `TextEdit::password` 固定掩码，无显隐按钮 |
+| RQ-141 | Settings `Max Redirects` 输入 | RequestPane/Settings + SettingsInput | 最大重定向次数 | 已有 | B2：数字输入 "Max Redirects" + 说明（与 JS 一样不随跟随开关禁用） |
+| RQ-142 | Settings `Timeout (ms)`（可继承集合值，InheritableSettingsInput） | RequestPane/Settings + InheritableSettingsInput | 超时，留空继承 | 已有 | B2：`timeout: inherit` 读写；继承时禁用输入并以继承值为占位、`Override`/`Inherit` 链接；Native 无 Preferences 超时，继承值为 0 |
+| RQ-143 | 单行/多行编辑器 secret 掩码 + 眼睛显隐按钮 | SingleLineEditor `secretEye`, MultiLineEditor/SecretEyeButton | 查看/隐藏敏感值 | 部分 | B2：theme.rs `secret_edit()` 眼睛按钮（HTTP/WS/gRPC/OAuth1/OAuth2 单行密钥字段，默认掩码）；多行编辑器未做 |
 | RQ-144 | MultiLineEditor：表格单元格可多行、Ctrl/Cmd+Enter 运行、变量高亮/补全 | MultiLineEditor | 编辑长值 | 缺失 | 表格单元格单行 |
 | RQ-145 | CodeEditor 搜索栏（Ctrl/Cmd+F）："Search..."、正则/区分大小写/全词切换、`Previous (Shift+Enter)`、`Next (Enter)`、匹配计数、`Close`/Esc | CodeMirrorSearch | 编辑器内查找 | 缺失 | — |
 | RQ-146 | CodeEditor 替换（Cmd+Alt+F / Ctrl+H）："Replace..."、`Replace`、`Replace all`、`Show replace`/`Hide replace` | CodeMirrorSearch | 查找替换 | 缺失 | — |

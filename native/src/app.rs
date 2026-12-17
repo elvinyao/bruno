@@ -23,6 +23,7 @@ use bruno_git::GitPanel;
 use eframe::egui::{self, *};
 pub(crate) use snapshot::Snapshot;
 use std::{
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::mpsc::{self, Receiver, Sender},
 };
@@ -35,6 +36,7 @@ struct Tab {
     uploads: crate::uploads::Uploads,
     dirty: bool,
     section: Section,
+    pane: editor::Pane,
     graphql: GraphqlPanel,
     oauth: crate::oauth2::Panel,
     viewer: Viewer,
@@ -63,6 +65,7 @@ impl Tab {
             },
             dirty: false,
             section: Section::Params,
+            pane: Default::default(),
             graphql: GraphqlPanel::default(),
             oauth: Default::default(),
             viewer: Viewer::default(),
@@ -191,6 +194,21 @@ enum Event {
     Runner(Runner),
     Response(u64, u64, Result<Reply>),
     Schema(u64, u64, String, Result<Schema>),
+    /// What the editor reads from the files around a request (or the
+    /// collection, for an unsaved tab), read off the UI thread.
+    Surroundings(SurroundingsKey, Surroundings),
+}
+
+/// The request path (empty for an unsaved tab) and the selected environment.
+type SurroundingsKey = (PathBuf, Option<String>);
+
+/// What the request editor shows from files around the request.
+#[derive(Clone, Default)]
+struct Surroundings {
+    /// An inheriting request resolves to some authentication.
+    auth: bool,
+    /// Variables that whole `{{reference}}` values resolve against.
+    variables: std::sync::Arc<crate::vartype::Resolvable>,
 }
 
 enum Confirm {
@@ -241,6 +259,11 @@ pub struct App {
     clipboard: Option<PathBuf>,
     /// Files of recently closed request tabs, most recent last.
     closed_tabs: Vec<PathBuf>,
+    /// Inherited auth and resolvable variables per request, read at most
+    /// every few seconds for the Auth tab indicator and Vars warnings.
+    surroundings: HashMap<SurroundingsKey, (std::time::Instant, Surroundings)>,
+    /// Requests whose surroundings are being read in the background.
+    surroundings_pending: HashSet<SurroundingsKey>,
 }
 
 impl App {
@@ -293,6 +316,8 @@ impl App {
             dialog: None,
             clipboard: None,
             closed_tabs: Vec::new(),
+            surroundings: HashMap::new(),
+            surroundings_pending: HashSet::new(),
         };
         if let Some(path) = std::env::args_os()
             .nth(1)
@@ -456,6 +481,14 @@ impl App {
                         }
                     });
                     self.after_save(ctx, saved);
+                }
+                Event::Surroundings(key, value) => {
+                    self.surroundings_pending.remove(&key);
+                    if self.surroundings.len() > 256 {
+                        self.surroundings.clear();
+                    }
+                    self.surroundings
+                        .insert(key, (std::time::Instant::now(), value));
                 }
                 Event::Schema(tab_id, job, url, result) => {
                     if let Some(tab) = self.tabs.iter_mut().find(|tab| {
@@ -923,6 +956,7 @@ impl App {
             return;
         }
 
+        let context = self.editor_context(ui.ctx());
         let tab = &mut self.tabs[self.active];
         let mut save = false;
         let send = ui
@@ -974,6 +1008,8 @@ impl App {
                             ui,
                             &mut tab.request,
                             &mut tab.section,
+                            &mut tab.pane,
+                            &context,
                             &mut tab.uploads,
                             &mut oauth,
                             &mut tab.graphql,
@@ -995,6 +1031,65 @@ impl App {
         } else if send || introspect {
             self.send(ui.ctx(), false, introspect);
         }
+    }
+    /// The collection facts the active request editor shows: tag
+    /// suggestions, folder tags, the file format and inherited auth.
+    fn editor_context(&mut self, ctx: &egui::Context) -> editor::Context {
+        let tab = &self.tabs[self.active];
+        let path = tab.path().map(Path::to_path_buf);
+        let tree = &self.sidebar.tree;
+        let mut context = editor::Context {
+            all_tags: tree.all_tags(),
+            inherited_tags: path
+                .as_deref()
+                .map(|path| tree.inherited_tags(path))
+                .unwrap_or_default(),
+            bru: path
+                .as_deref()
+                .is_none_or(|path| path.extension().is_some_and(|ext| ext == "bru")),
+            inherited_auth: false,
+            variables: Default::default(),
+        };
+        let inherits = tab.request.auth_type == "inherit";
+        if inherits || tab.section == Section::Vars {
+            let key = (
+                path.clone().unwrap_or_default(),
+                self.selection.environment.clone(),
+            );
+            let known = self.surroundings.get(&key).cloned();
+            // Folder, collection and environment files are read on a worker
+            // thread; the last answer stands until a fresh one arrives.
+            let stale = known
+                .as_ref()
+                .is_none_or(|(at, _)| at.elapsed() >= std::time::Duration::from_secs(3));
+            if stale && !self.surroundings_pending.contains(&key) {
+                if let Some(root) = self.root.clone() {
+                    self.surroundings_pending.insert(key.clone());
+                    let selection = self.selection.clone();
+                    let tx = self.tx.clone();
+                    let ctx = ctx.clone();
+                    self.runtime.spawn_blocking(move || {
+                        let scopes = match &path {
+                            Some(path) => {
+                                bruno_files::read_inheritance(&root, path).unwrap_or_default()
+                            }
+                            None => bruno_files::read_collection(&root).into_iter().collect(),
+                        };
+                        let value = Surroundings {
+                            auth: editor::inherited_auth(&scopes),
+                            variables: selection.editor_variables(&root, &scopes).into(),
+                        };
+                        let _ = tx.send(Event::Surroundings(key, value));
+                        ctx.request_repaint();
+                    });
+                }
+            }
+            if let Some((_, known)) = known {
+                context.inherited_auth = inherits && known.auth;
+                context.variables = known.variables;
+            }
+        }
+        context
     }
     fn shortcuts(&mut self, ctx: &egui::Context) {
         let pressed = |key| ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, key));

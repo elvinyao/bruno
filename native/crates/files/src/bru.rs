@@ -26,7 +26,16 @@ struct Row {
     value: Range<usize>,
     annotations: usize,
     description: Description,
+    /// The `@number`, `@boolean`, `@object` or `@string` line of a
+    /// pre-request variable. Bruno honours the last one.
+    data_type: Description,
+    /// Start of the first annotation line, or of the row when it has none.
+    annotations_start: usize,
+    /// Annotations other than descriptions and data types.
+    unknown: usize,
 }
+
+const TYPE_ANNOTATIONS: [&str; 4] = ["@string", "@number", "@boolean", "@object"];
 
 #[derive(Default)]
 enum Description {
@@ -116,6 +125,46 @@ fn description_line(text: &str) -> Result<String> {
     }
     let escaped = text.replace('\\', "\\\\").replace('"', "\\\"");
     Ok(format!("@description(\"{escaped}\")"))
+}
+
+/// The data type an annotation line names, as `@number` or `@number('x')`.
+fn type_annotation_name(line: &str) -> Option<&str> {
+    let name_end = line.find(['(', ')', ' ', '\t', ':']).unwrap_or(line.len());
+    let (name, rest) = line.split_at(name_end);
+    (TYPE_ANNOTATIONS.contains(&name) && (rest.is_empty() || rest.starts_with('(')))
+        .then(|| &name[1..])
+}
+
+/// The annotation line for a variable data type, None for the implicit string.
+fn type_annotation(data_type: &str) -> Result<Option<String>> {
+    match data_type {
+        "" | "string" => Ok(None),
+        "number" | "boolean" | "object" => Ok(Some(format!("@{data_type}"))),
+        _ => Err(Invalid("unknown variable data type")),
+    }
+}
+
+/// bru-lang `listitem`: `(alnum | "_" | "-")+`, where Ohm's `alnum` is a
+/// Unicode letter or an ASCII digit.
+pub fn valid_list_item(item: &str) -> bool {
+    !item.is_empty()
+        && item
+            .chars()
+            .all(|c| crate::unicode::is_bru_alnum(c) || c == '_' || c == '-')
+}
+
+fn encode_list(items: &[String], nl: &str) -> Result<String> {
+    let mut out = format!("[{nl}");
+    for item in items {
+        if !valid_list_item(item) {
+            return Err(Invalid(
+                "Tags in BRU format must only contain letters, numbers, \"-\", \"_\".",
+            ));
+        }
+        out.push_str(&format!("    {item}{nl}"));
+    }
+    out.push_str("  ]");
+    Ok(out)
 }
 
 fn comment(s: &str) -> bool {
@@ -302,6 +351,22 @@ impl<'a> Bru<'a> {
         Ok(outdent(text.strip_suffix('\n').unwrap_or(text), "  "))
     }
 
+    /// `docs = "docs" st* "{" nl* textblock tagend`: empty lines right after
+    /// the brace are skipped, unlike lines holding spaces.
+    fn docs(&self) -> Result<String> {
+        let Some(b) = self.block("docs")? else {
+            return Ok(String::new());
+        };
+        let mut text = &self.text[b.inner.clone()];
+        while let Some(rest) = text
+            .strip_prefix('\n')
+            .or_else(|| text.strip_prefix("\r\n"))
+        {
+            text = rest;
+        }
+        Ok(outdent(text.strip_suffix('\n').unwrap_or(text), "  "))
+    }
+
     fn rows(&self, name: &str) -> Result<Vec<Row>> {
         let described = matches!(
             name,
@@ -314,6 +379,11 @@ impl<'a> Bru<'a> {
                 | "vars:post-response"
         );
         let upload = matches!(name, "body:multipart-form" | "body:file");
+        let typed = name == "vars:pre-request";
+        let mut data_type = Description::Missing;
+        let mut data_type_text = String::new();
+        let mut annotations_start = None;
+        let mut unknown = 0;
         let mut description = Description::Missing;
         let mut description_text = String::new();
         let mut rows = vec![];
@@ -337,6 +407,7 @@ impl<'a> Bru<'a> {
                     .is_some_and(|(key, _)| !key.contains('('))
             {
                 annotations += 1;
+                annotations_start.get_or_insert(start);
                 if line
                     .split_once('(')
                     .is_some_and(|(_, arg)| arg.starts_with("'''") && !arg[3..].contains("'''"))
@@ -348,6 +419,19 @@ impl<'a> Bru<'a> {
                             break;
                         }
                     }
+                }
+                // bru-lang matches the annotation's name, whatever its argument.
+                if let Some(name) = type_annotation_name(line).filter(|_| typed) {
+                    data_type_text = stored_data_type(name).to_owned();
+                    data_type = if matches!(data_type, Description::Missing) {
+                        Description::Line(start..pos)
+                    } else {
+                        Description::Protected
+                    };
+                } else if !(described
+                    && (line == "@description" || line.starts_with("@description(")))
+                {
+                    unknown += 1;
                 }
                 if described && (line == "@description" || line.starts_with("@description(")) {
                     let annotation = self.text[start..pos].trim();
@@ -411,12 +495,16 @@ impl<'a> Bru<'a> {
                     name,
                     value,
                     enabled,
+                    data_type: std::mem::take(&mut data_type_text),
                 },
                 line: start..pos,
                 key: key_start..key_start + key.len(),
                 value: val_start..val_end,
                 annotations,
                 description: std::mem::take(&mut description),
+                data_type: std::mem::take(&mut data_type),
+                annotations_start: annotations_start.take().unwrap_or(start),
+                unknown: std::mem::take(&mut unknown),
             });
             annotations = 0;
         }
@@ -424,6 +512,94 @@ impl<'a> Bru<'a> {
             return Err(Invalid("annotation without field"));
         }
         Ok(rows)
+    }
+
+    fn tags(&self) -> Result<Vec<String>> {
+        let Some(row) = self
+            .rows("meta")?
+            .into_iter()
+            .find(|r| r.field.name == "tags")
+        else {
+            return Ok(vec![]);
+        };
+        // bru-lang `list` needs `[` and a newline; `tags: [a]` on one line is a
+        // plain string, which Bruno shows as no tags.
+        let raw = &self.text[row.value.clone()];
+        if !raw
+            .strip_prefix('[')
+            .is_some_and(|rest| rest.starts_with('\n') || rest.starts_with("\r\n"))
+        {
+            return Ok(vec![]);
+        }
+        Ok(row
+            .field
+            .value
+            .lines()
+            .map(str::trim)
+            .filter(|tag| !tag.is_empty())
+            .map(str::to_owned)
+            .collect())
+    }
+
+    fn set_tags(&self, edits: &mut Vec<Edit>, tags: &[String]) -> Result<()> {
+        let row = self
+            .rows("meta")?
+            .into_iter()
+            .find(|r| r.field.name == "tags");
+        match row {
+            Some(row) if row.unknown != 0 => Err(Unsupported("annotated tags")),
+            Some(row) if tags.is_empty() => {
+                edits.push((row.annotations_start..row.line.end, String::new()));
+                Ok(())
+            }
+            Some(row) => {
+                edits.push((row.value, encode_list(tags, self.nl)?));
+                Ok(())
+            }
+            None if tags.is_empty() => Ok(()),
+            None => {
+                let line = format!("  tags: {}{}", encode_list(tags, self.nl)?, self.nl);
+                if let Some(b) = self.block("meta")? {
+                    let pos = b.inner.end;
+                    edits.push((pos..pos, line));
+                } else {
+                    self.append(edits, "meta", line);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Remove a whole block with the blank line that separates it.
+    fn remove_block(&self, edits: &mut Vec<Edit>, name: &str) -> Result<()> {
+        let Some(b) = self.block(name)? else {
+            return Ok(());
+        };
+        let text = self.text;
+        let blank = |line: &str| line.trim().is_empty();
+        let mut end = b.inner.end
+            + text[b.inner.end..]
+                .split_inclusive('\n')
+                .next()
+                .map_or(0, str::len);
+        let mut start = text[..b.start].rfind('\n').map_or(0, |n| n + 1);
+        if blank(&text[end..]) {
+            // Last block: drop the blank lines above it instead.
+            end = text.len();
+            while start > 0 {
+                let previous = text[..start - 1].rfind('\n').map_or(0, |n| n + 1);
+                if !blank(&text[previous..start]) {
+                    break;
+                }
+                start = previous;
+            }
+        } else if let Some(line) = text[end..].split_inclusive('\n').next() {
+            if blank(line) {
+                end += line.len();
+            }
+        }
+        edits.push((start..end, String::new()));
+        Ok(())
     }
 
     fn fields(&self, name: &str) -> Result<Vec<Field>> {
@@ -545,14 +721,34 @@ impl<'a> Bru<'a> {
         };
         for (row, field) in rows.into_iter().zip(keep) {
             let Some(field) = field else {
-                match (name, row.annotations, row.description) {
-                    (_, 0, _) => {}
-                    ("vars", 1, Description::Line(span)) => edits.push((span, String::new())),
-                    _ => return Err(Unsupported("deleting an annotated field")),
+                // Descriptions and data types belong to the deleted row.
+                // Other annotations may carry data the editor cannot show.
+                if row.unknown != 0 || matches!(row.description, Description::Protected) {
+                    return Err(Unsupported("deleting an annotated field"));
                 }
-                edits.push((row.line, String::new()));
+                edits.push((row.annotations_start..row.line.end, String::new()));
                 continue;
             };
+            if field.data_type != row.field.data_type {
+                let annotation = type_annotation(&field.data_type)?;
+                match (&row.data_type, annotation) {
+                    (Description::Missing, None) => {}
+                    (Description::Missing, Some(annotation)) => {
+                        let pos = row.annotations_start;
+                        let indent = &self.text[row.line.start..row.key.start];
+                        edits.push((pos..pos, format!("{indent}{annotation}{}", self.nl)));
+                    }
+                    (Description::Line(span), None) => edits.push((span.clone(), String::new())),
+                    (Description::Line(span), Some(annotation)) => {
+                        let original = &self.text[span.clone()];
+                        let start = span.end - original.trim_start().len();
+                        edits.push((start..start + original.trim().len(), annotation));
+                    }
+                    (Description::Protected, _) => {
+                        return Err(Unsupported("multiple data type annotations"))
+                    }
+                }
+            }
             if field.description != row.field.description {
                 let annotation = description_line(&field.description)?;
                 match row.description {
@@ -575,7 +771,7 @@ impl<'a> Bru<'a> {
                 }
             }
             if field.name != row.field.name || field.enabled != row.field.enabled {
-                if name != "vars" && row.annotations != 0 && field.name != row.field.name {
+                if name != "vars" && row.unknown != 0 && field.name != row.field.name {
                     return Err(Unsupported("reordering annotated fields"));
                 }
                 edits.push((row.key, encode_key(field)?));
@@ -587,6 +783,9 @@ impl<'a> Bru<'a> {
         if !extra.is_empty() {
             let mut added = String::new();
             for field in extra {
+                if let Some(annotation) = type_annotation(&field.data_type)? {
+                    added.push_str(&format!("  {annotation}{}", self.nl));
+                }
                 if !field.description.is_empty() {
                     added.push_str(&format!(
                         "  {}{}",
@@ -649,7 +848,11 @@ pub(super) fn request(text: &str) -> Result<Request> {
     };
     let auth_type = file.scalar(http, "auth", "none")?;
     Ok(Request {
-        settings: Settings::read(|key| file.scalar("settings", key, ""))?,
+        settings: Settings::read(file.block("settings")?.is_some(), |key| {
+            file.scalar("settings", key, "")
+        })?,
+        docs: file.docs()?,
+        tags: file.tags()?,
         name: file.scalar("meta", "name", "")?,
         method: method.to_ascii_uppercase(),
         url: file.scalar(http, "url", "")?,
@@ -810,8 +1013,9 @@ pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
             ),
             (
                 "timeout",
-                before.timeout_ms != after.timeout_ms,
-                after.timeout_ms.to_string(),
+                before.timeout_ms != after.timeout_ms
+                    || (after.timeout_ms.is_none() && file.block("settings")?.is_none()),
+                timeout_text(after.timeout_ms),
             ),
             (
                 "maxRedirects",
@@ -836,10 +1040,9 @@ pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
                 item.value = value;
             } else {
                 fields.push(Field {
-                    description: String::new(),
                     name: key.into(),
                     value,
-                    enabled: true,
+                    ..Field::default()
                 });
             }
         }
@@ -928,6 +1131,16 @@ pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
     ] {
         if before != after {
             file.set_text(&mut edits, name, after)?;
+        }
+    }
+    if old.tags != new.tags {
+        file.set_tags(&mut edits, &new.tags)?;
+    }
+    if old.docs != new.docs {
+        if new.docs.is_empty() {
+            file.remove_block(&mut edits, "docs")?;
+        } else {
+            file.set_text(&mut edits, "docs", &new.docs)?;
         }
     }
     upload::edit(&file, &mut edits, old, new)?;

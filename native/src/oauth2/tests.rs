@@ -85,6 +85,7 @@ async fn inherited_client_credentials_refresh_and_placement() -> Result<()> {
         ..Default::default()
     };
     req.vars.push(Field {
+        data_type: String::new(),
         description: String::new(),
         name: "base".into(),
         value: base,
@@ -181,6 +182,7 @@ auth:oauth2 {
     let req = Request {
         url: format!("{base}/resource?session=replace&keep=1"),
         vars: vec![Field {
+            data_type: String::new(),
             description: String::new(),
             name: "provider".into(),
             value: base,
@@ -271,6 +273,7 @@ async fn declined_or_cancelled_browser_flow_releases_listener_and_slot() -> Resu
         ("state", "synthetic"),
     ]
     .map(|(name, value)| Field {
+        data_type: String::new(),
         description: String::new(),
         name: name.into(),
         value: value.into(),
@@ -323,12 +326,14 @@ async fn token_scope_and_error_handling() -> Result<()> {
     let mut fields = defaults();
     fields.extend([
         Field {
+            data_type: String::new(),
             description: String::new(),
             name: "client_id".into(),
             value: "desktop".into(),
             enabled: true,
         },
         Field {
+            data_type: String::new(),
             description: String::new(),
             name: "access_token_url".into(),
             value: "https://issuer.example.test/token".into(),
@@ -350,6 +355,7 @@ async fn token_scope_and_error_handling() -> Result<()> {
         .lock()?
         .is_none());
     fields.push(Field {
+        data_type: String::new(),
         description: String::new(),
         name: "scope".into(),
         value: "other".into(),
@@ -383,6 +389,7 @@ async fn password_grant_roundtrip_and_runner_scope() -> Result<()> {
         ]
         .into_iter()
         .map(|(name, value)| Field {
+            data_type: String::new(),
             description: String::new(),
             name: name.into(),
             value: value.into(),
@@ -390,6 +397,7 @@ async fn password_grant_roundtrip_and_runner_scope() -> Result<()> {
         })
         .collect(),
         vars: vec![Field {
+            data_type: String::new(),
             description: String::new(),
             name: "test_value".into(),
             value: "example+&".into(),
