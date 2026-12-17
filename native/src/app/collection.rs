@@ -1,4 +1,4 @@
-use super::*;
+use super::{env_space::Space, *};
 mod environments;
 mod settings;
 pub(super) use settings::Editor;
@@ -13,12 +13,32 @@ pub(super) enum Section {
     Script,
     Tests,
     Environments,
+    /// The workspace's global environments.
+    GlobalEnvironments,
 }
 
 impl App {
     pub(super) fn overview(&mut self, ui: &mut Ui) {
         use self::Section::*;
         let Some(root) = &self.root else {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 18.;
+                for (section, title) in [
+                    (Overview, "Overview"),
+                    (GlobalEnvironments, "Global Environments"),
+                ] {
+                    let selected = (section == GlobalEnvironments)
+                        == (self.collection_section == GlobalEnvironments);
+                    if tab(ui, title, selected).clicked() {
+                        self.collection_section = section;
+                    }
+                }
+            });
+            ui.add_space(12.);
+            if self.collection_section == GlobalEnvironments {
+                self.with_space(Space::Global, |app| app.environments(ui));
+                return;
+            }
             ui.heading("My Workspace");
             if ui.button("Open collection…").clicked() {
                 self.choose(ui.ctx());
@@ -41,6 +61,7 @@ impl App {
                 (Script, "Script"),
                 (Tests, "Tests"),
                 (Environments, "Environments"),
+                (GlobalEnvironments, "Global Environments"),
             ] {
                 let n = match section {
                     Headers => count(&scope.headers),
@@ -69,8 +90,10 @@ impl App {
             }
             return;
         }
-        if !matches!(self.collection_section, Overview | Environments)
-            || (self.collection_section == Overview && self.settings.editing_docs)
+        if !matches!(
+            self.collection_section,
+            Overview | Environments | GlobalEnvironments
+        ) || (self.collection_section == Overview && self.settings.editing_docs)
         {
             if self.collection_auth.dirty() {
                 ui.colored_label(
@@ -88,6 +111,10 @@ impl App {
         }
         if self.collection_section == Environments {
             self.environments(ui);
+            return;
+        }
+        if self.collection_section == GlobalEnvironments {
+            self.with_space(Space::Global, |app| app.environments(ui));
             return;
         }
         let tree = &self.sidebar.tree;

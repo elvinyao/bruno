@@ -1,5 +1,4 @@
 use super::*;
-use std::collections::BTreeMap;
 
 pub struct InheritedVariable {
     pub source: String,
@@ -97,12 +96,7 @@ impl EnvironmentDocument {
     /// Read the sibling graph once per picker refresh. Broken chains and
     /// descendants are omitted. Save checks the chosen chain again on disk.
     pub fn parent_candidates(&self) -> Result<Vec<String>> {
-        let mut parents = BTreeMap::new();
-        for sibling in self.siblings()? {
-            if let Ok(env) = read(&sibling).and_then(|s| parse_local(&sibling, &s)) {
-                parents.insert(stem(&sibling)?.to_owned(), env.parent);
-            }
-        }
+        let parents = self.sibling_parents()?;
         Ok(parents
             .keys()
             .filter(|name| {

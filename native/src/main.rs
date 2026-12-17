@@ -2,9 +2,13 @@
 
 mod app;
 mod dotenv;
+mod dotenvrows;
 mod editor;
 mod engine;
+mod envio;
+mod envmodel;
 mod fsops;
+mod globalenv;
 mod graphql;
 mod grpc;
 mod markdown;

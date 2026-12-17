@@ -1,7 +1,12 @@
 mod auth_editor;
 mod chrome;
 mod collection;
+mod dotenv_pane;
+mod env_dialogs;
 mod env_editor;
+mod env_io;
+mod env_space;
+mod env_table;
 mod environment;
 mod items;
 mod snapshot;
@@ -232,6 +237,23 @@ pub struct App {
     collection_auth: auth_editor::Editor,
     env_editor: env_editor::Editor,
     viewed_environment: Option<String>,
+    env_list: env_dialogs::EnvList,
+    env_dialog: Option<env_dialogs::EnvDialog>,
+    /// The environments `env_dialog` acts on.
+    env_dialog_space: env_space::Space,
+    /// The environments the shared settings code acts on right now.
+    env_space: env_space::Space,
+    global: env_space::GlobalEnvs,
+    env_io: Option<env_io::EnvIo>,
+    dotenv_pane: dotenv_pane::Pane,
+    /// The environment selector's tab.
+    selector_tab: env_space::Space,
+    /// Saved environment colors by file name.
+    env_colors: HashMap<String, String>,
+    /// Success and failure toasts of the next environment selection.
+    env_toast: Option<(String, String)>,
+    /// The environment selector's search.
+    env_search: String,
     system_key: String,
     monitor: environment::Monitor,
     manager: Option<crate::dotenv::Manager>,
@@ -291,6 +313,17 @@ impl App {
             collection_auth: Default::default(),
             env_editor: Default::default(),
             viewed_environment: None,
+            env_list: Default::default(),
+            env_dialog: None,
+            env_dialog_space: Default::default(),
+            env_space: Default::default(),
+            global: Default::default(),
+            env_io: None,
+            dotenv_pane: Default::default(),
+            selector_tab: Default::default(),
+            env_colors: HashMap::new(),
+            env_toast: None,
+            env_search: String::new(),
             system_key: String::new(),
             monitor: Default::default(),
             manager: None,
@@ -570,6 +603,8 @@ impl App {
             || self.settings.dirty()
             || self.collection_auth.dirty()
             || self.env_editor.dirty()
+            || self.dotenv_pane.dirty()
+            || self.global.dirty()
             || self.ws.is_dirty()
             || self.grpc.dirty()
             || self.tabs.iter().any(|tab| tab.dirty)
@@ -580,6 +615,13 @@ impl App {
         self.collection_auth = Default::default();
         self.env_editor = Default::default();
         self.viewed_environment = None;
+        self.env_list = Default::default();
+        self.env_dialog = None;
+        self.env_io = None;
+        self.dotenv_pane = Default::default();
+        self.env_colors.clear();
+        self.env_toast = None;
+        self.env_search.clear();
         self.system_key.clear();
         self.ws = Default::default();
         self.grpc = Default::default();
@@ -1176,6 +1218,7 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.receive(ctx);
         self.check_files(ctx);
+        self.sync_global(ctx);
         self.toasts.show(ctx);
         let switching = self.git.as_ref().is_some_and(GitPanel::switching);
         let git_dialog = self.git.as_ref().is_some_and(GitPanel::dialog_open);
@@ -1198,6 +1241,8 @@ impl eframe::App for App {
             && self.network.is_none()
             && self.confirm.is_none()
             && self.dialog.is_none()
+            && self.env_dialog.is_none()
+            && self.env_io.is_none()
             && !self.file_pending
             && self.scan.is_none()
         {
@@ -1288,6 +1333,8 @@ impl eframe::App for App {
         }
         if self.confirm.is_none() {
             self.dialogs(ctx);
+            self.env_dialogs(ctx);
+            self.env_io(ctx);
         }
         if matches!(self.confirm, Some(Confirm::CloseTabs(_))) {
             self.unsaved_dialog(ctx);

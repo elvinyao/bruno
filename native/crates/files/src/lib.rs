@@ -14,7 +14,7 @@ mod yaml;
 pub use bru::valid_list_item;
 pub use collection_auth::CollectionAuth;
 pub use collection_settings::CollectionSettings;
-pub use environment::EnvironmentDocument;
+pub use environment::{EnvironmentDocument, EnvironmentSeed};
 pub use oauth1::OAUTH1_FIELDS;
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -23,8 +23,9 @@ use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 
 pub use scope::{
-    environment_inputs, read_active_dotenv, read_collection, read_dotenv, read_environment,
-    read_inheritance, read_scope, valid_dotenv_name, Scope,
+    environment_inputs, parse_dotenv, read_active_dotenv, read_collection, read_dotenv,
+    read_environment, read_environment_color, read_inheritance, read_scope, valid_dotenv_name,
+    Scope,
 };
 
 #[derive(Debug, thiserror::Error)]

@@ -191,6 +191,12 @@ pub(super) fn environment(text: &str, editing: bool) -> Result<scope::Environmen
     if !root["extends"].is_null() {
         env.parent = Some(scalar(&root["extends"], "")?);
     }
+    // Bruno ignores a color it cannot use, so never refuse the file for it.
+    env.color = root["color"]
+        .as_str()
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+        .map(str::to_owned);
     for row in list(&root["variables"])? {
         if editing && !matches!(row["secret"], Value::Null | Value::Bool(_)) {
             return Err(Unsupported("unknown environment secret flag"));
@@ -203,6 +209,7 @@ pub(super) fn environment(text: &str, editing: bool) -> Result<scope::Environmen
             });
         } else if editing || row["disabled"] != true {
             env.secrets.push(scalar(&row["name"], "")?);
+            env.secret_slots.push(env.fields.len());
         }
     }
     Ok(env)

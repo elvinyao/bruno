@@ -615,6 +615,8 @@ fn load_scopes(
         }
         selection.load_environment(root, state)?;
         local.clone_from(&state.vars);
+    } else {
+        selection.load_global(state)?;
     }
     for (index, scope) in scopes.iter().enumerate() {
         overlay_headers(&mut state.headers, &scope.headers);
@@ -677,6 +679,23 @@ mod tests {
     use std::fs;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::TcpListener;
+
+    #[test]
+    fn global_environment_yields_to_every_other_layer() {
+        let mut state = State::default();
+        for (k, v) in [("host", "global"), ("only", "global"), ("folder", "global")] {
+            state.scopes.global_env.insert(k.into(), v.into());
+        }
+        state
+            .scopes
+            .collection
+            .insert("folder".into(), "collection".into());
+        state.env.insert("host".into(), "env".into());
+        let vars = variables(&state);
+        assert_eq!(vars["host"], "env");
+        assert_eq!(vars["only"], "global");
+        assert_eq!(vars["folder"], "collection");
+    }
 
     #[test]
     fn typed_variables_convert_at_request_time() {

@@ -6,6 +6,10 @@ use std::collections::HashSet;
 mod inheritance;
 mod lifecycle;
 mod metadata;
+mod seed;
+mod settings;
+
+pub use seed::EnvironmentSeed;
 
 pub struct EnvironmentDocument {
     path: PathBuf,
@@ -157,9 +161,30 @@ impl EnvironmentDocument {
         self.parent.as_deref()
     }
 
+    /// The saved color, such as `#CE4F3B`. A color change is written at once.
+    pub fn color(&self) -> Option<&str> {
+        self.original.color.as_deref()
+    }
+
+    /// The environment name: the file name without its extension.
+    pub fn name(&self) -> &str {
+        stem(&self.path).unwrap_or_default()
+    }
+
     /// Includes disabled declarations. Secret values are never editable.
     pub fn secret_names(&self) -> &[String] {
         &self.original.secrets
+    }
+
+    /// For each of `secret_names`, how many saved variables come before it
+    /// in the file, which is where Bruno lists it.
+    pub fn secret_slots(&self) -> &[usize] {
+        &self.original.secret_slots
+    }
+
+    /// Secret declarations that are enabled on disk.
+    pub fn active_secret_names(&self) -> &[String] {
+        &self.active_secrets
     }
 
     pub fn variables(&self) -> impl Iterator<Item = &Field> {
@@ -235,7 +260,9 @@ impl EnvironmentDocument {
         if self.parent != self.original.parent {
             out = match kind {
                 Format::Bru => metadata::bru_parent(&out, self.parent_name()),
-                Format::Yaml => metadata::yaml_scalar(&out, "extends", self.parent_name())?,
+                Format::Yaml => {
+                    metadata::yaml_scalar(&out, "extends", self.parent_name(), &["name"])?
+                }
             };
         }
         if text != self.source {
@@ -245,6 +272,7 @@ impl EnvironmentDocument {
         if self.variables().ne(&reloaded.fields)
             || reloaded.secrets != self.original.secrets
             || reloaded.parent != self.parent
+            || reloaded.color != self.original.color
         {
             return Err(Unsupported("environment edit would change other data"));
         }

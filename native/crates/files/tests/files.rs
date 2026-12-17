@@ -515,7 +515,10 @@ fn environment_inheritance_shadows_secrets_and_keeps_enabled_parents() {
         let vars = read_environment(&fixtures().join(filename)).unwrap();
         assert!(vars.contains(&field("api_url", "https://dev.example.com")));
         assert!(vars.contains(&field("shadowed_by_disabled", "from_base")));
-        assert!(vars.contains(&field("base_object", "{\"region\":\"eu\"}")));
+        // Bruno reads the @object type of an environment variable too.
+        assert!(vars
+            .iter()
+            .any(|f| f.name == "base_object" && f.value == "{\"region\":\"eu\"}"));
         assert!(!vars
             .iter()
             .any(|f| f.name == "overridden_plain" || f.name == "base_token"));

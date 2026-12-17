@@ -268,6 +268,7 @@ impl App {
                     if ui.button("Open collection").clicked() {
                         self.choose(ui.ctx());
                     }
+                    self.environment_selector(ui);
                     return;
                 }
                 self.select_environment(ui);

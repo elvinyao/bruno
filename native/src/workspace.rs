@@ -16,6 +16,9 @@ pub struct Preferences {
     pub selections: BTreeMap<PathBuf, Selection>,
     #[serde(default)]
     pub tabs: BTreeMap<PathBuf, crate::app::Snapshot>,
+    /// The active global environment file of each workspace.
+    #[serde(default)]
+    pub global_environments: BTreeMap<PathBuf, String>,
 }
 
 #[derive(Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,10 +30,40 @@ pub struct Selection {
     /// Only names explicitly shared with this collection are stored locally.
     #[serde(default)]
     pub system_keys: Vec<String>,
+    /// The active global environment's file; chosen per workspace.
+    #[serde(skip)]
+    pub global: Option<PathBuf>,
 }
 
 impl Selection {
+    /// The active global environment's enabled variables, the lowest layer
+    /// of every lookup. A missing file contributes nothing.
+    pub fn global_fields(&self) -> Result<Vec<bruno_files::Field>> {
+        let Some(path) = &self.global else {
+            return Ok(Vec::new());
+        };
+        match bruno_files::read_environment(path) {
+            Err(bruno_files::Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                Ok(Vec::new())
+            }
+            result => Ok(result?.into_iter().filter(|f| f.enabled).collect()),
+        }
+    }
+
+    /// The active global environment, the lowest variable layer.
+    pub fn load_global(&self, state: &mut bruno_script::State) -> Result<()> {
+        if let Some(path) = &self.global {
+            state.scopes.global_env_name =
+                path.file_stem().map(|s| s.to_string_lossy().into_owned());
+            for field in self.global_fields()? {
+                state.scopes.global_env.insert(field.name, field.value);
+            }
+        }
+        Ok(())
+    }
+
     pub fn load_environment(&self, root: &Path, state: &mut bruno_script::State) -> Result<()> {
+        self.load_global(state)?;
         if let Some(name) = &self.environment {
             if Path::new(name).file_name() != Some(name.as_ref()) {
                 bail!("Invalid environment name");
@@ -88,6 +121,7 @@ impl Selection {
         .any(|name| root.join(name).is_file());
         let split = usize::from(has_collection && !scopes.is_empty());
         let (collection, folders) = scopes.split_at(split);
+        add_fields(&mut vars, &self.global_fields().unwrap_or_default());
         for scope in collection {
             add_fields(&mut vars, &scope.vars);
         }
@@ -565,7 +599,7 @@ impl Tree {
         }
         tree.visit(root, root, 0)?;
         tree.tags = tree.gather_tags();
-        tree.environments.sort();
+        crate::envmodel::sort_files(&mut tree.environments);
         tree.dotenv.sort();
         Ok(tree)
     }
@@ -676,6 +710,44 @@ fn ordered_folders(mut folders: Vec<(usize, Row)>) -> Vec<Row> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn global_environment_is_the_lowest_layer() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().join("api");
+        fs::create_dir_all(root.join("environments"))?;
+        fs::write(
+            root.join("environments/Local.bru"),
+            "vars {\n  host: collection\n}\n",
+        )?;
+        let global = dir.path().join("ws/environments");
+        fs::create_dir_all(&global)?;
+        fs::write(
+            global.join("Shared.yml"),
+            "name: Shared\nvariables:\n  - name: host\n    value: global\n  - name: token\n    value: abc\n  - name: off\n    value: x\n    disabled: true\n",
+        )?;
+        let selection = Selection {
+            environment: Some("Local.bru".into()),
+            global: Some(global.join("Shared.yml")),
+            ..Default::default()
+        };
+        let mut state = bruno_script::State::default();
+        selection.load_environment(&root, &mut state)?;
+        assert_eq!(state.scopes.global_env_name.as_deref(), Some("Shared"));
+        assert_eq!(state.scopes.global_env["host"], "global");
+        assert_eq!(state.scopes.global_env["token"], "abc");
+        assert!(!state.scopes.global_env.contains_key("off"));
+        assert_eq!(state.env["host"], "collection");
+        // A deleted global file leaves no variables rather than an error.
+        let missing = Selection {
+            global: Some(global.join("Gone.yml")),
+            ..Default::default()
+        };
+        let mut state = bruno_script::State::default();
+        missing.load_global(&mut state)?;
+        assert!(state.scopes.global_env.is_empty());
+        Ok(())
+    }
     #[test]
     fn process_environment_respects_workspace_membership_and_active_file() -> Result<()> {
         let dir = tempfile::tempdir()?;

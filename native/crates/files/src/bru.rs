@@ -17,7 +17,10 @@ struct Bru<'a> {
     blocks: Vec<Block<'a>>,
     nl: &'static str,
     parent: Option<String>,
+    color: Option<String>,
     secrets: Vec<String>,
+    /// Where the first `vars:secret` block starts.
+    secrets_at: Option<usize>,
 }
 struct Row {
     field: Field,
@@ -27,7 +30,7 @@ struct Row {
     annotations: usize,
     description: Description,
     /// The `@number`, `@boolean`, `@object` or `@string` line of a
-    /// pre-request variable. Bruno honours the last one.
+    /// pre-request or environment variable. Bruno honours the last one.
     data_type: Description,
     /// Start of the first annotation line, or of the row when it has none.
     annotations_start: usize,
@@ -125,6 +128,48 @@ fn description_line(text: &str) -> Result<String> {
     }
     let escaped = text.replace('\\', "\\\\").replace('"', "\\\"");
     Ok(format!("@description(\"{escaped}\")"))
+}
+
+/// A `vars` block of new environment rows, as bru-lang's `jsonToEnv`
+/// writes an imported environment: the data type, then the description in
+/// its quoting (single quotes, double quotes when the text has one, or a
+/// `'''` block for several lines), then the row.
+pub(crate) fn env_vars_block(fields: &[Field]) -> Result<String> {
+    let mut out = String::from("vars {\n");
+    for field in fields {
+        if let Some(annotation) = type_annotation(&field.data_type)? {
+            out.push_str(&format!("  {annotation}\n"));
+        }
+        let text = &field.description;
+        if text.contains('\r')
+            || text
+                .chars()
+                .any(|c| c.is_control() && !matches!(c, '\t' | '\n'))
+        {
+            return Err(Unsupported("Bruno descriptions must be text"));
+        }
+        if text.contains('\n') {
+            // escapeMultilineDescription
+            let escaped = text.replace("\\'", "\\\\'").replace("'''", "\\'\\'\\'");
+            out.push_str("  @description('''\n");
+            for line in escaped.split('\n') {
+                out.push_str(&format!("    {line}\n"));
+            }
+            out.push_str("  ''')\n");
+        } else if text.contains('\'') {
+            let escaped = text.replace('\\', "\\\\").replace('"', "\\\"");
+            out.push_str(&format!("  @description(\"{escaped}\")\n"));
+        } else if !text.is_empty() {
+            out.push_str(&format!("  @description('{text}')\n"));
+        }
+        out.push_str(&format!(
+            "  {}: {}\n",
+            encode_key(field)?,
+            encode_value(&field.value, "\n")?
+        ));
+    }
+    out.push_str("}\n");
+    Ok(out)
 }
 
 /// The data type an annotation line names, as `@number` or `@number('x')`.
@@ -245,7 +290,9 @@ impl<'a> Bru<'a> {
     fn parse(text: &'a str) -> Result<Self> {
         let mut blocks = vec![];
         let mut parent = None;
+        let mut color = None;
         let mut secrets = vec![];
+        let mut secrets_at = None;
         let mut lines = text.split_inclusive('\n');
         let mut pos = 0;
         while let Some(line) = lines.next() {
@@ -255,7 +302,8 @@ impl<'a> Bru<'a> {
             if line.is_empty() || comment(line) {
                 continue;
             }
-            if line.starts_with("color:") {
+            if let Some(value) = line.strip_prefix("color:") {
+                color = Some(value.trim().to_owned()).filter(|c| !c.is_empty());
                 continue;
             }
             if let Some(name) = line.strip_prefix("extends:") {
@@ -287,6 +335,7 @@ impl<'a> Bru<'a> {
                 }
             };
             if name == "vars:secret" {
+                secrets_at.get_or_insert(start);
                 let mut lines = text[inner_start..end].lines().map(str::trim);
                 while let Some(line) = lines.next() {
                     if line.starts_with('@') {
@@ -316,7 +365,9 @@ impl<'a> Bru<'a> {
             blocks,
             nl: newline(text),
             parent,
+            color,
             secrets,
+            secrets_at,
         })
     }
 
@@ -379,7 +430,7 @@ impl<'a> Bru<'a> {
                 | "vars:post-response"
         );
         let upload = matches!(name, "body:multipart-form" | "body:file");
-        let typed = name == "vars:pre-request";
+        let typed = matches!(name, "vars:pre-request" | "vars");
         let mut data_type = Description::Missing;
         let mut data_type_text = String::new();
         let mut annotations_start = None;
@@ -891,7 +942,10 @@ pub(super) fn environment(text: &str, editing: bool) -> Result<scope::Environmen
         return Err(Invalid("expected a Bruno environment"));
     }
     let fields = file.fields("vars")?;
-    let secrets = file
+    // bru-lang lists the rows of each block in block order.
+    let vars_at = file.block("vars")?.map(|b| b.start);
+    let secrets_first = matches!((file.secrets_at, vars_at), (Some(s), Some(v)) if s < v);
+    let secrets: Vec<String> = file
         .secrets
         .into_iter()
         .filter_map(|key| {
@@ -902,9 +956,12 @@ pub(super) fn environment(text: &str, editing: bool) -> Result<scope::Environmen
             }
         })
         .collect();
+    let slot = if secrets_first { 0 } else { fields.len() };
     Ok(scope::Environment {
+        secret_slots: vec![slot; secrets.len()],
         fields,
         parent: file.parent,
+        color: file.color,
         secrets,
     })
 }

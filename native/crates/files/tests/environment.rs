@@ -167,7 +167,7 @@ externalSecrets: {type: vault}
 #[test]
 fn unsafe_edits_leave_disk_and_draft_intact() {
     for (name, input) in [
-        ("a.bru", "vars {\n  @number\n  num: 1\n}\nvars:secret [\n  ~key\n]\n"),
+        ("a.bru", "vars {\n  @internal\n  num: 1\n}\nvars:secret [\n  ~key\n]\n"),
         ("a.yml", "variables: [{name: num, value: 1, unknown: 2}, {name: key, secret: true, disabled: true}]\n"),
     ] {
         let (_dir, mut doc) = open(name, input);
@@ -221,4 +221,22 @@ fn invalid_and_linked_paths_are_refused() {
         assert!(Env::create(root.path(), "outside.yml", vec![]).is_err());
         assert!(!other.path().join("outside.yml").exists());
     }
+}
+
+#[test]
+fn secret_slots_give_where_each_secret_sits_among_the_variables() {
+    let (_a, doc) = open(
+        "a.bru",
+        "vars:secret [\n  s1\n]\nvars {\n  a: 1\n  b: 2\n}\nvars:secret [\n  s2\n]\n",
+    );
+    assert_eq!(doc.secret_names(), ["s1", "s2"]);
+    assert_eq!(doc.secret_slots(), [0, 0]);
+    let (_b, doc) = open("b.bru", "vars {\n  a: 1\n}\nvars:secret [\n  s\n]\n");
+    assert_eq!(doc.secret_slots(), [1]);
+    let (_c, doc) = open(
+        "c.yml",
+        "name: c\nvariables:\n  - name: a\n    value: '1'\n  - name: s\n    secret: true\n  - name: b\n    value: '2'\n",
+    );
+    assert_eq!(doc.secret_names(), ["s"]);
+    assert_eq!(doc.secret_slots(), [1]);
 }

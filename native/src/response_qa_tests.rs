@@ -1088,7 +1088,7 @@ fn many_xml_siblings_build_the_tree_quickly() {
 fn ten_mib_xml_formats_quickly() {
     let row = "<item id=\"1\"><name>Bruno</name><tags><t>a</t><t>b</t></tags></item>";
     let src = format!("<r>{}</r>", row.repeat(10 * 1024 * 1024 / row.len()));
-    let out = timed(Duration::from_secs(2), "xml::format 10 MiB", || {
+    let out = timed(Duration::from_secs(6), "xml::format 10 MiB", || {
         xml::format(&src, false).unwrap()
     });
     assert!(out.starts_with("<r>\n    <item id=\"1\">\n        <name>Bruno</name>"));

@@ -76,7 +76,10 @@ pub fn read_inheritance(root: &Path, request_path: &Path) -> Result<Vec<Scope>> 
 pub(super) struct Environment {
     pub fields: Vec<Field>,
     pub secrets: Vec<String>,
+    /// For each secret, how many of `fields` come before it in the file.
+    pub secret_slots: Vec<usize>,
     pub parent: Option<String>,
+    pub color: Option<String>,
 }
 
 /// Read non-secret variables. Resolve a single same-extension sibling parent
@@ -85,6 +88,16 @@ pub(super) struct Environment {
 pub fn read_environment(path: &Path) -> Result<Vec<Field>> {
     let layers = environment_layers(path, |_| {})?;
     Ok(merge_layers(layers))
+}
+
+/// The color of a collection environment file, if it has a usable one.
+pub fn read_environment_color(path: &Path) -> Result<Option<String>> {
+    let text = read(path)?;
+    Ok(match format(path)? {
+        Format::Bru => bru::environment(strip_bom(&text), false)?,
+        Format::Yaml => yaml::environment(strip_bom(&text), false)?,
+    }
+    .color)
 }
 
 /// Watch every input, including a missing parent so creating it repairs a broken chain.
@@ -166,81 +179,201 @@ pub fn read_active_dotenv(root: &Path, filename: &str) -> Result<Vec<Field>> {
 }
 
 /// Parse literal dotenv values without reading or mutating the process
-/// environment. Last assignment wins. Supports export and multiline quotes.
+/// environment, like dotenv 16. Last assignment wins. Supports export and
+/// multiline quotes. Lines dotenv cannot read are skipped.
 pub fn read_dotenv(path: &Path) -> Result<Vec<Field>> {
-    let text = read(path)?;
-    let text = strip_bom(&text).replace("\r\n", "\n").replace('\r', "\n");
-    let mut input = text.as_str();
-    let mut fields: Vec<Field> = vec![];
-    while !input.is_empty() {
-        let (line, rest) = input.split_once('\n').unwrap_or((input, ""));
-        input = rest;
-        let line = line.trim_start();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let line = line
-            .strip_prefix("export")
-            .filter(|s| s.starts_with(char::is_whitespace))
-            .unwrap_or(line)
-            .trim_start();
-        let index = line
-            .find(['=', ':'])
-            .ok_or(Invalid("expected dotenv assignment"))?;
-        let key = line[..index].trim_end();
-        if key.is_empty()
-            || !key
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-        {
-            return Err(Invalid("invalid dotenv key"));
-        }
-        let raw = line[index + 1..].trim_start();
-        let value = match raw.chars().next() {
-            Some(quote @ ('\'' | '"' | '\x60')) => {
-                let mut chunk = &raw[1..];
-                let mut value = String::new();
-                loop {
-                    let mut escaped = false;
-                    let end = chunk.find(|c| {
-                        let close = c == quote && !escaped;
-                        escaped = c == '\\' && !escaped;
-                        close
-                    });
-                    if let Some(end) = end {
-                        value.push_str(&chunk[..end]);
-                        let tail = chunk[end + 1..].trim_start();
-                        if !tail.is_empty() && !tail.starts_with('#') {
-                            return Err(Invalid("trailing data after dotenv quote"));
-                        }
-                        break;
-                    }
-                    if input.is_empty() {
-                        return Err(Invalid("unterminated dotenv quote"));
-                    }
-                    value.push_str(chunk);
-                    value.push('\n');
-                    (chunk, input) = input.split_once('\n').unwrap_or((input, ""));
-                }
-                if quote == '"' {
-                    value.replace("\\n", "\n").replace("\\r", "\r")
-                } else {
-                    value
-                }
-            }
-            _ => raw.split('#').next().unwrap_or("").trim_end().to_owned(),
-        };
-        if let Some(f) = fields.iter_mut().find(|f| f.name == key) {
-            f.value = value;
+    parse_dotenv(&read(path)?)
+}
+
+/// JavaScript's `\s`, which `String.prototype.trim` also removes.
+fn js_space(c: char) -> bool {
+    matches!(
+        c,
+        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200a}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202f}'
+                | '\u{205f}'
+                | '\u{3000}'
+                | '\u{feff}'
+    )
+}
+
+/// A line terminator for JavaScript's multiline `^`, `$` and `.`. Carriage
+/// returns were already turned into line feeds.
+fn js_line_end(c: char) -> bool {
+    matches!(c, '\n' | '\u{2028}' | '\u{2029}')
+}
+
+fn skip_space(text: &str, at: usize) -> usize {
+    text[at..]
+        .find(|c| !js_space(c))
+        .map_or(text.len(), |n| at + n)
+}
+
+/// dotenv's tail `\s*(?:#.*)?$` at `at`.
+fn tail_matches(text: &str, at: usize) -> bool {
+    let run = &text[at..];
+    let end = skip_space(text, at);
+    end == text.len() || run[..end - at].contains(js_line_end) || text[end..].starts_with('#')
+}
+
+/// The end of the line that holds `at`: the next terminator or the end.
+fn line_end(text: &str, at: usize) -> usize {
+    text[at..].find(js_line_end).map_or(text.len(), |n| at + n)
+}
+
+/// dotenv's quoted alternative `'(?:\\'|[^'])*'` for the quote at `open`,
+/// tried longest first as the regex backtracks: the first unescaped quote,
+/// then each escaped one from the last back. Returns the end after the
+/// closing quote whose tail matches.
+fn close_quote(text: &str, open: usize, quote: u8) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut escaped = Vec::new();
+    let mut hard = None;
+    let mut i = open + 1;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && bytes.get(i + 1) == Some(&quote) {
+            escaped.push(i + 1);
+            i += 2;
+        } else if bytes[i] == quote {
+            hard = Some(i);
+            break;
         } else {
-            fields.push(Field {
-                data_type: String::new(),
-                description: String::new(),
-                name: key.into(),
-                value,
-                enabled: true,
-            });
+            i += 1;
         }
     }
+    hard.into_iter()
+        .chain(escaped.into_iter().rev())
+        .map(|close| close + 1)
+        .find(|&end| tail_matches(text, end))
+}
+
+/// One dotenv `LINE` match whose key starts at `at`: the key, the raw
+/// value and the end of the match.
+fn dotenv_line(text: &str, at: usize) -> Option<(&str, &str, usize)> {
+    let key_at = |at: usize| {
+        let len = text[at..]
+            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-')))
+            .unwrap_or(text.len() - at);
+        (len > 0).then_some(at + len)
+    };
+    let assignment = |key: usize, key_end: usize| {
+        // `\s*=\s*?` or `:\s+?`; the lazy space is taken by the value.
+        let start = {
+            let after = skip_space(text, key_end);
+            if text[after..].starts_with('=') {
+                after + 1
+            } else if text[key_end..].starts_with(':') && text[key_end + 1..].starts_with(js_space)
+            {
+                let space = text[key_end + 1..].chars().next()?;
+                key_end + 1 + space.len_utf8()
+            } else {
+                return None;
+            }
+        };
+        let quoted = skip_space(text, start);
+        let value_end = match text.as_bytes().get(quoted) {
+            Some(&q @ (b'\'' | b'"' | b'`')) => close_quote(text, quoted, q),
+            _ => None,
+        }
+        .or_else(|| {
+            // `[^#\r\n]+`, which runs to a hash or a line feed.
+            let end = text[start..]
+                .find(['#', '\n'])
+                .map_or(text.len(), |n| start + n);
+            (end > start).then_some(end)
+        })
+        .unwrap_or(start);
+        // The tail's greedy `\s*` gives back space until `#` or `$` fits.
+        let end = {
+            let after = skip_space(text, value_end);
+            if text[after..].starts_with('#') {
+                line_end(text, after)
+            } else if after == text.len() {
+                after
+            } else {
+                text[value_end..after]
+                    .rfind(js_line_end)
+                    .map_or(after, |n| value_end + n)
+            }
+        };
+        Some((&text[key..key_end], &text[start..value_end], end))
+    };
+    if let Some(rest) = text[at..].strip_prefix("export") {
+        let after = skip_space(text, at + 6);
+        if rest.starts_with(js_space) {
+            if let Some(found) = key_at(after).and_then(|end| assignment(after, end)) {
+                return Some(found);
+            }
+        }
+    }
+    key_at(at).and_then(|end| assignment(at, end))
+}
+
+fn js_trim(text: &str) -> &str {
+    text.trim_matches(js_space)
+}
+
+/// A key JavaScript keeps first, in numeric order, in an object.
+fn array_index(key: &str) -> Option<u32> {
+    let n: u32 = key.parse().ok()?;
+    (n != u32::MAX && n.to_string() == key).then_some(n)
+}
+
+/// The variables of dotenv text, as `read_dotenv` reads a file. Like
+/// dotenv, this never refuses a text: lines it cannot read are skipped.
+pub fn parse_dotenv(text: &str) -> Result<Vec<Field>> {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let text = text.as_str();
+    let mut fields: Vec<Field> = vec![];
+    let mut index: std::collections::HashMap<String, usize> = Default::default();
+    let mut line = 0;
+    while line < text.len() {
+        let start = skip_space(text, line);
+        if start == text.len() {
+            break;
+        }
+        let next = match dotenv_line(text, start) {
+            Some((key, raw, end)) => {
+                let value = js_trim(raw);
+                let quote = value.chars().next();
+                let mut value = match quote {
+                    Some(q @ ('\'' | '"' | '`')) if value.len() >= 2 && value.ends_with(q) => {
+                        value[1..value.len() - 1].to_owned()
+                    }
+                    _ => value.to_owned(),
+                };
+                if quote == Some('"') {
+                    value = value.replace("\\n", "\n").replace("\\r", "\r");
+                }
+                if key != "__proto__" {
+                    match index.get(key) {
+                        Some(&i) => fields[i].value = value,
+                        None => {
+                            index.insert(key.to_owned(), fields.len());
+                            fields.push(Field {
+                                data_type: String::new(),
+                                description: String::new(),
+                                name: key.into(),
+                                value,
+                                enabled: true,
+                            });
+                        }
+                    }
+                }
+                end
+            }
+            None => start,
+        };
+        // The next match starts on a later line.
+        line = text[next..].find(js_line_end).map_or(text.len(), |n| {
+            let at = next + n;
+            at + text[at..].chars().next().map_or(1, char::len_utf8)
+        });
+    }
+    // JavaScript objects list array-index keys first, in numeric order.
+    fields.sort_by_key(|f| array_index(&f.name).map_or((1, 0), |n| (0, n)));
     Ok(fields)
 }

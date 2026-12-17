@@ -1,4 +1,4 @@
-use super::*;
+use super::{env_space::Space, *};
 use std::{
     fs,
     time::{Duration, Instant, SystemTime},
@@ -8,6 +8,7 @@ use std::{
 pub(super) struct Files {
     names: Vec<String>,
     envs: Vec<String>,
+    colors: Vec<(String, String)>,
     active: Fingerprint,
     viewed: EnvironmentStamps,
 }
@@ -71,6 +72,9 @@ impl Files {
                     let item = item?;
                     if item.file_type()?.is_file() && crate::workspace::is_request(&item.path()) {
                         let name = item.file_name().to_string_lossy().into_owned();
+                        if let Ok(Some(color)) = bruno_files::read_environment_color(&item.path()) {
+                            files.colors.push((name.clone(), color));
+                        }
                         if environment == Some(name.as_str()) {
                             files.active.environment = environment_stamps(&item.path(), &previous);
                         } else if viewed == Some(name.as_str()) {
@@ -90,7 +94,7 @@ impl Files {
             files.names.push(name);
         }
         files.names.sort();
-        files.envs.sort();
+        crate::envmodel::sort_files(&mut files.envs);
         Ok(files)
     }
 }
@@ -189,6 +193,7 @@ impl App {
                 self.env_editor.refresh();
             }
             self.monitor.viewed = files.viewed;
+            self.env_colors = files.colors.into_iter().collect();
             self.sidebar.tree.environments = files.envs;
             if self
                 .monitor
@@ -205,19 +210,20 @@ impl App {
         }
     }
 
+    /// "Manage .env files": the .env section of the environment settings.
     pub(super) fn manage_env(&mut self) {
-        if let Some(root) = &self.root {
-            match crate::dotenv::Manager::new(root) {
-                Ok(manager) => self.manager = Some(manager),
-                Err(err) => self.error = Some(err.to_string()),
-            }
-        }
+        self.manage_dotenv();
     }
 
     pub(super) fn apply_selection(&mut self, previous: Selection) {
+        let toast = self.env_toast.take();
         if self.selection == previous {
             return;
         }
+        let toast = toast.filter(|_| {
+            previous.environment != self.selection.environment
+                || previous.global != self.selection.global
+        });
         if previous.dotenv != self.selection.dotenv {
             if let Some(root) = &self.root {
                 let name = self.selection.dotenv.as_deref().unwrap_or(".env");
@@ -239,36 +245,33 @@ impl App {
             Ok(()) => {
                 self.monitor = Default::default();
                 self.store();
+                if let Some((success, _)) = toast {
+                    self.toasts.success(success);
+                }
             }
             Err(error) => {
+                if previous.global != self.selection.global {
+                    // Put back the global choice and its stored preference.
+                    let file = previous
+                        .global
+                        .as_deref()
+                        .and_then(Path::file_name)
+                        .and_then(|n| n.to_str())
+                        .map(str::to_owned);
+                    self.set_global_active(file);
+                }
                 self.selection = previous;
                 self.error = Some(error.to_string());
+                if let Some((_, failure)) = toast {
+                    self.toasts.error(failure);
+                }
             }
         }
     }
 
     pub(super) fn select_environment(&mut self, ui: &mut Ui) {
+        self.environment_selector(ui);
         let tree = &self.sidebar.tree;
-        let env = &mut self.selection.environment;
-        let invalid = env.as_ref().is_some_and(|s| !tree.environments.contains(s));
-        let title = env.as_deref().map(display_name).unwrap_or("No Environment");
-        let picker = picker(ui, title, None, if invalid { RED } else { MUTED })
-            .on_hover_text("Select environment");
-        Popup::menu(&picker).width(190.).show(|ui| {
-            ui.weak("Collection environments");
-            ui.selectable_value(env, None, "No Environment");
-            ScrollArea::vertical().max_height(300.).show(ui, |ui| {
-                for name in &tree.environments {
-                    ui.selectable_value(env, Some(name.clone()), display_name(name))
-                        .on_hover_text(name);
-                }
-            });
-            ui.separator();
-            if ui.button("Edit environments…").clicked() {
-                self.page = Page::Overview;
-                self.collection_section = collection::Section::Environments;
-            }
-        });
         let active = self
             .selection
             .dotenv
@@ -361,6 +364,343 @@ fn picker(ui: &mut Ui, label: &str, icon: Option<Icon>, color: Color32) -> Respo
         .galley(p, galley, color);
     Icon::ChevronDown.paint(ui, rect.right_center() - vec2(12., 0.), 12., color);
     response
+}
+
+/// A selector row: the color dot and the name in the environment's color.
+fn selector_row(ui: &mut Ui, label: &str, color: Option<Color32>, selected: bool) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 26.), Sense::click());
+    if selected || response.hovered() {
+        ui.painter()
+            .rect_filled(rect, 4, if selected { LIFT } else { RAIL });
+    }
+    color_dot(ui, rect.left_center() + vec2(10., 0.), 8., color);
+    let x = if color.is_some() { 22. } else { 8. };
+    let font = if selected {
+        bold(13.)
+    } else {
+        FontId::proportional(13.)
+    };
+    ui.painter_at(rect.shrink2(vec2(4., 0.))).text(
+        rect.left_center() + vec2(x, 0.),
+        Align2::LEFT_CENTER,
+        label,
+        font,
+        color.unwrap_or(INK),
+    );
+    response
+        .widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, label));
+    if label.chars().count() >= 90 {
+        response.on_hover_text(label)
+    } else {
+        response
+    }
+}
+
+/// One part of the selector's trigger: icon, label, color and whether the
+/// file is missing.
+struct Segment<'a> {
+    global: bool,
+    label: &'a str,
+    color: Option<Color32>,
+    invalid: bool,
+}
+
+/// Bruno's DropdownTrigger: the collection environment and the global
+/// one side by side, each tinted with its color, with one caret at the end.
+fn trigger(ui: &mut Ui, segments: &[Segment]) -> Response {
+    let max_label = (ui.clip_rect().width() * 0.14).clamp(70., 140.);
+    let galleys: Vec<_> = segments
+        .iter()
+        .map(|seg| {
+            let tint = if seg.invalid {
+                RED
+            } else if seg.label == "No Environment" {
+                MUTED
+            } else {
+                seg.color.unwrap_or(INK)
+            };
+            let galley =
+                ui.painter()
+                    .layout_no_wrap(seg.label.into(), FontId::proportional(12.), tint);
+            (galley, tint)
+        })
+        .collect();
+    let widths: Vec<f32> = galleys
+        .iter()
+        .map(|(g, _)| g.size().x.min(max_label) + 36.)
+        .collect();
+    let total = widths.iter().sum::<f32>() + 15.;
+    let (rect, response) = ui.allocate_exact_size(vec2(total, 24.), Sense::click());
+    let hovered = response.hovered();
+    let colored = segments.iter().any(|s| s.color.is_some());
+    let mut x = rect.left();
+    for (i, (seg, (galley, tint))) in segments.iter().zip(galleys).enumerate() {
+        let last = i + 1 == segments.len();
+        let width = widths[i] + if last { 15. } else { 0. };
+        let part = Rect::from_min_size(pos2(x, rect.top()), vec2(width, 24.));
+        let corners = CornerRadius {
+            nw: if i == 0 { 6 } else { 0 },
+            sw: if i == 0 { 6 } else { 0 },
+            ne: if last { 6 } else { 0 },
+            se: if last { 6 } else { 0 },
+        };
+        let fill = match seg.color {
+            Some(color) => color.gamma_multiply(if hovered { 0.2 } else { 0.12 }),
+            None if hovered => RAIL,
+            None => Color32::TRANSPARENT,
+        };
+        ui.painter().rect_filled(part, corners, fill);
+        let icon = if seg.color.is_some() || seg.invalid {
+            tint
+        } else {
+            MUTED
+        };
+        let at = part.left_center() + vec2(15., 0.);
+        if seg.global {
+            Icon::World.paint(ui, at, 14., icon);
+        } else {
+            paint_glyph(ui, Glyph::Database, at, 14., icon);
+        }
+        let clip = Rect::from_min_max(part.min, part.max - vec2(if last { 20. } else { 6. }, 0.));
+        let text_at = part.left_center() + vec2(28., -galley.size().y / 2.);
+        ui.painter_at(clip).galley(text_at, galley, tint);
+        x += widths[i];
+        if !last {
+            ui.painter()
+                .vline(x, rect.y_range().shrink(5.), Stroke::new(1_f32, EDGE));
+        }
+        if last {
+            Icon::ChevronDown.paint(ui, rect.right_center() - vec2(12., 0.), 12., icon);
+        }
+    }
+    let invalid = segments.iter().any(|s| s.invalid);
+    let border = if invalid {
+        RED
+    } else if colored {
+        Color32::TRANSPARENT
+    } else if hovered {
+        MUTED
+    } else {
+        EDGE
+    };
+    ui.painter()
+        .rect_stroke(rect, 6, Stroke::new(1_f32, border), StrokeKind::Inside);
+    response
+}
+
+impl App {
+    /// Bruno's EnvironmentSelector: collection and global environments.
+    pub(super) fn environment_selector(&mut self, ui: &mut Ui) {
+        let workspace = self.root.is_none();
+        if workspace {
+            self.selector_tab = Space::Global;
+        }
+        let collection_files = self.sidebar.tree.environments.clone();
+        let collection_active = self.selection.environment.clone().filter(|_| !workspace);
+        let global_files = self.global.files.clone();
+        let global_active = self.global.active.clone();
+        let mut segments = Vec::new();
+        if let Some(file) = &collection_active {
+            segments.push(Segment {
+                global: false,
+                label: display_name(file),
+                color: env_color(self.env_colors.get(file).map(String::as_str)),
+                invalid: !collection_files.contains(file),
+            });
+        }
+        if let Some(file) = &global_active {
+            segments.push(Segment {
+                global: true,
+                label: display_name(file),
+                color: env_color(self.global.colors.get(file).map(String::as_str)),
+                invalid: !global_files.contains(file),
+            });
+        }
+        if segments.is_empty() {
+            segments.push(Segment {
+                global: workspace,
+                label: "No Environment",
+                color: None,
+                invalid: false,
+            });
+        }
+        let names: Vec<&str> = segments.iter().map(|s| s.label).collect();
+        let hover = names.join(" · ");
+        let trigger = trigger(ui, &segments);
+        trigger
+            .widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, true, "Select environment"));
+        let trigger = if collection_active.is_some() || global_active.is_some() {
+            trigger.on_hover_text(hover)
+        } else {
+            trigger
+        };
+        let popup = Popup::default_response_id(&trigger);
+        let open = Popup::is_id_open(ui.ctx(), popup);
+        if open && self.selector_tab == Space::Global {
+            self.global.watch();
+        }
+        // Escape clears the search and leaves the field but keeps the list
+        // open, as in Bruno (its dropdown does not close on Escape).
+        let escape = open && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        if !open || escape {
+            self.env_search.clear();
+        }
+        let tab = self.selector_tab;
+        let (files, active, colors) = match tab {
+            Space::Collection => (&collection_files, &collection_active, &self.env_colors),
+            Space::Global => (&global_files, &global_active, &self.global.colors),
+        };
+        let search = &mut self.env_search;
+        let mut switch = None;
+        let mut choice: Option<Option<String>> = None;
+        let mut configure = false;
+        let mut create = false;
+        let mut import = false;
+        Popup::menu(&trigger)
+            .width(crate::envmodel::dropdown_width(files).max(260.))
+            .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                ui.horizontal(|ui| {
+                    if workspace {
+                        let (r, _) = ui.allocate_exact_size(vec2(16., 20.), Sense::hover());
+                        Icon::World.paint(ui, r.center(), 15., INK);
+                        ui.label(RichText::new("Global Environments").font(bold(13.)));
+                        return;
+                    }
+                    for (space, label) in [(Space::Collection, "Collection"), (Space::Global, "Global")] {
+                        if crate::theme::tab(ui, label, tab == space).clicked() && tab != space {
+                            switch = Some(space);
+                        }
+                    }
+                });
+                ui.add_space(4.);
+                if files.is_empty() {
+                    ui.add_space(8.);
+                    ui.vertical_centered(|ui| {
+                        let (r, _) = ui.allocate_exact_size(vec2(32., 32.), Sense::hover());
+                        if tab == Space::Global {
+                            Icon::World.paint(ui, r.center(), 26., MUTED);
+                        } else {
+                            paint_glyph(ui, Glyph::Database, r.center(), 26., MUTED);
+                        }
+                        ui.label(RichText::new("Ready to get started?").strong());
+                        ui.weak(match tab {
+                            Space::Collection => "Create your first environment to begin working with your collection.",
+                            Space::Global => "Create your first global environment to begin working across collections.",
+                        });
+                        ui.add_space(6.);
+                        ui.horizontal(|ui| {
+                            ui.add_space((ui.available_width() - 150.).max(0.) / 2.);
+                            ui.spacing_mut().item_spacing.x = 8.;
+                            if primary(ui, "Create").clicked() {
+                                create = true;
+                                ui.close();
+                            }
+                            if ui.add_sized([72., 34.], Button::new("Import")).clicked() {
+                                import = true;
+                                ui.close();
+                            }
+                        });
+                    });
+                    ui.add_space(8.);
+                    return;
+                }
+                let id = Id::new("env-selector-search");
+                let typing = ui.input(|i| {
+                    i.events
+                        .iter()
+                        .any(|e| matches!(e, egui::Event::Text(t) if !t.trim().is_empty()))
+                });
+                if typing && !ui.memory(|m| m.has_focus(id)) {
+                    ui.memory_mut(|m| m.request_focus(id));
+                }
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.;
+                    let (r, _) = ui.allocate_exact_size(vec2(18., 22.), Sense::hover());
+                    Icon::Search.paint(ui, r.center(), 13., MUTED);
+                    let input = ui.add(
+                        TextEdit::singleline(search)
+                            .id(id)
+                            .hint_text("Search environments...")
+                            .frame(false)
+                            .desired_width(f32::INFINITY),
+                    );
+                    if escape {
+                        input.surrender_focus();
+                    }
+                });
+                ui.separator();
+                ScrollArea::vertical().max_height(300.).show(ui, |ui| {
+                    if selector_row(ui, "No Environment", None, active.is_none()).clicked() {
+                        choice = Some(None);
+                        ui.close();
+                    }
+                    let shown = crate::envmodel::filter(files, search);
+                    for file in &shown {
+                        let color = env_color(colors.get(*file).map(String::as_str));
+                        let selected = active.as_ref() == Some(*file);
+                        if selector_row(ui, display_name(file), color, selected).clicked() {
+                            choice = Some(Some((*file).clone()));
+                            ui.close();
+                        }
+                    }
+                    if shown.is_empty() {
+                        ui.add_space(6.);
+                        ui.vertical_centered(|ui| ui.weak("No results found"));
+                        ui.add_space(6.);
+                    }
+                });
+                ui.separator();
+                let (rect, response) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 26.), Sense::click());
+                if response.hovered() {
+                    ui.painter().rect_filled(rect, 4, RAIL);
+                }
+                Icon::Settings.paint(ui, rect.left_center() + vec2(12., 0.), 14., MUTED);
+                ui.painter().text(
+                    rect.left_center() + vec2(26., 0.),
+                    Align2::LEFT_CENTER,
+                    "Configure",
+                    FontId::proportional(13.),
+                    INK,
+                );
+                response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Configure"));
+                if response.clicked() {
+                    configure = true;
+                    ui.close();
+                }
+            });
+        if let Some(space) = switch {
+            self.selector_tab = space;
+            self.env_search.clear();
+        }
+        let active = active.clone();
+        if let Some(choice) = choice.filter(|c| *c != active) {
+            let toast = (
+                match &choice {
+                    Some(file) => format!("Environment changed to {}", display_name(file)),
+                    None => "No Environments are active now".into(),
+                },
+                "An error occurred while selecting the environment".into(),
+            );
+            self.with_space(tab, |app| app.activate_environment(choice, toast));
+        }
+        if configure {
+            self.page = Page::Overview;
+            self.collection_section = match tab {
+                Space::Collection => collection::Section::Environments,
+                Space::Global => collection::Section::GlobalEnvironments,
+            };
+        }
+        if create {
+            self.with_space(tab, |app| {
+                app.open_env_dialog(env_dialogs::EnvDialog::create());
+            });
+        }
+        if import {
+            self.with_space(tab, App::open_import);
+        }
+    }
 }
 
 #[cfg(test)]

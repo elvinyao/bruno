@@ -124,7 +124,7 @@ fn paint_arrow(ui: &Ui, center: Pos2, up: bool, color: Color32) {
 }
 
 /// The data type menu of a variable, with Bruno's validation warning.
-fn type_selector(
+pub(crate) fn type_selector(
     ui: &mut Ui,
     rect: Rect,
     field: &mut Field,

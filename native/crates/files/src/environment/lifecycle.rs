@@ -17,7 +17,7 @@ pub(super) fn lock_graph(_: &Path) -> Result<std::sync::MutexGuard<'static, ()>>
 }
 
 impl EnvironmentDocument {
-    fn check_clean_source(&self) -> Result<()> {
+    pub(super) fn check_clean_source(&self) -> Result<()> {
         if self.is_dirty() {
             return Err(Invalid("save or discard unsaved changes first"));
         }
@@ -44,7 +44,7 @@ impl EnvironmentDocument {
             Format::Bru => self.source.clone(),
             Format::Yaml => {
                 let text = strip_bom(&self.source);
-                let mut copy = metadata::yaml_scalar(text, "name", Some(name))?;
+                let mut copy = metadata::yaml_scalar(text, "name", Some(name), &[])?;
                 if text != self.source {
                     copy.insert(0, '\u{feff}');
                 }

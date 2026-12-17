@@ -4,6 +4,16 @@ use super::*;
 use serde_yaml_ng::Value;
 
 pub(super) fn bru_parent(text: &str, parent: Option<&str>) -> String {
+    bru_header(text, "extends", parent, false)
+}
+
+/// Bruno writes `color:` after every block.
+pub(super) fn bru_color(text: &str, color: Option<&str>) -> String {
+    bru_header(text, "color", color, true)
+}
+
+fn bru_header(text: &str, key: &str, value: Option<&str>, at_end: bool) -> String {
+    let prefix = format!("{key}:");
     let mut offset = 0;
     let mut close = None;
     for raw in text.split_inclusive('\n') {
@@ -12,16 +22,19 @@ pub(super) fn bru_parent(text: &str, parent: Option<&str>) -> String {
             if raw.trim_end() == end {
                 close = None;
             }
-        } else if line.starts_with("extends:") {
+        } else if line.starts_with(&prefix) {
             let mut output = text.to_owned();
-            if let Some(name) = parent {
+            if let Some(name) = value {
                 let start = offset + raw.find(':').unwrap() + 1;
                 output.replace_range(start..offset + raw.trim_end().len(), &format!(" {name}"));
             } else {
                 output.replace_range(offset..offset + raw.len(), "");
             }
             return output;
-        } else if !line.starts_with(['#', '/']) && !line.starts_with("color:") {
+        } else if !line.starts_with(['#', '/'])
+            && !line.starts_with("color:")
+            && !line.starts_with("extends:")
+        {
             if line.ends_with('{') {
                 close = Some("}");
             } else if line.ends_with('[') {
@@ -30,8 +43,17 @@ pub(super) fn bru_parent(text: &str, parent: Option<&str>) -> String {
         }
         offset += raw.len();
     }
-    match parent {
-        Some(name) => format!("extends: {name}{}{text}", newline(text)),
+    let nl = newline(text);
+    match value {
+        Some(name) if at_end => {
+            let mut output = text.to_owned();
+            if !output.is_empty() && !output.ends_with('\n') {
+                output.push_str(nl);
+            }
+            output.push_str(&format!("{key}: {name}{nl}"));
+            output
+        }
+        Some(name) => format!("{key}: {name}{nl}{text}"),
         None => text.to_owned(),
     }
 }
@@ -40,7 +62,13 @@ const UNSAFE_EDIT: Error = Unsupported("cannot safely edit YAML environment meta
 
 /// Preserve comments, indentation, document markers and unknown fields.
 /// Use decoded key order to locate the pair even when its key is quoted.
-pub(super) fn yaml_scalar(text: &str, key: &str, value: Option<&str>) -> Result<String> {
+/// A new key goes after the last of `after` that the mapping has, or first.
+pub(super) fn yaml_scalar(
+    text: &str,
+    key: &str,
+    value: Option<&str>,
+    after: &[&str],
+) -> Result<String> {
     let mut desired: Value = serde_yaml_ng::from_str(text).map_err(|_| UNSAFE_EDIT)?;
     let mapping = desired.as_mapping_mut().ok_or(UNSAFE_EDIT)?;
     if mapping
@@ -97,6 +125,9 @@ pub(super) fn yaml_scalar(text: &str, key: &str, value: Option<&str>) -> Result<
             } else {
                 out.insert_str(pair.end_byte(), &format!(" {quoted}"));
             }
+        } else if let Some(at) = anchor(text, &pairs, mapping, after).filter(|_| !flow) {
+            let indent = " ".repeat(node.start_position().column);
+            out.insert_str(at, &format!("{indent}{key}: {quoted}{}", newline(text)));
         } else if flow {
             let separator = if mapping.is_empty() { "" } else { ", " };
             out.insert_str(
@@ -143,4 +174,26 @@ pub(super) fn yaml_scalar(text: &str, key: &str, value: Option<&str>) -> Result<
         return Err(UNSAFE_EDIT);
     }
     Ok(out)
+}
+
+/// Where a new block pair goes after an existing single-line pair: the start
+/// of the line that follows it. None when no anchor pair suits.
+fn anchor(
+    text: &str,
+    pairs: &[tree_sitter::Node],
+    mapping: &serde_yaml_ng::Mapping,
+    after: &[&str],
+) -> Option<usize> {
+    let index = mapping
+        .keys()
+        .enumerate()
+        .filter(|(_, k)| k.as_str().is_some_and(|k| after.contains(&k)))
+        .map(|(i, _)| i)
+        .last()?;
+    let pair = pairs.get(index)?;
+    let range = pair.byte_range();
+    if text[range.clone()].contains('\n') {
+        return None;
+    }
+    text[range.end..].find('\n').map(|n| range.end + n + 1)
 }

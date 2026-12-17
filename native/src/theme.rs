@@ -332,3 +332,191 @@ pub fn secret_edit(
     ui.data_mut(|d| d.insert_temp(id, shown));
     response
 }
+
+/// Icons that the bundled Tabler subset lacks, drawn with strokes in the
+/// same weight as the font icons.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Glyph {
+    /// A database cylinder: collection environments.
+    Database,
+    Pencil,
+    Copy,
+    Brush,
+    /// A circle with a slash: no color.
+    Ban,
+    /// A small tree: inherit variables from.
+    Tree,
+    ArrowUp,
+    ArrowDown,
+    /// An arrow out of a corner: open the source.
+    External,
+    /// An arrow down into a tray.
+    Import,
+    /// An arrow up out of a tray.
+    Export,
+}
+
+pub fn paint_glyph(ui: &Ui, glyph: Glyph, center: Pos2, size: f32, color: Color32) {
+    let painter = ui.painter();
+    let stroke = Stroke::new((size / 11.).max(1.2), color);
+    let s = size / 2.;
+    match glyph {
+        Glyph::Database => {
+            let rx = s * 0.72;
+            let ry = s * 0.28;
+            let top = center.y - s * 0.62;
+            let bottom = center.y + s * 0.62;
+            painter.add(Shape::ellipse_stroke(
+                pos2(center.x, top),
+                vec2(rx, ry),
+                stroke,
+            ));
+            for y in [center.y, bottom] {
+                painter.add(epaint::QuadraticBezierShape::from_points_stroke(
+                    [
+                        pos2(center.x - rx, y),
+                        pos2(center.x, y + ry * 2.),
+                        pos2(center.x + rx, y),
+                    ],
+                    false,
+                    Color32::TRANSPARENT,
+                    stroke,
+                ));
+            }
+            for x in [center.x - rx, center.x + rx] {
+                painter.line_segment([pos2(x, top), pos2(x, bottom)], stroke);
+            }
+        }
+        Glyph::Pencil => {
+            let a = center + vec2(-s * 0.7, s * 0.7);
+            let b = center + vec2(s * 0.45, -s * 0.45);
+            let n = vec2(s * 0.2, s * 0.2);
+            painter.line_segment([a + vec2(n.x, 0.), b + vec2(n.x, 0.)], stroke);
+            painter.line_segment([a - vec2(0., n.y), b - vec2(0., n.y)], stroke);
+            painter.line_segment([b + vec2(n.x, 0.), b - vec2(0., n.y)], stroke);
+            painter.line_segment([a + vec2(n.x, 0.), a - vec2(0., n.y)], stroke);
+            painter.line_segment(
+                [b - vec2(s * 0.12, s * 0.33), b + vec2(s * 0.33, s * 0.12)],
+                stroke,
+            );
+        }
+        Glyph::Copy => {
+            let r = s * 0.55;
+            let back =
+                Rect::from_center_size(center + vec2(s * 0.18, -s * 0.18), vec2(r * 2., r * 2.));
+            let front = back.translate(vec2(-s * 0.36, s * 0.36));
+            painter.rect_stroke(back, 2, stroke, StrokeKind::Middle);
+            painter.rect_filled(front.expand(stroke.width), 2, ui.visuals().panel_fill);
+            painter.rect_stroke(front, 2, stroke, StrokeKind::Middle);
+        }
+        Glyph::Brush => {
+            let tip = center + vec2(-s * 0.55, s * 0.55);
+            painter.line_segment(
+                [
+                    center + vec2(s * 0.75, -s * 0.75),
+                    center + vec2(-s * 0.05, s * 0.05),
+                ],
+                stroke,
+            );
+            painter.circle_stroke(tip + vec2(s * 0.2, -s * 0.2), s * 0.3, stroke);
+        }
+        Glyph::Ban => {
+            painter.circle_stroke(center, s * 0.8, stroke);
+            let d = s * 0.8 * std::f32::consts::FRAC_1_SQRT_2;
+            painter.line_segment([center + vec2(-d, -d), center + vec2(d, d)], stroke);
+        }
+        Glyph::Tree => {
+            let root = center + vec2(0., -s * 0.6);
+            let left = center + vec2(-s * 0.55, s * 0.55);
+            let right = center + vec2(s * 0.55, s * 0.55);
+            for p in [root, left, right] {
+                painter.circle_stroke(p, s * 0.22, stroke);
+            }
+            let fork = center + vec2(0., 0.);
+            painter.line_segment([root + vec2(0., s * 0.22), fork], stroke);
+            painter.line_segment([fork, left - vec2(0., s * 0.22)], stroke);
+            painter.line_segment([fork, right - vec2(0., s * 0.22)], stroke);
+        }
+        Glyph::ArrowUp | Glyph::ArrowDown => {
+            let dir = if glyph == Glyph::ArrowUp { -1. } else { 1. };
+            let tip = center + vec2(0., s * 0.6 * dir);
+            painter.line_segment([center - vec2(0., s * 0.6 * dir), tip], stroke);
+            painter.line_segment([tip, tip + vec2(-s * 0.45, -s * 0.45 * dir)], stroke);
+            painter.line_segment([tip, tip + vec2(s * 0.45, -s * 0.45 * dir)], stroke);
+        }
+        Glyph::Import | Glyph::Export => {
+            let dir = if glyph == Glyph::Import { 1. } else { -1. };
+            let top = center.y - s * 0.75;
+            let mid = center.y + s * 0.2;
+            let (from, tip) = if dir > 0. { (top, mid) } else { (mid, top) };
+            let x = center.x;
+            painter.line_segment([pos2(x, from), pos2(x, tip)], stroke);
+            let back = -s * 0.4 * dir;
+            painter.line_segment([pos2(x, tip), pos2(x - s * 0.4, tip + back)], stroke);
+            painter.line_segment([pos2(x, tip), pos2(x + s * 0.4, tip + back)], stroke);
+            let base = center.y + s * 0.75;
+            painter.line(
+                vec![
+                    pos2(center.x - s * 0.8, center.y + s * 0.3),
+                    pos2(center.x - s * 0.8, base),
+                    pos2(center.x + s * 0.8, base),
+                    pos2(center.x + s * 0.8, center.y + s * 0.3),
+                ],
+                stroke,
+            );
+        }
+        Glyph::External => {
+            let a = center + vec2(-s * 0.5, s * 0.5);
+            let b = center + vec2(s * 0.55, -s * 0.55);
+            painter.line_segment([a, b], stroke);
+            painter.line_segment([b, b + vec2(-s * 0.6, 0.)], stroke);
+            painter.line_segment([b, b + vec2(0., s * 0.6)], stroke);
+        }
+    }
+}
+
+/// A square icon button with a drawn glyph, like `Icon::button`.
+pub fn glyph_button(ui: &mut Ui, glyph: Glyph, tip: &str) -> Response {
+    let (r, response) = ui.allocate_exact_size(vec2(22., 22.), Sense::click());
+    if response.hovered() {
+        ui.painter().rect_filled(r, 4, EDGE);
+    }
+    let color = if !ui.is_enabled() {
+        EDGE
+    } else if response.hovered() {
+        INK
+    } else {
+        MUTED
+    };
+    paint_glyph(ui, glyph, r.center(), 15., color);
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), tip));
+    response.on_hover_text(tip)
+}
+
+/// Bruno's ColorBadge: a filled dot, or nothing for no color.
+pub fn color_dot(ui: &Ui, center: Pos2, size: f32, color: Option<Color32>) {
+    if let Some(color) = color {
+        ui.painter().circle_filled(center, size / 2., color);
+    }
+}
+
+/// An environment color as an egui color, if it is a usable hex color.
+pub fn env_color(color: Option<&str>) -> Option<Color32> {
+    let [r, g, b] = parse_hex(color?)?;
+    Some(Color32::from_rgb(r, g, b))
+}
+
+/// `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa` as red, green and blue.
+pub fn parse_hex(color: &str) -> Option<[u8; 3]> {
+    let hex = color.trim().strip_prefix('#')?;
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let digit = |i: usize| u8::from_str_radix(&hex[i..=i], 16).ok();
+    let pair = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
+    match hex.len() {
+        3 | 4 => Some([digit(0)? * 17, digit(1)? * 17, digit(2)? * 17]),
+        6 | 8 => Some([pair(0)?, pair(2)?, pair(4)?]),
+        _ => None,
+    }
+}

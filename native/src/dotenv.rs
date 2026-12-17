@@ -180,6 +180,45 @@ impl Draft {
     }
 }
 
+/// The `.env` files directly in `root`, sorted. Links are left out.
+pub(crate) fn list_files(root: &Path) -> Result<Vec<String>> {
+    list(root)
+}
+
+/// The text of `root/name`, a regular `.env` file.
+pub(crate) fn read_file(root: &Path, name: &str) -> Result<String> {
+    read_text(&open_regular(root, name)?)
+}
+
+/// Write `text` to `root/name`. With `original`, the file must still hold
+/// it; without, the file must not exist. Returns the text written, which
+/// keeps the file's newline convention.
+pub(crate) fn write_file(
+    root: &Path,
+    name: &str,
+    original: Option<&str>,
+    text: &str,
+) -> Result<String> {
+    let mut draft = Draft {
+        name: name.to_owned(),
+        original: original.map(str::to_owned),
+        text: text.to_owned(),
+    };
+    draft.save(root)?;
+    Ok(draft.text)
+}
+
+/// Remove `root/name`, a regular, writable `.env` file.
+pub(crate) fn delete_file(root: &Path, name: &str) -> Result<()> {
+    let file = open_regular(root, name)?;
+    ensure!(
+        !file.metadata()?.permissions().readonly(),
+        "This file is read-only."
+    );
+    drop(file);
+    fs::remove_file(root.join(name)).context("Could not delete the file.")
+}
+
 impl Manager {
     pub fn workspace(collection: &Path) -> Result<Self> {
         let dir = crate::workspace::workspace_dir(collection).context("Workspace unavailable")?;

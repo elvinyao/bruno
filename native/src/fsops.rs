@@ -21,6 +21,11 @@ pub fn js_len(text: &str) -> usize {
     text.encode_utf16().count()
 }
 
+/// JavaScript's `\s`: Rust's whitespace without U+0085, plus the BOM.
+pub fn js_space(c: char) -> bool {
+    (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
+}
+
 fn invalid(c: char) -> bool {
     matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || (c as u32) < 0x20
 }
@@ -41,8 +46,8 @@ pub fn sanitize_name(name: &str) -> String {
         .map(|c| if invalid(c) { '-' } else { c })
         .collect();
     replaced
-        .trim_start_matches(|c: char| c.is_whitespace() || c == '-')
-        .trim_end_matches(|c: char| c.is_whitespace() || c == '.')
+        .trim_start_matches(|c: char| js_space(c) || c == '-')
+        .trim_end_matches(|c: char| js_space(c) || c == '.')
         .to_owned()
 }
 
@@ -62,14 +67,14 @@ pub fn name_error(name: &str) -> Option<String> {
         format!("Special characters aren't allowed in the name. Invalid character '{c}'.")
     };
     let first = chars[0];
-    if invalid(first) || first.is_whitespace() || first == '-' {
+    if invalid(first) || js_space(first) || first == '-' {
         return Some(bad(first));
     }
     if let Some(c) = chars.iter().copied().find(|c| invalid(*c)) {
         return Some(bad(c));
     }
     let last = chars[chars.len() - 1];
-    if last == '.' || last.is_whitespace() {
+    if last == '.' || js_space(last) {
         return Some(bad(last));
     }
     None
