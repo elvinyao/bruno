@@ -78,4 +78,4 @@
 |---|---|---|---|---|
 | 2026-12-16 | B0 | 4d985b3 | 清单 1740 项 | 基线 `cargo test --workspace` 全部通过 |
 | 2026-12-17 | B1 | 21a00bb | 41 项：侧栏右键菜单与弹窗、标签右键菜单、未保存确认、toast、Cmd+Shift+W/T、TRACE/CONNECT | 350 通过、0 失败、2 忽略；clippy 0 警告；QA 新增 73 个测试，评审 11 条意见已全部处理 |
-| 2026-12-17 | B2 | （本提交） | 11 项改为已有、4 项部分：Docs 页签与 Markdown 预览、子标签计数/圆点、Tags、变量类型与排序、Expr 列、Forward Authorization on Redirect、可继承超时、Path 参数只读、密值显隐；.bru/.yml 读写 docs、tags、dataType | 441 通过、0 失败、3 忽略；clippy 0 警告；QA 新增 64 个测试，评审 7 条、QA 12 条意见处理完（D9 保留） |
+| 2026-12-17 | B2 | 9090f12 | 11 项改为已有、4 项部分：Docs 页签与 Markdown 预览、子标签计数/圆点、Tags、变量类型与排序、Expr 列、Forward Authorization on Redirect、可继承超时、Path 参数只读、密值显隐；.bru/.yml 读写 docs、tags、dataType | 441 通过、0 失败、3 忽略；clippy 0 警告；QA 新增 64 个测试，评审 7 条、QA 12 条意见处理完（D9 保留） |
