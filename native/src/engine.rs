@@ -1,5 +1,5 @@
 use crate::graphql::{self, Schema};
-use crate::response::{Body, Reply, TestResults, TestRow};
+use crate::response::{Body, Reply, ScriptKind, TestResults, TestRow};
 use crate::workspace::Selection;
 use anyhow::{bail, Context, Result};
 use bruno_files::{Document, Field, Request};
@@ -19,7 +19,7 @@ pub struct Engine {
     tokens: crate::oauth2::Tokens,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Variables {
     runtime: BTreeMap<String, String>,
     environment: BTreeMap<String, Option<String>>,
@@ -78,6 +78,47 @@ impl Variables {
     }
 }
 
+/// A run's variables and the session's they started from.
+pub struct RunVars {
+    app: Arc<Mutex<Variables>>,
+    run: Arc<Mutex<Variables>>,
+    seed: Variables,
+}
+
+impl RunVars {
+    /// Give the session every variable the run set or removed, leaving the
+    /// rest as other requests may have changed them meanwhile.
+    pub fn write_back(self) {
+        let run = self.run.lock().unwrap();
+        let mut app = self.app.lock().unwrap();
+        fn merge<V: Clone + PartialEq>(
+            seed: &BTreeMap<String, V>,
+            run: &BTreeMap<String, V>,
+            app: &mut BTreeMap<String, V>,
+        ) {
+            for name in seed.keys().chain(run.keys()) {
+                match (seed.get(name), run.get(name)) {
+                    (before, Some(after)) if before != Some(after) => {
+                        app.insert(name.clone(), after.clone());
+                    }
+                    (Some(_), None) => {
+                        app.remove(name);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        merge(&self.seed.runtime, &run.runtime, &mut app.runtime);
+        merge(
+            &self.seed.environment,
+            &run.environment,
+            &mut app.environment,
+        );
+        merge(&self.seed.collection, &run.collection, &mut app.collection);
+        merge(&self.seed.global, &run.global, &mut app.global);
+    }
+}
+
 #[derive(Default)]
 struct Log {
     modules: Option<PathBuf>,
@@ -90,6 +131,8 @@ struct Log {
     results: TestResults,
     logs: Vec<String>,
     errors: Vec<String>,
+    /// The first post-response and tests script errors, for the runner.
+    script_errors: Vec<(ScriptKind, String)>,
 }
 
 impl Log {
@@ -132,6 +175,33 @@ impl Log {
             );
         }
         Ok(())
+    }
+    /// Bruno's runner lists one error row per script kind: its combined
+    /// post-response or tests script stops at the first throw.
+    fn script_error(&mut self, phase: &str, error: &anyhow::Error) {
+        let kind = match phase {
+            "Inherited post-response" | "Post-response" | "Post Response variables" => {
+                ScriptKind::PostResponse
+            }
+            "Inherited tests" | "Tests" => ScriptKind::Tests,
+            _ => return,
+        };
+        if self.script_errors.iter().any(|(known, _)| *known == kind) {
+            return;
+        }
+        // The script's own message, without the phase this engine adds.
+        let message = error
+            .chain()
+            .skip(1)
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(": ");
+        let message = if message.is_empty() {
+            error.to_string()
+        } else {
+            message
+        };
+        self.script_errors.push((kind, message));
     }
     fn fail(&mut self, error: impl std::fmt::Display) {
         self.failed = true;
@@ -203,11 +273,31 @@ impl Engine {
         })
     }
 
-    pub fn for_run(&self) -> Result<Self> {
-        Ok(Self {
+    /// An engine for a collection run, as Bruno's runner: it shares this
+    /// session's cookies and OAuth tokens and starts from its variables.
+    /// [`RunVars::write_back`] hands what the run changed back.
+    pub fn for_run(&self) -> (Self, RunVars) {
+        let seed = self.session.lock().unwrap().clone();
+        let run = Arc::new(Mutex::new(seed.clone()));
+        let engine = Self {
+            client: self.client.clone(),
+            on_sse: None,
+            uploads: Default::default(),
+            session: run.clone(),
             tokens: self.tokens.clone(),
-            ..Self::new()?
-        })
+        };
+        let vars = RunVars {
+            app: self.session.clone(),
+            run,
+            seed,
+        };
+        (engine, vars)
+    }
+
+    /// A runtime variable of this session, for tests.
+    #[cfg(test)]
+    pub fn runtime_var(&self, name: &str) -> Option<String> {
+        self.session.lock().unwrap().runtime.get(name).cloned()
     }
 
     // Schema discovery shares the active session and inherited auth. It
@@ -395,6 +485,7 @@ impl Engine {
                 state.url = response.final_url;
                 for (script, phase) in scripts {
                     if let Err(error) = log.run(&mut state, &script, phase) {
+                        log.script_error(phase, &error);
                         log.fail(error);
                     }
                 }
@@ -405,12 +496,13 @@ impl Engine {
                 headers: response.headers,
                 view: Arc::new(Body::new(&response.body)),
                 raw: response.body,
-                report: std::mem::take(&mut log.text),
                 failed: log.failed,
+                reason: response.reason,
                 url,
                 results: std::mem::take(&mut log.results),
                 logs: std::mem::take(&mut log.logs),
                 errors: std::mem::take(&mut log.errors),
+                script_errors: std::mem::take(&mut log.script_errors),
             };
             (reply, log, state)
         })
@@ -701,6 +793,15 @@ mod tests {
     use std::fs;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::TcpListener;
+
+    /// Whether a test, assertion or script test of this name passed.
+    fn passed(reply: &Reply, name: &str) -> bool {
+        let r = &reply.results;
+        [&r.pre, &r.post, &r.tests, &r.assertions]
+            .into_iter()
+            .flatten()
+            .any(|row| row.name == name && row.passed)
+    }
 
     #[test]
     fn global_environment_yields_to_every_other_layer() {
@@ -1063,8 +1164,8 @@ mod tests {
         release.send(()).unwrap();
         server.await??;
         let response = client.await??;
-        assert!(!response.failed, "{}", response.report);
-        assert!(response.report.contains("PASS  raw body"));
+        assert!(!response.failed, "{:?}", response.errors);
+        assert!(passed(&response, "raw body"), "{:?}", response.results);
         Ok(())
     }
 
@@ -1246,7 +1347,7 @@ info:
             .send(second, Some(root.into()), Some(file), selection)
             .await?;
         let (received, after_removal) = server.await??;
-        assert!(!missing.failed, "{}", missing.report);
+        assert!(!missing.failed, "{:?}", missing.errors);
         assert!(
             after_removal.contains("Bearer {{process.env.USER}}"),
             "{after_removal}"
@@ -1268,9 +1369,9 @@ info:
         );
         assert!(received.to_lowercase().contains("x-inherited: yes"));
         assert!(after_removal.to_lowercase().contains("x-previous: pong"));
-        assert!(reply.report.contains("PASS  inherited"), "{}", reply.report);
-        assert!(!reply.failed, "{}", reply.report);
-        assert!(reply.report.contains("PASS  response"), "{}", reply.report);
+        assert!(passed(&reply, "inherited"), "{:?}", reply.results);
+        assert!(!reply.failed, "{:?}", reply.errors);
+        assert!(passed(&reply, "response"), "{:?}", reply.results);
         let mut next = State::default();
         engine.session.lock().unwrap().apply(&mut next);
         assert_eq!(next.vars["value"], "pong");

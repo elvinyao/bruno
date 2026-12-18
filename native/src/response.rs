@@ -23,8 +23,11 @@ pub struct Reply {
     pub elapsed: Duration,
     pub headers: Vec<(String, String)>,
     pub raw: Vec<u8>,
-    pub report: String,
+    /// Whether a script, test or assertion failed.
     pub failed: bool,
+    /// The server's reason phrase when it is not the usual one for the
+    /// status, as Bruno's `statusText` keeps it.
+    pub reason: Option<String>,
     pub view: Arc<Body>,
     /// The URL the request went to, for download names and HTML previews.
     pub url: String,
@@ -33,6 +36,16 @@ pub struct Reply {
     pub logs: Vec<String>,
     /// Script errors after the response arrived.
     pub errors: Vec<String>,
+    /// The first post-response and tests script error, as the runner
+    /// lists them.
+    pub script_errors: Vec<(ScriptKind, String)>,
+}
+
+/// A script that runs after the response.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScriptKind {
+    PostResponse,
+    Tests,
 }
 
 /// One test or assertion result.
@@ -115,6 +128,8 @@ enum Pane {
     #[default]
     Response,
     Headers,
+    /// Only in the runner's result details.
+    Timeline,
     Tests,
 }
 
@@ -257,6 +272,8 @@ pub struct Viewer {
     copy_pending: Option<mpsc::Receiver<String>>,
     /// Files written for "Open in browser" / "Open in default app".
     temp_files: Vec<PathBuf>,
+    /// The runner's result details: a Timeline tab and no response actions.
+    runner: bool,
 }
 
 impl Drop for Viewer {
@@ -822,6 +839,15 @@ impl Find {
 }
 
 impl Viewer {
+    /// A viewer for the runner's result details, as Bruno's runner
+    /// ResponsePane: Response, Headers, Timeline and Tests, with the status,
+    /// time and size but without copy, download, clear or layout actions.
+    pub fn for_runner() -> Self {
+        let mut viewer = Self::default();
+        viewer.runner = true;
+        viewer
+    }
+
     /// Take a new response for this request tab. The tab keeps its pane and
     /// filter; the format starts over when the content type changes, as in
     /// Bruno.
@@ -1053,9 +1079,13 @@ impl Viewer {
                         Mark::None
                     },
                 ),
+                (Pane::Timeline, "Timeline", Mark::None),
                 (Pane::Tests, "Tests", reply.results.mark()),
             ];
             for (pane, title, mark) in tabs {
+                if pane == Pane::Timeline && !self.runner {
+                    continue;
+                }
                 if tab_marked(ui, title, self.pane == pane, mark).clicked() {
                     self.pane = pane;
                 }
@@ -1065,9 +1095,11 @@ impl Viewer {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.;
-                let wide = ui.available_width() > 430.;
-                action = self.actions(ui, reply, &host, wide).or(action.take());
-                ui.add_space(2.);
+                if !self.runner {
+                    let wide = ui.available_width() > 430.;
+                    action = self.actions(ui, reply, &host, wide).or(action.take());
+                    ui.add_space(2.);
+                }
                 self.badges(ui, reply);
                 if self.pane == Pane::Response {
                     ui.add_space(2.);
@@ -1084,6 +1116,10 @@ impl Viewer {
             }
             Pane::Tests => {
                 self.tests(ui, reply);
+                None
+            }
+            Pane::Timeline => {
+                runner_timeline(ui, reply);
                 None
             }
             Pane::Response => self.response(ui, reply, &host),
@@ -2027,6 +2063,15 @@ pub fn sending(ui: &mut Ui, sent_at: Option<Instant>) -> bool {
     cancel
 }
 
+/// The runner's Timeline tab. The engine does not record a timeline yet;
+/// batch B6b fills this in with Bruno's RunnerTimeline.
+fn runner_timeline(ui: &mut Ui, _reply: &Reply) {
+    ui.add_space(24.);
+    ui.vertical_centered(|ui| {
+        ui.label(RichText::new("No timeline recorded").color(MUTED));
+    });
+}
+
 /// A request error in place of the response, as Bruno's QueryResult shows
 /// it. Bruno's hint to turn off SSL verification is left out: this app has
 /// no such preference yet.
@@ -2123,13 +2168,14 @@ mod tests {
             elapsed: Duration::ZERO,
             headers: vec![("content-type".into(), content_type.into())],
             raw: raw.to_vec(),
-            report: String::new(),
+            reason: None,
             failed: false,
             view: Arc::new(Body::new(raw)),
             url: String::new(),
             results: Default::default(),
             logs: Vec::new(),
             errors: Vec::new(),
+            script_errors: Vec::new(),
         }
     }
 

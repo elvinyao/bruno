@@ -169,6 +169,8 @@ enum Page {
     Git,
     /// The open folder's Folder Settings.
     Folder,
+    /// The collection's Runner tab.
+    Runner,
 }
 
 pub(crate) enum FileAction {
@@ -204,7 +206,6 @@ enum Event {
     SocketSaved(Result<Box<crate::ws::Document>>),
     GrpcSaved(Result<Box<crate::grpc::Document>>),
     Saved(u64, Result<Box<Document>>),
-    Runner(Runner),
     Response(u64, u64, Result<Reply>),
     Schema(u64, u64, String, Result<Schema>),
     /// What the editor reads from the files around a request (or the
@@ -283,7 +284,12 @@ pub struct App {
     page: Page,
     ws: crate::ws::Workspace,
     grpc: crate::grpc::Workspace,
+    /// The open collection's runner, made when first used.
     runner: Option<Runner>,
+    /// The runners of collections opened before, most recent last.
+    runners: Vec<(PathBuf, Runner)>,
+    /// Whether the Runner tab is open.
+    runner_tab: bool,
     network: Option<crate::network::Editor>,
     scan: Option<u64>,
     file_pending: bool,
@@ -358,6 +364,8 @@ impl App {
             ws: Default::default(),
             grpc: Default::default(),
             runner: None,
+            runners: Vec::new(),
+            runner_tab: false,
             network: None,
             scan: None,
             file_pending: false,
@@ -484,6 +492,7 @@ impl App {
                                         ..Default::default()
                                     },
                                 };
+                                self.switch_runner(&path);
                                 self.root = Some(path);
                                 self.git = None;
                                 self.other_git = None;
@@ -503,6 +512,9 @@ impl App {
                             }
                             self.monitor.last = None;
                             self.sidebar.replace(tree);
+                            if let Some(runner) = &mut self.runner {
+                                runner.refresh(&self.sidebar.tree);
+                            }
                             if let Some(tabs) = tabs {
                                 self.restore_tabs(*tabs);
                             }
@@ -527,10 +539,6 @@ impl App {
                         }
                         Err(error) => self.error = Some(format!("{} — {error:#}", path.display())),
                     }
-                }
-                Event::Runner(runner) => {
-                    self.file_pending = false;
-                    self.runner = Some(runner);
                 }
                 Event::SocketSaved(result) => {
                     let saved = result.map(|doc| self.ws.doc = *doc);
@@ -673,7 +681,8 @@ impl App {
     fn reset_session(&mut self) -> Result<()> {
         self.engine = Engine::new()?;
         self.collection_auth.reset_session();
-        self.runner = None;
+        // A run keeps going with the engine it started with, as Bruno's
+        // runner does; only switching collections cancels it.
         self.ws.reset_session();
         self.grpc.reset_call();
         for tab in &mut self.tabs {
@@ -1012,6 +1021,16 @@ impl App {
             self.folder_settings(ui);
             return;
         }
+        if self.page == Page::Runner {
+            let loading = self.scan.is_some();
+            match &mut self.runner {
+                Some(runner) => {
+                    runner.show(ui, &self.runtime, &self.engine, &self.selection, loading)
+                }
+                None => self.page = Page::Overview,
+            }
+            return;
+        }
         if self.page == Page::WebSocket {
             self.ws
                 .show(ui, &self.runtime, self.root.as_deref(), &self.selection);
@@ -1243,6 +1262,10 @@ impl App {
             if pressed(Key::W) {
                 self.close_folder_settings();
             }
+        } else if self.page == Page::Runner {
+            if pressed(Key::W) {
+                self.close_runner_tab();
+            }
         } else if self.page == Page::Requests {
             if pressed(Key::S) && self.tabs[self.active].dirty {
                 if let Err(e) = self.save(ctx) {
@@ -1286,7 +1309,7 @@ impl eframe::App for App {
         if !switching
             && !git_dialog
             && self.manager.is_none()
-            && self.runner.is_none()
+            && !self.runner.as_ref().is_some_and(Runner::dialog_open)
             && self.network.is_none()
             && self.confirm.is_none()
             && self.dialog.is_none()
@@ -1364,13 +1387,16 @@ impl eframe::App for App {
             }
             self.apply_selection(previous);
         }
-        if self.confirm.is_none()
-            && self
-                .runner
-                .as_mut()
-                .is_some_and(|runner| runner.show(ctx, &self.runtime, &self.engine))
-        {
-            self.runner = None;
+        if self.confirm.is_none() {
+            if let Some(runner) = self.runner.as_mut().filter(|r| r.dialog_open()) {
+                let loading = self.scan.is_some();
+                let outcome =
+                    runner.show_dialog(ctx, &self.runtime, &self.engine, &self.selection, loading);
+                if outcome == crate::runner::ModalOutcome::ShowRunner {
+                    self.runner_tab = true;
+                    self.page = Page::Runner;
+                }
+            }
         }
         if let Some(saved) = self.network.as_mut().and_then(|editor| editor.show(ctx)) {
             self.network = None;

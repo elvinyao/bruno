@@ -106,50 +106,50 @@ Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `comp
 | RS-099 | gRPC 响应 tab "Response"/"Metadata"/"Trailers"/"Timeline"/"Tests" | GrpcResponsePane/index.js | 分 tab 显示消息、元数据、Trailers、时间线、测试 | 部分 | grpc/mod.rs 合在一个文本日志里（含 Trailers 段），测试只显示一行汇总，有 "Copy" |
 | RS-100 | gRPC 消息列表 "Latest" 徽章 / 错误横幅关闭 | GrpcQueryResult、GrpcError | 消息可展开，最新一条带 "Latest"；错误横幅可关闭 | 部分 | 状态行红/绿显示；无徽章与关闭 |
 | RS-101 | gRPC 状态码徽标 | GrpcStatusCode/index.js | 显示 gRPC 码 + 短语 | 部分 | 显示 "{code} {Code:?}    {ms} ms" |
-| RS-102 | 运行器入口 / 页面形态 | RequestTabPanel → RunnerResults/index.jsx | 运行器作为集合的一个 tab 页打开 | 部分 | app/chrome.rs "Run collection"（菜单与图标）打开 runner.rs 模态框 "Collection runner" |
-| RS-103 | 运行器 · 标题与请求统计 | RunnerResults/index.jsx | "Runner" + "You have {n} request(s) in this collection."；加载中显示 "(Loading...)" 和 "Requests in this collection are still loading." | 部分 | runner.rs 显示 "Collection runner"、环境/dotenv 行和说明文字，无统计 |
-| RS-104 | 运行器 · "Delay between requests (ms)" | RunnerResults/index.jsx | "Timings" 段，数字输入，占位符 "e.g. 5"；会保存到运行配置 | 缺失 | |
-| RS-105 | 运行器 · "Filters" 段 Include/Exclude Tags | IncludeExcludeTags/index.jsx、RunnerTags | 两列 "Include Tags" / "Exclude Tags"，按标签过滤请求 | 缺失 | |
-| RS-106 | TagPicker 输入与建议 | TagPicker/index.jsx | 占位符 "e.g. Production ready" / "e.g. Work in progress"；下拉建议可用上下键选择，Enter 添加 | 缺失 | |
-| RS-107 | TagPicker 校验信息 | IncludeExcludeTags/index.jsx | "Tag does not exist"、"Tag is already in the include list"、"Tag is already in the exclude list" | 缺失 | |
-| RS-108 | TagPicker 标签芯片删除 | TagPicker/index.jsx | 标签图标 + 名称 + X（"Remove {tag}"） | 缺失 | |
-| RS-109 | 运行器 · "Run {n} Request(s)" 按钮 | RunnerResults/index.jsx | 按选中项、延迟和标签运行；未选中或加载中时禁用 | 部分 | runner.rs "Run selected ({count})"，count 为 0 时禁用 |
-| RS-110 | 运行器 · 运行前 "Reset" | RunnerResults/index.jsx | 重置运行器状态和延迟 | 缺失 | |
-| RS-111 | 运行配置 · "{x} of {y} selected" | RunConfigurationPanel/index.jsx | 显示已选/可选数量 | 缺失 | |
-| RS-112 | 运行配置 · "Select All" / "Deselect All" | RunConfigurationPanel/index.jsx | 全选或全不选可运行的请求 | 缺失 | |
-| RS-113 | 运行配置 · "Reset"（"Reset selection and order"） | RunConfigurationPanel/index.jsx | 恢复默认顺序，并选中所有可运行请求 | 缺失 | |
-| RS-114 | 运行配置 · 拖拽排序 | RunConfigurationPanel/index.jsx | 拖动手柄调整运行顺序，上/下插入线；顺序会保存 | 缺失 | Rust 按树顺序运行 |
-| RS-115 | 运行配置 · 请求勾选框 | RunConfigurationPanel/index.jsx | 点击勾选；首次打开默认全选可运行项 | 部分 | runner.rs 有 Checkbox，默认全部不勾选 |
-| RS-116 | 运行配置 · 方法徽章 | RunConfigurationPanel/index.jsx | GET/POST…（长方法名截断为 3 字），GQL/WS/GRPC 着色 | 缺失 | |
-| RS-117 | 运行配置 · 名称 + 文件夹路径 | RunConfigurationPanel/index.jsx | 请求名，右侧灰色显示所在文件夹 | 部分 | 显示相对文件路径（截断，悬停看全称） |
-| RS-118 | 运行配置 · 不可运行项置灰 | RunConfigurationPanel/index.jsx | WS/gRPC 及被标签排除的请求禁用 | 部分 | WS/gRPC 禁用并显示 "Open in WebSocket"/"Open in gRPC"；无标签逻辑 |
-| RS-119 | 运行配置 · 加载/空状态 | RunConfigurationPanel/index.jsx | "Loading requests..." / "No requests found in this collection" | 缺失 | |
-| RS-120 | 运行配置持久化 | RunnerResults/index.jsx `updateRunnerConfiguration` | 按集合保存选中项、顺序和延迟，"Run Again" 复用 | 缺失 | |
-| RS-121 | 结果 · "Filter by:" 按钮组 | RunnerFilter/index.jsx | "All"/"Passed"/"Failed"/"Skipped" 带计数，同时过滤条目和条目内的测试行 | 缺失 | |
-| RS-122 | 结果 · 窄宽度过滤下拉 | RunnerFilter/index.jsx | 折叠为下拉（勾选标记 + 计数） | 缺失 | |
-| RS-123 | 结果 · "Cancel Execution" | RunnerResults/index.jsx | 运行中显示红色停止按钮，取消执行 | 部分 | runner.rs spinner + "Cancel run" |
-| RS-124 | 结果 · "Run Again" | RunnerResults/index.jsx | 结束后按保存的配置重跑 | 缺失 | 只能在同一列表再点 Run |
-| RS-125 | 结果 · 运行后 "Reset" | RunnerResults/index.jsx | 清空结果，回到配置页 | 缺失 | |
-| RS-126 | 结果 · 标签摘要 "Tags:" | RunnerResults/index.jsx | 显示本次 include（绿）/ exclude（灰）标签 | 缺失 | |
-| RS-127 | 结果 · 运行状态错误文本 | RunnerResults/index.jsx `runnerInfo.statusText` | 运行级错误红字显示 | 部分 | runner.rs `self.error` 红字（仅启动失败） |
-| RS-128 | 结果 · 条目行图标与名称 | RunnerResults/index.jsx | 通过/失败/跳过图标，名称着色，运行中显示旋转图标 | 部分 | 文字 "Done"/"Failed" 着色，spinner 是全局的 |
-| RS-129 | 结果 · 状态链接 "{status} - {statusText}" | RunnerResults/index.jsx | 点击在右侧打开该请求的响应详情 | 部分 | 显示 "· {status} · {ms} ms"，悬停显示日志，不可点击 |
-| RS-130 | 结果 · "(request failed)" 链接 | RunnerResults/index.jsx | 请求失败时显示，点击打开详情 | 部分 | 红色 "Error"，悬停显示错误 |
-| RS-131 | 结果 · 条目内错误信息 | RunnerResults/index.jsx | status 为 error 时在条目下显示错误 | 部分 | 只在悬停提示中 |
-| RS-132 | 结果 · 条目内测试列表 | RunnerResults/index.jsx | pre/post/tests/assertions 每行勾/叉 + 描述 + 错误 | 部分 | 只在悬停提示的纯文本日志里 |
-| RS-133 | 结果 · 条目匹配标签 "Tags:" | RunnerResults/index.jsx | 显示命中 include 的标签 | 缺失 | |
-| RS-134 | 结果 · 自动滚到底 | RunnerResults/index.jsx | 新结果时自动滚动；用户上滚后停止 | 缺失 | |
-| RS-135 | 结果 · 右侧占位 | RunnerResults/index.jsx | 外链图标 + "Click on the status code to view the response" | 缺失 | |
-| RS-136 | 结果详情 · 头部与关闭 | RunnerResults/index.jsx | 名称 + 状态图标 + X（"Close response view"） | 缺失 | |
-| RS-137 | 结果详情 · tab "Response"/"Headers"/"Timeline"/"Tests" + 状态/耗时/大小 | RunnerResults/ResponsePane/index.js | 与主响应面板相同的四个 tab 和徽标 | 缺失 | |
-| RS-138 | 结果详情 · Response（QueryResponse） | RunnerResults/ResponsePane/index.js | 带格式选择器和预览的响应体，禁用重发快捷键 | 缺失 | |
+| RS-102 | 运行器入口 / 页面形态 | RequestTabPanel → RunnerResults/index.jsx | 运行器作为集合的一个 tab 页打开 | 已有 | B6：Page::Runner 集合 tab "Runner"（可关闭，Cmd+W）；集合 "Run"/工具栏图标打开；文件夹 "Run" 打开 RS-142 弹窗；runner/page.rs |
+| RS-103 | 运行器 · 标题与请求统计 | RunnerResults/index.jsx | "Runner" + "You have {n} request(s) in this collection."；加载中显示 "(Loading...)" 和 "Requests in this collection are still loading." | 已有 | B6：Run 图标 + "Runner"，"You have {n} request(s) in this collection."；扫描中显示 "(Loading...)" 与红字提示 |
+| RS-104 | 运行器 · "Delay between requests (ms)" | RunnerResults/index.jsx | "Timings" 段，数字输入，占位符 "e.g. 5"；会保存到运行配置 | 已有 | B6："Timings" + "Delay between requests (ms)"，占位 "e.g. 5"；按集合保存在会话内存（同 JS redux） |
+| RS-105 | 运行器 · "Filters" 段 Include/Exclude Tags | IncludeExcludeTags/index.jsx、RunnerTags | 两列 "Include Tags" / "Exclude Tags"，按标签过滤请求 | 已有 | B6："Filters" 两列 "Include Tags"/"Exclude Tags"（runner/tagpicker.rs）；与文件夹弹窗共用集合的 runnerTags |
+| RS-106 | TagPicker 输入与建议 | TagPicker/index.jsx | 占位符 "e.g. Production ready" / "e.g. Work in progress"；下拉建议可用上下键选择，Enter 添加 | 已有 | B6：占位符同 JS；建议来自集合全部标签（排除已在两列中的），上下键高亮，Enter 添加高亮项或输入，Esc 关闭，点击建议添加 |
+| RS-107 | TagPicker 校验信息 | IncludeExcludeTags/index.jsx | "Tag does not exist"、"Tag is already in the include list"、"Tag is already in the exclude list" | 已有 | B6：先 TagPicker 字符/重复检查，再 "Tag does not exist"/"…include list"/"…exclude list"；列表保持排序 |
+| RS-108 | TagPicker 标签芯片删除 | TagPicker/index.jsx | 标签图标 + 名称 + X（"Remove {tag}"） | 已有 | B6：标签图标（绘制）+ 名称 + X，悬停 "Remove {tag}" |
+| RS-109 | 运行器 · "Run {n} Request(s)" 按钮 | RunnerResults/index.jsx | 按选中项、延迟和标签运行；未选中或加载中时禁用 | 已有 | B6："Run {n} Request(s)"，按配置顺序、延迟、标签运行；0 个或加载中禁用 |
+| RS-110 | 运行器 · 运行前 "Reset" | RunnerResults/index.jsx | 重置运行器状态和延迟 | 已有 | B6："Reset" 清空结果、标签、选中/顺序和延迟，配置回到未设置（同 resetCollectionRunner 的 runnerConfiguration = null）；结果过滤保持不变 |
+| RS-111 | 运行配置 · "{x} of {y} selected" | RunConfigurationPanel/index.jsx | 显示已选/可选数量 | 已有 | B6："{x} of {y} selected"，y 为未被禁用的请求数 |
+| RS-112 | 运行配置 · "Select All" / "Deselect All" | RunConfigurationPanel/index.jsx | 全选或全不选可运行的请求 | 已有 | B6："Select All"/"Deselect All"（全选时显示后者，并清除标签待恢复记录） |
+| RS-113 | 运行配置 · "Reset"（"Reset selection and order"） | RunConfigurationPanel/index.jsx | 恢复默认顺序，并选中所有可运行请求 | 已有 | B6："Reset"，悬停 "Reset selection and order"：树顺序 + 全选可运行项 |
+| RS-114 | 运行配置 · 拖拽排序 | RunConfigurationPanel/index.jsx | 拖动手柄调整运行顺序，上/下插入线；顺序会保存 | 已有 | B6：整行拖动（禁用项不可拖），上/下 2px 插入线，落点算法同 JS；顺序保存且选中项跟随顺序 |
+| RS-115 | 运行配置 · 请求勾选框 | RunConfigurationPanel/index.jsx | 点击勾选；首次打开默认全选可运行项 | 已有 | B6：自绘勾选框，点击勾选；配置未被改动（勾选、拖动、全选、重置或运行）前，每次扫描都按树顺序全选可运行项（同 JS runnerConfiguration 为 null 时） |
+| RS-116 | 运行配置 · 方法徽章 | RunConfigurationPanel/index.jsx | GET/POST…（长方法名截断为 3 字），GQL/WS/GRPC 着色 | 已有 | B6：GET/POST… 方法色，>5 字截为 3 字；GQL/WS/GRPC 各自着色 |
+| RS-117 | 运行配置 · 名称 + 文件夹路径 | RunConfigurationPanel/index.jsx | 请求名，右侧灰色显示所在文件夹 | 已有 | B6：请求名 + 右侧灰色文件夹路径（/ 分隔），超宽裁剪 |
+| RS-118 | 运行配置 · 不可运行项置灰 | RunConfigurationPanel/index.jsx | WS/gRPC 及被标签排除的请求禁用 | 已有 | B6：WS/gRPC 与被标签过滤的请求 40% 透明且不可选；标签变化时自动取消/恢复勾选（pendingReselect 同 JS） |
+| RS-119 | 运行配置 · 加载/空状态 | RunConfigurationPanel/index.jsx | "Loading requests..." / "No requests found in this collection" | 已有 | B6："Loading requests..."（扫描中且无请求）/ "No requests found in this collection" |
+| RS-120 | 运行配置持久化 | RunnerResults/index.jsx `updateRunnerConfiguration` | 按集合保存选中项、顺序和延迟，"Run Again" 复用 | 已有 | B6：JS 只存于 redux（不落盘），Rust 同样按集合保存在会话内存（App.runners，最近 3 个集合保留结果，更早的只保留配置），切换集合后可恢复；"Run Again" 复用；重新打开 Runner 页保留选择（D11） |
+| RS-121 | 结果 · "Filter by:" 按钮组 | RunnerFilter/index.jsx | "All"/"Passed"/"Failed"/"Skipped" 带计数，同时过滤条目和条目内的测试行 | 已有 | B6："Filter by:" 分段按钮 All/Passed/Failed/Skipped + 计数；同时过滤条目与条目内测试行（Passed 只显示通过行，Failed 只显示失败行）；post-response/tests 脚本抛错的请求计入 Failed；等待中的请求不计入 Passed（D11） |
+| RS-122 | 结果 · 窄宽度过滤下拉 | RunnerFilter/index.jsx | 折叠为下拉（勾选标记 + 计数） | 已有 | B6：工具栏宽度 < 560px 时改为下拉（勾选标记 + 计数） |
+| RS-123 | 结果 · "Cancel Execution" | RunnerResults/index.jsx | 运行中显示红色停止按钮，取消执行 | 已有 | B6：运行中红色 "Cancel Execution"（停止方块图标）；立即中止任务，进行中请求记为 error "canceled"，等待延迟的记为 skipped "Runner execution cancelled"；取消后不再接收任务的消息 |
+| RS-124 | 结果 · "Run Again" | RunnerResults/index.jsx | 结束后按保存的配置重跑 | 已有 | B6："Run Again" 按上次运行的范围、延迟和（Runner tab 运行时）当前配置重跑，标签用当前值；JS 总是递归运行并用 Runner 页的延迟（D11） |
+| RS-125 | 结果 · 运行后 "Reset" | RunnerResults/index.jsx | 清空结果，回到配置页 | 已有 | B6：运行结束后 "Reset"，回到配置页并重置标签/配置/延迟；结果过滤保持不变（同 JS activeFilter） |
+| RS-126 | 结果 · 标签摘要 "Tags:" | RunnerResults/index.jsx | 显示本次 include（绿）/ exclude（灰）标签 | 已有 | B6："Tags:" + include（绿）/ exclude（灰） |
+| RS-127 | 结果 · 运行状态错误文本 | RunnerResults/index.jsx `runnerInfo.statusText` | 运行级错误红字显示 | 缺失 | B6a 去掉了运行级错误区：Rust 运行启动不会失败；JS 的 statusText 来自运行异常和脚本 stopExecution（脚本引擎暂无 stopExecution） |
+| RS-128 | 结果 · 条目行图标与名称 | RunnerResults/index.jsx | 通过/失败/跳过图标，名称着色，运行中显示旋转图标 | 已有 | B6：自绘圆形勾/叉/斜线图标，失败红字、跳过灰字，等待/运行中名称后显示 spinner |
+| RS-129 | 结果 · 状态链接 "{status} - {statusText}" | RunnerResults/index.jsx | 点击在右侧打开该请求的响应详情 | 已有 | B6："{status} - {statusText}" 蓝色链接，点击右侧打开详情；statusText 用服务器的原因短语，服务器没有给时用标准短语，都没有时只显示状态码；跳过项显示 "skipped - {原因}"（同 JS） |
+| RS-130 | 结果 · "(request failed)" 链接 | RunnerResults/index.jsx | 请求失败时显示，点击打开详情 | 已有 | B6：红色 "(request failed)"，点击打开详情（显示请求错误） |
+| RS-131 | 结果 · 条目内错误信息 | RunnerResults/index.jsx | status 为 error 时在条目下显示错误 | 已有 | B6：条目下红色错误信息（可选中复制） |
+| RS-132 | 结果 · 条目内测试列表 | RunnerResults/index.jsx | pre/post/tests/assertions 每行勾/叉 + 描述 + 错误 | 已有 | B6：pre/post/tests/assertions 每行勾/叉 + 描述，失败行下方错误；post-response/tests 脚本抛错时追加失败行 "Post-Response Script Error"/"Test Script Error"（同 appendScriptErrorResult） |
+| RS-133 | 结果 · 条目匹配标签 "Tags:" | RunnerResults/index.jsx | 显示命中 include 的标签 | 已有 | B6："Tags: …" 显示命中 include 的标签（排序） |
+| RS-134 | 结果 · 自动滚到底 | RunnerResults/index.jsx | 新结果时自动滚动；用户上滚后停止 | 已有 | B6：结果列表 stick_to_bottom：在底部时自动滚动，上滚后停止 |
+| RS-135 | 结果 · 右侧占位 | RunnerResults/index.jsx | 外链图标 + "Click on the status code to view the response" | 已有 | B6：外链图标 + "Click on the status code to view the response" |
+| RS-136 | 结果详情 · 头部与关闭 | RunnerResults/index.jsx | 名称 + 状态图标 + X（"Close response view"） | 已有 | B6：名称 + 状态图标 + X（"Close response view"，悬停 "Close"） |
+| RS-137 | 结果详情 · tab "Response"/"Headers"/"Timeline"/"Tests" + 状态/耗时/大小 | RunnerResults/ResponsePane/index.js | 与主响应面板相同的四个 tab 和徽标 | 部分 | B6：Viewer::for_runner：Response/Headers/Timeline/Tests + 状态/耗时/大小，无复制/下载/清除/布局操作；Timeline 内容在 B6b 做（RS-139），目前为占位 |
+| RS-138 | 结果详情 · Response（QueryResponse） | RunnerResults/ResponsePane/index.js | 带格式选择器和预览的响应体，禁用重发快捷键 | 已有 | B6：复用 B3 响应体（格式选择器、预览、过滤）；详情无重发快捷键 |
 | RS-139 | 结果详情 · RunnerTimeline | ResponsePane/RunnerTimeline | 主请求 + OAuth2 + 脚本请求，按时间倒序 | 缺失 | |
 | RS-140 | 结果详情 · 错误卡片/图标/跳过视图 | RunnerResults/ResponsePane/index.js | 复用 ResponseAlertsSection、ResponseErrorsIcon、SkippedRequest | 缺失 | |
-| RS-141 | 运行行为 · 失败后继续 | RunnerResults + runCollectionFolder | 测试失败后继续运行后续请求，可跳过（skipped） | 部分 | runner.rs 遇到请求错误或测试失败即停止（"Stops on a request error or failed test."） |
-| RS-142 | 文件夹运行弹窗 "Collection Runner" | Sidebar/.../RunCollectionItem/index.js | "Run"（"This will only run the requests in this folder."）与 "Recursive Run"（"This will run all the requests in this folder and all its subfolders."）说明 | 缺失 | Rust 只能运行整个集合 |
-| RS-143 | 文件夹运行 · 延迟与标签 | RunCollectionItem/index.js | "Delay between requests (ms)" 输入 + RunnerTags | 缺失 | |
-| RS-144 | 文件夹运行 · 按钮 | RunCollectionItem/index.js | "Cancel"、"Recursive Run"、"Run"；已有运行时改为 "View Run" | 缺失 | |
-| RS-145 | 文件夹运行 · 警告 | RunCollectionItem/index.js | "Requests in this folder are still loading."、"A Collection Run is already in progress." | 缺失 | |
+| RS-141 | 运行行为 · 失败后继续 | RunnerResults + runCollectionFolder | 测试失败后继续运行后续请求，可跳过（skipped） | 部分 | B6：按 D6 对齐 JS：请求错误或测试失败后继续；运行与会话共用 cookie，从会话当前的运行时变量开始，结束或取消时把改动写回；gRPC 记为 skipped（JS 原文），WS 同样记为 skipped "WebSocket request skipped"（JS 的 Runner 不跳过 WS，交给 HTTP 发送）；脚本控制（bru.runner.skipRequest/stopExecution、setNextRequest）与 prompt 变量跳过未实现（脚本引擎无此 API） |
+| RS-142 | 文件夹运行弹窗 "Collection Runner" | Sidebar/.../RunCollectionItem/index.js | "Run"（"This will only run the requests in this folder."）与 "Recursive Run"（"This will run all the requests in this folder and all its subfolders."）说明 | 已有 | B6：runner/modal.rs "Collection Runner"：Run / Recursive Run（各自请求数，只计 HTTP/GraphQL，按标签过滤）与说明 |
+| RS-143 | 文件夹运行 · 延迟与标签 | RunCollectionItem/index.js | "Delay between requests (ms)" 输入 + RunnerTags | 已有 | B6：弹窗自己的延迟输入（初始为空）+ Include/Exclude Tags（共享集合标签） |
+| RS-144 | 文件夹运行 · 按钮 | RunCollectionItem/index.js | "Cancel"、"Recursive Run"、"Run"；已有运行时改为 "View Run" | 已有 | B6："Cancel"、"Recursive Run"、"Run"（计数为 0 时禁用）；运行中改为 "View Run"；开始后打开 Runner tab |
+| RS-145 | 文件夹运行 · 警告 | RunCollectionItem/index.js | "Requests in this folder are still loading."、"A Collection Run is already in progress." | 已有 | B6：两条警告（加载警告仅在集合扫描中出现） |
 | RS-146 | Devtools · 显示/隐藏 | AppTitleBar/index.js | 标题栏按钮 "Show devtools" / "Hide devtools" | 缺失 | |
 | RS-147 | Devtools · 高度拖拽 | Devtools/index.js | 顶部 2px 拖拽条，高度 150px 到窗口 70% | 缺失 | |
 | RS-148 | Devtools · Tab "Console" | Devtools/Console/index.js | 全局脚本控制台日志 | 部分 | 只有单个请求的 console 输出，显示在 "Tests & log" 中 |

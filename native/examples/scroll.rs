@@ -54,7 +54,7 @@ fn main() -> eframe::Result {
         status: 200,
         elapsed: Duration::ZERO,
         headers: vec![],
-        report: String::new(),
+        reason: None,
         failed: false,
         view: Body::new(&raw).into(),
         raw,
@@ -62,6 +62,7 @@ fn main() -> eframe::Result {
         results: Default::default(),
         logs: vec![],
         errors: vec![],
+        script_errors: vec![],
     };
     let options = eframe::NativeOptions {
         vsync: false,

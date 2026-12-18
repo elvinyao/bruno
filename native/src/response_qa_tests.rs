@@ -1559,12 +1559,13 @@ fn reply(raw: Vec<u8>, content_type: &str) -> Reply {
         headers: vec![("content-type".into(), content_type.into())],
         view: Arc::new(Body::new(&raw)),
         raw,
-        report: String::new(),
+        reason: None,
         failed: false,
         url: "https://x.test/a".into(),
         results: Default::default(),
         logs: Vec::new(),
         errors: Vec::new(),
+        script_errors: Vec::new(),
     }
 }
 

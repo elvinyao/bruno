@@ -100,13 +100,14 @@ async fn graphql_post_runs_scripts_and_assertions() -> Result<()> {
     assert_eq!(payload["variables"], json!({"id":"a\"b", "count":7}));
     assert!(payload["query"].as_str().unwrap().contains("query One"));
     assert_eq!(reply.status, 200);
-    assert!(!reply.failed, "{}", reply.report);
-    assert_eq!(
-        reply.report.matches("PASS  ").count(),
-        2,
-        "{}",
-        reply.report
-    );
+    assert!(!reply.failed, "{:?}", reply.errors);
+    let r = &reply.results;
+    let rows: Vec<_> = [&r.pre, &r.post, &r.tests, &r.assertions]
+        .into_iter()
+        .flatten()
+        .collect();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(rows.iter().all(|row| row.passed), "{rows:?}");
     Ok(())
 }
 
@@ -344,7 +345,7 @@ async fn subscription_websocket_negotiates_both_protocols_and_streams_before_com
         .await??;
         server.await??;
         assert_eq!(reply.status, 101);
-        assert!(!reply.failed, "{}", reply.report);
+        assert!(!reply.failed, "{:?}", reply.errors);
         assert_eq!(reply.raw, br#"[{"data":{"record":7}}]"#);
         assert!(String::from_utf8(received.lock().unwrap().clone())?
             .contains(&format!("event: {item}")));

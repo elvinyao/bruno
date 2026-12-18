@@ -107,6 +107,9 @@ pub struct Response {
     pub elapsed: Duration,
     /// The actual final URL, potentially including query credentials.
     pub final_url: String,
+    /// The HTTP/1 reason phrase when the server sent one other than the
+    /// usual phrase for the status.
+    pub reason: Option<String>,
     pub redirects: usize,
     /// True only when at least one decoded byte exceeded the requested cap.
     pub truncated: bool,
@@ -202,6 +205,10 @@ impl Client {
             receive(status, &[]);
         }
         let final_url = incoming.url().to_string();
+        let reason = incoming
+            .extensions()
+            .get::<hyper::ext::ReasonPhrase>()
+            .map(|reason| String::from_utf8_lossy(reason.as_bytes()).into_owned());
         let headers = incoming
             .headers()
             .iter()
@@ -237,6 +244,7 @@ impl Client {
             body,
             elapsed: started.elapsed(),
             final_url,
+            reason,
             redirects,
             truncated,
         })

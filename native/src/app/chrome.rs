@@ -71,26 +71,68 @@ impl App {
         }
     }
 
-    pub(super) fn run_collection(&mut self, ctx: &egui::Context) {
-        self.run_folder(ctx, None);
+    /// The open collection's runner, made on first use.
+    fn runner(&mut self) -> Option<&mut Runner> {
+        let root = self.root.as_ref()?;
+        Some(
+            self.runner
+                .get_or_insert_with(|| Runner::new(root, &self.sidebar.tree)),
+        )
     }
 
-    /// Open the runner. With a folder, it lists only that folder's requests,
-    /// recursively, all selected, like Bruno's folder "Recursive Run".
+    /// Open the Runner tab, as Bruno's collection "Run".
+    pub(super) fn run_collection(&mut self, _ctx: &egui::Context) {
+        if self.runner().is_some() {
+            self.runner_tab = true;
+            self.page = Page::Runner;
+        }
+    }
+
+    /// Bruno's folder "Run": the "Collection Runner" dialog for the folder.
     pub(super) fn run_folder(&mut self, ctx: &egui::Context, folder: Option<&Path>) {
-        let Some(root) = &self.root else { return };
-        self.file_pending = true;
-        let mut runner = match folder {
-            Some(folder) => Runner::for_folder(root, &self.sidebar.tree, &self.selection, folder),
-            None => Runner::new(root, &self.sidebar.tree, &self.selection),
-        };
-        let tx = self.tx.clone();
-        let ctx = ctx.clone();
-        self.runtime.spawn_blocking(move || {
-            runner.check_protocols();
-            let _ = tx.send(Event::Runner(runner));
-            ctx.request_repaint();
-        });
+        match folder {
+            Some(folder) => {
+                if let Some(runner) = self.runner() {
+                    runner.open_folder_dialog(folder);
+                }
+            }
+            None => self.run_collection(ctx),
+        }
+    }
+
+    pub(super) fn close_runner_tab(&mut self) {
+        self.runner_tab = false;
+        if self.page == Page::Runner {
+            self.page = if self.tabs[self.active].empty() {
+                Page::Overview
+            } else {
+                Page::Requests
+            };
+        }
+    }
+
+    /// Keep the runner of the collection being left and take the next
+    /// one's, as Bruno keeps a runner per collection for the session. The
+    /// last few keep their results; older ones keep only their settings.
+    pub(super) fn switch_runner(&mut self, next: &Path) {
+        const KEEP_RESULTS: usize = 3;
+        if let (Some(root), Some(mut runner)) = (self.root.clone(), self.runner.take()) {
+            runner.cancel();
+            self.runners.push((root, runner));
+        }
+        let older = self.runners.len().saturating_sub(KEEP_RESULTS);
+        for (_, runner) in &mut self.runners[..older] {
+            runner.forget_results();
+        }
+        self.runner = self
+            .runners
+            .iter()
+            .position(|(root, _)| root == next)
+            .map(|i| self.runners.remove(i).1);
+        self.runner_tab = false;
+        if self.page == Page::Runner {
+            self.page = Page::Overview;
+        }
     }
 
     fn menu(&mut self, ui: &mut Ui) {
@@ -578,6 +620,15 @@ impl App {
                             self.page = Page::Folder;
                         }
                     }
+                    if self.runner_tab && self.runner.is_some() {
+                        let active = self.page == Page::Runner;
+                        let (clicked, closed, _) = request_tab(ui, "", "Runner", active, false);
+                        if closed {
+                            self.close_runner_tab();
+                        } else if clicked {
+                            self.page = Page::Runner;
+                        }
+                    }
                     if let Some(panel) = &self.git {
                         let active = self.page == Page::Git;
                         let (clicked, closed, _) = request_tab(ui, "", "Git", active, false);
@@ -703,4 +754,93 @@ fn request_tab(
         && (response.middle_clicked()
             || response.clicked() && response.interact_pointer_pos().is_some_and(|p| p.x > end));
     (response.clicked() && !close, close, response)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workspace::Tree;
+    use std::fs;
+
+    /// A collection with one request to a server that never answers.
+    fn hanging(app: &App) -> Result<(tempfile::TempDir, PathBuf)> {
+        let listener = app
+            .runtime
+            .block_on(tokio::net::TcpListener::bind(("127.0.0.1", 0)))?;
+        let url = format!("http://{}/hang", listener.local_addr()?);
+        app.runtime.spawn(async move {
+            let mut open = Vec::new();
+            while let Ok((socket, _)) = listener.accept().await {
+                open.push(socket);
+            }
+        });
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        fs::write(
+            root.join("a.bru"),
+            format!("meta {{\n  name: a\n  seq: 1\n}}\n\nget {{\n  url: {url}\n}}\n"),
+        )?;
+        Ok((dir, root))
+    }
+
+    fn runner_for(app: &mut App, root: &Path) -> Result<()> {
+        app.root = Some(root.to_owned());
+        app.runner = Some(Runner::new(root, &Tree::scan(root)?));
+        Ok(())
+    }
+
+    #[test]
+    fn only_switching_collections_cancels_a_run() -> Result<()> {
+        let mut app = App::new(&egui::Context::default())?;
+        let (_dir, root) = hanging(&app)?;
+        runner_for(&mut app, &root)?;
+        let engine = app.engine.clone();
+        app.runner.as_mut().unwrap().run_all(&app.runtime, &engine);
+        // An environment, .env, network or folder auth change resets the
+        // session; the run goes on.
+        app.reset_session()?;
+        app.reset_session()?;
+        assert!(app.runner.as_ref().unwrap().running());
+        let other = tempfile::tempdir()?;
+        app.switch_runner(other.path());
+        assert!(app.runner.is_none());
+        let (_, parked) = app.runners.last().unwrap();
+        assert!(!parked.running() && parked.has_results());
+        // Coming back finds the cancelled run.
+        app.root = Some(other.path().to_owned());
+        app.switch_runner(&root);
+        assert!(app.runner.as_ref().unwrap().has_results());
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_last_few_parked_runners_keep_results() -> Result<()> {
+        let mut app = App::new(&egui::Context::default())?;
+        let mut dirs = Vec::new();
+        let mut roots = Vec::new();
+        for _ in 0..5 {
+            let (dir, root) = hanging(&app)?;
+            dirs.push(dir);
+            roots.push(root);
+        }
+        for root in &roots {
+            if app.root.is_some() {
+                app.switch_runner(root);
+            }
+            runner_for(&mut app, root)?;
+            let engine = app.engine.clone();
+            let runner = app.runner.as_mut().unwrap();
+            runner.run_all(&app.runtime, &engine);
+            runner.cancel();
+        }
+        let last = tempfile::tempdir()?;
+        app.switch_runner(last.path());
+        let kept: Vec<bool> = app
+            .runners
+            .iter()
+            .map(|(_, runner)| runner.has_results())
+            .collect();
+        assert_eq!(kept, [false, false, true, true, true]);
+        Ok(())
+    }
 }

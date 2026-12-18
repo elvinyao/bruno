@@ -57,7 +57,7 @@ async fn inherited_auto_fetch_and_refresh_are_shared_across_runner_and_proxy() -
 "#,
     )?;
     let engine = Engine::new()?;
-    let runner = engine.for_run()?;
+    let (runner, _) = engine.for_run();
     let req = Request {
         auth_type: "inherit".into(),
         url: "http://127.0.0.1:1/resource".into(),

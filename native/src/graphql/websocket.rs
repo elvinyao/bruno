@@ -179,6 +179,7 @@ pub async fn subscribe(client: Client, mut wire: Request) -> Result<Response> {
         body,
         elapsed: started.elapsed(),
         final_url: url.to_string(),
+        reason: None,
         redirects: 0,
         truncated,
     })

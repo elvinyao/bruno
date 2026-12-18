@@ -373,6 +373,16 @@ pub enum Glyph {
     Export,
     /// A page with a folded corner: a file.
     File,
+    /// A circled check: passed.
+    CircleCheck,
+    /// A circled cross: failed.
+    CircleX,
+    /// Six dots: a drag handle.
+    Grip,
+    /// A pointed label with a punched hole: a tag.
+    Tag,
+    /// A filled square: stop.
+    Stop,
 }
 
 pub fn paint_glyph(ui: &Ui, glyph: Glyph, center: Pos2, size: f32, color: Color32) {
@@ -508,6 +518,53 @@ pub fn paint_glyph(ui: &Ui, glyph: Glyph, center: Pos2, size: f32, color: Color3
             painter.line_segment([a, b], stroke);
             painter.line_segment([b, b + vec2(-s * 0.6, 0.)], stroke);
             painter.line_segment([b, b + vec2(0., s * 0.6)], stroke);
+        }
+        Glyph::CircleCheck => {
+            painter.circle_stroke(center, s * 0.8, stroke);
+            let d = s * 0.34;
+            painter.line(
+                vec![
+                    center + vec2(-d, 0.),
+                    center + vec2(-d * 0.25, d * 0.75),
+                    center + vec2(d, -d * 0.7),
+                ],
+                stroke,
+            );
+        }
+        Glyph::CircleX => {
+            painter.circle_stroke(center, s * 0.8, stroke);
+            let d = s * 0.32;
+            painter.line_segment([center + vec2(-d, -d), center + vec2(d, d)], stroke);
+            painter.line_segment([center + vec2(-d, d), center + vec2(d, -d)], stroke);
+        }
+        Glyph::Grip => {
+            for dx in [-0.25, 0.25] {
+                for dy in [-0.45, 0., 0.45] {
+                    painter.circle_filled(center + vec2(s * dx, s * dy), s * 0.12, color);
+                }
+            }
+        }
+        Glyph::Tag => {
+            let stroke = Stroke::new((size / 11.).max(1.1), color);
+            painter.add(Shape::closed_line(
+                vec![
+                    center + vec2(-s * 0.8, -s * 0.8),
+                    center + vec2(s * 0.1, -s * 0.8),
+                    center + vec2(s * 0.9, 0.),
+                    center + vec2(s * 0.1, s * 0.8),
+                    center + vec2(-s * 0.8, s * 0.8),
+                ],
+                stroke,
+            ));
+            painter.circle_stroke(center + vec2(-s * 0.35, -s * 0.35), s * 0.15, stroke);
+        }
+        Glyph::Stop => {
+            let side = size * 0.9;
+            painter.rect_filled(
+                Rect::from_center_size(center, vec2(side, side)),
+                size / 6.,
+                color,
+            );
         }
     }
 }

@@ -420,7 +420,7 @@ async fn password_grant_roundtrip_and_runner_scope() -> Result<()> {
         assert_eq!(form["username"], "test-user");
         assert_eq!(form["password"], "example+&");
         assert!(!form.contains_key("client_id"));
-        let run = engine.for_run()?;
+        let (run, _) = engine.for_run();
         let (result, captured) = tokio::join!(
             run.send(
                 saved.clone(),
