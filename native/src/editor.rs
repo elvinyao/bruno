@@ -1,3 +1,4 @@
+use crate::codeedit::{Mode, VarText};
 use crate::theme::*;
 use bruno_files::{Field, Request};
 use eframe::egui::*;
@@ -367,13 +368,19 @@ fn table_with(ui: &mut Ui, rows: &mut Vec<Field>, mut columns: Columns<'_>) -> T
                     );
                     continue;
                 }
-                let edit = TextEdit::singleline(value)
-                    .id(ui.id().with((hint, i)))
-                    .frame(false)
-                    .margin(0.)
-                    .vertical_align(Align::Center)
-                    .hint_text(RichText::new(hint).color(Color32::from_gray(185)));
-                let response = ui.put(cell, edit);
+                let id = ui.id().with((hint, i));
+                let hint_text = RichText::new(hint).color(Color32::from_gray(185));
+                let response = if hint == "Name" {
+                    let edit = TextEdit::singleline(value)
+                        .id(id)
+                        .frame(false)
+                        .margin(0.)
+                        .vertical_align(Align::Center)
+                        .hint_text(hint_text);
+                    ui.put(cell, edit)
+                } else {
+                    ui.put(cell, VarText::new(value).id(id).hint(hint_text))
+                };
                 let checked = match hint {
                     "Name" => Some(Cell::Name),
                     "Description" => None,
@@ -519,7 +526,7 @@ pub(crate) fn headers_inline(
                 .inner_margin(6.);
             frame.show(ui, |ui| {
                 ui.set_min_height(190.);
-                if code(ui, &mut state.text, "name:value") {
+                if code(ui, &mut state.text, "name:value", Mode::Plain) {
                     let parsed = state.rows();
                     if parsed != *rows {
                         *rows = parsed;
@@ -646,37 +653,9 @@ fn bulk(ui: &mut Ui, rows: &mut Vec<Field>) -> bool {
     changed
 }
 
-pub(crate) fn code(ui: &mut Ui, text: &mut String, hint: &str) -> bool {
-    let height = ui.available_height().max(84.);
-    let width = ui.available_width();
-    ui.horizontal_top(|ui| {
-        let lines = text.bytes().filter(|c| *c == b'\n').count() + 1;
-        let line_height = ui.text_style_height(&TextStyle::Monospace);
-        let origin = ui.cursor().min + vec2(35., 2.);
-        let visible = ui.clip_rect();
-        let first = ((visible.top() - origin.y) / line_height).max(0.) as usize;
-        let last = (((visible.bottom() - origin.y) / line_height).ceil() as usize).min(lines);
-        for i in first..last {
-            ui.painter().text(
-                origin + vec2(0., line_height * i as f32),
-                Align2::RIGHT_TOP,
-                (i + 1).to_string(),
-                FontId::monospace(13.),
-                MUTED,
-            );
-        }
-        ui.add_space(42.);
-        ui.add(
-            TextEdit::multiline(text)
-                .code_editor()
-                .frame(false)
-                .hint_text(hint)
-                .desired_width(f32::INFINITY)
-                .min_size(vec2((width - 54.).max(100.), height)),
-        )
-        .changed()
-    })
-    .inner
+/// Bruno's code editor (see [`crate::codeedit::code`]).
+pub(crate) fn code(ui: &mut Ui, text: &mut String, hint: &str, mode: Mode) -> bool {
+    crate::codeedit::code(ui, text, hint, mode)
 }
 
 /// A menu row with Bruno's check mark beside the selected item.
@@ -848,7 +827,7 @@ pub(crate) fn auth_form(
 /// click starts editing.
 fn docs(ui: &mut Ui, req: &mut Request, pane: &mut Pane) -> bool {
     if pane.docs_editing {
-        return code(ui, &mut req.docs, "");
+        return code(ui, &mut req.docs, "", Mode::Plain);
     }
     let area = ui.available_rect_before_wrap();
     crate::markdown::view(ui, &req.docs);
@@ -1035,21 +1014,31 @@ pub fn editor(
                     }
                     Body if req.body_type == "formUrlEncoded" => table(ui, &mut req.form, false).changed(),
                     Body if matches!(req.body_type.as_str(), "multipartForm" | "file") => uploads.editor(ui, req, oauth.root),
-                    Body => code(ui, &mut req.body, "Request body"),
+                    Body => {
+                        let mode = match req.body_type.as_str() {
+                            "json" => Mode::Json,
+                            "xml" => Mode::Xml,
+                            _ => Mode::Plain,
+                        };
+                        code(ui, &mut req.body, "Request body", mode)
+                    }
                     Pre => code(
                         ui,
                         &mut req.pre_script,
                         "// Runs before sending the request",
+                        Mode::JavaScript,
                     ),
                     Post => code(
                         ui,
                         &mut req.post_script,
                         "// Runs after receiving the response",
+                        Mode::JavaScript,
                     ),
                     Tests => code(
                         ui,
                         &mut req.tests,
                         "// test(\"Status\", () => expect(res.getStatus()).to.equal(200))",
+                        Mode::JavaScript,
                     ),
                 };
             });
@@ -1118,11 +1107,10 @@ pub fn request_bar(
         let width = ui.available_width() - 104.;
         let url = ui.add_sized(
             [width, 31.],
-            TextEdit::singleline(&mut req.url)
-                .hint_text("https://api.example.com/users")
-                .frame(false)
-                .margin(0.)
-                .vertical_align(Align::Center),
+            VarText::new(&mut req.url)
+                .id(ui.id().with("url"))
+                .hint("https://api.example.com/users")
+                .url(),
         );
         edited |= url.changed();
         if url.changed() {

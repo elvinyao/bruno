@@ -137,7 +137,10 @@ impl App {
                         ACCENT,
                         "Save or discard authentication changes in Auth first.",
                     );
-                } else if self.settings.panel(ui, &root, self.collection_section) {
+                    return;
+                }
+                self.settings_known(ui.ctx(), root.join("collection.bru"), &[]);
+                if self.settings.panel(ui, &root, self.collection_section) {
                     self.settings_saved(ui.ctx(), &root);
                 }
                 return;

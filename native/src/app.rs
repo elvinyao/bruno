@@ -243,6 +243,8 @@ struct Surroundings {
     auth: bool,
     /// Variables that whole `{{reference}}` values resolve against.
     variables: std::sync::Arc<crate::vartype::Resolvable>,
+    /// Variables with their scopes, for the editors.
+    known: std::sync::Arc<crate::codeedit::Known>,
 }
 
 enum Confirm {
@@ -327,6 +329,8 @@ pub struct App {
     surroundings: HashMap<SurroundingsKey, (std::time::Instant, Surroundings)>,
     /// Requests whose surroundings are being read in the background.
     surroundings_pending: HashSet<SurroundingsKey>,
+    /// The editors' variables and the fingerprint they were built for.
+    known: (u64, std::sync::Arc<crate::codeedit::Known>),
 }
 
 impl App {
@@ -398,6 +402,7 @@ impl App {
             closed_tabs: Vec::new(),
             surroundings: HashMap::new(),
             surroundings_pending: HashSet::new(),
+            known: Default::default(),
         };
         if let Some(path) = std::env::args_os()
             .nth(1)
@@ -1220,45 +1225,119 @@ impl App {
             variables: Default::default(),
         };
         let inherits = tab.request.auth_type == "inherit";
-        if inherits || tab.section == Section::Vars {
-            let key = (
-                path.clone().unwrap_or_default(),
-                self.selection.environment.clone(),
-            );
-            let known = self.surroundings.get(&key).cloned();
-            // Folder, collection and environment files are read on a worker
-            // thread; the last answer stands until a fresh one arrives.
-            let stale = known
-                .as_ref()
-                .is_none_or(|(at, _)| at.elapsed() >= std::time::Duration::from_secs(3));
-            if stale && !self.surroundings_pending.contains(&key) {
-                if let Some(root) = self.root.clone() {
-                    self.surroundings_pending.insert(key.clone());
-                    let selection = self.selection.clone();
-                    let tx = self.tx.clone();
-                    let ctx = ctx.clone();
-                    self.runtime.spawn_blocking(move || {
-                        let scopes = match &path {
-                            Some(path) => {
-                                bruno_files::read_inheritance(&root, path).unwrap_or_default()
-                            }
-                            None => bruno_files::read_collection(&root).into_iter().collect(),
-                        };
-                        let value = Surroundings {
-                            auth: editor::inherited_auth(&scopes),
-                            variables: selection.editor_variables(&root, &scopes).into(),
-                        };
-                        let _ = tx.send(Event::Surroundings(key, value));
-                        ctx.request_repaint();
-                    });
-                }
-            }
-            if let Some((_, known)) = known {
-                context.inherited_auth = inherits && known.auth;
-                context.variables = known.variables;
-            }
+        let request_vars: Vec<bruno_files::Field> = tab.request.vars.clone();
+        // The editors colour variables on every section, so the files
+        // around the request are read for each.
+        if let Some(known) = self.surroundings_of(ctx, path) {
+            context.inherited_auth = inherits && known.auth;
+            context.variables = known.variables;
+            self.hand_known(ctx, known.known, &request_vars);
+        } else {
+            self.hand_known(ctx, Default::default(), &request_vars);
         }
         context
+    }
+    /// The variables and inherited auth around `path` (a request file, or
+    /// `folder.bru` / `collection.bru` of a settings page; `None` for an
+    /// unsaved tab), read at most every few seconds.
+    fn surroundings_of(
+        &mut self,
+        ctx: &egui::Context,
+        path: Option<PathBuf>,
+    ) -> Option<Surroundings> {
+        let key = (
+            path.clone().unwrap_or_default(),
+            self.selection.environment.clone(),
+        );
+        let known = self.surroundings.get(&key).cloned();
+        // Folder, collection and environment files are read on a worker
+        // thread; the last answer stands until a fresh one arrives.
+        let stale = known
+            .as_ref()
+            .is_none_or(|(at, _)| at.elapsed() >= std::time::Duration::from_secs(3));
+        if stale && !self.surroundings_pending.contains(&key) {
+            if let Some(root) = self.root.clone() {
+                self.surroundings_pending.insert(key.clone());
+                let selection = self.selection.clone();
+                let tx = self.tx.clone();
+                let ctx = ctx.clone();
+                self.runtime.spawn_blocking(move || {
+                    let scopes = match &path {
+                        Some(path) => {
+                            bruno_files::read_inheritance(&root, path).unwrap_or_default()
+                        }
+                        None => bruno_files::read_collection(&root).into_iter().collect(),
+                    };
+                    let (variables, known) = selection.editor_surroundings(&root, &scopes);
+                    let value = Surroundings {
+                        auth: editor::inherited_auth(&scopes),
+                        variables: variables.into(),
+                        known: known.into(),
+                    };
+                    let _ = tx.send(Event::Surroundings(key, value));
+                    ctx.request_repaint();
+                });
+            }
+        }
+        known.map(|(_, known)| known)
+    }
+    /// Hand the editors of a folder's or the collection's settings the
+    /// variables in scope there: the files around `file` (`folder.bru` or
+    /// `collection.bru`; only its directory counts), a folder's own
+    /// variables as edited (`own`), then the runtime ones.
+    pub(super) fn settings_known(
+        &mut self,
+        ctx: &egui::Context,
+        file: PathBuf,
+        own: &[bruno_files::Field],
+    ) {
+        let base = self
+            .surroundings_of(ctx, Some(file))
+            .map(|s| s.known)
+            .unwrap_or_default();
+        self.hand_known_at(ctx, base, crate::codeedit::Scope::Folder, own);
+    }
+    /// Hand the editors of this pass the variables in scope: those around
+    /// the request, then its own, then the runtime ones scripts set.
+    fn hand_known(
+        &mut self,
+        ctx: &egui::Context,
+        base: std::sync::Arc<crate::codeedit::Known>,
+        request: &[bruno_files::Field],
+    ) {
+        self.hand_known_at(ctx, base, crate::codeedit::Scope::Request, request);
+    }
+    fn hand_known_at(
+        &mut self,
+        ctx: &egui::Context,
+        base: std::sync::Arc<crate::codeedit::Known>,
+        scope: crate::codeedit::Scope,
+        own: &[bruno_files::Field],
+    ) {
+        use crate::codeedit::Scope;
+        use std::hash::{Hash, Hasher};
+        let runtime = self.engine.runtime_vars();
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (std::sync::Arc::as_ptr(&base) as usize).hash(&mut hasher);
+        scope.hash(&mut hasher);
+        for field in own.iter().filter(|f| f.enabled) {
+            (&field.name, &field.value).hash(&mut hasher);
+        }
+        runtime.hash(&mut hasher);
+        let key = hasher.finish();
+        if self.known.0 != key {
+            let mut known = (*base).clone();
+            known.add_fields(scope, own);
+            known.add(
+                Scope::Runtime,
+                runtime
+                    .iter()
+                    .filter(|(name, _)| !name.starts_with("process.env."))
+                    .map(|(name, value)| (name.as_str(), value.as_str())),
+            );
+            self.known = (key, std::sync::Arc::new(known));
+        }
+        crate::codeedit::set_known(ctx, self.known.1.clone());
     }
     fn reply_action(&mut self, action: crate::response::Action) {
         use crate::response::Action;

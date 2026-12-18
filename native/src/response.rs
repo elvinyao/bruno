@@ -1,6 +1,6 @@
 mod alerts;
 mod format;
-mod highlight;
+pub(crate) mod highlight;
 mod jsonpath;
 pub mod timeline;
 mod tree;

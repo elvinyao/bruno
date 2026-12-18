@@ -29,6 +29,7 @@
 //! # }
 //! ```
 
+pub mod dynamic;
 mod interpolate;
 mod network;
 pub use network::{Protocol, Socket};

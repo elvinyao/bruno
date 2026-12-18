@@ -116,7 +116,12 @@ impl Editor {
         };
         ui.push_id(("collection-docs", root), |ui| {
             ScrollArea::vertical().show(ui, |ui| {
-                editor::code(ui, &mut doc.scope_mut().docs, "Markdown");
+                editor::code(
+                    ui,
+                    &mut doc.scope_mut().docs,
+                    "Markdown",
+                    crate::codeedit::Mode::Plain,
+                );
             });
         });
         if cancel {
@@ -192,13 +197,23 @@ impl Editor {
                         editor::variables(ui, &mut scope.vars, &mut scope.post_vars);
                     }
                     Section::Script if self.post => {
-                        editor::code(ui, &mut scope.post_script, "");
+                        editor::code(
+                            ui,
+                            &mut scope.post_script,
+                            "",
+                            crate::codeedit::Mode::JavaScript,
+                        );
                     }
                     Section::Script => {
-                        editor::code(ui, &mut scope.pre_script, "");
+                        editor::code(
+                            ui,
+                            &mut scope.pre_script,
+                            "",
+                            crate::codeedit::Mode::JavaScript,
+                        );
                     }
                     Section::Tests => {
-                        editor::code(ui, &mut scope.tests, "");
+                        editor::code(ui, &mut scope.tests, "", crate::codeedit::Mode::JavaScript);
                     }
                     _ => {}
                 });

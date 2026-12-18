@@ -46,7 +46,7 @@ JS 来源路径均相对 `packages/bruno-app/src/components/`（Docs Explorer �
 | PR-038 | GraphQL › Query 编辑器 `Cmd/Ctrl+Enter` 发送、`Cmd/Ctrl+S` 保存 | RequestTabPanel useKeybinding | 发送/保存 | 已有 | app.rs 快捷键（Key::Enter / Key::S） |
 | PR-039 | GraphQL › `Variables` 折叠区（标题按钮+箭头） | GraphQLRequestPane variables-header | 点击展开/折叠查询下方变量区 | 部分 | graphql/ui.rs 独立子页 `Variables`，不与 Query 同屏 |
 | PR-040 | GraphQL › Variables 拖拽条调整高度 | GraphQLRequestPane variables-dragbar | 拖动改变高度，拖到 <40px 自动折叠 | 缺失 | — |
-| PR-041 | GraphQL › Variables JSON 编辑器 | RequestPane/GraphQLVariables | JSON 模式、变量高亮与补全、Cmd+Enter 发送 | 部分 | `code()` 纯文本，占位 `{"id": "{{id}}"}` |
+| PR-041 | GraphQL › Variables JSON 编辑器 | RequestPane/GraphQLVariables | JSON 模式、变量高亮与补全、Cmd+Enter 发送 | 已有 | B7：graphql/ui.rs Variables 用 codeedit JSON 模式（高亮、变量着色/悬停/补全、查找替换）；Cmd+Enter 走全局发送 |
 | PR-042 | GraphQL › 操作选择 `OPERATION`（Auto/具体操作） | （JS 无） | — | 已有 | graphql/ui.rs `operation_picker`：native 额外功能，JS 无对应 UI，需确认是否保留 |
 | PR-043 | GraphQL › 订阅（subscription）传输 | （JS 无） | JS 无订阅支持 | 已有 | graphql/mod.rs prepare（SSE）+ graphql/websocket.rs（graphql-transport-ws / graphql-ws）；工具栏提示 `HTTP for SSE · ws:// or wss:// for WebSocket`；native 额外 |
 | PR-044 | GraphQL › 方法限制 GET/POST | （JS 不限制） | — | 已有 | editor.rs request_bar 对 graphql 仅列 GET/POST；native 额外限制 |

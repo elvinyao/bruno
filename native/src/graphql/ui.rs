@@ -116,12 +116,18 @@ impl Panel {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     if self.page == Page::Variables {
-                        code(ui, &mut req.graphql.variables, r#"{"id": "{{id}}"}"#)
+                        code(
+                            ui,
+                            &mut req.graphql.variables,
+                            r#"{"id": "{{id}}"}"#,
+                            crate::codeedit::Mode::Json,
+                        )
                     } else {
                         code(
                             ui,
                             &mut req.graphql.query,
                             "query Example {\n  __typename\n}",
+                            crate::codeedit::Mode::Plain,
                         )
                     }
                 })

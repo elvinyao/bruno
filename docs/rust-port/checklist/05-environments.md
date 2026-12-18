@@ -175,13 +175,13 @@ JS 根目录：`packages/bruno-app/src`（下文省略）。Rust 根目录：`na
 | EV-168 | 运行期变量查看 | VariablesSidebar `SCOPES.RUNTIME` 分组 | 运行期（脚本设置）变量在侧栏 "Runtime Variable" 组中查看/编辑/清空 | 缺失 | Rust engine 有运行期变量但无查看 UI |
 | EV-169 | process.env 查看 | VariablesSidebar `SCOPES.PROCESS_ENV` 分组 | "Process Env (.env)" 组列出 {{process.env.X}}（默认遮罩） | 缺失 | — |
 | EV-170 | 系统环境变量白名单（Rust 特有） | （JS 无：系统变量自动并入 process.env） | — | 部分 | environments.rs "System variables" + collection.rs `system_variables`（"Variable name" 输入 + "Add"），需决定是否保留 |
-| EV-171 | 编辑器变量着色（有效/无效） | CodeEditor tokenStyles `.cm-variable-valid/.cm-variable-invalid`、brunovariables mode | {{var}} 已定义显示绿色，未定义显示红色 | 缺失 | Rust 编辑器无语法着色 |
-| EV-172 | 编辑器 {{ 自动补全 | utils/codemirror/autocomplete.js (`AUTOCOMPLETE_TRIGGER.DOUBLE_BRACE`) | 输入 {{ 弹出变量/动态变量候选及详情面板 | 缺失 | — |
-| EV-173 | 变量悬停提示 · 头部（名称+作用域徽标） | utils/codemirror/brunoVarInfo.js | 悬停变量显示名称与作用域徽标（Runtime/Environment/Global/Collection/Folder/Request/process.env/OAuth2/dynamic） | 缺失 | — |
+| EV-171 | 编辑器变量着色（有效/无效） | CodeEditor tokenStyles `.cm-variable-valid/.cm-variable-invalid`、brunovariables mode | {{var}} 已定义显示绿色，未定义显示红色 | 部分 | B7：codeedit 布局按能否解析着色（Bruno 浅色主题绿/红），用于请求各编辑器、GraphQL Variables、文件夹/集合设置（Headers/Vars/Script/Tests）；同 JS 覆盖层 `{{` 至下一个 `}}` 整段着色（`{{}}`、`{{a}b}}` 为红）；动态变量 $… 识别；`{{ name }}` 按 Rust 插值去空格；WebSocket/gRPC 的 URL 与消息编辑器尚未着色（B7b） |
+| EV-172 | 编辑器 {{ 自动补全 | utils/codemirror/autocomplete.js (`AUTOCOMPLETE_TRIGGER.DOUBLE_BRACE`) | 输入 {{ 弹出变量/动态变量候选及详情面板 | 部分 | B7：`{{` 弹出变量/动态变量候选（作用域排序与标签）；缺详情面板、OAuth2、分段提示（B7b） |
+| EV-173 | 变量悬停提示 · 头部（名称+作用域徽标） | utils/codemirror/brunoVarInfo.js | 悬停变量显示名称与作用域徽标（Runtime/Environment/Global/Collection/Folder/Request/process.env/OAuth2/dynamic） | 部分 | B7：名称 + 文字作用域徽标（Global/Collection/Environment/Folder/Request/Runtime/Process Env/Dynamic，未定义为 Undefined）；无图标、无 OAuth2 |
 | EV-174 | 悬停提示 · 名称跳转到定义 | brunoVarInfo `var-name-link` → goToVariableDefinition | 点击变量名打开定义所在设置并关闭提示 | 缺失 | — |
-| EV-175 | 悬停提示 · 警告/只读说明 | brunoVarInfo | "Invalid variable name! ..."、"Unknown dynamic variable ..."、"Generates current timestamp/random value on each request"、"OAuth2 token not found..."、"read-only"/"Set by scripts (read-only)"/"No active environment"/"Inherited from X (read-only)" | 缺失 | — |
+| EV-175 | 悬停提示 · 警告/只读说明 | brunoVarInfo | "Invalid variable name! ..."、"Unknown dynamic variable ..."、"Generates current timestamp/random value on each request"、"OAuth2 token not found..."、"read-only"/"Set by scripts (read-only)"/"No active environment"/"Inherited from X (read-only)" | 部分 | B7：有 "Invalid variable name! …"、"Unknown dynamic variable …"、"Generates current timestamp/random value on each request"、"read-only"、"Set by scripts (read-only)"、"No active environment"；缺 OAuth2 与 "Inherited from X (read-only)" |
 | EV-176 | 悬停提示 · 行内编辑值 | brunoVarInfo `var-value-editor` | 点击值进入 CodeMirror 编辑，Enter 保存、Shift+Enter 换行、失焦保存，写回对应作用域 | 缺失 | — |
-| EV-177 | 悬停提示 · secret 眼睛与复制按钮 | brunoVarInfo + copyButton.js | 显隐遮罩值；"Copy" 复制解析后的值 | 缺失 | — |
+| EV-177 | 悬停提示 · secret 眼睛与复制按钮 | brunoVarInfo + copyButton.js | 显隐遮罩值；"Copy" 复制解析后的值 | 部分 | B7：Copy 按钮复制插值后的值（同 JS，短暂显示勾）；无 secret 眼睛：按 D10 环境 secret 值不在文件中，无可遮罩对象 |
 | EV-178 | 悬停提示 · 未定义变量 "Add to" 作用域切换 | utils/codemirror/addToScopeSwitcher.js | 选择添加到的作用域，"Secret" 勾选，无环境时 "No X selected" + "Create One"/"Create"（行内新建环境） | 缺失 | — |
 | EV-179 | VariableScopeList / VariableScopeIcon | components/VariableScopeList, VariableScopeIcon | 作用域选择列表（图标+标签，选中态）；禁用作用域行内 "Enter environment name" 新建环境 | 缺失 | 用于 SetAsVariablePopover、SecretVariableForm |
 | EV-180 | 敏感警告 · "Save as a secret variable" 表单 | SensitiveWarningPopover/SecretVariableForm | 标签 "Name"/"Value"/"Save to"，保存后 toast `Secret "X" created` | 缺失 | — |

@@ -312,6 +312,11 @@ impl Engine {
         (engine, vars)
     }
 
+    /// The runtime variables scripts have set in this session.
+    pub fn runtime_vars(&self) -> BTreeMap<String, String> {
+        self.session.lock().unwrap().runtime.clone()
+    }
+
     /// A runtime variable of this session, for tests.
     #[cfg(test)]
     pub fn runtime_var(&self, name: &str) -> Option<String> {

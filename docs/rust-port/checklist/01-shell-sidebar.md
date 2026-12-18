@@ -222,7 +222,7 @@
 | SH-214 | 快捷键 Send Request（Cmd/Ctrl+Enter） | RequestTabPanel | 发送请求 | 已有 | app.rs `shortcuts()`；空响应区占位提示亦列出 |
 | SH-215 | 快捷键 Change Orientation（Cmd/Ctrl+J） | Hotkeys | 切换响应布局 | 缺失 |  |
 | SH-216 | 快捷键 Prettify（Alt+Shift+F） | RequestBodyMode 等 | 格式化正文 | 缺失 | 归编辑器清单 |
-| SH-217 | 快捷键 Trigger Autocomplete（Alt+Space / Ctrl+Space） | Hotkeys | 编辑器补全 | 缺失 | 归编辑器清单 |
+| SH-217 | 快捷键 Trigger Autocomplete（Alt+Space / Ctrl+Space） | Hotkeys | 编辑器补全 | 部分 | B7：codeedit 编辑器（请求各编辑器、GraphQL Variables、文件夹/集合设置）获焦时 Ctrl+Space / Alt+Space 弹出变量补全（仅精确组合键，不输入空格/macOS 不换行空格）；WebSocket/gRPC 的 URL 与消息编辑器尚未接入（B7b）（同 RQ-150） |
 | SH-218 | 快捷键 Import Collection（Cmd/Ctrl+O） | CollectionsSection；OpenCollectionModal | 打开导入页 | 部分 | Rust Cmd+O 绑定为"打开 collection 目录"（语义不同） |
 | SH-219 | 快捷键 Open Collection Folder（Cmd/Ctrl+Shift+O） | CollectionsSection；OpenCollectionModal | 打开选目录页 | 部分 | 功能由 Rust Cmd+O 提供，键位不同 |
 | SH-220 | 快捷键 Edit Environment（Cmd/Ctrl+E） | Hotkeys | 打开环境设置 | 已有 | app.rs → Overview/Environments |

@@ -290,6 +290,17 @@ impl App {
 
     pub(super) fn folder_settings(&mut self, ui: &mut Ui) {
         self.folder_leave_dialog(ui.ctx());
+        // The editors colour the variables in scope in this folder, its
+        // own as edited (as they stood last frame).
+        if let Some(page) = &self.folder {
+            let file = page.dir.join("folder.bru");
+            let own = page
+                .doc
+                .as_ref()
+                .map(|doc| doc.scope().vars.clone())
+                .unwrap_or_default();
+            self.settings_known(ui.ctx(), file, &own);
+        }
         let (Some(root), Some(page)) = (self.root.clone(), self.folder.as_ref()) else {
             self.page = Page::Overview;
             return;
@@ -404,7 +415,7 @@ impl App {
                             } else {
                                 &mut scope.pre_script
                             };
-                            editor::code(ui, text, "");
+                            editor::code(ui, text, "", crate::codeedit::Mode::JavaScript);
                         });
                 });
             }
@@ -416,7 +427,7 @@ impl App {
                 ScrollArea::vertical()
                     .max_height((ui.available_height() - footer).max(160.))
                     .show(ui, |ui| {
-                        editor::code(ui, &mut doc.scope_mut().tests, "");
+                        editor::code(ui, &mut doc.scope_mut().tests, "", crate::codeedit::Mode::JavaScript);
                     });
             }
             FolderTab::Vars => {
@@ -514,7 +525,7 @@ impl App {
                     ScrollArea::vertical()
                         .max_height((ui.available_height() - footer).max(160.))
                         .show(ui, |ui| {
-                            editor::code(ui, &mut doc.scope_mut().docs, "Markdown");
+                            editor::code(ui, &mut doc.scope_mut().docs, "Markdown", crate::codeedit::Mode::Plain);
                         });
                 } else {
                     show_footer = false;

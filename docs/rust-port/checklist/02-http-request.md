@@ -49,9 +49,9 @@ JS 来源路径相对于 `packages/bruno-app/src/components/`（`ui/`、`provide
 | RQ-043 | Method 下拉：`GET` `POST` `PUT` `DELETE` `PATCH` `OPTIONS` `HEAD` `TRACE` `CONNECT`（按方法着色） | RequestPane/QueryUrl/HttpMethodSelector | 选择 HTTP 方法 | 已有 | B1：TRACE、CONNECT，bru/yml 往返测试 |
 | RQ-044 | Method 下拉 `+ Add Custom`（自定义方法输入框，Enter 确认/Escape 取消，自动大写） | 同上 `handleAddCustomMethod` | 输入任意方法名 | 缺失 | — |
 | RQ-045 | URL 编辑器 placeholder "Enter URL or paste a cURL request" | RequestPane/QueryUrl/index.js | 空时提示 | 部分 | editor.rs placeholder 为 "https://api.example.com/users" |
-| RQ-046 | URL 中 `{{var}}` 高亮（有效/无效不同色）与 `:pathParam` 高亮 | SingleLineEditor + utils/common/codemirror `defineCodeMirrorBrunoVariablesMode` | 变量着色，未定义变量标红 | 缺失 | 纯 `TextEdit::singleline` |
-| RQ-047 | URL/字段变量自动补全（输入 `{` / `{{` 弹出带作用域的变量列表） | utils/codemirror/autocomplete.js | 按 Request/Folder/Collection/Environment/Global/Runtime/Process Env/Dynamic 列出 | 缺失 | — |
-| RQ-048 | 变量悬停信息浮层（brunoVarInfo） | utils/codemirror/brunoVarInfo.js | 显示变量名、作用域徽标、值；可内联编辑值、secret 显隐、只读说明（"read-only"/"Set by scripts (read-only)"/"No active environment"）、非法名警告、动态变量说明 | 缺失 | — |
+| RQ-046 | URL 中 `{{var}}` 高亮（有效/无效不同色）与 `:pathParam` 高亮 | SingleLineEditor + utils/common/codemirror `defineCodeMirrorBrunoVariablesMode` | 变量着色，未定义变量标红 | 已有 | B7：codeedit::VarText（URL 模式）：{{var}} 按能否解析着色（Bruno 浅色主题绿/红），:pathParam 着色；差异：`{{ name }}` 带空格按 Rust 插值去空格判为有效（JS 判红）；path 参数恒为有效色（Path 表由 URL 自动同步） |
+| RQ-047 | URL/字段变量自动补全（输入 `{` / `{{` 弹出带作用域的变量列表） | utils/codemirror/autocomplete.js | 按 Request/Folder/Collection/Environment/Global/Runtime/Process Env/Dynamic 列出 | 部分 | B7：URL、表格 Value/Description 单元格、代码编辑器（含文件夹/集合设置）：`{{` 后（单行字段另含单个 `{`）弹出候选，同 JS 忽略大小写过滤（$ 名称亦然）、前缀匹配在前、子串匹配在后，各组按 Global/Collection/Environment/Folder/Request/Runtime/Process Env/Dynamic 再按名称（localeCompare 近似）排序并标作用域，已完整输入的名称仍列出，最多 50 条；↑↓/Enter/Tab 选择，鼠标在行上按下即选中并把焦点还给编辑器，Esc 关闭，自动补齐缺少的 `}}`；缺 OAuth2 作用域、按 `.` 分段逐级提示、作用域图标、WebSocket/gRPC 编辑器（B7b） |
+| RQ-048 | 变量悬停信息浮层（brunoVarInfo） | utils/codemirror/brunoVarInfo.js | 显示变量名、作用域徽标、值；可内联编辑值、secret 显隐、只读说明（"read-only"/"Set by scripts (read-only)"/"No active environment"）、非法名警告、动态变量说明 | 部分 | B7：悬停 {{var}} 显示名称+作用域徽标、插值后的值（同 JS interpolate，可选中）+ Copy（复制插值后的值）；只读说明 "read-only"/"Set by scripts (read-only)"/"No active environment"、非法名与未知动态变量警告、动态变量说明；未设置的 process.env.X 同 JS 显示 Process Env + read-only；缺行内编辑值、跳转定义、Add to 作用域切换、OAuth2/继承说明（B7b）；secret 遮罩按 D10 无对象 |
 | RQ-049 | 粘贴 cURL 自动导入（HTTP / GraphQL） | RequestPane/QueryUrl/index.js `handleHttpPaste`/`handleGraphqlPaste` | 粘贴 `curl ...` 时解析出 URL/方法/头/body/auth 填入；toast "cURL command imported successfully" | 缺失 | — |
 | RQ-050 | URL 栏 Enter 发送 / Alt+Enter | SingleLineEditor `extraKeys` | Enter 运行；Alt+Enter 运行（或允许换行时插入换行） | 已有 | editor.rs `url.lost_focus() && Enter` |
 | RQ-051 | URL 中换行显示为 ↲ 箭头 | SingleLineEditor `_updateNewlineMarkers` | 显示隐藏换行 | 缺失 | — |
@@ -64,7 +64,7 @@ JS 来源路径相对于 `packages/bruno-app/src/components/`（`ui/`、`provide
 | RQ-058 | 请求子标签：`Params` `Body` `Headers` `Auth` `Vars` `Script` `Assert` `Tests` `Docs` `App` `Settings` | RequestPane/HttpRequestPane/index.js `TAB_CONFIG` | 切换请求编辑面板，按请求标签记忆 | 部分 | B2：editor.rs `editor()` 新增 Docs；App 标签（RQ-134）不在范围；GraphQL 时 Body 改名 "GraphQL" |
 | RQ-059 | 子标签指示：Params/Headers/Vars/Assert 启用数上标；Body/Auth/Script/Tests/Docs/App/Settings 圆点；脚本/测试错误红点 | HttpRequestPane `indicators` + StatusDot | 一眼看出哪些面板有内容 | 部分 | B2：editor/logic.rs `mark()` + theme.rs `tab_marked()`：计数上标与圆点同 JS；Auth 继承时按集合/文件夹解析；无脚本/测试错误红点 |
 | RQ-060 | 子标签溢出 `>>` 菜单（ResponsiveTabs，测量宽度，激活项换入可见区） | ui/ResponsiveTabs | 窄宽度下多余标签进入下拉 | 部分 | editor.rs 按固定阈值显示 9/6/4 个 + ChevronsRight 菜单，激活溢出项以文字提示 |
-| RQ-061 | Params：`Query` 表（Name / Value / Description，Value 为多行编辑器带变量补全） | RequestPane/QueryParams | 编辑查询参数 | 部分 | editor.rs `table()` 单行纯文本，Description 有 |
+| RQ-061 | Params：`Query` 表（Name / Value / Description，Value 为多行编辑器带变量补全） | RequestPane/QueryParams | 编辑查询参数 | 部分 | B7：Value/Description 单元格有变量着色、悬停与 `{{` 补全；仍为单行（多行见 RQ-144） |
 | RQ-062 | Params：`Bulk Edit` ↔ `Key/Value Edit` 切换 | QueryParams + BulkEditor | 原位切换为文本编辑，`name:value` 每行，`//` 前缀=禁用 | 部分 | editor.rs `bulk()`：弹窗+`Apply`/`Cancel`，只编辑启用行（禁用行保留不显示），无 `//` 语法 |
 | RQ-063 | Params：`Path` 标题 + InfoTip（说明 `:name` 用法） | QueryParams | 解释路径变量 | 已有 | B2：editor.rs Path 标题 + `info_tip`（JS 文案） |
 | RQ-064 | Params：Path 表（名称只读，无勾选/删除/新增行） | QueryParams `pathColumns` | 只能填值 | 已有 | B2：`Columns.fixed`：名称只读，无勾选/删除/新增行；无路径参数时仅显示标题 |
@@ -74,12 +74,12 @@ JS 来源路径相对于 `packages/bruno-app/src/components/`（`ui/`、`provide
 | RQ-068 | 表格：拖拽排序（grip 手柄） | EditableTable + useMouseRowDrag | 行重排 | 缺失 | — |
 | RQ-069 | 表格：列宽拖动调整（按标签持久化） | EditableTable `resize-handle` | 调整列宽 | 缺失 | 列宽按比例固定 |
 | RQ-070 | 表格：可排序列头（A-Z / Z-A 循环，Vars 名称列） | EditableTable/ColumnSortHeader + hooks/useSortCycle | "Sorted A-Z"/"Sorted Z-A" | 部分 | B2：Vars 名称列 A-Z/Z-A/原顺序循环（editor/logic.rs `Sort`，按标签页记忆）；其他表格未启用排序 |
-| RQ-071 | 表格：Description 列（多行编辑器，`{{` 补全） | EditableTable/descriptionColumn.js | 每行备注 | 部分 | editor.rs 单行，长文本 hover 显示 |
+| RQ-071 | 表格：Description 列（多行编辑器，`{{` 补全） | EditableTable/descriptionColumn.js | 每行备注 | 部分 | B7：单行，带变量着色/悬停/`{{` 补全；长文本 hover 显示；非多行编辑器 |
 | RQ-072 | BulkEditor 元数据保留（description 按名称+邻近匹配） | BulkEditor `preserveMetadata` | 批量编辑后不丢备注 | 已有 | src/query.rs `preserve_descriptions` |
 | RQ-073 | Body 模式选择器（分组下拉）：Form → `Multipart Form` `Form URL Encoded`；Raw → `JSON` `XML` `TEXT` `SPARQL`；Other → `File / Binary` `No Body`；位于子标签栏右侧 | RequestPane/RequestBody/RequestBodyMode, BodyModeSelector | 切换 body 模式 | 部分 | editor.rs "FORMAT" ComboBox，平铺原始 id（none/json/…），位置在面板内 |
 | RQ-074 | `No Body` 空态 | RequestPane/RequestBody | 显示 "No Body" | 已有 | editor.rs "Select a format to add a request body." |
-| RQ-075 | JSON 编辑器（语法高亮、jsonlint 校验（变量占位兼容）、折叠、Ctrl/Cmd+/ 注释、变量高亮） | RequestBody → CodeEditor mode=application/ld+json | 编辑 JSON body | 部分 | editor.rs `code()`：纯文本 + 行号 |
-| RQ-076 | XML / TEXT / SPARQL 编辑器 | RequestBody → CodeEditor | 对应语法模式 | 部分 | 同上，无语法模式 |
+| RQ-075 | JSON 编辑器（语法高亮、jsonlint 校验（变量占位兼容）、折叠、Ctrl/Cmd+/ 注释、变量高亮） | RequestBody → CodeEditor mode=application/ld+json | 编辑 JSON body | 部分 | B7：codeedit::code JSON 模式：语法高亮（Bruno 浅色主题色）、变量着色/悬停/补全、查找替换、行号；缺 jsonlint、折叠、Ctrl/Cmd+/ 注释（B7b） |
+| RQ-076 | XML / TEXT / SPARQL 编辑器 | RequestBody → CodeEditor | 对应语法模式 | 部分 | B7：XML 语法高亮；TEXT/SPARQL 为纯文本模式（SPARQL 无语法模式）；均有变量着色/悬停/补全/查找替换 |
 | RQ-077 | `Prettify` 按钮（JSON/XML）+ Alt+Shift+F；失败 toast "Unable to prettify. Invalid JSON/XML format." | RequestBody/RequestBodyMode `onPrettify` | 格式化 body | 缺失 | — |
 | RQ-078 | Form URL Encoded 表（Key / Value / Description，可排序） | RequestPane/FormUrlEncodedParams | 编辑表单字段 | 部分 | editor.rs `table(…, false)`：列名 Name/Value，无 Description、无排序 |
 | RQ-079 | Multipart Form 表（Key / Value(文本或文件) / `Select File` 上传按钮 / Content-Type(placeholder "Auto") / Description / 勾选 / 删除 / 排序） | RequestPane/MultipartFormParams | 编辑 multipart | 部分 | src/uploads/editor.rs `multipart()`：`+  Text`/`+  Files` 行、"Field name"、"Content-Type (auto)"、`Choose files…`；无 Description、无排序；文本/文件类型创建后不可切换 |
@@ -127,11 +127,11 @@ JS 来源路径相对于 `packages/bruno-app/src/components/`（`ui/`、`provide
 | RQ-121 | Vars 明文变量警告浮层（plainVariableUsageWarning） | VarsTable + SensitiveWarningPopover | 名称像敏感值时提示 | 缺失 | — |
 | RQ-122 | Vars `Post Response` 表（Name / `Expr` + InfoTip "You can write any valid JS expression here" / Description） | Vars/VarsTable | 响应后变量 | 已有 | B2：列名 "Expr" + InfoTip "You can write any valid JS expression here" |
 | RQ-123 | Script 子标签 `Pre Request` / `Post Response`（各带状态点/错误点） | RequestPane/Script | 切换前置/后置脚本 | 部分 | editor.rs selectable_value，无状态点 |
-| RQ-124 | 脚本编辑器：JS 高亮、bru/req/res API 自动补全（含详情面板）、lint、折叠、搜索 | Script → CodeEditor mode=javascript, utils/codemirror/autocomplete.js | 写脚本 | 部分 | editor.rs `code()` 纯文本 + 行号 |
+| RQ-124 | 脚本编辑器：JS 高亮、bru/req/res API 自动补全（含详情面板）、lint、折叠、搜索 | Script → CodeEditor mode=javascript, utils/codemirror/autocomplete.js | 写脚本 | 部分 | B7：JavaScript 语法高亮、变量着色/悬停/`{{` 补全、查找替换、行号；缺 bru/req/res API 补全与详情面板、lint、折叠（B7b） |
 | RQ-125 | AI 助手按钮（Script / Tests / Docs / App 子标签栏右侧） | RequestPane/TabBarAiAssist + AIAssist | AI 生成/修改脚本并应用 | 缺失 | — |
 | RQ-126 | Assert 表（`Expr` / `Operator` 下拉 / `Value` / Description / 启用 / 删除 / 排序） | RequestPane/Assertions | 断言 | 部分 | editor.rs Name/Value 两列自由文本（如 `res.status` + `eq 200`） |
 | RQ-127 | Assert 运算符下拉：eq neq gt gte lt lte in notIn contains notContains length matches notMatches startsWith endsWith between isEmpty isNotEmpty isNull isUndefined isDefined isTruthy isFalsy isJson isNumber isString isBoolean isArray | Assertions/AssertionOperator | 选择运算符（一元运算符禁用值输入） | 缺失 | 需手写在 Value |
-| RQ-128 | Tests 编辑器 | RequestPane/Tests | JS 测试脚本 | 部分 | editor.rs `code()`，placeholder 示例 |
+| RQ-128 | Tests 编辑器 | RequestPane/Tests | JS 测试脚本 | 部分 | B7：同 RQ-124（JS 高亮、查找替换、变量）；缺 API 补全、lint、折叠 |
 | RQ-129 | Docs 子标签 + `Edit` / `Preview` 切换按钮 | Documentation, Documentation/DocsAction | 请求文档 | 已有 | B2：Docs 子标签，右侧 `Edit`/`Preview` 按钮（按标签页记忆） |
 | RQ-130 | Docs 编辑模式切换 `Rich Text` / `Markdown` | ModeSwitch, Documentation/DocsEditor | 富文本或 GFM 源码编辑 | 缺失 | — |
 | RQ-131 | Docs 富文本工具栏：段落 `Normal`/`Heading 1`–`Heading 6`、bold、italic、strike、link（编辑/打开浮层）、bullet/ordered/task list、table、code、code block、blockquote、undo、redo、`More formatting options` | ui/RichTextEditor | 所见即所得编辑 | 缺失 | — |
@@ -147,13 +147,13 @@ JS 来源路径相对于 `packages/bruno-app/src/components/`（`ui/`、`provide
 | RQ-141 | Settings `Max Redirects` 输入 | RequestPane/Settings + SettingsInput | 最大重定向次数 | 已有 | B2：数字输入 "Max Redirects" + 说明（与 JS 一样不随跟随开关禁用） |
 | RQ-142 | Settings `Timeout (ms)`（可继承集合值，InheritableSettingsInput） | RequestPane/Settings + InheritableSettingsInput | 超时，留空继承 | 已有 | B2：`timeout: inherit` 读写；继承时禁用输入并以继承值为占位、`Override`/`Inherit` 链接；Native 无 Preferences 超时，继承值为 0 |
 | RQ-143 | 单行/多行编辑器 secret 掩码 + 眼睛显隐按钮 | SingleLineEditor `secretEye`, MultiLineEditor/SecretEyeButton | 查看/隐藏敏感值 | 部分 | B2：theme.rs `secret_edit()` 眼睛按钮（HTTP/WS/gRPC/OAuth1/OAuth2 单行密钥字段，默认掩码）；多行编辑器未做 |
-| RQ-144 | MultiLineEditor：表格单元格可多行、Ctrl/Cmd+Enter 运行、变量高亮/补全 | MultiLineEditor | 编辑长值 | 缺失 | 表格单元格单行 |
-| RQ-145 | CodeEditor 搜索栏（Ctrl/Cmd+F）："Search..."、正则/区分大小写/全词切换、`Previous (Shift+Enter)`、`Next (Enter)`、匹配计数、`Close`/Esc | CodeMirrorSearch | 编辑器内查找 | 缺失 | — |
-| RQ-146 | CodeEditor 替换（Cmd+Alt+F / Ctrl+H）："Replace..."、`Replace`、`Replace all`、`Show replace`/`Hide replace` | CodeMirrorSearch | 查找替换 | 缺失 | — |
+| RQ-144 | MultiLineEditor：表格单元格可多行、Ctrl/Cmd+Enter 运行、变量高亮/补全 | MultiLineEditor | 编辑长值 | 部分 | B7：表格单元格有变量着色/悬停/补全（单行 VarText）；无多行单元格 |
+| RQ-145 | CodeEditor 搜索栏（Ctrl/Cmd+F）："Search..."、正则/区分大小写/全词切换、`Previous (Shift+Enter)`、`Next (Enter)`、匹配计数、`Close`/Esc | CodeMirrorSearch | 编辑器内查找 | 部分 | B7：Ctrl/Cmd+F 打开浮动搜索栏："Search..."、"N / M"/"0 results"、区分大小写 Aa、全词 W、Previous (Shift+Enter)/Next (Enter)、Close；查找或替换框中 Esc 关闭；选中文本作初始查询，匹配高亮并滚动（标记上限 100000）；缺正则开关（不加 regex 依赖，D4）；大小写折叠仅 ASCII |
+| RQ-146 | CodeEditor 替换（Cmd+Alt+F / Ctrl+H）："Replace..."、`Replace`、`Replace all`、`Show replace`/`Hide replace` | CodeMirrorSearch | 查找替换 | 已有 | B7："Replace..."、Replace（Enter 亦可，替换后跳到替换文本之后的下一处，同 JS）、Replace all（不受标记上限限制，替换全部）、Ctrl/Cmd+Enter 全部替换、Show replace/Hide replace；Ctrl+H / Cmd+Alt+F 直接打开替换 |
 | RQ-147 | CodeEditor 折叠（gutter 折叠、Ctrl/Cmd+Y 全部折叠、Ctrl/Cmd+I 全部展开，JSON/XML 显示折叠计数） | CodeEditor `foldOptions` | 代码折叠 | 缺失 | — |
 | RQ-148 | CodeEditor 行号 | CodeEditor | 显示行号 | 已有 | editor.rs `code()` 手绘行号 |
 | RQ-149 | CodeEditor Tab 缩进 / Shift+Tab 反缩进、Ctrl/Cmd+/ 注释（JSON） | CodeEditor `extraKeys` | 缩进与注释 | 部分 | egui code_editor 插入 Tab；无反缩进、无注释切换 |
-| RQ-150 | CodeEditor 自动补全触发（Ctrl+Space / Alt+Space） | CodeEditor, keyMappings `triggerAutocomplete` | 手动弹出补全 | 缺失 | — |
+| RQ-150 | CodeEditor 自动补全触发（Ctrl+Space / Alt+Space） | CodeEditor, keyMappings `triggerAutocomplete` | 手动弹出补全 | 部分 | B7：Ctrl+Space / Alt+Space 在 codeedit 编辑器（请求、GraphQL Variables、文件夹/集合设置）弹出变量列表；紧跟单个 `{` 时补成 `{{name}}`（同 JS 强制 SINGLE_BRACE），在 `{{` 外选择时插入完整 `{{name}}`（Rust 补充）；WebSocket/gRPC 编辑器未接入（B7b）；脚本 API 提示见 RQ-124 |
 | RQ-151 | CodeEditor 状态栏："{size} · {mode} mode"，长行时 `enable full editor` / `disable full editor` | CodeEditor/StatusBar | 大文本性能模式 | 缺失 | — |
 | RQ-152 | 编辑器视图状态持久化（折叠、光标、滚动按标签保存） | CodeEditor/state-persistence.js | 切换标签后恢复 | 部分 | egui 会话内按 id 保留 TextEdit 状态，不持久化 |
 | RQ-153 | 右键菜单 `Set as variable`（编辑器选中文本时） | SetAsVariableMenu | 将选中值提取为变量 | 缺失 | — |

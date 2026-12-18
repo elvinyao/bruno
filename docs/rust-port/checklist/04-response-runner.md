@@ -86,7 +86,7 @@ Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `comp
 | RS-079 | 错误详情 · 代码片段 | ErrorDetails/index.js + CodeSnippet | 高亮出错行附近代码 | 缺失 | B6：同 RS-078，无出错位置，无法显示代码片段 |
 | RS-080 | 错误详情 · "Show/Hide {stack trace}" | ErrorDetails/index.js | 展开或收起堆栈/详情 | 缺失 | B6：同 RS-078，脚本引擎不提供堆栈 |
 | RS-081 | 错误图标 ResponseErrorsIcon | ResponseErrorsIcon/index.js | 卡片关闭后在右上角显示警告图标 + 数量，提示 "Show error(s)"，点击重新打开卡片 | 已有 | B6：警告图标 + 红色数量，提示 "Show error(s)"，标签 "Show {n} errors"；不在 Response tab 时卡片视为关闭，点击切回 Response 并重开 |
-| RS-082 | 未解析变量提示条 | UnresolvedVariablesInfo/index.js | "This request uses variables that could not be resolved: a, b." | 已有 | B6/B6b：按 Bruno 插值顺序收集 URL（路径参数在编码前）/参数/头/GraphQL 查询与变量/正文/认证（含 OAuth1 字段）中无法解析的变量名，以及脚本 bru.getVar/getEnvVar/getProcessEnv 等读取不到的名字，去重；按 /{{([^}]+)}}/ 识别，{{}} 不算；名字合计 ≤40 字符时内联显示；Clear response 清除提示；不含 OAuth2 配置字段；{{$random…}} 动态变量未实现（会列出） |
+| RS-082 | 未解析变量提示条 | UnresolvedVariablesInfo/index.js | "This request uses variables that could not be resolved: a, b." | 已有 | B6/B6b：按 Bruno 插值顺序收集 URL（路径参数在编码前）/参数/头/GraphQL 查询与变量/正文/认证（含 OAuth1 字段）中无法解析的变量名，以及脚本 bru.getVar/getEnvVar/getProcessEnv 等读取不到的名字，去重；按 /{{([^}]+)}}/ 识别，{{}} 不算；名字合计 ≤40 字符时内联显示；Clear response 清除提示；不含 OAuth2 配置字段；{{$random…}} 动态变量未实现（会列出）；B7：已知动态变量 {{$…}} 不再列为未解析，未知 $名称仍列出 |
 | RS-083 | 未解析变量 · "{n} variables" 弹层 | UnresolvedVariablesInfo/index.js | 名字过长时折叠为计数按钮，悬停弹出 "Unresolved variables" 列表 | 已有 | B6：超长时显示 "{n} variables"，悬停弹出 "Unresolved variables" 列表 |
 | RS-084 | 未解析变量 · 复制名称 | UnresolvedVariablesInfo/index.js | 复制按钮，提示 "Copy variable names" → "Copied" | 已有 | B6：Copy variable names → Copied |
 | RS-085 | 未解析变量 · 关闭 | UnresolvedVariablesInfo/index.js | X 按钮，关闭提示条 | 已有 | B6：X "Dismiss unresolved variables info"，下次发送重新出现 |

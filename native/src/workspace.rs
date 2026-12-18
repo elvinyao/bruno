@@ -101,17 +101,11 @@ impl Selection {
         Ok(())
     }
 
-    /// The variables a whole `{{reference}}` in the editor resolves against,
-    /// layered as Bruno's `getAllVariables`: collection, environment, then
-    /// folders outermost first (`scopes` as `read_inheritance` returns
-    /// them), and `process.env`. Unreadable sources are skipped.
-    pub fn editor_variables(
-        &self,
-        root: &Path,
-        scopes: &[bruno_files::Scope],
-    ) -> crate::vartype::Resolvable {
-        use crate::vartype::add_fields;
-        let mut vars = crate::vartype::Resolvable::new();
+    /// The variable layers around a request, each read once:
+    /// global, collection, environment, then folders outermost first
+    /// (`scopes` as `read_inheritance` returns them), and `process.env`.
+    /// Unreadable sources are skipped.
+    fn editor_layers<'s>(&self, root: &Path, scopes: &'s [bruno_files::Scope]) -> EditorLayers<'s> {
         let has_collection = [
             "collection.bru",
             "opencollection.yml",
@@ -121,25 +115,20 @@ impl Selection {
         .any(|name| root.join(name).is_file());
         let split = usize::from(has_collection && !scopes.is_empty());
         let (collection, folders) = scopes.split_at(split);
-        add_fields(&mut vars, &self.global_fields().unwrap_or_default());
-        for scope in collection {
-            add_fields(&mut vars, &scope.vars);
-        }
-        if let Some(name) = &self.environment {
-            if Path::new(name).file_name() == Some(name.as_ref()) {
+        let environment = self
+            .environment
+            .as_ref()
+            .filter(|name| Path::new(name).file_name() == Some(name.as_ref()))
+            .and_then(|name| {
                 let path = root.join("environments").join(name);
-                if let Ok(fields) = bruno_files::read_environment(&path) {
-                    add_fields(&mut vars, &fields);
-                }
-            }
-        }
-        for scope in folders {
-            add_fields(&mut vars, &scope.vars);
-        }
-        let mut env = serde_json::Map::new();
+                let fields = bruno_files::read_environment(&path).ok()?;
+                let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned());
+                Some((stem, fields))
+            });
+        let mut process_env = BTreeMap::new();
         for name in &self.system_keys {
             if let Ok(value) = std::env::var(name) {
-                env.insert(name.clone(), value.into());
+                process_env.insert(name.clone(), value);
             }
         }
         let workspace = workspace_dir(root)
@@ -147,13 +136,39 @@ impl Selection {
             .unwrap_or_default();
         let selected = self.dotenv_fields(root).unwrap_or_default();
         for field in workspace.into_iter().chain(selected) {
-            env.insert(field.name, field.value.into());
+            process_env.insert(field.name, field.value);
         }
-        vars.insert(
-            "process".into(),
-            serde_json::json!({ "env": serde_json::Value::Object(env) }),
-        );
-        vars
+        EditorLayers {
+            global: self.global_fields().unwrap_or_default(),
+            collection,
+            environment,
+            folders,
+            process_env,
+        }
+    }
+
+    /// The variables a whole `{{reference}}` in the editor resolves against,
+    /// layered as Bruno's `getAllVariables`.
+    #[cfg(test)]
+    pub fn editor_variables(
+        &self,
+        root: &Path,
+        scopes: &[bruno_files::Scope],
+    ) -> crate::vartype::Resolvable {
+        self.editor_layers(root, scopes).variables()
+    }
+
+    /// The editors' variables from one read of the files: those whole
+    /// `{{reference}}` values resolve against, and those the editors
+    /// colour, complete and describe, each with its scope (request and
+    /// runtime variables are added by the caller).
+    pub fn editor_surroundings(
+        &self,
+        root: &Path,
+        scopes: &[bruno_files::Scope],
+    ) -> (crate::vartype::Resolvable, crate::codeedit::Known) {
+        let layers = self.editor_layers(root, scopes);
+        (layers.variables(), layers.known())
     }
 
     // A removed selection stays selected. Reload on every send so a restored
@@ -161,6 +176,61 @@ impl Selection {
     pub fn dotenv_fields(&self, root: &Path) -> Result<Vec<bruno_files::Field>> {
         let name = self.dotenv.as_deref().unwrap_or(".env");
         dotenv(root, name)
+    }
+}
+
+/// What [`Selection::editor_layers`] read, in layering order.
+struct EditorLayers<'s> {
+    global: Vec<bruno_files::Field>,
+    collection: &'s [bruno_files::Scope],
+    /// The environment's name and fields.
+    environment: Option<(Option<String>, Vec<bruno_files::Field>)>,
+    folders: &'s [bruno_files::Scope],
+    process_env: BTreeMap<String, String>,
+}
+
+impl EditorLayers<'_> {
+    fn variables(&self) -> crate::vartype::Resolvable {
+        use crate::vartype::add_fields;
+        let mut vars = crate::vartype::Resolvable::new();
+        add_fields(&mut vars, &self.global);
+        for scope in self.collection {
+            add_fields(&mut vars, &scope.vars);
+        }
+        if let Some((_, fields)) = &self.environment {
+            add_fields(&mut vars, fields);
+        }
+        for scope in self.folders {
+            add_fields(&mut vars, &scope.vars);
+        }
+        let env: serde_json::Map<String, serde_json::Value> = self
+            .process_env
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone().into()))
+            .collect();
+        vars.insert(
+            "process".into(),
+            serde_json::json!({ "env": serde_json::Value::Object(env) }),
+        );
+        vars
+    }
+
+    fn known(&self) -> crate::codeedit::Known {
+        use crate::codeedit::Scope;
+        let mut known = crate::codeedit::Known::default();
+        known.add_fields(Scope::Global, &self.global);
+        for scope in self.collection {
+            known.add_fields(Scope::Collection, &scope.vars);
+        }
+        if let Some((name, fields)) = &self.environment {
+            known.add_fields(Scope::Environment, fields);
+            known.set_environment(name.clone());
+        }
+        for scope in self.folders {
+            known.add_fields(Scope::Folder, &scope.vars);
+        }
+        known.set_process_env(self.process_env.clone());
+        known
     }
 }
 

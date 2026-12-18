@@ -689,7 +689,6 @@ fn malformed_placeholders_are_not_reported() {
 /// before the lookup, so they never show as unresolved; only unknown
 /// `$names` do.
 #[test]
-#[ignore = "QA B6b: dynamic {{$random…}} variables not implemented yet (later batch)"]
 fn dynamic_variables_are_not_reported() {
     assert_eq!(
         unresolved(
