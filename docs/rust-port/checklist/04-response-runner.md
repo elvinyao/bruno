@@ -7,7 +7,7 @@ Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `comp
 |---|---|---|---|---|---|
 | RS-001 | 响应面板 · Tab "Response" | ResponsePane/index.js | 显示响应体（QueryResult）；流式响应时改为消息列表 | 已有 | B3：tab 改名 "Response"；SSE 仍走 sse.rs 消息列表 |
 | RS-002 | 响应面板 · Tab "Headers" + 数量上标 | ResponsePane/index.js | 显示响应头表；标签右上角显示头部数量 | 已有 | B3："Headers" 右上角显示头部数量 |
-| RS-003 | 响应面板 · Tab "Timeline" | ResponsePane/index.js、Timeline/index.js | 显示本请求的主请求 / OAuth2 / 脚本 sendRequest 时间线 | 缺失 | 引擎没有记录时间线 |
+| RS-003 | 响应面板 · Tab "Timeline" | ResponsePane/index.js、Timeline/index.js | 显示本请求的主请求 / OAuth2 / 脚本 sendRequest 时间线 | 部分 | B6b：每个请求 tab 都有 Timeline tab：主请求 + OAuth2 条目，按时间倒序，Clear Timeline；失败/取消的发送也记入（REQUEST_CANCELLED）；每 tab 最多 100 条、正文合计 32 MiB（更早条目只留元数据）；无脚本 sendRequest 条目（脚本不能发请求，同 RS-087） |
 | RS-004 | 响应面板 · Tab "Tests" + 计数上标 | TestResultsLabel/index.js | 无结果时显示 "Tests"；有失败显示失败数（红），否则显示总数（绿） | 已有 | B3："Tests" 上标：有失败显示失败数（红），否则总数（绿）；脚本错误另显示红色 "Failed" |
 | RS-005 | 响应面板 · Tab 宽度不足时折叠 | ui/ResponsiveTabs | 窄宽度时右侧操作区折叠，tab 收进溢出菜单 | 部分 | B3：宽度不足 430px 时右侧操作收进 "More actions" 菜单；tab 本身不收进溢出菜单 |
 | RS-006 | 响应面板 · 每个请求 tab 记住所选子 tab/格式/过滤器 | ResponsePane/index.js（redux tabs） | 切换请求 tab 时保留 responsePaneTab、responseFormat、responseViewTab、filter | 已有 | B3：新响应调用 `Viewer::on_reply`，保留子 tab/格式/预览/过滤器；Content-Type 变化或格式不在选项中时重新选择 |
@@ -65,7 +65,7 @@ Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `comp
 | RS-058 | 清除响应按钮 | ResponseClear/index.js | 提示 "Clear response"，清空当前响应 | 已有 | B3："Clear response" 清空当前响应及预览缓存、临时文件 |
 | RS-059 | 布局切换按钮 | ResponseLayoutToggle/index.js | 提示 "Switch to vertical layout" / "Switch to horizontal layout"，切换响应面板方向并存入偏好 | 已有 | B3：响应面板上布局按钮，提示 "Switch to vertical/horizontal layout"；标题栏按钮保留 |
 | RS-060 | 快捷键 Cmd/Ctrl+J 切换布局 | providers/Hotkeys/keyMappings.js `changeLayout` | 切换响应面板方向 | 已有 | B3：Cmd/Ctrl+J 切换布局 |
-| RS-061 | "Clear Timeline" 链接 | ClearTimeline/index.js | 在 Timeline tab 时替代操作按钮，清空本请求时间线和已存条目 | 缺失 | |
+| RS-061 | "Clear Timeline" 链接 | ClearTimeline/index.js | 在 Timeline tab 时替代操作按钮，清空本请求时间线和已存条目 | 已有 | B6：timeline.rs，仅主面板 Timeline tab 上替代操作按钮，清空本标签页条目；Rust 不持久化条目，无"已存条目"可清 |
 | RS-062 | 响应文本右键 "设为变量" | ResponsePane/index.js `setAsVariable.openFromDomSelection` | 选中文本后右键，把选中内容设为变量 | 缺失 | |
 | RS-063 | Headers 表格 "Name"/"Value" 表头 | ResponseHeaders/index.js | 两列表格，带表头 | 已有 | B3："Name"/"Value" 表头 |
 | RS-064 | Headers 滚动位置记忆 | ResponseHeaders/index.js | 每个请求记住滚动位置 | 已有 | B3：每个请求 tab 独立滚动状态 |
@@ -76,29 +76,29 @@ Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `comp
 | RS-069 | Tests · "Assertions" 分组 | TestResults/index.js | 每项显示 "lhs: rhs" | 已有 | B3：断言名改为 "lhs: rhs" |
 | RS-070 | Tests · 单条结果行 | TestResults/index.js | 通过/失败图标 + 描述，失败时下方红字显示错误 | 已有 | B3：通过/失败图标 + 描述，失败时下方红字错误 |
 | RS-071 | Tests · 分组折叠箭头与自动展开 | TestResults/index.js | 有结果的分组默认展开，点击切换；滚动位置记忆 | 已有 | B3：有结果的分组默认展开，点击切换；滚动按 tab 记忆 |
-| RS-072 | 错误卡片 ResponseErrorsCard | ResponseErrorsCard/index.js | Response tab 顶部显示脚本/请求错误；1 条显示其标题，多条显示 "{n} errors" | 部分 | 脚本错误写在 "Tests & log" 文本里，tab 栏有红色 "Failed" |
-| RS-073 | 错误卡片 · "Copy error" | CopyErrorButton/index.js | 复制错误文本，图标 1.5 秒变勾 | 缺失 | |
-| RS-074 | 错误卡片 · "Expand all" / "Collapse all" | ResponseErrorsCard/index.js | 多条错误时全部展开/折叠 | 缺失 | |
-| RS-075 | 错误卡片 · "Expand to full pane" / "Restore height" | ResponseErrorsCard/index.js | 卡片占满响应面板 / 恢复高度 | 缺失 | |
-| RS-076 | 错误卡片 · "Close" | ResponseErrorsCard/index.js | 关闭卡片，之后出现错误图标 | 缺失 | |
-| RS-077 | 错误卡片 · 可折叠错误行 | CollapsibleError/index.js | 箭头 + 标签 + 折叠时的单行预览 | 缺失 | |
-| RS-078 | 错误详情 · 来源文件跳转 | ErrorDetails/index.js | 显示来源标签与 "文件:行"，提示 "Open {location}"，点击跳到对应脚本 tab | 缺失 | |
-| RS-079 | 错误详情 · 代码片段 | ErrorDetails/index.js + CodeSnippet | 高亮出错行附近代码 | 缺失 | |
-| RS-080 | 错误详情 · "Show/Hide {stack trace}" | ErrorDetails/index.js | 展开或收起堆栈/详情 | 缺失 | |
-| RS-081 | 错误图标 ResponseErrorsIcon | ResponseErrorsIcon/index.js | 卡片关闭后在右上角显示警告图标 + 数量，提示 "Show error(s)"，点击重新打开卡片 | 缺失 | |
-| RS-082 | 未解析变量提示条 | UnresolvedVariablesInfo/index.js | "This request uses variables that could not be resolved: a, b." | 缺失 | |
-| RS-083 | 未解析变量 · "{n} variables" 弹层 | UnresolvedVariablesInfo/index.js | 名字过长时折叠为计数按钮，悬停弹出 "Unresolved variables" 列表 | 缺失 | |
-| RS-084 | 未解析变量 · 复制名称 | UnresolvedVariablesInfo/index.js | 复制按钮，提示 "Copy variable names" → "Copied" | 缺失 | |
-| RS-085 | 未解析变量 · 关闭 | UnresolvedVariablesInfo/index.js | X 按钮，关闭提示条 | 缺失 | |
+| RS-072 | 错误卡片 ResponseErrorsCard | ResponseErrorsCard/index.js | Response tab 顶部显示脚本/请求错误；1 条显示其标题，多条显示 "{n} errors" | 已有 | B6：alerts.rs，Response tab 顶部；与 JS 一样只列脚本错误（Pre-Request/Post-Response/Test Script Error），单条显示标题，多条 "{n} errors"；有脚本错误时隐藏红色请求错误文本 |
+| RS-073 | 错误卡片 · "Copy error" | CopyErrorButton/index.js | 复制错误文本，图标 1.5 秒变勾 | 已有 | B6：Copy error，勾号 1.5 秒 |
+| RS-074 | 错误卡片 · "Expand all" / "Collapse all" | ResponseErrorsCard/index.js | 多条错误时全部展开/折叠 | 已有 | B6：多条时 Expand all / Collapse all |
+| RS-075 | 错误卡片 · "Expand to full pane" / "Restore height" | ResponseErrorsCard/index.js | 卡片占满响应面板 / 恢复高度 | 已有 | B6：Expand to full pane / Restore height，满屏时隐藏响应内容 |
+| RS-076 | 错误卡片 · "Close" | ResponseErrorsCard/index.js | 关闭卡片，之后出现错误图标 | 已有 | B6：Close；关闭状态按每次发送重置，之后显示错误图标 |
+| RS-077 | 错误卡片 · 可折叠错误行 | CollapsibleError/index.js | 箭头 + 标签 + 折叠时的单行预览 | 已有 | B6：箭头 + 标签 + 折叠时首行预览 + 复制 |
+| RS-078 | 错误详情 · 来源文件跳转 | ErrorDetails/index.js | 显示来源标签与 "文件:行"，提示 "Open {location}"，点击跳到对应脚本 tab | 缺失 | B6：bruno_script 不提供文件/行号，ErrorDetails 只显示消息（与 JS 无 errorContext 时相同） |
+| RS-079 | 错误详情 · 代码片段 | ErrorDetails/index.js + CodeSnippet | 高亮出错行附近代码 | 缺失 | B6：同 RS-078，无出错位置，无法显示代码片段 |
+| RS-080 | 错误详情 · "Show/Hide {stack trace}" | ErrorDetails/index.js | 展开或收起堆栈/详情 | 缺失 | B6：同 RS-078，脚本引擎不提供堆栈 |
+| RS-081 | 错误图标 ResponseErrorsIcon | ResponseErrorsIcon/index.js | 卡片关闭后在右上角显示警告图标 + 数量，提示 "Show error(s)"，点击重新打开卡片 | 已有 | B6：警告图标 + 红色数量，提示 "Show error(s)"，标签 "Show {n} errors"；不在 Response tab 时卡片视为关闭，点击切回 Response 并重开 |
+| RS-082 | 未解析变量提示条 | UnresolvedVariablesInfo/index.js | "This request uses variables that could not be resolved: a, b." | 已有 | B6/B6b：按 Bruno 插值顺序收集 URL（路径参数在编码前）/参数/头/GraphQL 查询与变量/正文/认证（含 OAuth1 字段）中无法解析的变量名，以及脚本 bru.getVar/getEnvVar/getProcessEnv 等读取不到的名字，去重；按 /{{([^}]+)}}/ 识别，{{}} 不算；名字合计 ≤40 字符时内联显示；Clear response 清除提示；不含 OAuth2 配置字段；{{$random…}} 动态变量未实现（会列出） |
+| RS-083 | 未解析变量 · "{n} variables" 弹层 | UnresolvedVariablesInfo/index.js | 名字过长时折叠为计数按钮，悬停弹出 "Unresolved variables" 列表 | 已有 | B6：超长时显示 "{n} variables"，悬停弹出 "Unresolved variables" 列表 |
+| RS-084 | 未解析变量 · 复制名称 | UnresolvedVariablesInfo/index.js | 复制按钮，提示 "Copy variable names" → "Copied" | 已有 | B6：Copy variable names → Copied |
+| RS-085 | 未解析变量 · 关闭 | UnresolvedVariablesInfo/index.js | X 按钮，关闭提示条 | 已有 | B6：X "Dismiss unresolved variables info"，下次发送重新出现 |
 | RS-086 | HTTP 流式响应消息列表 | WsResponsePane/WSMessagesList（order=-1） | SSE/流式响应以消息列表显示，可展开 | 部分 | sse.rs：实时列表（序号 + id/event/data）、"SSE • Live/Stopped"、"Copy events"、最多 2048 条 |
-| RS-087 | Timeline · 过滤芯片 | Timeline/index.js、entryMeta.js | "All"、"Request"、"Pre-Request"、"Post-Response"、"OAuth" 带计数，只有存在非主请求条目时显示 | 缺失 | |
-| RS-088 | Timeline · 条目行 | TimelineItem/index.js | 箭头、状态码、方法、URL、徽章（request/sendRequest/runRequest/oauth2.0）、相对时间；点击或 Enter/Space 展开；展开状态记忆 | 缺失 | |
-| RS-089 | Timeline · 详情头部与来源链接 | TimelineItem/index.js | 方法 + URL；脚本条目显示源文件 "Open {file}" ↗，跳到集合/文件夹/请求的脚本或测试 tab | 缺失 | |
-| RS-090 | Timeline · 详情 tab "Request"/"Response"/"Network" | TimelineItem/index.js | 切换详情内容；有网络日志时才出现 "Network" | 缺失 | |
-| RS-091 | Timeline · "Headers (n)" 折叠块 | Timeline/TimelineItem/Common/Headers | 请求/响应头表格，空时显示 "No Headers" | 缺失 | |
-| RS-092 | Timeline · "Body" 折叠块 | Timeline/TimelineItem/Common/Body | 内嵌 QueryResponse（响应侧带格式选择器），空时显示 "No Body" | 缺失 | |
-| RS-093 | Timeline · 响应元信息 | Timeline/TimelineItem/Response | 带颜色的状态码 + 状态文本、"{n}ms"、大小 | 缺失 | |
-| RS-094 | Timeline · 网络日志 | Timeline/TimelineItem/Network | request/response/tls/info/timing/error 分色日志，带分隔线 | 缺失 | bruno_http 不产生连接级日志 |
+| RS-087 | Timeline · 过滤芯片 | Timeline/index.js、entryMeta.js | "All"、"Request"、"Pre-Request"、"Post-Response"、"OAuth" 带计数，只有存在非主请求条目时显示 | 部分 | B6：All/Request/Pre-Request/Post-Response/OAuth 带计数，仅有非主请求条目时显示，计数为 0 的芯片隐藏；Rust 脚本不能 bru.sendRequest/runRequest，Pre-Request/Post-Response 不会出现 |
+| RS-088 | Timeline · 条目行 | TimelineItem/index.js | 箭头、状态码、方法、URL、徽章（request/sendRequest/runRequest/oauth2.0）、相对时间；点击或 Enter/Space 展开；展开状态记忆 | 已有 | B6：箭头、彩色状态码、方法、URL、徽章、相对时间（Intl numeric:auto 规则，每秒刷新），点击/Enter/Space 展开，展开状态按标签页保留；悬停时间为 UTC ISO（JS 为本地 toLocaleString）；sendRequest/runRequest 徽章不会出现；每标签页保留最近 100 条 |
+| RS-089 | Timeline · 详情头部与来源链接 | TimelineItem/index.js | 方法 + URL；脚本条目显示源文件 "Open {file}" ↗，跳到集合/文件夹/请求的脚本或测试 tab | 部分 | B6：方法 + URL 头部已有；无脚本请求条目，故无 "Open {file}" 来源链接 |
+| RS-090 | Timeline · 详情 tab "Request"/"Response"/"Network" | TimelineItem/index.js | 切换详情内容；有网络日志时才出现 "Network" | 已有 | B6：Request/Response/Network，有日志时才出现 Network（OAuth 条目无网络日志） |
+| RS-091 | Timeline · "Headers (n)" 折叠块 | Timeline/TimelineItem/Common/Headers | 请求/响应头表格，空时显示 "No Headers" | 已有 | B6：Headers (n) 折叠块，空时 "No Headers" |
+| RS-092 | Timeline · "Body" 折叠块 | Timeline/TimelineItem/Common/Body | 内嵌 QueryResponse（响应侧带格式选择器），空时显示 "No Body" | 已有 | B6：Body 折叠块，响应侧带格式选择器，最多 384px 高；条目最多保留 2 MiB 正文，超出注明 "Showing the first …"；空时 "No Body" |
+| RS-093 | Timeline · 响应元信息 | Timeline/TimelineItem/Response | 带颜色的状态码 + 状态文本、"{n}ms"、大小 | 已有 | B6：彩色状态码 + 状态文本、"{n}ms"、大小 |
+| RS-094 | Timeline · 网络日志 | Timeline/TimelineItem/Network | request/response/tls/info/timing/error 分色日志，带分隔线 | 部分 | B6：bruno_http 记录每跳 Preparing/Current time/请求行/请求体/Proxy mode（不含凭据）/请求头（含默认 accept 与 Cookie）/响应行与头/耗时/重定向（相对地址解析、改 GET、D9 跨源剥离的头名）/错误；reqwest 不暴露 DNS/TCP/TLS 阶段与证书，无 tls 行；Host/Content-Length/Accept-Encoding 等由 hyper 自动加的头不列出；B6b：代理关闭时写 "Proxy mode: off (Collection-level / App-level proxy is disabled)"，URL 在 bypass 列表时与 JS 一样仍写 "Proxy mode: on | …"；请求体日志行最多 64 KiB 并注明总字节数 |
 | RS-095 | WS 响应 tab "Messages"/"Headers"/"Timeline" | WsResponsePane/index.js | WebSocket 消息、握手响应头、时间线 | 部分 | ws/mod.rs 只有 "EVENTS" 列表，无握手头与时间线 tab |
 | RS-096 | WS 消息行 | WSMessagesList/index.js | 类型图标、内容、ISO 时间戳、展开箭头；新消息高亮 2.5 秒 | 部分 | ws/mod.rs：相对秒数 + RECV/SENT/INFO/ERROR，点击打开 "Event preview" 窗口（含 "Copy preview"） |
 | RS-097 | WS 消息展开 · "hexdump"/数据类型切换 | WSMessagesList/index.js | 在 hexdump 与 JSON/text 视图间切换 | 缺失 | |
@@ -141,10 +141,10 @@ Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `comp
 | RS-134 | 结果 · 自动滚到底 | RunnerResults/index.jsx | 新结果时自动滚动；用户上滚后停止 | 已有 | B6：结果列表 stick_to_bottom：在底部时自动滚动，上滚后停止 |
 | RS-135 | 结果 · 右侧占位 | RunnerResults/index.jsx | 外链图标 + "Click on the status code to view the response" | 已有 | B6：外链图标 + "Click on the status code to view the response" |
 | RS-136 | 结果详情 · 头部与关闭 | RunnerResults/index.jsx | 名称 + 状态图标 + X（"Close response view"） | 已有 | B6：名称 + 状态图标 + X（"Close response view"，悬停 "Close"） |
-| RS-137 | 结果详情 · tab "Response"/"Headers"/"Timeline"/"Tests" + 状态/耗时/大小 | RunnerResults/ResponsePane/index.js | 与主响应面板相同的四个 tab 和徽标 | 部分 | B6：Viewer::for_runner：Response/Headers/Timeline/Tests + 状态/耗时/大小，无复制/下载/清除/布局操作；Timeline 内容在 B6b 做（RS-139），目前为占位 |
+| RS-137 | 结果详情 · tab "Response"/"Headers"/"Timeline"/"Tests" + 状态/耗时/大小 | RunnerResults/ResponsePane/index.js | 与主响应面板相同的四个 tab 和徽标 | 部分 | B6：Viewer::for_runner：Response/Headers/Timeline/Tests + 状态/耗时/大小，无复制/下载/清除/布局操作；Timeline 内容见 RS-139（B6b：每个结果自己的主请求 + OAuth2 条目） |
 | RS-138 | 结果详情 · Response（QueryResponse） | RunnerResults/ResponsePane/index.js | 带格式选择器和预览的响应体，禁用重发快捷键 | 已有 | B6：复用 B3 响应体（格式选择器、预览、过滤）；详情无重发快捷键 |
-| RS-139 | 结果详情 · RunnerTimeline | ResponsePane/RunnerTimeline | 主请求 + OAuth2 + 脚本请求，按时间倒序 | 缺失 | |
-| RS-140 | 结果详情 · 错误卡片/图标/跳过视图 | RunnerResults/ResponsePane/index.js | 复用 ResponseAlertsSection、ResponseErrorsIcon、SkippedRequest | 缺失 | |
+| RS-139 | 结果详情 · RunnerTimeline | ResponsePane/RunnerTimeline | 主请求 + OAuth2 + 脚本请求，按时间倒序 | 部分 | B6：每个结果单独记录主请求 + OAuth2 条目，按时间倒序，不显示相对时间、无过滤芯片；无脚本请求条目（同 RS-087） |
+| RS-140 | 结果详情 · 错误卡片/图标/跳过视图 | RunnerResults/ResponsePane/index.js | 复用 ResponseAlertsSection、ResponseErrorsIcon、SkippedRequest | 已有 | B6：结果详情复用错误卡片/未解析变量提示/错误图标；出错结果也显示四个 tab；跳过结果仍为 SkippedRequest 视图 |
 | RS-141 | 运行行为 · 失败后继续 | RunnerResults + runCollectionFolder | 测试失败后继续运行后续请求，可跳过（skipped） | 部分 | B6：按 D6 对齐 JS：请求错误或测试失败后继续；运行与会话共用 cookie，从会话当前的运行时变量开始，结束或取消时把改动写回；gRPC 记为 skipped（JS 原文），WS 同样记为 skipped "WebSocket request skipped"（JS 的 Runner 不跳过 WS，交给 HTTP 发送）；脚本控制（bru.runner.skipRequest/stopExecution、setNextRequest）与 prompt 变量跳过未实现（脚本引擎无此 API） |
 | RS-142 | 文件夹运行弹窗 "Collection Runner" | Sidebar/.../RunCollectionItem/index.js | "Run"（"This will only run the requests in this folder."）与 "Recursive Run"（"This will run all the requests in this folder and all its subfolders."）说明 | 已有 | B6：runner/modal.rs "Collection Runner"：Run / Recursive Run（各自请求数，只计 HTTP/GraphQL，按标签过滤）与说明 |
 | RS-143 | 文件夹运行 · 延迟与标签 | RunCollectionItem/index.js | "Delay between requests (ms)" 输入 + RunnerTags | 已有 | B6：弹窗自己的延迟输入（初始为空）+ Include/Exclude Tags（共享集合标签） |

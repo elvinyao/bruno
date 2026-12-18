@@ -144,6 +144,11 @@ impl OAuth1 {
         self
     }
 
+    /// The configured values, which are interpolated before signing.
+    pub(crate) fn values(&self) -> impl Iterator<Item = &str> {
+        self.fields.values().map(String::as_str)
+    }
+
     fn value(&self, name: &str) -> &str {
         self.fields.get(name).map_or("", String::as_str)
     }

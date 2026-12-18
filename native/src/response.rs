@@ -1,6 +1,8 @@
+mod alerts;
 mod format;
 mod highlight;
 mod jsonpath;
+pub mod timeline;
 mod tree;
 mod xml;
 
@@ -17,12 +19,14 @@ use std::{
 };
 
 pub use format::{format_size, status_ok, status_text, stopwatch};
+pub use timeline::Outcome;
 
 pub struct Reply {
     pub status: u16,
     pub elapsed: Duration,
     pub headers: Vec<(String, String)>,
-    pub raw: Vec<u8>,
+    /// The body, shared with the viewer's workers and the timeline.
+    pub raw: Arc<[u8]>,
     /// Whether a script, test or assertion failed.
     pub failed: bool,
     /// The server's reason phrase when it is not the usual one for the
@@ -128,7 +132,6 @@ enum Pane {
     #[default]
     Response,
     Headers,
-    /// Only in the runner's result details.
     Timeline,
     Tests,
 }
@@ -259,8 +262,6 @@ pub struct Viewer {
     body: Option<(BodyKey, Arc<Body>)>,
     pending_body: Option<(BodyKey, mpsc::Receiver<Arc<Body>>)>,
     large_shown: bool,
-    /// The response body shared with worker threads, copied once.
-    shared: Option<Arc<[u8]>>,
     parsed: Parsed,
     json: JsonTree,
     xml: XmlTree,
@@ -272,8 +273,11 @@ pub struct Viewer {
     copy_pending: Option<mpsc::Receiver<String>>,
     /// Files written for "Open in browser" / "Open in default app".
     temp_files: Vec<PathBuf>,
-    /// The runner's result details: a Timeline tab and no response actions.
+    /// The runner's result details: no response actions and no Clear
+    /// Timeline.
     runner: bool,
+    timeline: timeline::Timeline,
+    alerts: alerts::Alerts,
 }
 
 impl Drop for Viewer {
@@ -628,6 +632,15 @@ enum Glyph {
     Pass,
     Fail,
     Off,
+    /// Tabler's alert-circle and info-circle.
+    Alert,
+    Info,
+    /// Arrows out and in: "Expand to full pane" / "Restore height".
+    Grow,
+    Shrink,
+    /// Arrows apart and together: "Expand all" / "Collapse all".
+    Unfold,
+    Fold,
 }
 
 fn paint_glyph(ui: &Ui, center: Pos2, size: f32, color: Color32, glyph: Glyph) {
@@ -675,6 +688,58 @@ fn paint_glyph(ui: &Ui, center: Pos2, size: f32, color: Color32, glyph: Glyph) {
             ));
         }
         Glyph::Eye => paint_eye(ui, center, size, color, true),
+        Glyph::Alert | Glyph::Info => {
+            painter.circle_stroke(center, 6.5 * s, stroke);
+            let (line, dot) = if matches!(glyph, Glyph::Alert) {
+                ([p(0., -3.5), p(0., 0.8)], p(0., 3.4))
+            } else {
+                ([p(0., -0.8), p(0., 3.5)], p(0., -3.4))
+            };
+            painter.line_segment(line, stroke);
+            painter.circle_filled(dot, 0.9 * s, color);
+        }
+        Glyph::Grow | Glyph::Shrink => {
+            // Two corner arrows on the diagonal, pointing out or in.
+            let (tip, tail) = if matches!(glyph, Glyph::Grow) {
+                (6., 1.5)
+            } else {
+                (1.5, 6.)
+            };
+            for sign in [-1_f32, 1.] {
+                let at = |a: f32, b: f32| p(sign * a, -sign * b);
+                painter.line_segment([at(tip, tip), at(tail, tail)], stroke);
+                let back = if tip > tail { -3.5 } else { 3.5 };
+                painter.line(
+                    vec![at(tip + back, tip), at(tip, tip), at(tip, tip + back)],
+                    stroke,
+                );
+            }
+        }
+        Glyph::Unfold | Glyph::Fold => {
+            painter.line_segment([p(-6., 0.), p(6., 0.)], stroke);
+            let (near, far) = if matches!(glyph, Glyph::Unfold) {
+                (2.5, 6.5)
+            } else {
+                (6.5, 2.5)
+            };
+            for sign in [-1_f32, 1.] {
+                painter.line_segment([p(0., sign * near), p(0., sign * far)], stroke);
+                let tip = if matches!(glyph, Glyph::Unfold) {
+                    far
+                } else {
+                    near
+                };
+                let wing = if matches!(glyph, Glyph::Unfold) {
+                    tip - 2.5
+                } else {
+                    tip + 2.5
+                };
+                painter.line(
+                    vec![p(-2.5, sign * wing), p(0., sign * tip), p(2.5, sign * wing)],
+                    stroke,
+                );
+            }
+        }
         Glyph::Pass | Glyph::Fail | Glyph::Off => {
             painter.circle_stroke(center, 6. * s, stroke);
             match glyph {
@@ -848,6 +913,30 @@ impl Viewer {
         viewer
     }
 
+    /// A send ended: add its timeline entries and show its script errors
+    /// and unresolved variables, as Bruno's response pane does.
+    pub fn on_outcome(&mut self, outcome: &Outcome) {
+        self.timeline.push(&outcome.exchanges);
+        self.alerts
+            .set(outcome.errors.clone(), outcome.unresolved.clone());
+    }
+
+    /// The runner's result details show one result's timeline and alerts,
+    /// as Bruno's RunnerTimeline reads them from the run item only.
+    pub fn show_result(&mut self, outcome: Option<&Outcome>) {
+        let empty = Outcome::default();
+        let outcome = outcome.unwrap_or(&empty);
+        self.timeline.replace(&outcome.exchanges);
+        self.alerts
+            .set(outcome.errors.clone(), outcome.unresolved.clone());
+    }
+
+    /// Whether the timeline has entries; Bruno shows the pane for them even
+    /// without a response.
+    pub fn has_timeline(&self) -> bool {
+        !self.timeline.is_empty()
+    }
+
     /// Take a new response for this request tab. The tab keeps its pane and
     /// filter; the format starts over when the content type changes, as in
     /// Bruno.
@@ -880,13 +969,14 @@ impl Viewer {
     pub fn clear(&mut self) {
         self.reset_caches();
         self.remove_temp_files();
+        // Bruno's responseCleared drops the unresolved variables notice.
+        self.alerts.clear_unresolved();
     }
 
     fn reset_caches(&mut self) {
         self.find.reset();
         self.body = None;
         self.pending_body = None;
-        self.shared = None;
         self.parsed = Parsed::default();
         self.json = Default::default();
         self.xml = Default::default();
@@ -901,11 +991,9 @@ impl Viewer {
         }
     }
 
-    /// The body for worker threads, copied from the reply once.
+    /// The body for worker threads, shared with the reply.
     fn shared(&mut self, reply: &Reply) -> Arc<[u8]> {
-        self.shared
-            .get_or_insert_with(|| Arc::from(reply.raw.as_slice()))
-            .clone()
+        reply.raw.clone()
     }
 
     /// Whether `parsed` is filled; a large body parses on a worker thread
@@ -1058,8 +1146,25 @@ impl Viewer {
     }
 
     pub fn show(&mut self, ui: &mut Ui, reply: &Reply, host: Host) -> Option<Action> {
+        self.show_pane(ui, Some(reply), None, host)
+    }
+
+    /// The pane for a send that failed, or for a timeline without a
+    /// response: the same tabs, with the error in place of the response.
+    pub fn show_failure(&mut self, ui: &mut Ui, error: Option<&str>, host: Host) -> Option<Action> {
+        self.show_pane(ui, None, error, host)
+    }
+
+    fn show_pane(
+        &mut self,
+        ui: &mut Ui,
+        reply: Option<&Reply>,
+        error: Option<&str>,
+        host: Host,
+    ) -> Option<Action> {
         let mut action = self.poll_copy(ui.ctx());
-        let counts = reply.results.counts();
+        let shown = reply.unwrap_or_else(|| empty_reply());
+        let counts = shown.results.counts();
         if self.test_counts != Some(counts) {
             // Groups with results open whenever the result counts change.
             self.test_counts = Some(counts);
@@ -1067,7 +1172,7 @@ impl Viewer {
         }
         let header = ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 14.;
-            let headers = reply.headers.len();
+            let headers = shown.headers.len();
             let tabs = [
                 (Pane::Response, "Response", Mark::None),
                 (
@@ -1080,51 +1185,83 @@ impl Viewer {
                     },
                 ),
                 (Pane::Timeline, "Timeline", Mark::None),
-                (Pane::Tests, "Tests", reply.results.mark()),
+                (Pane::Tests, "Tests", shown.results.mark()),
             ];
             for (pane, title, mark) in tabs {
-                if pane == Pane::Timeline && !self.runner {
-                    continue;
-                }
                 if tab_marked(ui, title, self.pane == pane, mark).clicked() {
                     self.pane = pane;
                 }
             }
-            if !reply.errors.is_empty() {
+            if !shown.errors.is_empty() {
                 ui.colored_label(RED, "Failed");
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.;
                 if !self.runner {
-                    let wide = ui.available_width() > 430.;
-                    action = self.actions(ui, reply, &host, wide).or(action.take());
+                    if self.pane == Pane::Timeline {
+                        // Bruno's ClearTimeline replaces the actions there.
+                        let clear = ui
+                            .add(
+                                Label::new(RichText::new("Clear Timeline").size(12.).color(BLUE))
+                                    .sense(Sense::click()),
+                            )
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .on_hover_text("Clear Timeline");
+                        if clear.clicked() {
+                            self.timeline.clear();
+                        }
+                    } else if let Some(reply) = reply {
+                        let wide = ui.available_width() > 430.;
+                        action = self.actions(ui, reply, &host, wide).or(action.take());
+                    }
                     ui.add_space(2.);
                 }
-                self.badges(ui, reply);
-                if self.pane == Pane::Response {
-                    ui.add_space(2.);
-                    self.format_selector(ui, reply);
+                if let Some(reply) = reply {
+                    self.badges(ui, reply);
+                    if self.pane == Pane::Response {
+                        ui.add_space(2.);
+                        self.format_selector(ui, reply);
+                    }
+                }
+                if self.alerts.card_closed(self.pane == Pane::Response) && self.alerts.icon(ui) {
+                    self.pane = Pane::Response;
                 }
             });
         });
         rule(ui, header.response.rect);
         ui.add_space(4.);
-        let shown = match self.pane {
+        let response_tab = self.pane == Pane::Response;
+        if response_tab {
+            self.alerts.show(ui);
+            if self.alerts.full_pane(true) {
+                return action;
+            }
+        }
+        let shown_action = match self.pane {
             Pane::Headers => {
-                headers(ui, reply);
+                headers(ui, shown);
                 None
             }
             Pane::Tests => {
-                self.tests(ui, reply);
+                self.tests(ui, shown);
                 None
             }
             Pane::Timeline => {
-                runner_timeline(ui, reply);
+                self.timeline.show(ui, self.runner);
                 None
             }
-            Pane::Response => self.response(ui, reply, &host),
+            Pane::Response => match (reply, error) {
+                (Some(reply), _) => self.response(ui, reply, &host),
+                // Bruno's QueryResult hides the request error behind a
+                // script error.
+                (None, Some(error)) if !self.alerts.has_errors() => {
+                    request_error(ui, error);
+                    None
+                }
+                _ => None,
+            },
         };
-        action.or(shown)
+        action.or(shown_action)
     }
 
     fn badges(&self, ui: &mut Ui, reply: &Reply) {
@@ -2063,13 +2200,23 @@ pub fn sending(ui: &mut Ui, sent_at: Option<Instant>) -> bool {
     cancel
 }
 
-/// The runner's Timeline tab. The engine does not record a timeline yet;
-/// batch B6b fills this in with Bruno's RunnerTimeline.
-fn runner_timeline(ui: &mut Ui, _reply: &Reply) {
-    ui.add_space(24.);
-    ui.vertical_centered(|ui| {
-        ui.label(RichText::new("No timeline recorded").color(MUTED));
-    });
+/// The reply the pane shows its tabs with when a send failed.
+fn empty_reply() -> &'static Reply {
+    static EMPTY: OnceLock<Reply> = OnceLock::new();
+    EMPTY.get_or_init(|| Reply {
+        status: 0,
+        elapsed: Duration::ZERO,
+        headers: Vec::new(),
+        raw: Arc::from(&[][..]),
+        failed: false,
+        reason: None,
+        view: Arc::new(Body::new(&[])),
+        url: String::new(),
+        results: TestResults::default(),
+        logs: Vec::new(),
+        errors: Vec::new(),
+        script_errors: Vec::new(),
+    })
 }
 
 /// A request error in place of the response, as Bruno's QueryResult shows
@@ -2167,7 +2314,7 @@ mod tests {
             status: 200,
             elapsed: Duration::ZERO,
             headers: vec![("content-type".into(), content_type.into())],
-            raw: raw.to_vec(),
+            raw: Arc::from(raw),
             reason: None,
             failed: false,
             view: Arc::new(Body::new(raw)),
@@ -2339,7 +2486,7 @@ mod tests {
         if first.is_none() && second.is_none() {
             assert_eq!(pending.as_deref(), Some("$[0]"));
         }
-        let shared = viewer.shared.clone().unwrap();
+        let shared = r.raw.clone();
         // Wait for the newest filter: the first worker ends, then the newest
         // starts with the same shared body and parsed JSON.
         let start = Instant::now();
@@ -2351,7 +2498,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         };
         assert_eq!(body.text, "[\n  {\n    \"a\": 1,\n    \"b\": \"x\"\n  }\n]");
-        assert!(Arc::ptr_eq(&shared, viewer.shared.as_ref().unwrap()));
+        assert!(Arc::ptr_eq(&shared, &viewer.shared(&r)));
         assert!(viewer.parsed.get().is_some_and(Result::is_ok));
     }
 
@@ -2372,7 +2519,7 @@ mod tests {
         viewer.clear();
         assert!(viewer.parsed.get().is_none());
         assert!(viewer.body.is_none() && viewer.text.rows.is_none());
-        assert!(viewer.json.rows.is_none() && viewer.shared.is_none());
+        assert!(viewer.json.rows.is_none());
         assert!(viewer.temp_files.is_empty() && !path.exists());
     }
 
@@ -2392,6 +2539,90 @@ mod tests {
                 let _ = viewer.show(ui, reply, host);
             });
         });
+    }
+
+    #[test]
+    fn the_pane_shows_its_timeline_alerts_and_failures() {
+        use timeline::{Exchange, PaneError};
+        let main = Exchange {
+            id: 7,
+            at: std::time::SystemTime::now(),
+            kind: timeline::Kind::Main,
+            method: "GET".into(),
+            url: "http://example.org/a".into(),
+            headers: vec![("accept".into(), "*/*".into())],
+            body: Arc::from(&b""[..]),
+            response: None,
+            error: Some("connection refused".into()),
+            network: vec![bruno_http::LogLine {
+                kind: bruno_http::LogKind::Error,
+                message: "connection refused".into(),
+            }],
+        };
+        let outcome = Outcome {
+            exchanges: vec![
+                Arc::new(main),
+                Arc::new(Exchange::oauth(
+                    "POST",
+                    "http://example.org/token",
+                    Vec::new(),
+                    b"a=1",
+                    None,
+                    None,
+                )),
+            ],
+            unresolved: vec!["token".into()],
+            errors: vec![PaneError::script(
+                "pre-request",
+                "ReferenceError: x is not defined",
+            )],
+        };
+        let draw = |viewer: &mut Viewer, reply: Option<&Reply>, error: Option<&str>| {
+            let ctx = eframe::egui::Context::default();
+            crate::theme::install(&ctx);
+            for _ in 0..2 {
+                let input = RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900., 600.))),
+                    ..Default::default()
+                };
+                let _ = ctx.run(input, |ctx| {
+                    CentralPanel::default().show(ctx, |ui| {
+                        let host = Host {
+                            path: None,
+                            stacked: false,
+                        };
+                        let _ = match reply {
+                            Some(reply) => viewer.show(ui, reply, host),
+                            None => viewer.show_failure(ui, error, host),
+                        };
+                    });
+                });
+            }
+        };
+        let mut viewer = Viewer::default();
+        assert!(!viewer.has_timeline());
+        viewer.on_outcome(&outcome);
+        assert!(viewer.has_timeline());
+        for pane in [Pane::Response, Pane::Headers, Pane::Timeline, Pane::Tests] {
+            viewer.pane = pane;
+            draw(&mut viewer, None, Some("connection refused"));
+            draw(&mut viewer, Some(&reply(b"{}", "application/json")), None);
+        }
+        // Away from the Response tab the card counts as closed.
+        assert!(viewer.alerts.card_closed(false));
+        assert!(!viewer.alerts.card_closed(true));
+        viewer.timeline.clear();
+        assert!(!viewer.has_timeline());
+
+        // The runner shows one result's entries and alerts, and none for a
+        // result without them.
+        let mut runner = Viewer::for_runner();
+        runner.show_result(Some(&outcome));
+        runner.pane = Pane::Timeline;
+        draw(&mut runner, None, Some("connection refused"));
+        assert!(runner.has_timeline() && runner.alerts.has_errors());
+        runner.show_result(None);
+        assert!(!runner.has_timeline() && !runner.alerts.has_errors());
     }
 
     #[test]

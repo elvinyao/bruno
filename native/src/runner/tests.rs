@@ -152,6 +152,19 @@ fn runs_continue_after_failures_in_the_configured_order() -> Result<()> {
     assert!(run.entries[0].verdict.passed());
     assert!(run.entries[1].verdict.failed() && run.entries[1].verdict.tests_failed);
     assert!(run.entries[2].verdict.failed());
+    // Each result keeps its own timeline entry, a refused one included.
+    for (entry, url) in run.entries.iter().zip([
+        format!("{base}/200/c"),
+        format!("{base}/500/a"),
+        "http://127.0.0.1:1/refused".into(),
+    ]) {
+        let trace = entry.trace.as_deref().expect("a traced result");
+        let urls: Vec<_> = trace.exchanges.iter().map(|e| e.url.as_str()).collect();
+        assert_eq!(urls, [url.as_str()]);
+    }
+    assert!(run.entries[2].trace.as_ref().unwrap().exchanges[0]
+        .error
+        .is_some());
     let lines: Vec<String> = seen
         .lock()
         .unwrap()

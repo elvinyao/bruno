@@ -15,12 +15,12 @@
 | 外壳、侧栏、菜单、快捷键 | [checklist/01-shell-sidebar.md](checklist/01-shell-sidebar.md) | 228 | 45 | 44 | 139 |
 | HTTP 请求编辑 | [checklist/02-http-request.md](checklist/02-http-request.md) | 162 | 49 | 51 | 62 |
 | GraphQL / gRPC / WebSocket / SSE | [checklist/03-protocols.md](checklist/03-protocols.md) | 213 | 52 | 71 | 90 |
-| 响应面板、Runner、Devtools、Cookies | [checklist/04-response-runner.md](checklist/04-response-runner.md) | 212 | 88 | 30 | 94 |
+| 响应面板、Runner、Devtools、Cookies | [checklist/04-response-runner.md](checklist/04-response-runner.md) | 212 | 106 | 34 | 72 |
 | 环境、变量、.env | [checklist/05-environments.md](checklist/05-environments.md) | 180 | 128 | 19 | 33 |
 | 集合设置、文件夹设置、偏好设置 | [checklist/06-settings.md](checklist/06-settings.md) | 254 | 123 | 43 | 88 |
 | Git | [checklist/07-git.md](checklist/07-git.md) | 151 | 32 | 53 | 66 |
 | 其他（导入导出、API Spec、Mock、AI 等） | [checklist/08-misc.md](checklist/08-misc.md) | 340 | 4 | 30 | 306 |
-| **合计** | | **1740** | **521** | **341** | **878** |
+| **合计** | | **1740** | **539** | **345** | **856** |
 
 各分区文件末尾的 Notes 记录了 egui 难点和需要取舍的地方。
 
@@ -48,7 +48,7 @@
 | B3 | 响应面板 | 格式/预览模式切换、JSON 美化、Headers/Timeline、保存/下载/清空、大响应提示、响应过滤 | 完成（Timeline、错误卡片、未解析变量移到后续批次） |
 | B4 | 环境 | 改名、复制、颜色、Secret、导入/导出、全局环境 | 完成（Secret 值存储、变量侧栏与悬停提示待后续） |
 | B5 | 集合设置 / 文件夹设置 | FolderSettings 全部页签、集合设置余项、Presets、Protobuf | 完成（Rich Text、AI、Share/Generate Docs、AWS/Digest/NTLM/WSSE/EdgeGrid 认证留到后续批次） |
-| B6 | Runner 页面 | 页面形态、delay、tags 过滤、结果筛选、Run Again、Reset、详情面板 | B6a 完成；B6b（Timeline、错误卡片、未解析变量）待做 |
+| B6 | Runner 页面 | 页面形态、delay、tags 过滤、结果筛选、Run Again、Reset、详情面板 | 完成 |
 | B7 | 共享代码编辑器 | 变量着色、`{{` 补全、悬停提示、查找替换、折叠、语法高亮 | 待做 |
 | B8 | 认证补齐 | Digest、NTLM、AWS SigV4、WSSE、EdgeGrid（UI + 引擎） | 待做 |
 | B9 | 偏好设置与主题 | Preferences 各页签、暗色/主题、快捷键页 | 待做 |
@@ -85,3 +85,4 @@
 | 2026-12-17 | B4 | 1e9a133 | 环境 124 项（已有 29→128）：环境选择器搜索/颜色/空状态、设置页列表（搜索、行内新建与改名、多选、右键菜单、快捷键）、颜色选择器、继承、Variables/Secrets 页签、变量排序/列宽/类型、导入导出（Bruno/Postman）、.env 文件管理（表格/原文）、全局环境；Secret 值存储待用户决定 | 647 通过、0 失败、10 忽略；clippy 0 警告；QA 新增约 80 个测试，评审 5 条应修和 QA 21 处不一致已修复（CSS 颜色名为接受的差异） |
 | 2026-12-17 | B5 | 17d9ee3 | 集合设置与文件夹设置：Overview、Docs、Headers（批量编辑、校验）、Vars（类型、Expr）、Auth（现有模式与继承来源）、Script/Tests、Presets、集合代理、客户端证书、HTTP/GraphQL 版本、Protobuf 文件与导入路径、文件夹设置全部页签（含未保存确认） | 727 通过、0 失败、10 忽略；clippy 0 警告；QA 新增 38 个测试，评审 1 个阻断问题与 8 条应修、QA 10 处问题全部修复 |
 | 2026-12-18 | B6a | e09ffec | Runner 页面 39 项改为已有：运行配置面板（选择、拖动排序、全选/重置）、delay、Tags 包含/排除与 TagPicker、结果筛选与计数、Run Again、Reset、取消、详情面板、文件夹运行对话框；脚本报错计为失败；运行共享集合的运行时变量和 Cookie；D11 记录接受的差异 | 776 通过、0 失败、12 忽略；clippy 0 警告；QA 新增 31 个测试，评审 5 条应修与 QA 9 处问题全部修复（2 处按 D11 保留） |
+| 2026-12-18 | B6b | (待填) | 18 项改为已有、4 项部分：响应与 Runner 的 Timeline（请求/响应头、重定向、代理信息、Body，按标签最多 100 条、32 MiB）、请求错误卡片（Node 风格错误码如 ECONNREFUSED、REQUEST_CANCELLED）、未解析变量提示（含脚本读取与 OAuth1 字段）；reqwest 拿不到 DNS/TCP/TLS 阶段，脚本错误无文件行号 | 841 通过、0 失败、13 忽略；clippy 0 警告；QA 新增 42 个测试，评审 1 个阻断（每帧整份复制）与 4 条应修、QA 10 处问题全部修复（动态变量 {{$random…}} 留到后续批次） |

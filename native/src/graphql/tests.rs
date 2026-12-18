@@ -250,7 +250,7 @@ async fn subscription_negotiates_sse_and_streams_the_selected_operation() -> Res
         "Two"
     );
     assert_eq!(*received.lock().unwrap(), events.as_bytes());
-    assert_eq!(reply.raw, events.as_bytes());
+    assert_eq!(&*reply.raw, events.as_bytes());
     Ok(())
 }
 
@@ -346,7 +346,7 @@ async fn subscription_websocket_negotiates_both_protocols_and_streams_before_com
         server.await??;
         assert_eq!(reply.status, 101);
         assert!(!reply.failed, "{:?}", reply.errors);
-        assert_eq!(reply.raw, br#"[{"data":{"record":7}}]"#);
+        assert_eq!(&*reply.raw, br#"[{"data":{"record":7}}]"#);
         assert!(String::from_utf8(received.lock().unwrap().clone())?
             .contains(&format!("event: {item}")));
     }

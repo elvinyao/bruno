@@ -17,6 +17,8 @@ pub struct Engine {
     pub on_sse: Option<bruno_http::StreamObserver>,
     session: Arc<Mutex<Variables>>,
     tokens: crate::oauth2::Tokens,
+    /// Records the next send for the response pane's timeline.
+    pub trace: Option<crate::response::timeline::Recorder>,
 }
 
 #[derive(Clone, Default)]
@@ -133,6 +135,26 @@ struct Log {
     errors: Vec<String>,
     /// The first post-response and tests script errors, for the runner.
     script_errors: Vec<(ScriptKind, String)>,
+    /// Names scripts read or interpolated but could not find.
+    unresolved: Vec<String>,
+}
+
+/// The phase of a script that failed; the context of its error.
+#[derive(Debug)]
+pub struct ScriptFailed(pub String);
+
+impl std::fmt::Display for ScriptFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} script", self.0)
+    }
+}
+
+/// What a failed script threw, as JavaScript's `error.message` reads it.
+fn script_message(error: &anyhow::Error) -> String {
+    error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<bruno_script::Error>())
+        .map_or_else(|| error.to_string(), bruno_script::Error::message)
 }
 
 impl Log {
@@ -140,8 +162,13 @@ impl Log {
         if script.trim().is_empty() {
             return Ok(());
         }
-        let report = bruno_script::run_with_modules(state, script, self.modules.as_deref())
-            .with_context(|| format!("{phase} script"))?;
+        let mut report = bruno_script::run_with_modules(state, script, self.modules.as_deref())
+            .map_err(|error| anyhow::Error::new(error).context(ScriptFailed(phase.to_owned())))?;
+        for name in std::mem::take(&mut report.unresolved) {
+            if !self.unresolved.contains(&name) {
+                self.unresolved.push(name);
+            }
+        }
         self.failed |= report.failed() > 0;
         writeln!(
             self.text,
@@ -190,18 +217,7 @@ impl Log {
             return;
         }
         // The script's own message, without the phase this engine adds.
-        let message = error
-            .chain()
-            .skip(1)
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(": ");
-        let message = if message.is_empty() {
-            error.to_string()
-        } else {
-            message
-        };
-        self.script_errors.push((kind, message));
+        self.script_errors.push((kind, script_message(error)));
     }
     fn fail(&mut self, error: impl std::fmt::Display) {
         self.failed = true;
@@ -270,6 +286,7 @@ impl Engine {
             uploads: Default::default(),
             session: Default::default(),
             tokens: Default::default(),
+            trace: None,
         })
     }
 
@@ -285,6 +302,7 @@ impl Engine {
             uploads: Default::default(),
             session: run.clone(),
             tokens: self.tokens.clone(),
+            trace: None,
         };
         let vars = RunVars {
             app: self.session.clone(),
@@ -432,6 +450,15 @@ impl Engine {
                 root.as_deref(),
                 &selection,
             )?;
+            // Bruno's interpolation reports what it could not resolve: the
+            // URL (path parameters before encoding), headers, GraphQL query
+            // and variables, then the rest.
+            let graphql_text = (req.body_type == "graphql").then(|| wire.body.clone());
+            let scanned_url = if req.settings.encode_url {
+                substitute_path(&state.url, &req.path_params, None)
+            } else {
+                wire.url.clone()
+            };
             wire.body_kind = match req.body_type.as_str() {
                 "graphql" => {
                     let kind = graphql::prepare(&mut wire)?;
@@ -467,11 +494,22 @@ impl Engine {
             for warning in warnings {
                 writeln!(log.text, "Warning: {warning}")?;
             }
-            Ok::<_, anyhow::Error>(((client, wire, oauth), state, log, scripts))
+            let mut unresolved = log.unresolved.clone();
+            for name in wire.unresolved_variables_with(&scanned_url, graphql_text.as_deref()) {
+                if !unresolved.contains(&name) {
+                    unresolved.push(name);
+                }
+            }
+            Ok::<_, anyhow::Error>(((client, wire, oauth, unresolved), state, log, scripts))
         })
         .await??;
-        let (client, mut wire, oauth) = outgoing;
+        let (client, mut wire, mut oauth, unresolved) = outgoing;
         wire.on_sse.clone_from(&self.on_sse);
+        if let Some(trace) = &self.trace {
+            trace.set_unresolved(unresolved);
+            wire.trace = Some(trace.http.clone());
+            oauth = oauth.map(|account| account.with_trace(trace.clone()));
+        }
         let url = wire.url.clone();
         let response = execute(client, wire, oauth).await?;
         let (reply, log, state) = tokio::task::spawn_blocking(move || {
@@ -495,7 +533,7 @@ impl Engine {
                 elapsed: response.elapsed,
                 headers: response.headers,
                 view: Arc::new(Body::new(&response.body)),
-                raw: response.body,
+                raw: Arc::from(response.body),
                 failed: log.failed,
                 reason: response.reason,
                 url,
@@ -507,6 +545,10 @@ impl Engine {
             (reply, log, state)
         })
         .await?;
+        if let Some(trace) = &self.trace {
+            // Post-response and test scripts report what they read, too.
+            trace.add_unresolved(&log.unresolved);
+        }
         self.session.lock().unwrap().commit(&log, &state);
         Ok(reply)
     }
@@ -616,6 +658,16 @@ fn resolve_auth(
         auth(kind, fields)?
     };
     Ok(None)
+}
+
+/// The message of the pre-request script error that stopped a send, for
+/// the response pane's errors card; other failures give `None`.
+pub fn pre_request_error(error: &anyhow::Error) -> Option<String> {
+    let phase = error.downcast_ref::<ScriptFailed>()?;
+    if !phase.0.to_ascii_lowercase().ends_with("pre-request") {
+        return None;
+    }
+    Some(script_message(error))
 }
 
 // Only a dispatched request can trigger token I/O. Keep it in the same
@@ -1116,6 +1168,111 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_refused_send_reads_as_econnrefused() -> Result<()> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let url = format!("http://{}/", listener.local_addr()?);
+        drop(listener);
+        let engine = Engine::new()?;
+        let req = Request {
+            url,
+            ..Default::default()
+        };
+        let Err(error) = engine.send(req, None, None, Selection::default()).await else {
+            bail!("the send should fail");
+        };
+        let text = format!("{error:#}");
+        assert_eq!(
+            crate::response::timeline::failure_code(&text),
+            Some("ECONNREFUSED"),
+            "{text}"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_traced_send_feeds_the_timeline_alerts_and_unresolved_hint() -> Result<()> {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+        let url = format!("http://{}/items", listener.local_addr()?);
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await?;
+            let mut lines = BufReader::new(&mut socket).lines();
+            let mut head = Vec::new();
+            while let Some(line) = lines.next_line().await? {
+                if line.is_empty() {
+                    break;
+                }
+                head.push(line);
+            }
+            socket
+                .write_all(
+                    b"HTTP/1.1 201 Created\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                )
+                .await?;
+            Ok::<_, anyhow::Error>(head)
+        });
+        let recorder = crate::response::timeline::Recorder::default();
+        let mut engine = Engine::new()?;
+        engine.trace = Some(recorder.clone());
+        let req = Request {
+            url: url.clone(),
+            headers: vec![Field {
+                name: "X-Token".into(),
+                value: "{{token}}".into(),
+                enabled: true,
+                ..Default::default()
+            }],
+            post_script: "throw new Error('after');".into(),
+            ..Default::default()
+        };
+        let reply = engine.send(req, None, None, Selection::default()).await?;
+        let head = server.await??;
+        assert!(
+            head.iter().any(|line| line == "x-token: {{token}}"),
+            "{head:?}"
+        );
+        let outcome = recorder.finish(Ok(&reply), None);
+        assert_eq!(outcome.unresolved, ["token"]);
+        assert_eq!(outcome.exchanges.len(), 1);
+        let entry = &outcome.exchanges[0];
+        assert_eq!(
+            (entry.method.as_str(), entry.url.as_str()),
+            ("GET", url.as_str())
+        );
+        assert_eq!(entry.response.as_ref().map(|r| r.status), Some(201));
+        assert!(entry
+            .network
+            .iter()
+            .any(|line| line.message == format!("GET {url}")));
+        assert_eq!(outcome.errors.len(), 1);
+        assert_eq!(outcome.errors[0].title, "Post-Response Script Error");
+        assert!(
+            outcome.errors[0].message.contains("after"),
+            "{:?}",
+            outcome.errors
+        );
+
+        // A pre-request script that throws stops the send before anything
+        // is sent: no entry, and the error card names the script.
+        let recorder = crate::response::timeline::Recorder::default();
+        engine.trace = Some(recorder.clone());
+        let req = Request {
+            url,
+            pre_script: "throw new Error('before');".into(),
+            ..Default::default()
+        };
+        let Err(error) = engine.send(req, None, None, Selection::default()).await else {
+            bail!("the pre-request script should stop the send");
+        };
+        let message = pre_request_error(&error).context("a pre-request error")?;
+        assert!(message.contains("before"), "{message}");
+        let outcome = recorder.finish(Err(&format!("{error:#}")), Some(&message));
+        assert!(outcome.exchanges.is_empty());
+        assert_eq!(outcome.errors[0].title, "Pre-Request Script Error");
+        assert!(pre_request_error(&anyhow::anyhow!("connection refused")).is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn event_stream_is_live_before_close_and_scripts_get_the_original_body() -> Result<()> {
         use std::time::Duration;
         use tokio::sync::oneshot;
@@ -1383,3 +1540,7 @@ info:
 #[cfg(test)]
 #[path = "engine/b5_qa_tests.rs"]
 mod b5_qa_tests;
+
+#[cfg(test)]
+#[path = "engine/b6b_qa_tests.rs"]
+mod b6b_qa_tests;

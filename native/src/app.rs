@@ -1,4 +1,6 @@
 mod auth_editor;
+#[cfg(test)]
+mod b6b_qa_tests;
 mod chrome;
 mod collection;
 mod dotenv_pane;
@@ -49,6 +51,8 @@ struct Tab {
     stream: Stream,
     reply: Option<Result<Reply>>,
     running: Option<(u64, JoinHandle<()>)>,
+    /// The running send's timeline record, kept for a cancel.
+    recording: Option<crate::response::timeline::Recorder>,
     sent_at: Option<std::time::Instant>,
 }
 
@@ -79,6 +83,7 @@ impl Tab {
             stream: Stream::default(),
             reply: None,
             running: None,
+            recording: None,
             sent_at: None,
         }
     }
@@ -99,6 +104,14 @@ impl Tab {
         }
         let path = self.file.as_ref().map(|(p, _)| p.as_path());
         match &self.reply {
+            // Bruno keeps the pane for a timeline without a response.
+            None if self.viewer.has_timeline() => {
+                let host = crate::response::Host { path, stacked };
+                return self
+                    .viewer
+                    .show_failure(ui, None, host)
+                    .map(ReplyAction::Viewer);
+            }
             None => {
                 let area = ui.available_rect_before_wrap();
                 let center = area.center();
@@ -143,7 +156,14 @@ impl Tab {
                     );
                 }
             }
-            Some(Err(e)) => crate::response::request_error(ui, &format!("{e:#}")),
+            Some(Err(e)) => {
+                let host = crate::response::Host { path, stacked };
+                let error = format!("{e:#}");
+                return self
+                    .viewer
+                    .show_failure(ui, Some(&error), host)
+                    .map(ReplyAction::Viewer);
+            }
             Some(Ok(reply)) => {
                 let host = crate::response::Host { path, stacked };
                 return self.viewer.show(ui, reply, host).map(ReplyAction::Viewer);
@@ -206,7 +226,7 @@ enum Event {
     SocketSaved(Result<Box<crate::ws::Document>>),
     GrpcSaved(Result<Box<crate::grpc::Document>>),
     Saved(u64, Result<Box<Document>>),
-    Response(u64, u64, Result<Reply>),
+    Response(u64, u64, Result<Reply>, Box<crate::response::Outcome>),
     Schema(u64, u64, String, Result<Schema>),
     /// What the editor reads from the files around a request (or the
     /// collection, for an unsaved tab), read off the UI thread.
@@ -576,7 +596,7 @@ impl App {
                         }
                     }
                 }
-                Event::Response(tab_id, job, result) => {
+                Event::Response(tab_id, job, result, outcome) => {
                     if let Some(tab) = self.tabs.iter_mut().find(|tab| {
                         tab.id == tab_id && tab.running.as_ref().is_some_and(|(id, _)| *id == job)
                     }) {
@@ -586,6 +606,8 @@ impl App {
                             // response in the viewer.
                             Err(_) => tab.viewer.clear(),
                         }
+                        tab.viewer.on_outcome(&outcome);
+                        tab.recording = None;
                         tab.reply = Some(result);
                         tab.stream = Stream::default();
                         tab.running = None;
@@ -832,6 +854,11 @@ impl App {
         let tab = &mut self.tabs[self.active];
         if let Some((_, handle)) = tab.running.take() {
             handle.abort();
+            // Bruno keeps a cancelled send in the timeline as
+            // REQUEST_CANCELLED.
+            if let Some(recorder) = tab.recording.take() {
+                tab.viewer.on_outcome(&recorder.cancelled());
+            }
             if !resend {
                 tab.stream.stop();
                 return;
@@ -850,6 +877,11 @@ impl App {
         let selection = self.selection.clone();
         let root = self.root.clone();
         let id = tab.id;
+        let recorder = crate::response::timeline::Recorder::default();
+        if !introspect {
+            engine.trace = Some(recorder.clone());
+            tab.recording = Some(recorder.clone());
+        }
         let handle = self.runtime.spawn(async move {
             let event = if introspect {
                 let url = req.url.clone();
@@ -857,7 +889,14 @@ impl App {
                 Event::Schema(id, job, url, result)
             } else {
                 let result = engine.send(req, root, path, selection).await;
-                Event::Response(id, job, result)
+                let outcome = match &result {
+                    Ok(reply) => recorder.finish(Ok(reply), None),
+                    Err(error) => recorder.finish(
+                        Err(&format!("{error:#}")),
+                        crate::engine::pre_request_error(error).as_deref(),
+                    ),
+                };
+                Event::Response(id, job, result, Box::new(outcome))
             };
             let _ = tx.send(event);
             ctx.request_repaint();

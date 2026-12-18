@@ -100,7 +100,10 @@ async fn inherited_client_credentials_refresh_and_placement() -> Result<()> {
             Selection::default(),
         )
     };
-    let account = engine.review_oauth(&req, Some(root), Some(&path), Selection::default())?;
+    let recorder = crate::response::timeline::Recorder::default();
+    let account = engine
+        .review_oauth(&req, Some(root), Some(&path), Selection::default())?
+        .with_trace(recorder.clone());
     assert!(send(req.clone()).await.is_err());
     let (issued, received) = tokio::join!(
         account.fetch(|_| panic!("client credentials must not open a browser")),
@@ -138,6 +141,32 @@ async fn inherited_client_credentials_refresh_and_placement() -> Result<()> {
     );
     assert!(!format!("{:#}", result.unwrap_err()).contains("sensitive"));
     assert_eq!(received?.form["refresh_token"], "r2");
+    // Each token call joins the timeline as an oauth2.0 entry.
+    let calls = recorder.finish(Err("not sent"), None).exchanges;
+    let seen: Vec<_> = calls
+        .iter()
+        .map(|e| {
+            let path = e.url.rsplit('/').next().unwrap_or_default().to_owned();
+            (
+                e.method.clone(),
+                path,
+                e.response.as_ref().map(|r| r.status),
+            )
+        })
+        .collect();
+    let post = |path: &str, status| ("POST".to_string(), path.to_string(), Some(status));
+    assert_eq!(
+        seen,
+        [
+            post("token", 200),
+            post("rotate", 200),
+            post("rotate", 200),
+            post("rotate", 400)
+        ]
+    );
+    assert!(calls[..3].iter().all(|e| e.error.is_none()));
+    assert!(calls[3].error.as_deref().unwrap().contains("HTTP 400"));
+    assert!(calls[0].response.as_ref().unwrap().body.starts_with(b"{"));
     let (result, received) = tokio::join!(send(req.clone()), respond(&listener, 200, "{}"));
     assert_eq!(result?.status, 200);
     assert_eq!(received?.headers["authorization"], "Custom updated");

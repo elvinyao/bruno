@@ -74,6 +74,8 @@ pub struct Request {
     /// Receives the status once with an empty slice, then each decoded SSE chunk.
     pub on_sse: Option<crate::StreamObserver>,
     pub cancel: CancellationToken,
+    /// Records the network log and the exchange for Bruno's Timeline.
+    pub trace: Option<crate::Trace>,
 }
 
 impl Default for Request {
@@ -94,6 +96,7 @@ impl Default for Request {
             max_response_bytes: 16 * 1024 * 1024,
             on_sse: None,
             cancel: CancellationToken::new(),
+            trace: None,
         }
     }
 }
@@ -135,6 +138,65 @@ impl Request {
             .iter()
             .map(|(k, v)| (self.resolve(k), self.resolve(v)))
             .collect()
+    }
+
+    /// The placeholders that no variable resolves in the parts of this
+    /// request that are interpolated: URL, query fields, headers, body and
+    /// auth values, in order of first use.
+    pub fn unresolved_variables(&self) -> Vec<String> {
+        self.unresolved_variables_with(&self.url, None)
+    }
+
+    /// [`Self::unresolved_variables`] with `url` scanned in place of the
+    /// request's own (the URL before its path parameters were encoded) and
+    /// `graphql`, the GraphQL query and variables, scanned after the headers.
+    pub fn unresolved_variables_with(&self, url: &str, graphql: Option<&str>) -> Vec<String> {
+        let mut names = Vec::new();
+        let mut scan = |text: &str| crate::interpolate::unresolved(text, &self.vars, &mut names);
+        scan(url);
+        for (name, value) in self.params.iter().chain(&self.headers) {
+            scan(name);
+            scan(value);
+        }
+        if let Some(text) = graphql {
+            scan(text);
+        }
+        match &self.body_kind {
+            BodyKind::Text | BodyKind::Json => scan(&self.body),
+            BodyKind::Form(fields) => {
+                for (name, value) in fields {
+                    scan(name);
+                    scan(value);
+                }
+            }
+            BodyKind::Multipart(parts) => {
+                for part in parts {
+                    if let UploadPart::Text { value, .. } = part {
+                        scan(value);
+                    }
+                }
+            }
+            BodyKind::Binary { content_type, .. } => scan(content_type),
+            BodyKind::Graphql(_) => {}
+        }
+        match &self.auth {
+            Auth::Basic { username, password } => {
+                scan(username);
+                scan(password);
+            }
+            Auth::Bearer(token) => scan(token),
+            Auth::ApiKey { name, value, .. } => {
+                scan(name);
+                scan(value);
+            }
+            Auth::OAuth1(config) => {
+                for value in config.values() {
+                    scan(value);
+                }
+            }
+            Auth::None => {}
+        }
+        names
     }
 
     pub fn resolved_url(&self) -> Result<Url, Error> {

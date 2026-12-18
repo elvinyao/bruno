@@ -1558,7 +1558,7 @@ fn reply(raw: Vec<u8>, content_type: &str) -> Reply {
         elapsed: Duration::ZERO,
         headers: vec![("content-type".into(), content_type.into())],
         view: Arc::new(Body::new(&raw)),
-        raw,
+        raw: Arc::from(raw),
         reason: None,
         failed: false,
         url: "https://x.test/a".into(),

@@ -84,6 +84,8 @@ struct Settings {
     scope: String,
     source: String,
     placement: Placement,
+    /// Token calls made for a traced send join its timeline.
+    trace: Option<crate::response::timeline::Recorder>,
 }
 
 enum Placement {
@@ -242,6 +244,7 @@ impl Tokens {
         );
         let settings = Settings {
             network: Default::default(),
+            trace: None,
             auto_fetch: authorization.is_none() && flag("auto_fetch_token", true)?,
             auto_refresh: flag("auto_refresh_token", false)?,
             authorization,
@@ -295,6 +298,12 @@ impl Tokens {
 impl Account {
     pub fn with_network(mut self, network: bruno_http::Network) -> Self {
         self.settings.network = network;
+        self
+    }
+
+    /// Record this send's token calls, as Bruno's timeline shows them.
+    pub fn with_trace(mut self, trace: crate::response::timeline::Recorder) -> Self {
+        self.settings.trace = Some(trace);
         self
     }
 
@@ -386,6 +395,8 @@ impl Account {
     }
 }
 
+use crate::response::timeline::{Answer, Exchange};
+
 impl Settings {
     async fn automatic(&self, refresh: Option<&str>) -> Result<Token> {
         if let Some(previous) = refresh {
@@ -445,6 +456,22 @@ impl Settings {
             }
         }
         let request = request.form(&form).build().map_err(|e| e.without_url())?;
+        let sent = self.trace.as_ref().map(|_| {
+            let headers = bruno_http::trace::header_list(request.headers());
+            let body = request
+                .body()
+                .and_then(reqwest::Body::as_bytes)
+                .unwrap_or_default()
+                .to_vec();
+            (
+                request.method().to_string(),
+                request.url().to_string(),
+                headers,
+                body,
+            )
+        });
+        let started = std::time::Instant::now();
+        let mut answer: Option<Answer> = None;
         // Cover route selection, the exchange and the entire response body
         // even when nested TLS uses a separate HTTP connection.
         let exchange = async {
@@ -452,10 +479,15 @@ impl Settings {
                 .dispatch(request)
                 .await
                 .context("OAuth token request failed")?;
+            let status = response.status().as_u16();
+            answer = Some(Answer::new(
+                status,
+                bruno_http::trace::header_list(response.headers()),
+                &[],
+            ));
             ensure!(
                 response.status().is_success(),
-                "OAuth provider returned HTTP {}",
-                response.status().as_u16()
+                "OAuth provider returned HTTP {status}"
             );
             let mut data = Vec::new();
             while let Some(chunk) = response.chunk().await.map_err(|e| e.without_url())? {
@@ -465,10 +497,29 @@ impl Settings {
                 );
                 data.extend_from_slice(&chunk);
             }
+            if let Some(answer) = &mut answer {
+                *answer = Answer::new(status, std::mem::take(&mut answer.headers), &data);
+            }
             Token::parse(&data, previous)
         };
-        tokio::time::timeout(Duration::from_secs(30), exchange)
+        let result = tokio::time::timeout(Duration::from_secs(30), exchange)
             .await
-            .context("OAuth token request timed out")?
+            .context("OAuth token request timed out")
+            .and_then(|result| result);
+        if let (Some(trace), Some((method, url, headers, body))) = (&self.trace, sent) {
+            let answer = answer.map(|answer| Answer {
+                elapsed: Some(started.elapsed()),
+                ..answer
+            });
+            trace.oauth(Exchange::oauth(
+                &method,
+                &url,
+                headers,
+                &body,
+                answer,
+                result.as_ref().err().map(|error| format!("{error:#}")),
+            ));
+        }
+        result
     }
 }

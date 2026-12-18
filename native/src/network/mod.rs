@@ -475,11 +475,15 @@ impl Settings {
             file = root.map(Collection::read).transpose()?.unwrap_or_default();
             &file
         };
+        // Bruno's reasons for "Proxy mode: off" (cert-utils.js).
+        let mut proxy_off_reason = None;
         let proxy = if collection.proxy.disabled {
+            proxy_off_reason = Some("Collection-level proxy is disabled");
             Proxy::Direct
         } else if !collection.proxy.inherit {
             collection.proxy.config.build(dotenv)?
         } else if self.proxy.disabled {
+            proxy_off_reason = Some("App-level proxy is disabled");
             Proxy::Direct
         } else {
             match self.proxy.source.as_str() {
@@ -529,6 +533,7 @@ impl Settings {
                 proxy,
                 ca_bundle,
                 certificates,
+                proxy_off_reason,
                 ..Default::default()
             },
             warnings,

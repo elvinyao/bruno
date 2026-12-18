@@ -37,13 +37,15 @@ mod oauth1;
 mod pac;
 pub use encoding::encode_component;
 mod request;
+pub mod trace;
 mod upload;
 
-pub use interpolate::{interpolate, interpolate_json};
+pub use interpolate::{interpolate, interpolate_json, unresolved};
 pub use network::{ClientCertificate, HttpVersion, IdentityFiles, Network, Proxy};
 pub use oauth1::OAuth1;
 pub use request::{ApiKeyLocation, Auth, BodyKind, Request};
 pub use tokio_util::sync::CancellationToken;
+pub use trace::{LogKind, LogLine, Trace};
 pub use upload::{UploadPart, MAX_UPLOAD_BYTES, MAX_UPLOAD_PARTS};
 
 use reqwest::header::{
@@ -145,13 +147,21 @@ impl Client {
         let started = Instant::now();
         let cancel = request.cancel.clone();
         let timeout = request.timeout;
+        let trace = request.trace.clone();
+        if let Some(trace) = &trace {
+            trace.update(|data| data.started = Some(std::time::SystemTime::now()));
+        }
         let send = self.send(request, started);
-        tokio::select! {
+        let result = tokio::select! {
             biased;
             _ = cancel.cancelled() => Err(Error::Cancelled),
             _ = tokio::time::sleep(timeout), if !timeout.is_zero() => Err(Error::Timeout),
             result = send => result,
+        };
+        if let (Some(trace), Err(error)) = (&trace, &result) {
+            trace.push(LogKind::Error, error.to_string());
         }
+        result
     }
 
     async fn send(&self, request: Request, started: Instant) -> Result<Response, Error> {
@@ -159,36 +169,69 @@ impl Client {
         let forward_authorization = request.forward_authorization;
         let limit = request.max_response_bytes;
         let observer = request.on_sse.clone();
+        let trace = request.trace.clone();
         let (mut outgoing, mut oauth1) = request.build(&self.inner).await?;
         let mut redirects = 0;
-        let mut incoming = loop {
+        let (mut incoming, hop_started) = loop {
             // All body modes use replayable in-memory bytes. Keep the template
             // separate so reqwest can select fresh cookies for every destination.
             let next = match &oauth1 {
                 Some(config) => config.signed_copy(&mut outgoing).await?,
                 None => outgoing.try_clone().ok_or(Error::CannotReplay)?,
             };
+            if let Some(trace) = &trace {
+                self.trace_request(trace, &next);
+            }
+            let hop_started = Instant::now();
             let response = self.dispatch(next).await?;
+            if let Some(trace) = &trace {
+                trace_response(trace, &response, hop_started);
+            }
             if max_redirects == 0 {
-                break response;
+                break (response, hop_started);
             }
             let Some(target) = redirect_target(&response)? else {
-                break response;
+                break (response, hop_started);
             };
             if redirects >= max_redirects {
                 return Err(Error::TooManyRedirects);
+            }
+            if let Some(trace) = &trace {
+                trace.push(
+                    LogKind::Timing,
+                    format!(
+                        "Request completed in {} ms",
+                        hop_started.elapsed().as_millis()
+                    ),
+                );
+                if let Some(location) = response
+                    .headers()
+                    .get(LOCATION)
+                    .and_then(|value| value.to_str().ok())
+                    .filter(|location| !is_absolute_http(location))
+                {
+                    trace.push(
+                        LogKind::Info,
+                        format!("Resolving relative redirect URL: {location} \u{2192} {target}"),
+                    );
+                }
             }
             if outgoing.url().origin() != target.origin() {
                 // A signature is bound to the signed URL, as Bruno skips
                 // re-signing AWS SigV4 requests across origins.
                 oauth1 = None;
             }
+            let before = trace.as_ref().map(|_| outgoing.headers().clone());
+            let method = outgoing.method().clone();
             follow(
                 &mut outgoing,
                 response.status(),
                 target,
                 forward_authorization,
             );
+            if let (Some(trace), Some(before)) = (&trace, before) {
+                trace_follow(trace, &before, &outgoing, &method, response.status());
+            }
             redirects += 1;
         };
 
@@ -205,20 +248,12 @@ impl Client {
             receive(status, &[]);
         }
         let final_url = incoming.url().to_string();
+        let version = trace::version_text(incoming.version());
         let reason = incoming
             .extensions()
             .get::<hyper::ext::ReasonPhrase>()
             .map(|reason| String::from_utf8_lossy(reason.as_bytes()).into_owned());
-        let headers = incoming
-            .headers()
-            .iter()
-            .map(|(name, value)| {
-                (
-                    name.to_string(),
-                    String::from_utf8_lossy(value.as_bytes()).into_owned(),
-                )
-            })
-            .collect();
+        let headers = trace::header_list(incoming.headers());
 
         // Bound even the initial reservation independently of untrusted Content-Length.
         let initial = incoming.content_length().unwrap_or(0).min(1024 * 1024) as usize;
@@ -238,17 +273,193 @@ impl Client {
                 }
             }
         }
+        let elapsed = started.elapsed();
+        if let Some(trace) = &trace {
+            trace.push(
+                LogKind::Timing,
+                format!(
+                    "Request completed in {} ms",
+                    hop_started.elapsed().as_millis()
+                ),
+            );
+            trace.update(|data| {
+                data.received = Some(trace::Received {
+                    status,
+                    version: version.into(),
+                    headers: headers.clone(),
+                    elapsed,
+                });
+            });
+        }
         Ok(Response {
             status,
             headers,
             body,
-            elapsed: started.elapsed(),
+            elapsed,
             final_url,
             reason,
             redirects,
             truncated,
         })
     }
+
+    /// Bruno's request interceptor log for one hop: the request line, its
+    /// data, the proxy mode and the headers sent.
+    fn trace_request(&self, trace: &Trace, request: &reqwest::Request) {
+        use reqwest::cookie::CookieStore;
+        let url = request.url().as_str();
+        let now = std::time::SystemTime::now();
+        trace.push(LogKind::Separator, "");
+        trace.push(LogKind::Info, format!("Preparing request to {url}"));
+        trace.push(
+            LogKind::Info,
+            format!("Current time is {}", trace::iso8601(now)),
+        );
+        trace.push(
+            LogKind::Request,
+            format!("{} {url}", request.method().as_str()),
+        );
+        let body = request
+            .body()
+            .and_then(reqwest::Body::as_bytes)
+            .unwrap_or_default();
+        let kept = &body[..body.len().min(trace::BODY_BYTES)];
+        if !body.is_empty() {
+            // The log line shows a shorter prefix than the Body block keeps.
+            let shown = &body[..body.len().min(trace::LOG_BYTES)];
+            let mut data = String::from_utf8_lossy(shown).into_owned();
+            if shown.len() < body.len() {
+                data.push_str(&format!("\n\u{2026} ({} bytes)", body.len()));
+            }
+            trace.push(LogKind::RequestData, data);
+        }
+        trace.push(
+            LogKind::Info,
+            self.network.proxy.describe(self.network.proxy_off_reason),
+        );
+        // The client adds Accept and the session's cookies when the request
+        // has none; Host and Content-Length come from the connection.
+        let mut headers = trace::header_list(request.headers());
+        if !request.headers().contains_key(ACCEPT) {
+            headers.push(("accept".into(), "*/*".into()));
+        }
+        if !request.headers().contains_key(reqwest::header::COOKIE) {
+            if let Some(cookie) = self.jar.cookies(request.url()) {
+                headers.push((
+                    "cookie".into(),
+                    String::from_utf8_lossy(cookie.as_bytes()).into_owned(),
+                ));
+            }
+        }
+        for (name, value) in &headers {
+            trace.push(LogKind::RequestHeader, format!("{name}: {value}"));
+        }
+        trace.update(|data| {
+            // A redirect that resends the same body shares the last copy.
+            let body = match &data.sent {
+                Some(last) if *last.body == *kept => last.body.clone(),
+                _ => Arc::from(kept),
+            };
+            data.sent = Some(trace::Sent {
+                method: request.method().as_str().to_owned(),
+                url: url.to_owned(),
+                headers,
+                body,
+            });
+        });
+    }
+}
+
+/// Bruno's response interceptor log: a non-2xx status first logs its
+/// generic error line, as Bruno's HTTP client rejects it.
+fn trace_response(trace: &Trace, response: &reqwest::Response, hop_started: Instant) {
+    let status = response.status();
+    if status.is_success() {
+        if response.version() == reqwest::Version::HTTP_2 {
+            trace.push(LogKind::Info, "Using HTTP/2, server supports multiplexing");
+        }
+    } else {
+        trace.push(LogKind::Error, "there was an error executing the request!");
+    }
+    trace.push(
+        LogKind::Timing,
+        format!(
+            "Response headers received in {} ms",
+            hop_started.elapsed().as_millis()
+        ),
+    );
+    let reason = response
+        .extensions()
+        .get::<hyper::ext::ReasonPhrase>()
+        .map(|reason| String::from_utf8_lossy(reason.as_bytes()).into_owned())
+        .or_else(|| status.canonical_reason().map(str::to_owned))
+        .unwrap_or_default();
+    trace.push(
+        LogKind::Response,
+        format!(
+            "HTTP/{} {} {reason}",
+            trace::version_text(response.version()),
+            status.as_u16()
+        ),
+    );
+    for (name, value) in trace::header_list(response.headers()) {
+        trace.push(LogKind::ResponseHeader, format!("{name}: {value}"));
+    }
+}
+
+/// What following a redirect changed, in Bruno's words; header names only.
+fn trace_follow(
+    trace: &Trace,
+    before: &reqwest::header::HeaderMap,
+    after: &reqwest::Request,
+    method: &Method,
+    status: StatusCode,
+) {
+    let mut removed: Vec<&str> = Vec::new();
+    for name in before.keys() {
+        if !after.headers().contains_key(name) && !removed.contains(&name.as_str()) {
+            removed.push(name.as_str());
+        }
+    }
+    if *method != Method::HEAD && matches!(status.as_u16(), 301..=303) {
+        removed.retain(|name| {
+            !matches!(
+                *name,
+                "content-type" | "content-length" | "content-encoding" | "transfer-encoding"
+            )
+        });
+        trace.push(
+            LogKind::Info,
+            format!(
+                "Changed method from {} to GET for {} redirect and removed request body",
+                method.as_str(),
+                status.as_u16()
+            ),
+        );
+    }
+    if !removed.is_empty() {
+        // Bruno Native forwards only presentation headers across origins
+        // (decision D9); say which ones stayed behind.
+        trace.push(
+            LogKind::Info,
+            format!(
+                "Cross-origin redirect: stripping {} (only Accept, Accept-Encoding, Accept-Language, User-Agent, Content-Type, Content-Encoding{} are forwarded)",
+                removed.join(", "),
+                if after.headers().contains_key(AUTHORIZATION)
+                    || after.headers().contains_key(PROXY_AUTHORIZATION)
+                {
+                    ", Authorization and Proxy-Authorization"
+                } else {
+                    ""
+                }
+            ),
+        );
+    }
+}
+
+fn is_absolute_http(location: &str) -> bool {
+    let lower = location.get(..8).unwrap_or(location).to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
 }
 
 fn redirect_target(response: &reqwest::Response) -> Result<Option<Url>, Error> {

@@ -4,6 +4,9 @@
 #[cfg(test)]
 #[path = "runner/b6a_qa_tests.rs"]
 mod b6a_qa_tests;
+#[cfg(test)]
+#[path = "runner/b6b_qa_tests.rs"]
+mod b6b_qa_tests;
 mod modal;
 mod page;
 pub mod plan;
@@ -35,6 +38,8 @@ pub struct Entry {
     pub item: Item,
     pub verdict: Verdict,
     pub reply: Option<Box<Reply>>,
+    /// The send's timeline, script errors and unresolved variables.
+    pub trace: Option<Box<crate::response::Outcome>>,
 }
 
 /// What a run reports to the UI, by position in its queue.
@@ -42,6 +47,9 @@ enum Msg {
     Queued(usize),
     Running(usize),
     Skipped(usize, String),
+    /// What the send left for the result's timeline and alerts; comes
+    /// before its `Done`.
+    Traced(usize, Box<crate::response::Outcome>),
     Done(usize, Box<Result<Reply>>),
 }
 
@@ -348,6 +356,8 @@ impl Runner {
         if run.ended {
             return;
         }
+        let viewer = &mut self.viewer;
+        let detail = self.detail;
         loop {
             match run.rx.try_recv() {
                 Ok(Msg::Queued(i)) => {
@@ -359,6 +369,7 @@ impl Runner {
                                 tests_failed: false,
                             },
                             reply: None,
+                            trace: None,
                         });
                     }
                 }
@@ -370,6 +381,14 @@ impl Runner {
                 Ok(Msg::Skipped(i, text)) => {
                     if let Some(entry) = run.entries.get_mut(i) {
                         entry.verdict.status = Status::Skipped(text);
+                    }
+                }
+                Ok(Msg::Traced(i, outcome)) => {
+                    if detail == Some(i) {
+                        viewer.show_result(Some(&outcome));
+                    }
+                    if let Some(entry) = run.entries.get_mut(i) {
+                        entry.trace = Some(outcome);
                     }
                 }
                 Ok(Msg::Done(i, result)) => {
@@ -437,7 +456,21 @@ async fn run_queue(
         if !report(Msg::Running(index)) {
             return;
         }
-        let result = execute(engine, root, item.path, selection).await;
+        // Each result keeps its own timeline, as Bruno's run items do.
+        let recorder = crate::response::timeline::Recorder::default();
+        let mut traced = engine.clone();
+        traced.trace = Some(recorder.clone());
+        let result = execute(&traced, root, item.path, selection).await;
+        let outcome = match &result {
+            Ok(reply) => recorder.finish(Ok(reply), None),
+            Err(error) => recorder.finish(
+                Err(&format!("{error:#}")),
+                crate::engine::pre_request_error(error).as_deref(),
+            ),
+        };
+        if !report(Msg::Traced(index, Box::new(outcome))) {
+            return;
+        }
         if !report(Msg::Done(index, Box::new(result))) {
             return;
         }

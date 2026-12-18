@@ -505,6 +505,7 @@ impl Runner {
             if let Some(reply) = run.entries[i].reply.as_deref() {
                 self.viewer.on_reply(reply);
             }
+            self.viewer.show_result(run.entries[i].trace.as_deref());
         } else if close {
             self.detail = None;
         }
@@ -709,13 +710,19 @@ fn details(ui: &mut Ui, entry: &Entry, viewer: &mut crate::response::Viewer) -> 
     ui.add_space(6.);
     match (&entry.verdict.status, entry.reply.as_deref()) {
         (Status::Skipped(_), _) => skipped(ui),
-        (Status::Error(error), None) => response::request_error(ui, error),
+        // The runner's viewer offers no actions; nothing comes back.
+        (Status::Error(error), None) => {
+            let host = Host {
+                path: Some(&entry.item.path),
+                stacked: false,
+            };
+            let _ = viewer.show_failure(ui, Some(error), host);
+        }
         (_, Some(reply)) => {
             let host = Host {
                 path: Some(&entry.item.path),
                 stacked: false,
             };
-            // The runner's viewer offers no actions; nothing comes back.
             let _ = viewer.show(ui, reply, host);
         }
         _ => {
@@ -726,8 +733,7 @@ fn details(ui: &mut Ui, entry: &Entry, viewer: &mut crate::response::Viewer) -> 
     close
 }
 
-/// Bruno's SkippedRequest. Batch B6b adds the errors card and the rest of
-/// RS-140 around it.
+/// Bruno's SkippedRequest, in place of the whole pane.
 fn skipped(ui: &mut Ui) {
     ui.add_space((ui.available_height() * 0.2).min(120.));
     ui.vertical_centered(|ui| {

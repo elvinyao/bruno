@@ -34,6 +34,22 @@ pub(crate) fn interpolate_url(text: &str, vars: &BTreeMap<String, String>) -> St
     out
 }
 
+/// The next placeholder in `text` as Bruno's `/\{\{([^}]+)\}\}/` finds it:
+/// the text before it, its name and the text after it. `{{}}` and
+/// `{{a}b}}` are not placeholders.
+fn next_placeholder(text: &str) -> Option<(&str, &str, &str)> {
+    let mut from = 0;
+    loop {
+        let open = from + text[from..].find("{{")?;
+        let after = &text[open + 2..];
+        let end = after.find('}')?;
+        if end > 0 && after[end..].starts_with("}}") {
+            return Some((&text[..open], &after[..end], &after[end + 2..]));
+        }
+        from = open + 1;
+    }
+}
+
 fn expand<'a>(
     mut text: &str,
     vars: &'a BTreeMap<String, String>,
@@ -44,10 +60,7 @@ fn expand<'a>(
     let mut out = String::with_capacity(text.len());
     let mut quoted = false;
 
-    while let Some((prefix, after_open)) = text.split_once("{{") {
-        let Some((key, rest)) = after_open.split_once("}}") else {
-            break;
-        };
+    while let Some((prefix, key, rest)) = next_placeholder(text) {
         out.push_str(prefix);
         if matches!(target, Target::Json) {
             let mut chars = prefix.chars();
@@ -104,4 +117,65 @@ fn expand<'a>(
     }
     out.push_str(text);
     out
+}
+
+/// Add to `names` each placeholder in `text` that no variable resolves, as
+/// Bruno's interpolation reports it, following nested values the way
+/// [`interpolate`] expands them. Names already listed are not repeated.
+pub fn unresolved(text: &str, vars: &BTreeMap<String, String>, names: &mut Vec<String>) {
+    find_unresolved(text, vars, &mut Vec::new(), &mut 4096, names);
+}
+
+fn find_unresolved<'a>(
+    mut text: &str,
+    vars: &'a BTreeMap<String, String>,
+    path: &mut Vec<&'a str>,
+    budget: &mut usize,
+    names: &mut Vec<String>,
+) {
+    while let Some((_, key, rest)) = next_placeholder(text) {
+        text = rest;
+        let key = key.trim();
+        if key.is_empty() {
+            continue;
+        }
+        match vars.get_key_value(key) {
+            Some((name, value)) => {
+                if !path.contains(&name.as_str())
+                    && value.contains("{{")
+                    && path.len() < 16
+                    && *budget > 0
+                {
+                    *budget -= 1;
+                    path.push(name);
+                    find_unresolved(value, vars, path, budget, names);
+                    path.pop();
+                }
+            }
+            None => {
+                if !names.iter().any(|known| known == key) {
+                    names.push(key.to_owned());
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod unresolved_tests {
+    use super::*;
+
+    #[test]
+    fn lists_missing_names_once_including_nested_ones() {
+        let vars: BTreeMap<String, String> = [
+            ("host".into(), "{{scheme}}://example.org".into()),
+            ("loop".into(), "{{loop}}".into()),
+            ("token".into(), "t".into()),
+        ]
+        .into();
+        let mut names = Vec::new();
+        unresolved("{{host}}/{{ id }}?a={{token}}&b={{id}}", &vars, &mut names);
+        unresolved("{{loop}} {{other}}", &vars, &mut names);
+        assert_eq!(names, ["scheme", "id", "other"]);
+    }
 }

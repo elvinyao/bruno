@@ -82,6 +82,11 @@ pub struct Report {
     pub changed_env: Vec<String>,
     pub changed_global_env: Vec<String>,
     pub changed_collection: Vec<String>,
+    /// Names the script read (`bru.getVar`, `bru.getEnvVar`,
+    /// `bru.getProcessEnv`, …) or interpolated but that no scope holds, in
+    /// order of first use, as Bruno's unresolved-variables notice lists them.
+    #[serde(default)]
+    pub unresolved: Vec<String>,
 }
 
 impl Report {
@@ -106,7 +111,24 @@ pub enum Error {
     Timeout,
     Limit(&'static str),
     Script(String),
+    /// The script threw an `Error`: its `message`, and the engine's whole
+    /// report with the name and stack.
+    Thrown {
+        message: String,
+        report: String,
+    },
     Engine(String),
+}
+
+impl Error {
+    /// What the script threw, as JavaScript's `error.message` reads it;
+    /// other failures give their whole text.
+    pub fn message(&self) -> String {
+        match self {
+            Self::Thrown { message, .. } => message.clone(),
+            other => other.to_string(),
+        }
+    }
 }
 
 impl fmt::Display for Error {
@@ -115,6 +137,7 @@ impl fmt::Display for Error {
             Self::Timeout => f.write_str("script timed out"),
             Self::Limit(reason) => f.write_str(reason),
             Self::Script(message) | Self::Engine(message) => f.write_str(message),
+            Self::Thrown { report, .. } => f.write_str(report),
         }
     }
 }
@@ -216,6 +239,10 @@ pub fn run_with_modules(
                         .unwrap_or_else(|| format!("script threw a {} value", value.type_of()));
                     Error::Script(message)
                 }
+                CaughtError::Exception(exception) => Error::Thrown {
+                    message: exception.message().unwrap_or_default(),
+                    report: exception.to_string(),
+                },
                 _ => Error::Script(err.to_string()),
             })
     });

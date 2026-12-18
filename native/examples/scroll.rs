@@ -57,7 +57,7 @@ fn main() -> eframe::Result {
         reason: None,
         failed: false,
         view: Body::new(&raw).into(),
-        raw,
+        raw: raw.into(),
         url: String::new(),
         results: Default::default(),
         logs: vec![],

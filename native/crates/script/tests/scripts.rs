@@ -340,3 +340,25 @@ fn non_error_throws_and_unresolved_promises_are_readable() {
     let err = run(&mut state, "await new Promise(() => {})").unwrap_err();
     assert_eq!(err.to_string(), "script promise did not settle");
 }
+
+#[test]
+fn reads_of_missing_names_are_reported_once_in_order() {
+    let mut state = State::default();
+    state.vars.insert("process.env.HOME".into(), "/h".into());
+    state.env.insert("e".into(), "{{inner}}".into());
+    let report = run(
+        &mut state,
+        "bru.getVar('rv'); bru.getEnvVar('e'); bru.getProcessEnv('PE'); \
+         bru.getProcessEnv('HOME'); bru.interpolate('{{x}}'); bru.getVar('rv');",
+    )
+    .unwrap();
+    assert_eq!(report.unresolved, ["rv", "inner", "process.env.PE", "x"]);
+}
+
+#[test]
+fn thrown_errors_keep_their_message_apart_from_the_stack() {
+    let mut state = State::default();
+    let error = run(&mut state, "throw new TypeError('bad');").unwrap_err();
+    assert_eq!(error.message(), "bad");
+    assert!(error.to_string().contains("bad\n"), "{error}");
+}

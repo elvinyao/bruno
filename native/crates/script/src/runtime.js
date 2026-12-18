@@ -56,6 +56,14 @@
   const folder = scopeMap("folder");
   const request = scopeMap("request");
   const scopes = [vars, request, folder, env, collection, globalEnv];
+  // Names a script reads or interpolates but cannot find, as Bruno's
+  // onUnresolved collector receives them.
+  const unresolved = new Set();
+  const miss = name => { if (unresolved.size < 1000) unresolved.add(String(name)); };
+  function read(scope, name) {
+    if (!scope.has(name)) miss(name);
+    return interpolate(scope.get(name));
+  }
 
   function interpolate(value, depth = 0) {
     if (depth > 10) throw new Error("variable interpolation exceeds 10 levels");
@@ -66,7 +74,11 @@
     if (typeof value !== "string") return value;
     return value.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (token, key) => {
       const scope = scopes.find(scope => scope.has(key));
-      return scope ? encode(interpolate(scope.get(key), depth + 1)) : token;
+      if (!scope) {
+        miss(key);
+        return token;
+      }
+      return encode(interpolate(scope.get(key), depth + 1));
     });
   }
 
@@ -84,10 +96,13 @@
 
   const bru = {
     isSafeMode: () => true,
-    getProcessEnv: name => vars.get("process.env." + name),
+    getProcessEnv: name => {
+      if (!vars.has("process.env." + name)) miss("process.env." + name);
+      return vars.get("process.env." + name);
+    },
     interpolate: value => interpolate(value),
-    getFolderVar: name => interpolate(folder.get(name)),
-    getRequestVar: name => interpolate(request.get(name)),
+    getFolderVar: name => read(folder, name),
+    getRequestVar: name => read(request, name),
     getEnvName: () => state.scopes.env_name ?? undefined,
     getGlobalEnvName: () => state.scopes.global_env_name ?? undefined,
     getCollectionName: () => state.scopes.collection_name ?? undefined
@@ -96,7 +111,7 @@
   function writableScope(label, scope) {
     const changes = new Set();
     bru["has" + label] = name => scope.has(name);
-    bru["get" + label] = name => interpolate(scope.get(name));
+    bru["get" + label] = name => read(scope, name);
     bru["getAll" + label + "s"] = () => Object.fromEntries(scope);
     bru["set" + label] = (name, value) => {
       store(scope, name, value);
@@ -281,7 +296,8 @@
       global_env: exportScope(globalEnv), collection: exportScope(collection),
       report: {
         logs, tests, changed_vars: [...changedVars], changed_env: [...changedEnv],
-        changed_global_env: [...changedGlobal], changed_collection: [...changedCollection]
+        changed_global_env: [...changedGlobal], changed_collection: [...changedCollection],
+        unresolved: [...unresolved]
       }
     });
   };

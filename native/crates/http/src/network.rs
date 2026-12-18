@@ -21,6 +21,9 @@ pub struct Network {
     /// First matching rule wins. Only HTTPS destinations use an identity.
     pub certificates: Vec<ClientCertificate>,
     pub http_version: HttpVersion,
+    /// Why [`Proxy::Direct`] was chosen, for Bruno's "Proxy mode: off
+    /// (…)" timeline line: the collection's or the app's proxy is disabled.
+    pub proxy_off_reason: Option<&'static str>,
 }
 
 /// Bruno's HTTP version modes.
@@ -273,6 +276,34 @@ impl Proxy {
             .filter_map(|entry| HostRule::parse(entry, true).ok())
             .collect();
         Ok(Self::Manual(ManualProxy { endpoint, bypass }))
+    }
+
+    /// Bruno's "Proxy mode: …" timeline line. Proxy credentials never
+    /// appear: only the protocol, host and port, as Bruno logs them.
+    pub(crate) fn describe(&self, off_reason: Option<&str>) -> String {
+        let without_credentials = |url: &Url| {
+            let mut shown = format!("{}://{}", url.scheme(), url.host_str().unwrap_or_default());
+            if let Some(port) = url.port_or_known_default() {
+                shown.push_str(&format!(":{port}"));
+            }
+            shown
+        };
+        match self {
+            Proxy::System => "Proxy mode: system".into(),
+            Proxy::Direct => match off_reason {
+                Some(reason) => format!("Proxy mode: off ({reason})"),
+                None => "Proxy mode: off".into(),
+            },
+            Proxy::Manual(manual) => {
+                format!("Proxy mode: on | {}", without_credentials(&manual.endpoint))
+            }
+            Proxy::Pac(source) => {
+                let mut shown = source.clone();
+                let _ = shown.set_username("");
+                let _ = shown.set_password(None);
+                format!("Proxy mode: pac | PAC URL: {shown}")
+            }
+        }
     }
 
     fn apply(&self, builder: ClientBuilder, mtls: Option<&Url>) -> Result<ClientBuilder, Error> {
@@ -590,6 +621,15 @@ impl Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_disabled_proxy_logs_its_reason() {
+        assert_eq!(Proxy::Direct.describe(None), "Proxy mode: off");
+        assert_eq!(
+            Proxy::Direct.describe(Some("App-level proxy is disabled")),
+            "Proxy mode: off (App-level proxy is disabled)"
+        );
+    }
 
     #[test]
     fn rules_match_only_the_host_and_effective_port() {
