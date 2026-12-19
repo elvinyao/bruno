@@ -75,7 +75,7 @@ impl NameForm {
         let mut enter = input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
         if self.touched {
             if let Some(error) = &name_error {
-                ui.colored_label(RED, error);
+                ui.colored_label(red(), error);
             }
         }
         if self.show_filesystem {
@@ -83,7 +83,7 @@ impl NameForm {
             ui.horizontal(|ui| {
                 let kind = if directory { "Folder Name" } else { "File Name" };
                 ui.label(RichText::new(kind).strong());
-                ui.label(RichText::new("(on filesystem)").color(MUTED).size(12.))
+                ui.label(RichText::new("(on filesystem)").color(muted()).size(12.))
                     .on_hover_text(if directory {
                         "You can choose to save the folder as a different name on your file system versus what is displayed in the app."
                     } else {
@@ -111,7 +111,7 @@ impl NameForm {
                     );
                     enter |= input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                     if !suffix.is_empty() {
-                        ui.label(RichText::new(&suffix).color(MUTED));
+                        ui.label(RichText::new(&suffix).color(muted()));
                     }
                 });
             } else {
@@ -120,18 +120,18 @@ impl NameForm {
                 } else {
                     format!("{}{suffix}", self.filename)
                 };
-                ui.label(RichText::new(shown).monospace().color(MUTED));
+                ui.label(RichText::new(shown).monospace().color(muted()));
             }
             if self.touched {
                 if let Some(error) = &file_error {
-                    ui.colored_label(RED, error);
+                    ui.colored_label(red(), error);
                 }
             }
         } else if self.touched {
             // The file name follows the display name, so its error is the
             // name's error until the user shows the file system name.
             if let (None, Some(error)) = (&name_error, &file_error) {
-                ui.colored_label(RED, error);
+                ui.colored_label(red(), error);
             }
         }
         enter
@@ -205,8 +205,8 @@ fn type_label(directory: bool) -> &'static str {
 
 fn primary_button(ui: &mut Ui, label: &str) -> bool {
     ui.add(
-        Button::new(RichText::new(label).color(BG).strong())
-            .fill(ACCENT)
+        Button::new(RichText::new(label).color(bg()).strong())
+            .fill(accent())
             .stroke(Stroke::NONE)
             .corner_radius(4),
     )
@@ -215,8 +215,8 @@ fn primary_button(ui: &mut Ui, label: &str) -> bool {
 
 fn danger_button(ui: &mut Ui, label: &str) -> bool {
     ui.add(
-        Button::new(RichText::new(label).color(BG).strong())
-            .fill(RED)
+        Button::new(RichText::new(label).color(bg()).strong())
+            .fill(red())
             .stroke(Stroke::NONE)
             .corner_radius(4),
     )
@@ -230,7 +230,7 @@ fn title(ui: &mut Ui, text: &str) {
 
 /// The "Options" menu at the bottom left of the name dialogs.
 fn options(ui: &mut Ui, form: &mut NameForm) {
-    let button = ui.add(Button::new(RichText::new("Options ▾").color(ACCENT)).frame(false));
+    let button = ui.add(Button::new(RichText::new("Options ▾").color(accent())).frame(false));
     Popup::menu(&button).show(|ui| {
         let label = if form.show_filesystem {
             "Hide Filesystem Name"
@@ -824,7 +824,7 @@ impl App {
                     }
                     let enter = input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                     if *touched && name.is_empty() {
-                        ui.colored_label(RED, "name is required");
+                        ui.colored_label(red(), "name is required");
                     }
                     let (cancel, rename) = footer(ui, None, "Rename");
                     if cancel {
@@ -856,13 +856,13 @@ impl App {
                         .show(ui, |ui| {
                             ui.label(
                                 RichText::new(format!("{} Name", type_label(*directory)))
-                                    .color(MUTED),
+                                    .color(muted()),
                             );
                             ui.add(Label::new(format!(": {name}")).truncate());
                             ui.end_row();
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new(kind_hint(*directory)).color(MUTED));
-                                ui.label(RichText::new("(on filesystem)").color(MUTED).size(11.));
+                                ui.label(RichText::new(kind_hint(*directory)).color(muted()));
+                                ui.label(RichText::new("(on filesystem)").color(muted()).size(11.));
                             });
                             ui.add(Label::new(format!(": {filename}")).truncate())
                                 .on_hover_text(path.display().to_string());

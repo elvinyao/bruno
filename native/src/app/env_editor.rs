@@ -267,7 +267,7 @@ impl Editor {
                 empty_state(ui, &mut outcome);
             }
             if let Some(error) = &self.error {
-                ui.colored_label(RED, error);
+                ui.colored_label(red(), error);
             }
             return outcome;
         }
@@ -280,8 +280,8 @@ impl Editor {
                 ui.add_space(6.);
                 ui.horizontal(|ui| {
                     let (rect, _) = ui.allocate_exact_size(vec2(18., 18.), Sense::hover());
-                    Icon::AlertTriangle.paint(ui, rect.center(), 15., ACCENT);
-                    ui.label(RichText::new(warning).color(ACCENT));
+                    Icon::AlertTriangle.paint(ui, rect.center(), 15., accent());
+                    ui.label(RichText::new(warning).color(accent()));
                 });
             }
         }
@@ -291,11 +291,11 @@ impl Editor {
         if super::env_table::show(self, ui, &mut outcome) {
             outcome.wrote |= self.save(toasts);
         }
-        if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S)) {
+        if ui.input_mut(|i| crate::prefs::keymap::consume(i, "save")) {
             outcome.wrote |= self.save(toasts);
         }
         if let Some(message) = &self.error {
-            ui.colored_label(RED, message);
+            ui.colored_label(red(), message);
         }
         outcome
     }
@@ -375,7 +375,7 @@ impl Editor {
             });
         });
         if let (Some(error), Some(_)) = (&self.rename_error, &self.renaming) {
-            ui.colored_label(RED, error);
+            ui.colored_label(red(), error);
         }
     }
 
@@ -426,11 +426,11 @@ impl Editor {
         let current = doc.color().map(str::to_owned);
         let (rect, trigger) = ui.allocate_exact_size(vec2(20., 20.), Sense::click());
         if trigger.hovered() {
-            ui.painter().rect_filled(rect, 4, EDGE);
+            ui.painter().rect_filled(rect, 4, edge());
         }
         match env_color(current.as_deref()) {
             Some(color) => color_dot(ui, rect.center(), 8., Some(color)),
-            None => paint_glyph(ui, Glyph::Brush, rect.center(), 14., MUTED),
+            None => paint_glyph(ui, Glyph::Brush, rect.center(), 14., muted()),
         }
         trigger.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Change color"));
         let trigger = trigger.on_hover_text("Change color");
@@ -443,20 +443,20 @@ impl Editor {
                 ui.horizontal(|ui| {
                     let (r, ban) = ui.allocate_exact_size(vec2(20., 20.), Sense::click());
                     let size = if ban.hovered() { 20. } else { 18. };
-                    paint_glyph(ui, Glyph::Ban, r.center(), size, INK);
+                    paint_glyph(ui, Glyph::Ban, r.center(), size, ink());
                     if ban.on_hover_text("No color").clicked() {
                         choice = Some(None);
                     }
                     for preset in envmodel::PRESET_COLORS {
                         let (r, swatch) = ui.allocate_exact_size(vec2(20., 20.), Sense::click());
                         let r = if swatch.hovered() { r.expand(1.) } else { r };
-                        let color = env_color(Some(preset)).unwrap_or(MUTED);
+                        let color = env_color(Some(preset)).unwrap_or(muted());
                         ui.painter().rect_filled(r, 4, color);
                         if current.as_deref() == Some(preset) {
                             ui.painter().rect_stroke(
                                 r,
                                 4,
-                                Stroke::new(2_f32, INK),
+                                Stroke::new(2_f32, ink()),
                                 StrokeKind::Inside,
                             );
                         }
@@ -467,7 +467,7 @@ impl Editor {
                 });
                 ui.horizontal(|ui| {
                     let (r, dot) = ui.allocate_exact_size(vec2(20., 20.), Sense::click());
-                    let color = env_color(Some(&custom.0)).unwrap_or(MUTED);
+                    let color = env_color(Some(&custom.0)).unwrap_or(muted());
                     ui.painter().circle_filled(r.center(), 10., color);
                     if dot.on_hover_text("Custom color").clicked() {
                         choice = Some(Some(custom.0.clone()));
@@ -582,7 +582,7 @@ impl Editor {
                         Align2::LEFT_TOP,
                         counts[i].to_string(),
                         bold(10.),
-                        if dirty[i] { ACCENT } else { MUTED },
+                        if dirty[i] { accent() } else { muted() },
                     );
                     ui.add_space(text.width());
                 }
@@ -612,7 +612,7 @@ impl Editor {
                         self.search_open = false;
                     }
                     let (r, _) = ui.allocate_exact_size(vec2(16., 20.), Sense::hover());
-                    Icon::Search.paint(ui, r.center(), 14., MUTED);
+                    Icon::Search.paint(ui, r.center(), 14., muted());
                 } else if Icon::Search.button(ui, "Search").clicked() {
                     self.search_open = true;
                     self.search_focus = true;
@@ -639,7 +639,7 @@ fn empty_state(ui: &mut Ui, outcome: &mut Outcome) {
     ui.add_space(48.);
     ui.vertical_centered(|ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(48., 48.), Sense::hover());
-        paint_glyph(ui, Glyph::Database, rect.center(), 40., MUTED);
+        paint_glyph(ui, Glyph::Database, rect.center(), 40., muted());
         ui.add_space(8.);
         ui.label(RichText::new("No Environments").font(bold(15.)));
         ui.add_space(8.);
@@ -668,25 +668,25 @@ fn pill(ui: &mut Ui, name: &str) -> Response {
     let text = ui.painter().layout_no_wrap(
         format!("Inherits from: {name}"),
         FontId::proportional(12.),
-        INK,
+        ink(),
     );
     let width = text.size().x.min(220.) + 44.;
     let (rect, response) = ui.allocate_exact_size(vec2(width, 24.), Sense::click());
     ui.painter()
-        .rect_filled(rect, 12, if response.hovered() { EDGE } else { LIFT });
+        .rect_filled(rect, 12, if response.hovered() { edge() } else { lift() });
     paint_glyph(
         ui,
         Glyph::Tree,
         rect.left_center() + vec2(13., 0.),
         13.,
-        MUTED,
+        muted(),
     );
     ui.painter_at(rect.shrink2(vec2(18., 0.))).galley(
         rect.left_center() + vec2(24., -text.size().y / 2.),
         text,
-        INK,
+        ink(),
     );
-    Icon::ChevronDown.paint(ui, rect.right_center() - vec2(11., 0.), 11., MUTED);
+    Icon::ChevronDown.paint(ui, rect.right_center() - vec2(11., 0.), 11., muted());
     response
         .widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, true, "Inherit variables from"));
     response
@@ -701,7 +701,7 @@ fn color_range(ui: &mut Ui, custom: &mut (String, u8)) -> Option<String> {
     let stops = envmodel::COLOR_RANGE.len();
     for (i, stop) in envmodel::COLOR_RANGE.iter().enumerate() {
         let x = bar.left() + bar.width() * i as f32 / (stops - 1) as f32;
-        let color = env_color(Some(stop)).unwrap_or(MUTED);
+        let color = env_color(Some(stop)).unwrap_or(muted());
         mesh.colored_vertex(pos2(x, bar.top()), color);
         mesh.colored_vertex(pos2(x, bar.bottom()), color);
         if i > 0 {
@@ -723,9 +723,9 @@ fn color_range(ui: &mut Ui, custom: &mut (String, u8)) -> Option<String> {
     let knob = pos2(x, bar.center().y);
     ui.painter().circle_filled(knob, 7., Color32::WHITE);
     ui.painter()
-        .circle_stroke(knob, 7., Stroke::new(1.5_f32, INK));
+        .circle_stroke(knob, 7., Stroke::new(1.5_f32, ink()));
     ui.painter()
-        .circle_filled(knob, 4., env_color(Some(&custom.0)).unwrap_or(MUTED));
+        .circle_filled(knob, 4., env_color(Some(&custom.0)).unwrap_or(muted()));
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Slider, true, "Custom color"));
     (response.drag_stopped() || response.clicked()).then(|| custom.0.clone())
 }

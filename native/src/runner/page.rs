@@ -16,17 +16,14 @@ use crate::{
 use eframe::egui::*;
 use tokio::runtime::Runtime;
 
-const GQL: Color32 = Color32::from_rgb(214, 51, 132);
-const SOCKET: Color32 = Color32::from_rgb(13, 148, 136);
-const GRPC: Color32 = Color32::from_rgb(124, 58, 237);
 /// A run configuration row.
 const ROW: f32 = 32.;
 
 fn badge_color(item: &Item) -> Color32 {
     match item.kind {
-        Kind::Graphql => GQL,
-        Kind::WebSocket => SOCKET,
-        Kind::Grpc => GRPC,
+        Kind::Graphql => palette().gql,
+        Kind::WebSocket => palette().ws,
+        Kind::Grpc => palette().grpc,
         Kind::Http => method_color(&item.method),
     }
 }
@@ -71,7 +68,7 @@ fn split<T>(
         ui.add_space(16.);
         let x = ui.cursor().left();
         ui.painter()
-            .vline(x, ui.max_rect().y_range(), Stroke::new(1_f32, EDGE));
+            .vline(x, ui.max_rect().y_range(), Stroke::new(1_f32, edge()));
         ui.add_space(17.);
         let rest = ui.available_width();
         ui.allocate_ui_with_layout(vec2(rest, height), Layout::top_down(Align::Min), |ui| {
@@ -85,11 +82,11 @@ fn split<T>(
 /// A circled mark: a check, a cross, or a slash for a skipped request.
 fn paint_status(ui: &Ui, center: Pos2, size: f32, verdict: &Verdict) {
     let (glyph, color) = if verdict.passed() {
-        (Glyph::CircleCheck, GREEN)
+        (Glyph::CircleCheck, green())
     } else if verdict.failed() {
-        (Glyph::CircleX, RED)
+        (Glyph::CircleX, red())
     } else if verdict.skipped() {
-        (Glyph::Ban, MUTED)
+        (Glyph::Ban, muted())
     } else {
         return;
     };
@@ -165,7 +162,7 @@ impl Runner {
                 ui.add_space(8.);
                 ui.horizontal(|ui| {
                     let (rect, _) = ui.allocate_exact_size(vec2(22., 22.), Sense::hover());
-                    Icon::Run.paint(ui, rect.center(), 18., INK);
+                    Icon::Run.paint(ui, rect.center(), 18., ink());
                     ui.label(RichText::new("Runner").font(bold(16.)));
                 });
                 let total = self.items.len();
@@ -179,18 +176,18 @@ impl Runner {
                         " requests in this collection."
                     });
                     if loading {
-                        ui.label(RichText::new("  (Loading...)").color(MUTED));
+                        ui.label(RichText::new("  (Loading...)").color(muted()));
                     }
                 });
                 if loading {
-                    ui.colored_label(RED, "Requests in this collection are still loading.");
+                    ui.colored_label(red(), "Requests in this collection are still loading.");
                 }
                 ui.add_space(18.);
                 ui.label(RichText::new("Timings").font(bold(13.)));
                 ui.label(
                     RichText::new("Delay between requests (ms)")
                         .size(12.)
-                        .color(MUTED),
+                        .color(muted()),
                 );
                 delay_input(ui, &mut self.config.delay, ui.available_width().min(360.));
                 ui.add_space(18.);
@@ -211,7 +208,7 @@ impl Runner {
                     if ui
                         .add_enabled(
                             count > 0 && !loading,
-                            filled(RichText::new(label).color(BG), ACCENT),
+                            filled(RichText::new(label).color(on_accent()), accent()),
                         )
                         .clicked()
                     {
@@ -240,7 +237,7 @@ impl Runner {
                     self.config.selected.len()
                 ))
                 .size(12.)
-                .color(MUTED),
+                .color(muted()),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui
@@ -261,18 +258,20 @@ impl Runner {
         ui.painter().hline(
             rule_rect.x_range(),
             rule_rect.top(),
-            Stroke::new(1_f32, EDGE),
+            Stroke::new(1_f32, edge()),
         );
         ui.add_space(4.);
         if loading && self.items.is_empty() {
             ui.add_space(16.);
-            ui.vertical_centered(|ui| ui.label(RichText::new("Loading requests...").color(MUTED)));
+            ui.vertical_centered(|ui| {
+                ui.label(RichText::new("Loading requests...").color(muted()))
+            });
             return;
         }
         if self.items.is_empty() {
             ui.add_space(16.);
             ui.vertical_centered(|ui| {
-                ui.label(RichText::new("No requests found in this collection").color(MUTED))
+                ui.label(RichText::new("No requests found in this collection").color(muted()))
             });
             return;
         }
@@ -313,9 +312,9 @@ impl Runner {
         let fade = |c: Color32| if disabled { c.gamma_multiply(0.4) } else { c };
         let dragged = self.dragging.as_ref() == Some(&item.path);
         if dragged {
-            ui.painter().rect_filled(rect, 4, LIFT);
+            ui.painter().rect_filled(rect, 4, lift());
         } else if response.hovered() && !disabled && self.dragging.is_none() {
-            ui.painter().rect_filled(rect, 4, RAIL);
+            ui.painter().rect_filled(rect, 4, rail());
         }
         let painter = ui.painter();
         paint_glyph(
@@ -323,40 +322,44 @@ impl Runner {
             Glyph::Grip,
             pos2(rect.left() + 12., rect.center().y),
             20.,
-            fade(MUTED),
+            fade(muted()),
         );
         let check =
             Rect::from_center_size(pos2(rect.left() + 34., rect.center().y), vec2(15., 15.));
         if selected {
-            painter.rect_filled(check, 3, ACCENT);
-            Icon::Check.paint(ui, check.center(), 11., BG);
+            painter.rect_filled(check, 3, accent());
+            Icon::Check.paint(ui, check.center(), 11., on_accent());
         } else {
             painter.rect_stroke(
                 check,
                 3,
-                Stroke::new(1_f32, fade(Color32::from_gray(190))),
+                Stroke::new(1_f32, fade(palette().edge_strong)),
                 StrokeKind::Inside,
             );
         }
         let badge = painter.layout_no_wrap(item.badge(), bold(11.), fade(badge_color(item)));
         let mut x = rect.left() + 52.;
-        painter.galley(pos2(x, rect.center().y - badge.size().y / 2.), badge, INK);
+        painter.galley(pos2(x, rect.center().y - badge.size().y / 2.), badge, ink());
         x += 44.;
-        let name = painter.layout_no_wrap(item.name.clone(), FontId::proportional(13.), fade(INK));
+        let name =
+            painter.layout_no_wrap(item.name.clone(), FontId::proportional(13.), fade(ink()));
         let name_width = name.size().x;
         let clip = Rect::from_min_max(pos2(x, rect.top()), pos2(rect.right() - 8., rect.bottom()));
         painter.with_clip_rect(clip).galley(
             pos2(x, rect.center().y - name.size().y / 2.),
             name,
-            INK,
+            ink(),
         );
         if !item.folder.is_empty() {
-            let folder =
-                painter.layout_no_wrap(item.folder.clone(), FontId::proportional(12.), fade(MUTED));
+            let folder = painter.layout_no_wrap(
+                item.folder.clone(),
+                FontId::proportional(12.),
+                fade(muted()),
+            );
             painter.with_clip_rect(clip).galley(
                 pos2(x + name_width + 8., rect.center().y - folder.size().y / 2.),
                 folder,
-                MUTED,
+                muted(),
             );
         }
         let label = format!("{} {}", item.badge(), item.name);
@@ -395,7 +398,7 @@ impl Runner {
             if self.items[ordered[index]].path != dragged {
                 let y = if below { rect.bottom() } else { rect.top() };
                 ui.painter()
-                    .hline(rect.x_range(), y, Stroke::new(2_f32, ACCENT));
+                    .hline(rect.x_range(), y, Stroke::new(2_f32, accent()));
             }
             if released {
                 self.config.drop_at(&dragged, index, below);
@@ -420,15 +423,17 @@ impl Runner {
                 ui.spacing_mut().item_spacing.x = 8.;
                 if running {
                     let cancel = ui.add(filled(
-                        RichText::new("     Cancel Execution").size(12.).color(BG),
-                        RED,
+                        RichText::new("     Cancel Execution")
+                            .size(12.)
+                            .color(on_accent()),
+                        red(),
                     ));
                     paint_glyph(
                         ui,
                         Glyph::Stop,
                         cancel.rect.left_center() + vec2(15., 0.),
                         10.,
-                        BG,
+                        bg(),
                     );
                     if cancel.clicked() {
                         act = Some(Act::Cancel);
@@ -444,7 +449,7 @@ impl Runner {
                         Button::new(RichText::new("     Run Again").size(12.))
                             .min_size(vec2(0., 30.)),
                     );
-                    Icon::Refresh.paint(ui, again.rect.left_center() + vec2(15., 0.), 13., INK);
+                    Icon::Refresh.paint(ui, again.rect.left_center() + vec2(15., 0.), 13., ink());
                     if again.clicked() {
                         act = Some(Act::RunAgain);
                     }
@@ -470,12 +475,12 @@ impl Runner {
                         ui.label(
                             RichText::new(tags.include.join(", "))
                                 .size(11.)
-                                .color(GREEN),
+                                .color(green()),
                         );
                         ui.label(
                             RichText::new(tags.exclude.join(", "))
                                 .size(11.)
-                                .color(MUTED),
+                                .color(muted()),
                         );
                     });
                 }
@@ -532,7 +537,7 @@ fn filter_bar(ui: &mut Ui, active: &mut Filter, counts: [usize; 4], narrow: bool
                 let tick = if filter == *active { "✓" } else { " " };
                 let item = Button::new(format!("{tick}   {}", filter.label()))
                     .frame(false)
-                    .right_text(RichText::new(count.to_string()).color(MUTED))
+                    .right_text(RichText::new(count.to_string()).color(muted()))
                     .min_size(vec2(ui.available_width(), 24.));
                 if ui.add(item).clicked() {
                     *active = filter;
@@ -542,11 +547,11 @@ fn filter_bar(ui: &mut Ui, active: &mut Filter, counts: [usize; 4], narrow: bool
         });
         return;
     }
-    ui.label(RichText::new("Filter by:").size(12.).color(MUTED));
+    ui.label(RichText::new("Filter by:").size(12.).color(muted()));
     ui.add_space(2.);
     let frame = Frame::new()
-        .fill(RAIL)
-        .stroke(Stroke::new(1_f32, EDGE))
+        .fill(rail())
+        .stroke(Stroke::new(1_f32, edge()))
         .corner_radius(7)
         .inner_margin(Margin::same(2));
     frame.show(ui, |ui| {
@@ -556,33 +561,38 @@ fn filter_bar(ui: &mut Ui, active: &mut Filter, counts: [usize; 4], narrow: bool
             let text = ui.painter().layout_no_wrap(
                 filter.label().into(),
                 FontId::proportional(12.),
-                if selected { INK } else { MUTED },
+                if selected { ink() } else { muted() },
             );
             let number = ui
                 .painter()
-                .layout_no_wrap(count.to_string(), bold(10.), MUTED);
+                .layout_no_wrap(count.to_string(), bold(10.), muted());
             let size = vec2(text.size().x + number.size().x + 28., 24.);
             let (rect, response) = ui.allocate_exact_size(size, Sense::click());
             if selected {
-                ui.painter()
-                    .rect(rect, 5, BG, Stroke::new(1_f32, EDGE), StrokeKind::Inside);
+                ui.painter().rect(
+                    rect,
+                    5,
+                    bg(),
+                    Stroke::new(1_f32, edge()),
+                    StrokeKind::Inside,
+                );
             } else if response.hovered() {
-                ui.painter().rect_filled(rect, 5, LIFT);
+                ui.painter().rect_filled(rect, 5, lift());
             }
             let y = rect.center().y;
             let text_width = text.size().x;
             ui.painter()
-                .galley(pos2(rect.left() + 10., y - text.size().y / 2.), text, INK);
+                .galley(pos2(rect.left() + 10., y - text.size().y / 2.), text, ink());
             let pill = Rect::from_min_size(
                 pos2(rect.left() + 14. + text_width, y - 8.),
                 vec2(number.size().x + 8., 16.),
             );
             ui.painter()
-                .rect_filled(pill, 8, if selected { LIFT } else { EDGE });
+                .rect_filled(pill, 8, if selected { lift() } else { edge() });
             ui.painter().galley(
                 pos2(pill.left() + 4., y - number.size().y / 2.),
                 number,
-                MUTED,
+                muted(),
             );
             let label = format!("{} {count}", filter.label());
             response.widget_info(|| {
@@ -605,28 +615,28 @@ fn result_row(ui: &mut Ui, entry: &Entry, tags: &plan::Tags, filter: Filter) -> 
         let (rect, _) = ui.allocate_exact_size(vec2(20., 20.), Sense::hover());
         paint_status(ui, rect.center(), 18., verdict);
         let color = if verdict.skipped() {
-            MUTED
+            muted()
         } else if verdict.failed() {
-            RED
+            red()
         } else {
-            INK
+            ink()
         };
         ui.label(RichText::new(entry.item.display_name()).color(color));
         match &verdict.status {
             _ if verdict.pending() => {
-                ui.add(Spinner::new().size(13.).color(MUTED));
+                ui.add(Spinner::new().size(13.).color(muted()));
             }
             Status::Completed => {
                 let text = entry.reply.as_ref().map_or_else(String::new, |reply| {
                     status_link(reply.status, reply.reason.as_deref())
                 });
-                open = link(ui, &text, BLUE).clicked();
+                open = link(ui, &text, blue()).clicked();
             }
             Status::Skipped(text) => {
-                open = link(ui, &format!("skipped - {text}"), BLUE).clicked();
+                open = link(ui, &format!("skipped - {text}"), blue()).clicked();
             }
             Status::Error(_) | Status::Queued | Status::Running => {
-                open = link(ui, "(request failed)", RED).clicked();
+                open = link(ui, "(request failed)", red()).clicked();
             }
         }
     });
@@ -642,14 +652,14 @@ fn result_row(ui: &mut Ui, entry: &Entry, tags: &plan::Tags, filter: Filter) -> 
             ui.label(
                 RichText::new(format!("Tags: {}", matched.join(", ")))
                     .size(11.)
-                    .color(MUTED),
+                    .color(muted()),
             );
         });
     }
     if let Status::Error(error) = &verdict.status {
         indent(ui, 26., &mut |ui| {
             ui.add(
-                Label::new(RichText::new(error).size(11.).color(RED))
+                Label::new(RichText::new(error).size(11.).color(red()))
                     .wrap()
                     .selectable(true),
             );
@@ -667,9 +677,9 @@ fn result_row(ui: &mut Ui, entry: &Entry, tags: &plan::Tags, filter: Filter) -> 
                 ui.horizontal(|ui| {
                     let (rect, _) = ui.allocate_exact_size(vec2(16., 18.), Sense::hover());
                     let (icon, color) = if row.passed {
-                        (Icon::Check, GREEN)
+                        (Icon::Check, green())
                     } else {
-                        (Icon::X, RED)
+                        (Icon::X, red())
                     };
                     icon.paint(ui, rect.center(), 14., color);
                     ui.add(Label::new(RichText::new(&row.name).color(color)).wrap());
@@ -678,7 +688,7 @@ fn result_row(ui: &mut Ui, entry: &Entry, tags: &plan::Tags, filter: Filter) -> 
                     ui.horizontal(|ui| {
                         ui.add_space(22.);
                         ui.add(
-                            Label::new(RichText::new(error).size(11.).color(MUTED))
+                            Label::new(RichText::new(error).size(11.).color(muted()))
                                 .wrap()
                                 .selectable(true),
                         );
@@ -727,7 +737,7 @@ fn details(ui: &mut Ui, entry: &Entry, viewer: &mut crate::response::Viewer) -> 
         }
         _ => {
             ui.add_space(40.);
-            ui.vertical_centered(|ui| ui.add(Spinner::new().size(20.).color(MUTED)));
+            ui.vertical_centered(|ui| ui.add(Spinner::new().size(20.).color(muted())));
         }
     }
     close
@@ -748,7 +758,7 @@ fn skipped(ui: &mut Ui) {
             },
         );
         ui.add_space(14.);
-        ui.label(RichText::new("Request skipped").size(20.).color(MUTED));
+        ui.label(RichText::new("Request skipped").size(20.).color(muted()));
     });
 }
 
@@ -756,14 +766,8 @@ fn placeholder(ui: &mut Ui) {
     ui.add_space((ui.available_height() * 0.3).min(180.));
     ui.vertical_centered(|ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(64., 64.), Sense::hover());
-        paint_glyph(
-            ui,
-            Glyph::External,
-            rect.center(),
-            56.,
-            Color32::from_gray(170),
-        );
+        paint_glyph(ui, Glyph::External, rect.center(), 56., palette().faint);
         ui.add_space(14.);
-        ui.label(RichText::new("Click on the status code to view the response").color(MUTED));
+        ui.label(RichText::new("Click on the status code to view the response").color(muted()));
     });
 }

@@ -16,10 +16,11 @@ fn toggle(ui: &mut Ui, on: &mut bool, label: &str, description: &str) -> bool {
         }
         response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, *on, label));
         let how = ui.ctx().animate_bool(response.id, *on);
-        let track = if *on { ACCENT } else { Color32::from_gray(205) };
+        let track = if *on { accent() } else { palette().edge_strong };
         ui.painter().rect_filled(rect, 9, track);
         let x = lerp(rect.left() + 9.0..=rect.right() - 9., how);
-        ui.painter().circle_filled(pos2(x, rect.center().y), 7., BG);
+        ui.painter()
+            .circle_filled(pos2(x, rect.center().y), 7., on_accent());
         ui.add_space(4.);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.;
@@ -32,7 +33,7 @@ fn toggle(ui: &mut Ui, on: &mut bool, label: &str, description: &str) -> bool {
                 *on = !*on;
                 changed = true;
             }
-            ui.label(RichText::new(description).size(12.).color(MUTED));
+            ui.label(RichText::new(description).size(12.).color(muted()));
         });
     });
     changed
@@ -42,7 +43,7 @@ fn field_label(ui: &mut Ui, label: &str, description: &str) {
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 2.;
         ui.label(RichText::new(label).font(bold(13.)));
-        ui.label(RichText::new(description).size(12.).color(MUTED));
+        ui.label(RichText::new(description).size(12.).color(muted()));
     });
 }
 
@@ -159,7 +160,7 @@ pub(crate) fn tag_list(
     }
     ui.data_mut(|d| d.insert_temp(hover_id, over));
     if !error.is_empty() {
-        ui.label(RichText::new(&error).size(12.).color(RED));
+        ui.label(RichText::new(&error).size(12.).color(red()));
     }
     let mut remove = None;
     if !own.is_empty() {
@@ -191,7 +192,7 @@ pub(crate) fn tag_list(
                     inherited_tags.len()
                 ))
                 .size(12.)
-                .color(MUTED),
+                .color(muted()),
             )
             .sense(Sense::click())
             .selectable(false),
@@ -220,16 +221,16 @@ pub(crate) fn tag_list(
 fn chip(ui: &mut Ui, tag: &str, folder: Option<&str>, index: Option<usize>) -> bool {
     let galley = ui
         .painter()
-        .layout_no_wrap(tag.into(), FontId::proportional(12.), INK);
+        .layout_no_wrap(tag.into(), FontId::proportional(12.), ink());
     let lead = if folder.is_some() { 18. } else { 8. };
     let trail = if index.is_some() { 22. } else { 8. };
     let size = vec2(lead + galley.size().x.min(220.) + trail, 22.);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    ui.painter().rect_filled(rect, 11, LIFT);
+    ui.painter().rect_filled(rect, 11, lift());
     ui.painter()
-        .rect_stroke(rect, 11, Stroke::new(1_f32, EDGE), StrokeKind::Inside);
+        .rect_stroke(rect, 11, Stroke::new(1_f32, edge()), StrokeKind::Inside);
     if folder.is_some() {
-        Icon::Folder.paint(ui, rect.left_center() + vec2(11., 0.), 12., MUTED);
+        Icon::Folder.paint(ui, rect.left_center() + vec2(11., 0.), 12., muted());
     }
     let text_rect = Rect::from_min_size(
         rect.left_top() + vec2(lead, (22. - galley.size().y) / 2.),
@@ -237,7 +238,7 @@ fn chip(ui: &mut Ui, tag: &str, folder: Option<&str>, index: Option<usize>) -> b
     );
     ui.painter()
         .with_clip_rect(text_rect)
-        .galley(text_rect.min, galley, INK);
+        .galley(text_rect.min, galley, ink());
     let mut removed = false;
     if let Some(index) = index {
         let x = Rect::from_center_size(rect.right_center() - vec2(12., 0.), vec2(16., 16.));
@@ -246,7 +247,7 @@ fn chip(ui: &mut Ui, tag: &str, folder: Option<&str>, index: Option<usize>) -> b
             ui,
             x.center(),
             12.,
-            if remove.hovered() { RED } else { MUTED },
+            if remove.hovered() { red() } else { muted() },
         );
         remove.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Remove tag"));
         removed = remove.on_hover_text("Remove tag").clicked();
@@ -262,7 +263,7 @@ pub(super) fn panel(ui: &mut Ui, req: &mut Request, context: &Context) -> bool {
     ui.label(
         RichText::new("Configure request settings for this item.")
             .size(12.)
-            .color(MUTED),
+            .color(muted()),
     );
     ui.add_space(12.);
     ui.spacing_mut().item_spacing.y = 8.;
@@ -312,12 +313,12 @@ pub(super) fn panel(ui: &mut Ui, req: &mut Request, context: &Context) -> bool {
             "Set maximum time to wait before aborting the request",
         );
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let inherited = crate::engine::INHERITED_TIMEOUT_MS;
+            let inherited = crate::network::inherited_timeout_ms();
             match settings.timeout_ms {
                 None => {
-                    info_tip(ui, "Inherited from Preferences");
+                    inherited_from_preferences(ui);
                     if ui
-                        .link(RichText::new("Override").size(12.).color(BLUE))
+                        .link(RichText::new("Override").size(12.).color(blue()))
                         .on_hover_text(format!(
                             "Override the Preferences timeout ({inherited} ms) for this request"
                         ))
@@ -331,7 +332,7 @@ pub(super) fn panel(ui: &mut Ui, req: &mut Request, context: &Context) -> bool {
                 }
                 Some(mut ms) => {
                     if ui
-                        .link(RichText::new("Inherit").size(12.).color(BLUE))
+                        .link(RichText::new("Inherit").size(12.).color(blue()))
                         .on_hover_text(format!("Inherit from Preferences ({inherited} ms)"))
                         .clicked()
                     {
@@ -346,4 +347,95 @@ pub(super) fn panel(ui: &mut Ui, req: &mut Request, context: &Context) -> bool {
         });
     });
     changed
+}
+
+/// Bruno's "Inherited from Preferences" source note: the info icon shows
+/// it on hover (and on click, to stay open), and "Preferences" opens
+/// Preferences > General, where the default timeout is set.
+fn inherited_from_preferences(ui: &mut Ui) {
+    let note = |ui: &mut Ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.;
+            ui.label(RichText::new("Inherited from").size(12.));
+            if ui
+                .link(RichText::new("Preferences").size(12.).color(blue()))
+                .on_hover_text("Open Preferences, where the default request timeout is set")
+                .clicked()
+            {
+                crate::prefs::request_open(ui.ctx(), crate::prefs::Tab::General);
+                ui.close();
+            }
+        });
+    };
+    let icon = crate::theme::info_icon(ui, Sense::click());
+    let popup = Popup::menu(&icon).show(note);
+    if popup.is_none() {
+        icon.on_hover_ui(note);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::egui::Context;
+
+    fn run(ctx: &Context, events: Vec<Event>) -> FullOutput {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600., 400.))),
+            events,
+            ..Default::default()
+        };
+        ctx.run(input, |ctx| {
+            CentralPanel::default().show(ctx, inherited_from_preferences);
+        })
+    }
+
+    fn text_at(out: &FullOutput, label: &str) -> Option<Pos2> {
+        fn walk(shape: &Shape, label: &str, found: &mut Option<Pos2>) {
+            match shape {
+                Shape::Text(t) if t.galley.text() == label => {
+                    *found = Some(t.galley.rect.translate(t.pos.to_vec2()).center());
+                }
+                Shape::Vec(v) => v.iter().for_each(|s| walk(s, label, found)),
+                _ => {}
+            }
+        }
+        let mut found = None;
+        for clipped in &out.shapes {
+            walk(&clipped.shape, label, &mut found);
+        }
+        found
+    }
+
+    fn click(ctx: &Context, pos: Pos2) -> FullOutput {
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        run(ctx, vec![Event::PointerMoved(pos)]);
+        run(ctx, vec![button(true)]);
+        run(ctx, vec![button(false)]);
+        run(ctx, Vec::new())
+    }
+
+    #[test]
+    fn the_inherited_source_link_opens_general_preferences() {
+        let ctx = Context::default();
+        crate::theme::install(&ctx);
+        run(&ctx, Vec::new());
+        let icon = text_at(&run(&ctx, Vec::new()), "i").expect("the info icon");
+        let shown = click(&ctx, icon);
+        assert!(text_at(&shown, "Inherited from").is_some());
+        let link = text_at(&shown, "Preferences").expect("the source link");
+        assert_eq!(crate::prefs::take_open_request(&ctx), None);
+        click(&ctx, link);
+        assert_eq!(
+            crate::prefs::take_open_request(&ctx),
+            Some(crate::prefs::Tab::General)
+        );
+        // Asked once.
+        assert_eq!(crate::prefs::take_open_request(&ctx), None);
+    }
 }

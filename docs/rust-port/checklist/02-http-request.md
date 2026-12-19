@@ -31,14 +31,14 @@ JS 来源路径相对于 `packages/bruno-app/src/components/`（`ui/`、`provide
 | RQ-025 | 快捷键 Ctrl/Cmd+W 关闭标签 | providers/Hotkeys/keyMappings.js `closeTab` | 关闭当前标签 | 已有 | src/app.rs `shortcuts()` |
 | RQ-026 | 快捷键 Ctrl/Cmd+Shift+W 关闭全部 | keyMappings.js `closeAllTabs` | 关闭所有标签 | 已有 | B1： |
 | RQ-027 | 快捷键 Ctrl/Cmd+S 保存 | keyMappings.js `save` | 保存当前请求（未命名则弹保存） | 已有 | app.rs `shortcuts()`；未命名请求用系统保存对话框 |
-| RQ-028 | 快捷键 Ctrl/Cmd+Shift+S 保存全部标签 | keyMappings.js `saveAllTabs` | 保存所有未保存标签 | 缺失 | — |
+| RQ-028 | 快捷键 Ctrl/Cmd+Shift+S 保存全部标签 | keyMappings.js `saveAllTabs` | 保存所有未保存标签 | 已有 | B9：Save All Tabs |
 | RQ-029 | 快捷键 Ctrl/Cmd+Shift+T 重新打开最近关闭标签 | keyMappings.js `reopenLastClosedTab` | 恢复最近关闭的标签 | 已有 | B1： |
-| RQ-030 | 快捷键 Ctrl/Cmd+1…8 / Ctrl/Cmd+9 切换到第 N / 最后一个标签 | keyMappings.js `switchToTab*`/`switchToLastTab` | 按位置切换 | 缺失 | — |
-| RQ-031 | 快捷键 Ctrl/Cmd+Shift+[ / ] 上/下一个标签 | keyMappings.js `switchToPreviousTab/NextTab` | 循环切换 | 缺失 | — |
-| RQ-032 | 快捷键 Ctrl/Cmd+[ / ] 左/右移动标签 | keyMappings.js `moveTabLeft/Right` | 调整标签顺序 | 缺失 | — |
+| RQ-030 | 快捷键 Ctrl/Cmd+1…8 / Ctrl/Cmd+9 切换到第 N / 最后一个标签 | keyMappings.js `switchToTab*`/`switchToLastTab` | 按位置切换 | 已有 | B9：按位置切换 / 最后一个 |
+| RQ-031 | 快捷键 Ctrl/Cmd+Shift+[ / ] 上/下一个标签 | keyMappings.js `switchToPreviousTab/NextTab` | 循环切换 | 已有 | B9：上/下一个标签（循环） |
+| RQ-032 | 快捷键 Ctrl/Cmd+[ / ] 左/右移动标签 | keyMappings.js `moveTabLeft/Right` | 调整标签顺序 | 已有 | B9：左/右移动标签 |
 | RQ-033 | 快捷键 Ctrl/Cmd+Enter 发送请求 | keyMappings.js `sendRequest` | 发送当前请求（运行中再次触发=重发） | 已有 | app.rs `shortcuts()` |
 | RQ-034 | 快捷键 Ctrl/Cmd+N 新建请求 | keyMappings.js `newRequest` | 打开 New Request 弹窗 | 部分 | app.rs 直接新建 Untitled 标签，无弹窗 |
-| RQ-035 | 快捷键 Ctrl/Cmd+J 切换请求/响应布局方向 | keyMappings.js `changeLayout` | 横向/纵向切换 | 缺失 | 仅工具栏按钮（见 RQ-037） |
+| RQ-035 | 快捷键 Ctrl/Cmd+J 切换请求/响应布局方向 | keyMappings.js `changeLayout` | 横向/纵向切换 | 已有 | B9：Cmd/Ctrl+J（B3）改由键位表驱动 |
 | RQ-036 | 请求/响应分割条（拖动调整，双击复位） | RequestTabPanel/index.js `handleDragbarMouseDown` | 拖动改变比例，双击恢复默认 | 部分 | app.rs `SidePanel/TopBottomPanel::resizable`；无双击复位 |
 | RQ-037 | 请求/响应布局：左右 / 上下 | RequestTabPanel/index.js `isVerticalLayout` | 切换布局方向（偏好持久化） | 部分 | chrome.rs 工具栏 `Side by side` / `Stack request and response`；宽度<730 自动上下；不持久化 |
 | RQ-038 | 面板折叠指示器（拖到阈值折叠，点击展开） | RequestTabPanel/CollapsedPanelIndicator | "Click to expand {label} pane, or drag to resize" | 缺失 | — |
@@ -145,7 +145,7 @@ JS 来源路径相对于 `packages/bruno-app/src/components/`（`ui/`、`provide
 | RQ-139 | Settings `Forward Authorization on Redirect`（跨源时也发送 Authorization/Proxy-Authorization） | RequestPane/Settings | 重定向转发认证头 | 已有 | B2：开关 "Forward Authorization on Redirect"（默认开）；同源始终保留，跨源关闭时去掉 Authorization/Proxy-Authorization（crates/http `follow()`） |
 | RQ-140 | Settings `Enable App` 开关 | RequestPane/Settings | 显示 App 标签与 App 视图 | 缺失 | — |
 | RQ-141 | Settings `Max Redirects` 输入 | RequestPane/Settings + SettingsInput | 最大重定向次数 | 已有 | B2：数字输入 "Max Redirects" + 说明（与 JS 一样不随跟随开关禁用） |
-| RQ-142 | Settings `Timeout (ms)`（可继承集合值，InheritableSettingsInput） | RequestPane/Settings + InheritableSettingsInput | 超时，留空继承 | 已有 | B2：`timeout: inherit` 读写；继承时禁用输入并以继承值为占位、`Override`/`Inherit` 链接；Native 无 Preferences 超时，继承值为 0 |
+| RQ-142 | Settings `Timeout (ms)`（可继承集合值，InheritableSettingsInput） | RequestPane/Settings + InheritableSettingsInput | 超时，留空继承 | 已有 | B2：`timeout: inherit` 读写；继承时禁用输入并以继承值为占位、`Override`/`Inherit` 链接；（B2 时 Native 无 Preferences 超时）；B9：继承值取 Preferences > General 的 Request Timeout，"Inherited from Preferences" 来源链接打开 Preferences > General |
 | RQ-143 | 单行/多行编辑器 secret 掩码 + 眼睛显隐按钮 | SingleLineEditor `secretEye`, MultiLineEditor/SecretEyeButton | 查看/隐藏敏感值 | 部分 | B2：theme.rs `secret_edit()` 眼睛按钮（HTTP/WS/gRPC/OAuth1/OAuth2 单行密钥字段，默认掩码）；多行编辑器未做 |
 | RQ-144 | MultiLineEditor：表格单元格可多行、Ctrl/Cmd+Enter 运行、变量高亮/补全 | MultiLineEditor | 编辑长值 | 部分 | B7：表格单元格有变量着色/悬停/补全（单行 VarText）；无多行单元格 |
 | RQ-145 | CodeEditor 搜索栏（Ctrl/Cmd+F）："Search..."、正则/区分大小写/全词切换、`Previous (Shift+Enter)`、`Next (Enter)`、匹配计数、`Close`/Esc | CodeMirrorSearch | 编辑器内查找 | 部分 | B7：Ctrl/Cmd+F 打开浮动搜索栏："Search..."、"N / M"/"0 results"、区分大小写 Aa、全词 W、Previous (Shift+Enter)/Next (Enter)、Close；查找或替换框中 Esc 关闭；选中文本作初始查询，匹配高亮并滚动（标记上限 100000）；缺正则开关（不加 regex 依赖，D4）；大小写折叠仅 ASCII |

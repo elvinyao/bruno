@@ -148,7 +148,7 @@ impl Gutter {
                 pointed_line = Some(line);
             }
             let error = lint.is_some_and(|e| e.line == line);
-            let color = if error { RED } else { MUTED };
+            let color = if error { red() } else { muted() };
             let number = painter.text(
                 pos2(left + NUMBERS, rect.min.y),
                 Align2::RIGHT_TOP,
@@ -160,7 +160,7 @@ impl Gutter {
                 painter.hline(
                     number.x_range(),
                     number.bottom() - 1.,
-                    Stroke::new(1.0_f32, RED),
+                    Stroke::new(1.0_f32, red()),
                 );
             }
             if let Ok(b) = blocks.binary_search_by_key(&line, |b| b.line) {
@@ -180,13 +180,13 @@ impl Gutter {
                         c + vec2(0., s * 0.8),
                     ]
                 };
-                painter.add(Shape::convex_polygon(points, MUTED, Stroke::NONE));
+                painter.add(Shape::convex_polygon(points, muted(), Stroke::NONE));
             }
         }
         if let (Some(line), Some(error)) = (pointed_line, lint) {
             if error.line == line {
                 response.clone().on_hover_ui_at_pointer(|ui| {
-                    ui.label(RichText::new(&error.message).size(12.).color(RED));
+                    ui.label(RichText::new(&error.message).size(12.).color(red()));
                 });
             }
         }
@@ -219,9 +219,9 @@ impl Gutter {
                 continue;
             }
             let label = self.marker(text_key, text, block, mode);
-            let galley = painter.layout_no_wrap(label, font.clone(), ACCENT);
+            let galley = painter.layout_no_wrap(label, font.clone(), accent());
             let marker = Rect::from_min_size(at.left_top() + vec2(4., 0.), galley.size());
-            painter.galley(marker.min, galley, ACCENT);
+            painter.galley(marker.min, galley, accent());
             let click = ui
                 .interact(marker, id.with(("marker", block.open)), Sense::click())
                 .on_hover_cursor(CursorIcon::PointingHand);

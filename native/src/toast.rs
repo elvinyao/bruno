@@ -72,13 +72,13 @@ impl Toasts {
                 // Newest on top, as react-hot-toast stacks a top position.
                 for (i, toast) in self.items.iter().enumerate().rev() {
                     let (icon, color) = match toast.kind {
-                        Kind::Success => (Icon::Check, GREEN),
-                        Kind::Error => (Icon::AlertTriangle, RED),
-                        Kind::Info => (Icon::AlertTriangle, BLUE),
+                        Kind::Success => (Icon::Check, green()),
+                        Kind::Error => (Icon::AlertTriangle, red()),
+                        Kind::Info => (Icon::AlertTriangle, blue()),
                     };
                     let frame = Frame::new()
-                        .fill(BG)
-                        .stroke(Stroke::new(1_f32, EDGE))
+                        .fill(bg())
+                        .stroke(Stroke::new(1_f32, edge()))
                         .corner_radius(8)
                         .shadow(Shadow {
                             offset: [0, 3],

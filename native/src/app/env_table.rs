@@ -98,9 +98,9 @@ pub(super) fn show(editor: &mut Editor, ui: &mut Ui, outcome: &mut Outcome) -> b
             };
             let painter = ui.painter();
             for x in [columns.value, columns.description, width - RIGHT] {
-                painter.vline(area.left() + x, area.y_range(), Stroke::new(1_f32, LIFT));
+                painter.vline(area.left() + x, area.y_range(), Stroke::new(1_f32, lift()));
             }
-            painter.rect_stroke(area, 6, Stroke::new(1_f32, LIFT), StrokeKind::Inside);
+            painter.rect_stroke(area, 6, Stroke::new(1_f32, lift()), StrokeKind::Inside);
             resize(ui, editor, area, top, width, &mut columns);
             if searching && own == 0 && shown_inherited == 0 {
                 ui.add_space(14.);
@@ -138,7 +138,7 @@ fn header(ui: &mut Ui, editor: &mut Editor, width: f32, columns: &Columns) -> Re
             ne: 5,
             ..Default::default()
         },
-        RAIL,
+        rail(),
     );
     let headings = [
         (LEFT, "Name"),
@@ -151,7 +151,7 @@ fn header(ui: &mut Ui, editor: &mut Editor, width: f32, columns: &Columns) -> Re
             Align2::LEFT_CENTER,
             label,
             FontId::proportional(13.),
-            MUTED,
+            muted(),
         );
         if column == 0 {
             let area = Rect::from_x_y_ranges(
@@ -160,13 +160,13 @@ fn header(ui: &mut Ui, editor: &mut Editor, width: f32, columns: &Columns) -> Re
             );
             let click = ui.interact(area, ui.id().with("sort"), Sense::click());
             let sort = editor.sort();
-            let color = if click.hovered() { INK } else { MUTED };
+            let color = if click.hovered() { ink() } else { muted() };
             let at = pos2(text.right() + 10., rect.center().y);
             match sort {
                 Sort::Asc => paint_glyph(ui, Glyph::ArrowUp, at, 12., color),
                 Sort::Desc => paint_glyph(ui, Glyph::ArrowDown, at, 12., color),
                 Sort::Default if click.hovered() => {
-                    paint_glyph(ui, Glyph::ArrowUp, at, 12., EDGE);
+                    paint_glyph(ui, Glyph::ArrowUp, at, 12., edge());
                 }
                 Sort::Default => {}
             }
@@ -184,22 +184,22 @@ fn header(ui: &mut Ui, editor: &mut Editor, width: f32, columns: &Columns) -> Re
 fn section_row(ui: &mut Ui, collapsed: &mut bool, label: &str, count: usize, width: f32) -> Rect {
     let (rect, response) = ui.allocate_exact_size(vec2(width, 28.), Sense::click());
     let painter = ui.painter();
-    painter.hline(rect.x_range(), rect.top(), Stroke::new(1_f32, LIFT));
+    painter.hline(rect.x_range(), rect.top(), Stroke::new(1_f32, lift()));
     if response.hovered() {
-        painter.rect_filled(rect.shrink(1.), 0, RAIL);
+        painter.rect_filled(rect.shrink(1.), 0, rail());
     }
     let icon = if *collapsed {
         Icon::ChevronRight
     } else {
         Icon::ChevronDown
     };
-    icon.paint(ui, rect.left_center() + vec2(15., 0.), 12., MUTED);
+    icon.paint(ui, rect.left_center() + vec2(15., 0.), 12., muted());
     painter.text(
         rect.left_center() + vec2(LEFT + 6., 0.),
         Align2::LEFT_CENTER,
         format!("{label} ({count})"),
         bold(12.),
-        MUTED,
+        muted(),
     );
     response.widget_info(|| WidgetInfo::labeled(WidgetType::CollapsingHeader, true, label));
     if response.clicked() {
@@ -220,7 +220,7 @@ fn inherited_row(
 ) -> Rect {
     let (rect, _) = ui.allocate_exact_size(vec2(width, ROW), Sense::hover());
     ui.painter()
-        .hline(rect.x_range(), rect.top(), Stroke::new(1_f32, LIFT));
+        .hline(rect.x_range(), rect.top(), Stroke::new(1_f32, lift()));
     let checkbox = Rect::from_center_size(rect.left_center() + vec2(15., 0.), vec2(18., 20.));
     ui.add_enabled_ui(false, |ui| {
         ui.put(checkbox, Checkbox::without_text(&mut true));
@@ -254,7 +254,7 @@ fn inherited_row(
         );
         let label = ui.put(
             cell,
-            Label::new(RichText::new(text).color(MUTED)).truncate(),
+            Label::new(RichText::new(text).color(muted())).truncate(),
         );
         if !text.is_empty() && !secret {
             label.on_hover_text(text);
@@ -266,7 +266,7 @@ fn inherited_row(
             Align2::RIGHT_CENTER,
             kind,
             FontId::proportional(12.),
-            MUTED,
+            muted(),
         );
     }
     let open = Rect::from_center_size(rect.right_center() - vec2(17., 0.), vec2(25., 26.));
@@ -276,7 +276,7 @@ fn inherited_row(
         Glyph::External,
         open.center(),
         14.,
-        if response.hovered() { INK } else { MUTED },
+        if response.hovered() { ink() } else { muted() },
     );
     if response
         .on_hover_text(format!("Inherited from {source}"))
@@ -415,7 +415,7 @@ fn variable_row(
 ) -> (Rect, bool, bool) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, ROW), Sense::hover());
     ui.painter()
-        .hline(rect.x_range(), rect.top(), Stroke::new(1_f32, LIFT));
+        .hline(rect.x_range(), rect.top(), Stroke::new(1_f32, lift()));
     let mut changed = false;
     let mut removed = false;
     if real {
@@ -430,7 +430,7 @@ fn variable_row(
             ui,
             del.center(),
             15.,
-            if response.hovered() { RED } else { MUTED },
+            if response.hovered() { red() } else { muted() },
         );
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Remove variable"));
         removed = response.on_hover_text("Remove variable").clicked();
@@ -461,7 +461,7 @@ fn variable_row(
             .frame(false)
             .margin(0.)
             .vertical_align(Align::Center)
-            .hint_text(RichText::new(hint).color(Color32::from_gray(185)));
+            .hint_text(RichText::new(hint).color(placeholder()));
         let response = ui.put(cell, edit);
         changed |= response.changed();
         if hint == "Description" && !text.is_empty() {
@@ -475,7 +475,7 @@ fn variable_row(
             ui.id().with(("name-error", i)),
             Sense::hover(),
         );
-        Icon::AlertTriangle.paint(ui, at, 13., RED);
+        Icon::AlertTriangle.paint(ui, at, 13., red());
         hover.on_hover_text(error);
     }
     if typed {
@@ -526,15 +526,15 @@ fn secret_rows(
         let (rect, _) = ui.allocate_exact_size(vec2(width, ROW), Sense::hover());
         *area = area.union(rect);
         ui.painter()
-            .hline(rect.x_range(), rect.top(), Stroke::new(1_f32, LIFT));
+            .hline(rect.x_range(), rect.top(), Stroke::new(1_f32, lift()));
         let checkbox = Rect::from_center_size(rect.left_center() + vec2(15., 0.), vec2(18., 20.));
         let mut on = active.contains(names[i].as_str());
         ui.add_enabled_ui(false, |ui| {
             ui.put(checkbox, Checkbox::without_text(&mut on));
         });
         for (start, end, text, color) in [
-            (LEFT, columns.value, names[i].as_str(), INK),
-            (columns.value, columns.description, "••••••", MUTED),
+            (LEFT, columns.value, names[i].as_str(), ink()),
+            (columns.value, columns.description, "••••••", muted()),
         ] {
             let cell = Rect::from_x_y_ranges(
                 rect.left() + start + 6. ..=rect.left() + end - 5.,
@@ -569,7 +569,7 @@ fn resize(
         let response = response.on_hover_cursor(CursorIcon::ResizeColumn);
         if response.hovered() || response.dragged() {
             ui.painter()
-                .vline(area.left() + x, area.y_range(), Stroke::new(2_f32, EDGE));
+                .vline(area.left() + x, area.y_range(), Stroke::new(2_f32, edge()));
         }
         if response.dragged() {
             let delta = response.drag_delta().x / inner;

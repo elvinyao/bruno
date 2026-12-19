@@ -15,7 +15,7 @@ Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `comp
 | RS-008 | 耗时徽标 ResponseTime | ResponseTime/index.js | 用 formatDuration 显示（ms/s 自适应） | 已有 | B3：formatDuration（<1s 为 ms，否则两位小数 s） |
 | RS-009 | 大小徽标 ResponseSize | ResponseSize/index.js | formatSize 两位小数（B/KB/MB），悬停显示精确字节数 "nB" | 已有 | B3：formatSize 两位小数，悬停显示 "{n}B" |
 | RS-010 | 流式计时 ResponseStopWatch | ResponseStopWatch/index.js | 流式进行中每 100ms 刷新 "{s.s}s" | 已有 | B3：sse.rs 头部 "{s.s}s" + 状态徽标 + formatSize + 事件数 |
-| RS-011 | 空状态 Placeholder | Placeholder/index.js | 大号发送图标 + "Send Request" / "New Request" / "Edit Environments" 及快捷键（随键位偏好与 OS 变化） | 已有 | app.rs `render_reply` None 分支；快捷键文本写死为 Cmd/Ctrl，不读键位偏好 |
+| RS-011 | 空状态 Placeholder | Placeholder/index.js | 大号发送图标 + "Send Request" / "New Request" / "Edit Environments" 及快捷键（随键位偏好与 OS 变化） | 已有 | B9：快捷键文本按键位偏好与 OS 显示 |
 | RS-012 | 发送中遮罩 Overlay · 计时 + 旋转图标 | Overlay/index.js | 显示 StopWatch 计时和旋转刷新图标 | 已有 | B3：发送中显示 StopWatch 计时 + spinner |
 | RS-013 | 发送中遮罩 · "Cancel Request" 按钮 | Overlay/index.js | 取消进行中的请求 | 已有 | B3：发送中面板 "Cancel Request" 按钮（请求栏 Cancel 保留）；请求已结束时按下不再重新发送 |
 | RS-014 | StopWatch 组件 | StopWatch/index.js | 前 250ms 显示 "Loading..."，之后每 100ms 显示 "{s.s}s" | 已有 | B3：`stopwatch`：<250ms "Loading..."，之后每 100ms "{s.s}s" |
@@ -45,18 +45,18 @@ Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `comp
 | RS-038 | 预览 · 视频 | QueryResultPreview/VideoPreview.js | ReactPlayer 播放（静音、带控件），加载中显示 "Loading video..." | 部分 | B3：决定 D3：同 RS-036 |
 | RS-039 | 预览 · 无可用预览 | QueryResultPreview/index.js | "No Preview Available" / "Sorry, no preview is available for this content type." | 已有 | B3："No Preview Available" / "Sorry, no preview is available for this content type." |
 | RS-040 | 响应中链接点击 | QueryResultPreview/index.js `resolveLinkClickHandler` | 点编辑器或预览里的 URL，按同类型（HTTP/GraphQL）新建请求 | 部分 | B3：预览中的链接用系统浏览器打开，不新建请求；编辑器视图中不可点 |
-| RS-041 | 只读代码编辑器（高亮/行号/折叠） | CodeEditor（readOnly） | CodeMirror 按模式高亮、显示行号、代码折叠，字体与字号读偏好 | 部分 | B3：行号 + JSON/XML/HTML/JS token 高亮、虚拟滚动；无代码折叠，字体固定 |
+| RS-041 | 只读代码编辑器（高亮/行号/折叠） | CodeEditor（readOnly） | CodeMirror 按模式高亮、显示行号、代码折叠，字体与字号读偏好 | 部分 | B9：token 颜色随主题（B3 已有行号、token 高亮、虚拟滚动）；无代码折叠；响应体行高固定，不随代码字体/字号变化 |
 | RS-042 | 响应体内搜索 | CodeEditor + CodeMirrorSearch | Ctrl/Cmd+F 打开搜索框，高亮匹配，上一个/下一个 | 部分 | response.rs 常驻 "Find in response" 输入框、"<"/">" 按钮、"{i}/{n}"、"No match"，Enter 跳到下一个，后台线程搜索 |
 | RS-043 | 响应编辑器内 Ctrl/Cmd+Enter 重发 | QueryResultPreview/index.js `onRun` | 焦点在响应编辑器时重新发送请求 | 已有 | B3：全局 Ctrl/Cmd+Enter 重发（不限焦点） |
 | RS-044 | 响应编辑器内 Ctrl/Cmd+S 保存请求 | QueryResultPreview/index.js `onSave` | 焦点在响应编辑器时保存请求 | 部分 | 有全局 Ctrl/Cmd+S（仅在 dirty 时） |
 | RS-045 | 响应体滚动位置记忆 | QueryResultPreview/index.js `usePersistedState` | 每个请求记住响应体滚动位置 | 已有 | B3：每个请求 tab 独立滚动状态（按格式分别记忆） |
 | RS-046 | 响应过滤器开关图标 | QueryResult/QueryResultFilter | 右下角漏斗图标，展开后变成 X；悬停提示 "Filter with JSONPath"；仅 JSON + 编辑器模式可见 | 已有 | B3：漏斗图标 "Filter with JSONPath"，展开后为 X "Close filter"；JSON 编辑器模式可见 |
 | RS-047 | 响应过滤器输入框 | QueryResult/QueryResultFilter | 占位符 "$.store.books..author"，实时按 JSONPath 过滤（formatResponse 的 filter）；关闭时清空。代码里有 XPath（"/store/books//author"）分支，但只在 JSON 模式启用，实际走不到 | 已有 | B3：实时 JSONPath（自写子集：. [] * .. 切片 并集 ?() 过滤 .length），无匹配为 []，非法路径显示全文；关闭时清空；XPath 分支未做（JS 也走不到）；同一时间只跑一个后台过滤，解析结果按响应缓存；负索引不匹配、[0:0] 为全部、数字与键序按 JSON.stringify，同 jsonpath-plus |
-| RS-048 | 大响应警告面板 | LargeResponseWarning/index.js | 超过偏好 maxPreviewSizeMB 时显示 "Large Response Warning"、当前大小和 "Preferences" 链接 | 部分 | B3：超过 10 MB（JS 默认值）显示 "Large Response Warning" 与当前大小；无偏好设置，故无 "Preferences" 链接 |
+| RS-048 | 大响应警告面板 | LargeResponseWarning/index.js | 超过偏好 maxPreviewSizeMB 时显示 "Large Response Warning"、当前大小和 "Preferences" 链接 | 已有 | B9：上限取 Preferences > General > Max Preview Size，附 "You can configure this limit in Preferences." 链接 |
 | RS-049 | 大响应 · "View" 按钮 | LargeResponseWarning/index.js | 强制显示内容；只能下载时禁用 | 已有 | B3："View" 强制显示 |
 | RS-050 | 大响应 · "Download" 按钮 | LargeResponseWarning/index.js | 另存为文件，提示 "Response downloaded to file" | 已有 | B3："Download" 另存为，toast "Response downloaded to file" |
 | RS-051 | 大响应 · "Copy" 按钮 | LargeResponseWarning/index.js | 复制响应，提示 "Response copied to clipboard" | 已有 | B3："Copy"，大文本在后台生成后再复制，toast "Response copied to clipboard" |
-| RS-052 | 大响应 · "Preferences" 链接 | LargeResponseWarning/index.js | 打开偏好设置 General tab | 缺失 | B3：Rust 没有偏好设置界面，未做 |
+| RS-052 | 大响应 · "Preferences" 链接 | LargeResponseWarning/index.js | 打开偏好设置 General tab | 已有 | B9："Preferences" 链接打开偏好设置 General |
 | RS-053 | 只能下载模式（body 被保留在磁盘） | LargeResponseWarning/index.js `isDownloadOnly` | isBodyHeldBack 或超过硬上限时禁用 View/Copy，只能下载 | 部分 | Rust 截断到 16 MiB 并在日志写 "Response truncated at 16 MiB. Scripts and tests skipped." |
 | RS-054 | "More actions" 三点菜单 | ResponsePaneActions/index.js | 窄宽度时把操作收进菜单："Copy response"、"Save response"、"Download response"、"Clear response"、"Change layout"（带快捷键）；GraphQL 无 "Save response" | 部分 | B3：窄宽度 "More actions" 菜单：Copy/Download/Clear response、Change layout（Cmd/Ctrl+J）；无 "Save response"（示例功能缺失） |
 | RS-055 | 复制响应按钮 | ResponseCopy/index.js | 提示 "Copy response to clipboard"；按当前格式/预览复制；图标 2 秒变勾；toast "Response copied to clipboard" / "Failed to copy response"；无数据时禁用 | 已有 | B3：提示 "Copy response to clipboard"，按格式/预览复制，图标 2 秒变勾，toast；大文本后台生成（期间显示转圈）；无数据禁用 |

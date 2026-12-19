@@ -1,37 +1,139 @@
+use crate::palettes::{Mode, Palette, Theme, THEMES};
 use eframe::egui::{self, *};
+use std::cell::Cell;
 
-pub const BG: Color32 = Color32::WHITE;
-pub const RAIL: Color32 = Color32::from_gray(248);
-pub const LIFT: Color32 = Color32::from_gray(241);
-pub const EDGE: Color32 = Color32::from_gray(230);
-pub const INK: Color32 = Color32::from_gray(51);
-pub const MUTED: Color32 = Color32::from_gray(123);
-pub const ACCENT: Color32 = Color32::from_rgb(217, 126, 18);
-pub const GREEN: Color32 = Color32::from_rgb(0, 143, 65);
-pub const RED: Color32 = Color32::from_rgb(197, 45, 54);
-pub const BLUE: Color32 = Color32::from_rgb(34, 94, 212);
 pub const LOGO: &[u8] = include_bytes!("../assets/bruno.rgba");
 
-pub fn install(ctx: &Context) {
+thread_local! {
+    /// The palette the UI thread paints with. Per thread, so egui's thread
+    /// and each test see their own theme.
+    static PALETTE: Cell<Palette> = const { Cell::new(THEMES[0].palette) };
+}
+
+thread_local! {
+    static FONTS: Cell<u64> = const { Cell::new(0) };
+    /// Counts palette changes, so cached layouts know to colour again.
+    static PALETTES: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Counts theme changes on this thread: every colour a layout uses comes
+/// from the palette, so this stands for all of them in a cache key.
+pub fn palette_generation() -> u64 {
+    PALETTES.with(Cell::get)
+}
+
+/// Counts font changes, so cached text layouts know to lay out again.
+pub fn fonts_generation() -> u64 {
+    FONTS.with(Cell::get)
+}
+
+/// Whether egui's font loader (ab_glyph) can read `data`; it panics on a
+/// file it cannot.
+pub fn valid_font(data: &[u8]) -> bool {
+    ab_glyph::FontRef::try_from_slice_and_index(data, 0).is_ok()
+}
+
+/// Replaces the fonts from the next frame on.
+pub fn set_fonts(ctx: &Context, code: Option<(String, Vec<u8>)>) {
+    FONTS.with(|n| n.set(n.get() + 1));
+    ctx.set_fonts(fonts(code));
+}
+
+/// The active theme's colours.
+pub fn palette() -> Palette {
+    PALETTE.with(Cell::get)
+}
+
+/// Makes `palette` the one every accessor below returns on this thread.
+pub fn set_palette(palette: Palette) {
+    PALETTE.with(|cell| {
+        if cell.get() != palette {
+            PALETTES.with(|n| n.set(n.get() + 1));
+        }
+        cell.set(palette);
+    });
+}
+
+macro_rules! tokens {
+    ($($(#[$doc:meta])* $name:ident),* $(,)?) => {
+        $( $(#[$doc])* pub fn $name() -> Color32 { PALETTE.with(|p| p.get().$name) } )*
+    };
+}
+
+tokens!(
+    /// The page background.
+    bg,
+    /// The sidebar, toolbar and status bar.
+    rail,
+    /// Raised fills and hovers.
+    lift,
+    /// Hairlines and borders.
+    edge,
+    /// Body text.
+    ink,
+    /// Secondary text.
+    muted,
+    /// Bruno's brand colour.
+    accent,
+    green,
+    red,
+    blue,
+    warning,
+    placeholder,
+);
+
+/// The text-on-accent colour of primary buttons
+/// (`button2.color.primary.text`).
+pub fn on_accent() -> Color32 {
+    palette().on_accent
+}
+
+/// `color` laid over the page background at `alpha` (0–1).
+pub fn tint(color: Color32, alpha: f32) -> Color32 {
+    bg().lerp_to_gamma(color, alpha)
+}
+
+/// egui's style for a palette: Bruno's spacing and text sizes with the
+/// theme's colours, starting from egui's light or dark visuals.
+pub fn style_for(palette: &Palette, mode: Mode, code_size: f32) -> Style {
     let mut style = Style {
-        visuals: Visuals::light(),
+        visuals: match mode {
+            Mode::Light => Visuals::light(),
+            Mode::Dark => Visuals::dark(),
+        },
         ..Default::default()
     };
+    let p = palette;
     let v = &mut style.visuals;
-    v.panel_fill = BG;
-    v.window_fill = BG;
-    v.override_text_color = Some(INK);
-    v.hyperlink_color = BLUE;
-    v.faint_bg_color = RAIL;
-    v.widgets.inactive.bg_stroke = Stroke::new(1_f32, EDGE);
-    v.widgets.hovered.bg_stroke = Stroke::new(1_f32, Color32::from_gray(190));
-    v.extreme_bg_color = BG;
-    v.widgets.noninteractive.fg_stroke.color = INK;
-    v.widgets.noninteractive.bg_stroke = Stroke::new(1_f32, EDGE);
-    v.widgets.inactive.weak_bg_fill = LIFT;
-    v.widgets.hovered.weak_bg_fill = EDGE;
-    v.selection.bg_fill = Color32::from_rgb(210, 229, 255);
-    v.selection.stroke = Stroke::new(1_f32, BLUE);
+    v.panel_fill = p.bg;
+    v.window_fill = p.modal_bg;
+    v.window_stroke = Stroke::new(1_f32, p.edge);
+    v.override_text_color = Some(p.ink);
+    v.hyperlink_color = p.blue;
+    v.faint_bg_color = p.rail;
+    v.extreme_bg_color = p.input_bg;
+    v.code_bg_color = p.lift;
+    v.warn_fg_color = p.warning;
+    v.error_fg_color = p.red;
+    v.widgets.noninteractive.fg_stroke.color = p.ink;
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1_f32, p.edge);
+    v.widgets.noninteractive.bg_fill = p.bg;
+    v.widgets.noninteractive.weak_bg_fill = p.bg;
+    v.widgets.inactive.bg_stroke = Stroke::new(1_f32, p.edge);
+    v.widgets.inactive.weak_bg_fill = p.lift;
+    v.widgets.inactive.bg_fill = p.lift;
+    v.widgets.inactive.fg_stroke.color = p.ink;
+    v.widgets.hovered.bg_stroke = Stroke::new(1_f32, p.edge_strong);
+    v.widgets.hovered.weak_bg_fill = p.edge;
+    v.widgets.hovered.bg_fill = p.surface1;
+    v.widgets.hovered.fg_stroke.color = p.ink;
+    v.widgets.active.weak_bg_fill = p.surface2;
+    v.widgets.active.bg_fill = p.surface2;
+    v.widgets.active.fg_stroke.color = p.ink;
+    v.widgets.open.weak_bg_fill = p.surface1;
+    v.widgets.open.bg_fill = p.surface1;
+    v.selection.bg_fill = p.bg.lerp_to_gamma(p.blue, 0.22);
+    v.selection.stroke = Stroke::new(1_f32, p.blue);
     style.spacing.item_spacing = vec2(6., 6.);
     style.spacing.button_padding = vec2(8., 4.);
     style.spacing.interact_size.y = 22.;
@@ -41,12 +143,48 @@ pub fn install(ctx: &Context) {
         .insert(TextStyle::Body, FontId::proportional(13.));
     style
         .text_styles
-        .insert(TextStyle::Monospace, FontId::monospace(13.));
+        .insert(TextStyle::Monospace, FontId::monospace(code_size));
     style
         .text_styles
         .insert(TextStyle::Button, FontId::proportional(12.));
-    ctx.set_style(style);
+    style
+}
 
+/// Paints with `theme` from the next frame on, whichever of egui's light
+/// and dark styles is current.
+pub fn apply(ctx: &Context, theme: &Theme, code_size: f32) {
+    let p = theme.palette;
+    set_palette(p);
+    bruno_git::set_colors(git_colors(&p));
+    let style = std::sync::Arc::new(style_for(&p, theme.mode, code_size));
+    ctx.set_style_of(egui::Theme::Light, style.clone());
+    ctx.set_style_of(egui::Theme::Dark, style);
+}
+
+/// The Git panel's colours for a palette.
+pub fn git_colors(p: &Palette) -> bruno_git::Colors {
+    bruno_git::Colors {
+        bg: p.bg,
+        sidebar: p.rail,
+        line: p.edge,
+        muted: p.muted,
+        ink: p.ink,
+        accent: p.accent,
+        on_accent: p.on_accent,
+        green: p.green,
+        red: p.red,
+        blue: p.blue,
+    }
+}
+
+/// Bruno's light theme and fonts, before preferences are read.
+pub fn install(ctx: &Context) {
+    apply(ctx, &THEMES[0], 13.);
+    ctx.set_fonts(fonts(None));
+}
+
+/// Bruno Native's fonts; `code` replaces the monospace face of code editors.
+pub fn fonts(code: Option<(String, Vec<u8>)>) -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     let inter = "Inter".to_string();
     fonts.font_data.insert(
@@ -79,7 +217,10 @@ pub fn install(ctx: &Context) {
         "/System/Library/Fonts/Hiragino Sans GB.ttc",
         r"C:\Windows\Fonts\msyh.ttc",
     ];
-    if let Some(bytes) = paths.iter().find_map(|p| std::fs::read(p).ok()) {
+    if let Some(bytes) = paths
+        .iter()
+        .find_map(|p| std::fs::read(p).ok().filter(|bytes| valid_font(bytes)))
+    {
         fonts
             .font_data
             .insert("cjk".into(), FontData::from_owned(bytes).into());
@@ -87,24 +228,41 @@ pub fn install(ctx: &Context) {
             family.push("cjk".into());
         }
     }
-    ctx.set_fonts(fonts);
+    // egui panics on a file it cannot read as a font: such a file keeps
+    // the bundled code font.
+    if let Some((name, data)) = code.filter(|(_, data)| valid_font(data)) {
+        fonts
+            .font_data
+            .insert(name.clone(), FontData::from_owned(data).into());
+        fonts
+            .families
+            .entry(FontFamily::Monospace)
+            .or_default()
+            .insert(0, name);
+    }
+    fonts
 }
 
+/// Bruno's request method colours (`request.methods`).
 pub fn method_color(method: &str) -> Color32 {
-    match method {
-        "GET" | "HEAD" => GREEN,
-        "POST" => ACCENT,
-        "PUT" | "PATCH" => BLUE,
-        "DELETE" => RED,
-        _ => MUTED,
+    let p = palette();
+    match method.to_ascii_uppercase().as_str() {
+        "GET" => p.get,
+        "POST" => p.post,
+        "PUT" => p.put,
+        "DELETE" => p.delete,
+        "PATCH" => p.patch,
+        "OPTIONS" => p.options,
+        "HEAD" => p.head,
+        _ => p.muted,
     }
 }
 
 pub fn primary(ui: &mut Ui, label: &str) -> Response {
     ui.add_sized(
         [if label.len() > 6 { 94. } else { 66. }, 34.],
-        Button::new(RichText::new(label).color(BG))
-            .fill(ACCENT)
+        Button::new(RichText::new(label).color(on_accent()))
+            .fill(accent())
             .stroke(Stroke::NONE)
             .corner_radius(6),
     )
@@ -127,7 +285,7 @@ pub fn tab(ui: &mut Ui, title: &str, selected: bool) -> Response {
 }
 
 pub fn tab_marked(ui: &mut Ui, title: &str, selected: bool, mark: Mark) -> Response {
-    let color = if selected { INK } else { MUTED };
+    let color = if selected { ink() } else { muted() };
     let text = ui
         .painter()
         .layout_no_wrap(title.into(), FontId::proportional(12.), color);
@@ -147,14 +305,14 @@ pub fn tab_marked(ui: &mut Ui, title: &str, selected: bool, mark: Mark) -> Respo
     };
     let (rect, response) = ui.allocate_exact_size(vec2(text.size().x + extra, 32.), Sense::click());
     if response.hovered() {
-        ui.painter().rect_filled(rect, 4, LIFT);
+        ui.painter().rect_filled(rect, 4, lift());
     }
     let origin = pos2(rect.left(), rect.center().y - text.size().y / 2.);
     let title_end = origin.x + text.size().x;
-    ui.painter().galley(origin, text, INK);
+    ui.painter().galley(origin, text, ink());
     if let Some(galley) = count {
         ui.painter()
-            .galley(pos2(title_end + 2., origin.y - 3.), galley, INK);
+            .galley(pos2(title_end + 2., origin.y - 3.), galley, ink());
     } else if mark == Mark::Dot {
         ui.painter().circle_filled(
             pos2(title_end + 4., origin.y + 2.),
@@ -165,7 +323,7 @@ pub fn tab_marked(ui: &mut Ui, title: &str, selected: bool, mark: Mark) -> Respo
     if selected {
         ui.painter().line_segment(
             [rect.left_bottom(), rect.right_bottom()],
-            Stroke::new(2_f32, ACCENT),
+            Stroke::new(2_f32, accent()),
         );
     }
     response
@@ -224,13 +382,13 @@ impl Icon {
     pub fn button(self, ui: &mut Ui, tip: &str) -> Response {
         let (r, response) = ui.allocate_exact_size(vec2(22., 22.), Sense::click());
         if response.hovered() {
-            ui.painter().rect_filled(r, 4, EDGE);
+            ui.painter().rect_filled(r, 4, edge());
         }
         self.paint(
             ui,
             r.center(),
             16.,
-            if response.hovered() { INK } else { MUTED },
+            if response.hovered() { ink() } else { muted() },
         );
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), tip));
         response.on_hover_text(tip)
@@ -243,17 +401,22 @@ pub fn flat(ui: &mut Ui, label: &str) -> Response {
 
 pub fn rule(ui: &Ui, rect: Rect) {
     ui.painter()
-        .hline(rect.x_range(), rect.bottom(), Stroke::new(1_f32, EDGE));
+        .hline(rect.x_range(), rect.bottom(), Stroke::new(1_f32, edge()));
 }
 
 pub fn section(ui: &mut Ui, title: &str) {
-    ui.label(egui::RichText::new(title).color(MUTED).size(11.).strong());
+    ui.label(egui::RichText::new(title).color(muted()).size(11.).strong());
 }
 
 /// Bruno's InfoTip: an info-circle icon whose tooltip explains a field.
 pub fn info_tip(ui: &mut Ui, text: &str) -> Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(16., 16.), Sense::hover());
-    let color = if response.hovered() { INK } else { MUTED };
+    info_icon(ui, Sense::hover()).on_hover_text(text)
+}
+
+/// The circled "i" of Bruno's info tips, without its text.
+pub fn info_icon(ui: &mut Ui, sense: Sense) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(16., 16.), sense);
+    let color = if response.hovered() { ink() } else { muted() };
     let center = rect.center();
     ui.painter()
         .circle_stroke(center, 6., Stroke::new(1.2_f32, color));
@@ -264,7 +427,7 @@ pub fn info_tip(ui: &mut Ui, text: &str) -> Response {
         bold(9.),
         color,
     );
-    response.on_hover_text(text)
+    response
 }
 
 /// The eye (shown) and eye-off (masked) icons of Bruno's secret toggle.
@@ -333,7 +496,7 @@ pub fn secret_edit_with(
             );
             if revealable {
                 let (rect, eye) = ui.allocate_exact_size(vec2(24., 22.), Sense::click());
-                let color = if eye.hovered() { INK } else { MUTED };
+                let color = if eye.hovered() { ink() } else { muted() };
                 paint_eye(ui, rect.center(), 16., color, shown);
                 let tip = if shown { "Hide secret" } else { "Show secret" };
                 eye.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), tip));
@@ -383,6 +546,30 @@ pub enum Glyph {
     Tag,
     /// A filled square: stop.
     Stop,
+    /// A painter's palette: themes.
+    Palette,
+    /// A screen on a stand: display, or follow the system.
+    Monitor,
+    /// A person in a circle.
+    User,
+    /// A certificate with a seal.
+    Certificate,
+    Keyboard,
+    /// A circled question mark: support.
+    Help,
+    /// A boxed B: beta features.
+    Beta,
+    Sun,
+    Moon,
+    /// A circular arrow: reset.
+    Reload,
+    Lock,
+    /// An open book: documentation.
+    Book,
+    /// An arrow up onto a line: choose a file.
+    Upload,
+    /// A megaphone: report issues.
+    Speaker,
 }
 
 pub fn paint_glyph(ui: &Ui, glyph: Glyph, center: Pos2, size: f32, color: Color32) {
@@ -558,6 +745,192 @@ pub fn paint_glyph(ui: &Ui, glyph: Glyph, center: Pos2, size: f32, color: Color3
             ));
             painter.circle_stroke(center + vec2(-s * 0.35, -s * 0.35), s * 0.15, stroke);
         }
+        Glyph::Palette => {
+            painter.circle_stroke(center, s * 0.8, stroke);
+            for (dx, dy) in [(-0.35, -0.2), (0.0, -0.45), (0.35, -0.2)] {
+                painter.circle_filled(center + vec2(s * dx, s * dy), s * 0.11, color);
+            }
+            painter.circle_filled(center + vec2(s * 0.25, s * 0.35), s * 0.17, color);
+        }
+        Glyph::Monitor => {
+            let screen =
+                Rect::from_center_size(center - vec2(0., s * 0.15), vec2(s * 1.7, s * 1.15));
+            painter.rect_stroke(screen, 2, stroke, StrokeKind::Middle);
+            let base = center.y + s * 0.8;
+            painter.line_segment(
+                [pos2(center.x, screen.bottom()), pos2(center.x, base)],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    pos2(center.x - s * 0.45, base),
+                    pos2(center.x + s * 0.45, base),
+                ],
+                stroke,
+            );
+        }
+        Glyph::User => {
+            painter.circle_stroke(center, s * 0.85, stroke);
+            painter.circle_stroke(center - vec2(0., s * 0.22), s * 0.28, stroke);
+            painter.add(epaint::QuadraticBezierShape::from_points_stroke(
+                [
+                    center + vec2(-s * 0.5, s * 0.62),
+                    center + vec2(0., s * 0.05),
+                    center + vec2(s * 0.5, s * 0.62),
+                ],
+                false,
+                Color32::TRANSPARENT,
+                stroke,
+            ));
+        }
+        Glyph::Certificate => {
+            let page =
+                Rect::from_center_size(center - vec2(s * 0.12, s * 0.1), vec2(s * 1.4, s * 1.4));
+            painter.rect_stroke(page, 2, stroke, StrokeKind::Middle);
+            painter.line_segment(
+                [
+                    page.left_top() + vec2(s * 0.3, s * 0.35),
+                    page.right_top() + vec2(-s * 0.3, s * 0.35),
+                ],
+                stroke,
+            );
+            let seal = page.right_bottom() - vec2(s * 0.05, s * 0.05);
+            painter.circle_filled(seal, s * 0.34, ui.visuals().panel_fill);
+            painter.circle_stroke(seal, s * 0.26, stroke);
+        }
+        Glyph::Keyboard => {
+            let body = Rect::from_center_size(center, vec2(s * 1.8, s * 1.15));
+            painter.rect_stroke(body, 2, stroke, StrokeKind::Middle);
+            for row in [-0.2, 0.08] {
+                for col in [-0.55, -0.18, 0.18, 0.55] {
+                    painter.circle_filled(center + vec2(s * col, s * row), s * 0.07, color);
+                }
+            }
+            painter.line_segment(
+                [
+                    center + vec2(-s * 0.4, s * 0.35),
+                    center + vec2(s * 0.4, s * 0.35),
+                ],
+                stroke,
+            );
+        }
+        Glyph::Help => {
+            painter.circle_stroke(center, s * 0.8, stroke);
+            painter.text(
+                center + vec2(0., s * 0.02),
+                Align2::CENTER_CENTER,
+                "?",
+                bold(size * 0.62),
+                color,
+            );
+        }
+        Glyph::Beta => {
+            painter.rect_stroke(
+                Rect::from_center_size(center, vec2(s * 1.6, s * 1.6)),
+                3,
+                stroke,
+                StrokeKind::Middle,
+            );
+            painter.text(
+                center + vec2(0., s * 0.02),
+                Align2::CENTER_CENTER,
+                "B",
+                bold(size * 0.6),
+                color,
+            );
+        }
+        Glyph::Sun => {
+            painter.circle_stroke(center, s * 0.35, stroke);
+            for i in 0..8 {
+                let a = i as f32 * std::f32::consts::FRAC_PI_4;
+                let d = vec2(a.cos(), a.sin());
+                painter.line_segment([center + d * s * 0.58, center + d * s * 0.85], stroke);
+            }
+        }
+        Glyph::Moon => {
+            painter.circle_filled(center, s * 0.72, color);
+            painter.circle_filled(
+                center + vec2(s * 0.38, -s * 0.3),
+                s * 0.62,
+                ui.visuals().panel_fill,
+            );
+        }
+        Glyph::Reload => {
+            let r = s * 0.7;
+            let points: Vec<Pos2> = (0..=20)
+                .map(|i| {
+                    let a = -0.6 + i as f32 / 20. * 5.2;
+                    center + vec2(a.cos(), a.sin()) * r
+                })
+                .collect();
+            let end = *points.last().unwrap();
+            painter.line(points, stroke);
+            painter.line_segment([end, end + vec2(s * 0.35, -s * 0.05)], stroke);
+            painter.line_segment([end, end + vec2(s * 0.05, s * 0.35)], stroke);
+        }
+        Glyph::Lock => {
+            let body = Rect::from_center_size(center + vec2(0., s * 0.3), vec2(s * 1.3, s * 0.95));
+            painter.rect_stroke(body, 2, stroke, StrokeKind::Middle);
+            painter.add(epaint::CubicBezierShape::from_points_stroke(
+                [
+                    pos2(center.x - s * 0.4, body.top()),
+                    pos2(center.x - s * 0.4, center.y - s * 0.9),
+                    pos2(center.x + s * 0.4, center.y - s * 0.9),
+                    pos2(center.x + s * 0.4, body.top()),
+                ],
+                false,
+                Color32::TRANSPARENT,
+                stroke,
+            ));
+        }
+        Glyph::Book => {
+            let (t, b) = (center.y - s * 0.6, center.y + s * 0.65);
+            for side in [-1., 1.] {
+                painter.line(
+                    vec![
+                        pos2(center.x, t + s * 0.1),
+                        pos2(center.x + side * s * 0.8, t),
+                        pos2(center.x + side * s * 0.8, b - s * 0.1),
+                        pos2(center.x, b),
+                    ],
+                    stroke,
+                );
+            }
+            painter.line_segment([pos2(center.x, t + s * 0.1), pos2(center.x, b)], stroke);
+        }
+        Glyph::Upload => {
+            let tip = center - vec2(0., s * 0.7);
+            painter.line_segment([tip, center + vec2(0., s * 0.35)], stroke);
+            painter.line_segment([tip, tip + vec2(-s * 0.4, s * 0.4)], stroke);
+            painter.line_segment([tip, tip + vec2(s * 0.4, s * 0.4)], stroke);
+            painter.line_segment(
+                [
+                    center + vec2(-s * 0.75, s * 0.75),
+                    center + vec2(s * 0.75, s * 0.75),
+                ],
+                stroke,
+            );
+        }
+        Glyph::Speaker => {
+            painter.add(Shape::closed_line(
+                vec![
+                    center + vec2(-s * 0.8, -s * 0.25),
+                    center + vec2(-s * 0.3, -s * 0.25),
+                    center + vec2(s * 0.6, -s * 0.75),
+                    center + vec2(s * 0.6, s * 0.75),
+                    center + vec2(-s * 0.3, s * 0.25),
+                    center + vec2(-s * 0.8, s * 0.25),
+                ],
+                stroke,
+            ));
+            painter.line_segment(
+                [
+                    center + vec2(-s * 0.5, s * 0.25),
+                    center + vec2(-s * 0.35, s * 0.8),
+                ],
+                stroke,
+            );
+        }
         Glyph::Stop => {
             let side = size * 0.9;
             painter.rect_filled(
@@ -569,18 +942,24 @@ pub fn paint_glyph(ui: &Ui, glyph: Glyph, center: Pos2, size: f32, color: Color3
     }
 }
 
+impl Glyph {
+    pub fn paint_in(self, ui: &Ui, center: Pos2, size: f32, color: Color32) {
+        paint_glyph(ui, self, center, size, color);
+    }
+}
+
 /// A square icon button with a drawn glyph, like `Icon::button`.
 pub fn glyph_button(ui: &mut Ui, glyph: Glyph, tip: &str) -> Response {
     let (r, response) = ui.allocate_exact_size(vec2(22., 22.), Sense::click());
     if response.hovered() {
-        ui.painter().rect_filled(r, 4, EDGE);
+        ui.painter().rect_filled(r, 4, edge());
     }
     let color = if !ui.is_enabled() {
-        EDGE
+        edge()
     } else if response.hovered() {
-        INK
+        ink()
     } else {
-        MUTED
+        muted()
     };
     paint_glyph(ui, glyph, r.center(), 15., color);
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), tip));
@@ -618,7 +997,7 @@ pub fn parse_hex(color: &str) -> Option<[u8; 3]> {
 /// Bruno's dropdown trigger: the current choice with a chevron. A framed
 /// trigger looks like a text box; an unframed one is accent text.
 pub fn dropdown(ui: &mut Ui, label: &str, width: f32, framed: bool) -> Response {
-    let color = if framed { INK } else { ACCENT };
+    let color = if framed { ink() } else { accent() };
     let galley = ui
         .painter()
         .layout_no_wrap(label.into(), FontId::proportional(13.), color);
@@ -628,8 +1007,8 @@ pub fn dropdown(ui: &mut Ui, label: &str, width: f32, framed: bool) -> Response 
         ui.painter().rect(
             rect,
             5,
-            if response.hovered() { RAIL } else { BG },
-            Stroke::new(1_f32, EDGE),
+            if response.hovered() { rail() } else { bg() },
+            Stroke::new(1_f32, edge()),
             StrokeKind::Inside,
         );
     }
@@ -648,7 +1027,7 @@ pub fn dropdown(ui: &mut Ui, label: &str, width: f32, framed: bool) -> Response 
     } else {
         pos2(left + galley.size().x + 9., rect.center().y)
     };
-    Icon::ChevronDown.paint(ui, chevron, 13., if framed { MUTED } else { color });
+    Icon::ChevronDown.paint(ui, chevron, 13., if framed { muted() } else { color });
     response.widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, ui.is_enabled(), label));
     response
 }

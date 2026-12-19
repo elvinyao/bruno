@@ -100,7 +100,7 @@ enum After {
 }
 
 fn description(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).color(MUTED).size(12.));
+    ui.label(RichText::new(text).color(muted()).size(12.));
     ui.add_space(12.);
 }
 
@@ -203,7 +203,7 @@ impl App {
             ui.set_width(440.);
             ui.horizontal(|ui| {
                 let pos = ui.allocate_space(vec2(28., 28.)).1.center();
-                Icon::AlertTriangle.paint(ui, pos, 26., ACCENT);
+                Icon::AlertTriangle.paint(ui, pos, 26., accent());
                 ui.label(RichText::new("Hold on..").size(17.).strong());
             });
             ui.add_space(6.);
@@ -217,8 +217,8 @@ impl App {
             ui.horizontal(|ui| {
                 if ui
                     .add(
-                        Button::new(RichText::new("Don't Save").color(BG).strong())
-                            .fill(RED)
+                        Button::new(RichText::new("Don't Save").color(on_accent()).strong())
+                            .fill(red())
                             .stroke(Stroke::NONE)
                             .corner_radius(4),
                     )
@@ -229,8 +229,8 @@ impl App {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui
                         .add(
-                            Button::new(RichText::new("Save").color(BG).strong())
-                                .fill(ACCENT)
+                            Button::new(RichText::new("Save").color(on_accent()).strong())
+                                .fill(accent())
                                 .stroke(Stroke::NONE)
                                 .corner_radius(4),
                         )
@@ -340,15 +340,15 @@ impl App {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let label = if page.editing_docs { "Preview" } else { "Edit" };
                     let response = ui.add(
-                        Button::new(RichText::new(label).color(MUTED))
+                        Button::new(RichText::new(label).color(muted()))
                             .frame(false)
                             .min_size(vec2(0., 26.)),
                     );
                     let icon = ui.cursor().right_center() + vec2(-6., 0.);
                     if page.editing_docs {
-                        paint_eye(ui, icon, 13., MUTED, true);
+                        paint_eye(ui, icon, 13., muted(), true);
                     } else {
-                        paint_glyph(ui, Glyph::Pencil, icon, 13., MUTED);
+                        paint_glyph(ui, Glyph::Pencil, icon, 13., muted());
                     }
                     ui.add_space(16.);
                     if response.clicked() {
@@ -361,7 +361,7 @@ impl App {
         ui.add_space(12.);
 
         if let Some(error) = &page.error {
-            ui.colored_label(RED, error);
+            ui.colored_label(red(), error);
             if ui.link("Reload").clicked() {
                 page.discard();
             }
@@ -441,7 +441,7 @@ impl App {
             FolderTab::Auth => {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.;
-                    let text = |t: &str| RichText::new(t).color(MUTED).size(12.);
+                    let text = |t: &str| RichText::new(t).color(muted()).size(12.);
                     ui.label(text(
                         "Configures authentication for the entire folder. This applies to all requests using the ",
                     ));
@@ -494,13 +494,13 @@ impl App {
                             ui.horizontal(|ui| {
                                 ui.label(
                                     RichText::new(format!("Auth inherited from {}:", inherited.name))
-                                        .color(MUTED)
+                                        .color(muted())
                                         .size(12.5),
                                 );
                                 let label = editor::auth_mode_label(&inherited.mode).to_owned();
                                 let response = ui
                                     .add(
-                                        Label::new(RichText::new(&label).color(ACCENT).size(12.5))
+                                        Label::new(RichText::new(&label).color(accent()).size(12.5))
                                             .sense(Sense::click()),
                                     )
                                     .on_hover_cursor(CursorIcon::PointingHand)
@@ -509,7 +509,7 @@ impl App {
                                         inherited.name
                                     ));
                                 let icon = ui.allocate_space(vec2(14., 14.)).1;
-                                paint_glyph(ui, Glyph::External, icon.center(), 12., ACCENT);
+                                paint_glyph(ui, Glyph::External, icon.center(), 12., accent());
                                 if response.clicked() {
                                     after = Some(match &inherited.source {
                                         AuthSource::Collection => After::OpenCollectionAuth,
@@ -553,7 +553,7 @@ impl App {
             }
         });
         let dirty = doc.is_dirty();
-        let mut save = ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S));
+        let mut save = ui.input_mut(|i| crate::prefs::keymap::consume(i, "save"));
         let mut discard = false;
         if show_footer {
             ui.add_space(12.);
@@ -562,7 +562,7 @@ impl App {
                 if dirty {
                     ui.add_space(8.);
                     discard = ui
-                        .link(RichText::new("Discard changes").color(MUTED))
+                        .link(RichText::new("Discard changes").color(muted()))
                         .clicked();
                 }
             });

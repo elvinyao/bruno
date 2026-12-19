@@ -79,7 +79,7 @@ fn row_menu(
         format!("Delete ({})", targets.len())
     };
     if ui
-        .add(Button::new(RichText::new(label).color(RED)).shortcut_text(shortcut("⌘⌫", "Delete")))
+        .add(Button::new(RichText::new(label).color(red())).shortcut_text(shortcut("⌘⌫", "Delete")))
         .clicked()
     {
         *action = Some(ListAction::Delete(targets));
@@ -116,13 +116,13 @@ impl App {
             } else {
                 Icon::ChevronDown
             };
-            chevron.paint(ui, rect.left_center() + vec2(6., 0.), 11., MUTED);
+            chevron.paint(ui, rect.left_center() + vec2(6., 0.), 11., muted());
             ui.painter().text(
                 rect.left_center() + vec2(16., 0.),
                 Align2::LEFT_CENTER,
                 "ENVIRONMENTS",
                 bold(11.),
-                MUTED,
+                muted(),
             );
             header.widget_info(|| {
                 WidgetInfo::labeled(WidgetType::CollapsingHeader, true, "Environments")
@@ -151,7 +151,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.;
                 let (r, _) = ui.allocate_exact_size(vec2(20., 24.), Sense::hover());
-                Icon::Search.paint(ui, r.center(), 13., MUTED);
+                Icon::Search.paint(ui, r.center(), 13., muted());
                 let room = if list.search.is_empty() { 20. } else { 44. };
                 ui.add(
                     TextEdit::singleline(&mut list.search)
@@ -188,7 +188,7 @@ impl App {
                     submit = save || (input.lost_focus() && !escape && !hovered);
                 });
                 if let Some(error) = error {
-                    ui.colored_label(RED, error.as_str());
+                    ui.colored_label(red(), error.as_str());
                 }
                 if cancel {
                     list.renaming = None;
@@ -202,11 +202,11 @@ impl App {
             let selected = list.selection.is_selected(file, &shown);
             let inside = ui.rect_contains_pointer(rect);
             let fill = if selected {
-                ACCENT.gamma_multiply(0.14)
+                accent().gamma_multiply(0.14)
             } else if is_open {
-                LIFT
+                lift()
             } else if inside {
-                RAIL
+                rail()
             } else {
                 Color32::TRANSPARENT
             };
@@ -220,10 +220,14 @@ impl App {
             } else {
                 FontId::proportional(13.)
             };
-            let text = ui.painter().layout_no_wrap(name.to_owned(), font, INK);
+            let text = ui.painter().layout_no_wrap(name.to_owned(), font, ink());
             let truncated = text.size().x > rect.width() - x - 52.;
             ui.painter_at(Rect::from_min_max(rect.min, rect.max - vec2(52., 0.)))
-                .galley(rect.left_center() + vec2(x, -text.size().y / 2.), text, INK);
+                .galley(
+                    rect.left_center() + vec2(x, -text.size().y / 2.),
+                    text,
+                    ink(),
+                );
             let more_rect =
                 Rect::from_center_size(rect.right_center() - vec2(14., 0.), vec2(22., 22.));
             let act_rect =
@@ -233,10 +237,10 @@ impl App {
             let menu_open = Popup::is_id_open(ui.ctx(), Popup::default_response_id(&more));
             let buttons = inside || menu_open;
             if active.as_deref() == Some(file) {
-                Icon::Check.paint(ui, act_rect.center(), 15., GREEN);
+                Icon::Check.paint(ui, act_rect.center(), 15., green());
                 activate.on_hover_text("Active environment");
             } else if buttons {
-                let tint = if activate.hovered() { GREEN } else { MUTED };
+                let tint = if activate.hovered() { green() } else { muted() };
                 Icon::Check.paint(ui, act_rect.center(), 15., tint);
                 activate.widget_info(|| {
                     WidgetInfo::labeled(WidgetType::Button, true, "Activate environment")
@@ -247,9 +251,9 @@ impl App {
             }
             if buttons {
                 if more.hovered() {
-                    ui.painter().rect_filled(more_rect, 4, EDGE);
+                    ui.painter().rect_filled(more_rect, 4, edge());
                 }
-                let tint = if more.hovered() { INK } else { MUTED };
+                let tint = if more.hovered() { ink() } else { muted() };
                 Icon::Dots.paint(ui, more_rect.center(), 15., tint);
             }
             more.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "More actions"));
@@ -293,23 +297,23 @@ impl App {
         {
             let (rect, response) = ui.allocate_exact_size(vec2(width, 30.), Sense::click());
             if response.hovered() {
-                ui.painter().rect_filled(rect, 4, RAIL);
+                ui.painter().rect_filled(rect, 4, rail());
             }
-            Icon::Plus.paint(ui, rect.left_center() + vec2(12., 0.), 13., ACCENT);
+            Icon::Plus.paint(ui, rect.left_center() + vec2(12., 0.), 13., accent());
             let label = format!("Create \"{query}\"");
             ui.painter_at(rect).text(
                 rect.left_center() + vec2(24., 0.),
                 Align2::LEFT_CENTER,
                 &label,
                 FontId::proportional(13.),
-                ACCENT,
+                accent(),
             );
             response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
             if response.clicked() {
                 action = Some(ListAction::Create(query.clone(), false));
             }
             if let Some((_, error)) = list.search_error.as_ref().filter(|(q, _)| *q == query) {
-                ui.colored_label(RED, error.as_str());
+                ui.colored_label(red(), error.as_str());
             }
         }
         if files.is_empty() && list.creating.is_none() {
@@ -339,7 +343,7 @@ impl App {
                 cancel = close || (input.lost_focus() && !enter && !hovered);
             });
             if let Some(error) = error {
-                ui.colored_label(RED, error.as_str());
+                ui.colored_label(red(), error.as_str());
             }
             if cancel {
                 list.creating = None;

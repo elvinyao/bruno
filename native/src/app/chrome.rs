@@ -166,6 +166,9 @@ impl App {
         if ui.button("Network").clicked() {
             self.network_settings();
         }
+        if ui.button("Preferences").clicked() {
+            self.open_preferences(crate::prefs::Tab::General);
+        }
     }
 
     pub(super) fn toolbar(&mut self, ui: &mut Ui) {
@@ -180,7 +183,7 @@ impl App {
             let workspace =
                 ui.add(Button::new(RichText::new("My Workspace").size(13.)).frame(false));
             let center = ui.allocate_space(vec2(12., 14.)).1.center();
-            Icon::ChevronDown.paint(ui, center, 13., MUTED);
+            Icon::ChevronDown.paint(ui, center, 13., muted());
             Popup::menu(&workspace).width(185.).show(|ui| {
                 if ui.button("Open collection…").clicked() {
                     self.choose(ui.ctx());
@@ -201,14 +204,14 @@ impl App {
                 self.logo.id(),
                 Rect::from_center_size(center - vec2(24., 0.), vec2(16., 16.)),
                 Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-                BG,
+                bg(),
             );
             ui.painter().text(
                 center + vec2(12., 0.),
                 Align2::CENTER_CENTER,
                 "Bruno",
                 bold(13.),
-                INK,
+                ink(),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(7.);
@@ -232,9 +235,10 @@ impl App {
         ui.horizontal(|ui| {
             ui.set_height(24.);
             ui.add_space(10.);
-            if Icon::Settings.button(ui, "Network settings").clicked() {
-                self.network_settings();
+            if Icon::Settings.button(ui, "Preferences").clicked() {
+                self.open_preferences(crate::prefs::Tab::General);
             }
+            self.theme_dropdown(ui);
             if self.root.is_some() {
                 if Icon::GitBranch.button(ui, "Git").clicked() {
                     self.show_git();
@@ -248,20 +252,20 @@ impl App {
                 ui.label(
                     RichText::new(concat!("v", env!("CARGO_PKG_VERSION")))
                         .size(12.)
-                        .color(MUTED),
+                        .color(muted()),
                 );
                 ui.add_space(12.);
                 if flat(ui, "Network").clicked() {
                     self.network_settings();
                 }
                 let pos = ui.allocate_space(vec2(12., 14.)).1.center();
-                Icon::World.paint(ui, pos, 15., MUTED);
+                Icon::World.paint(ui, pos, 15., muted());
                 if self.root.is_some() {
                     if flat(ui, "Git").clicked() {
                         self.show_git();
                     }
                     let pos = ui.allocate_space(vec2(12., 14.)).1.center();
-                    Icon::GitBranch.paint(ui, pos, 15., MUTED);
+                    Icon::GitBranch.paint(ui, pos, 15., muted());
                 }
                 if flat(ui, "Search").clicked() {
                     self.hide_sidebar = false;
@@ -271,7 +275,7 @@ impl App {
                     self.sidebar.search();
                 }
                 let pos = ui.allocate_space(vec2(12., 14.)).1.center();
-                Icon::Search.paint(ui, pos, 15., MUTED);
+                Icon::Search.paint(ui, pos, 15., muted());
             });
         });
     }
@@ -281,7 +285,7 @@ impl App {
             ui.set_height(44.);
             ui.add_space(20.);
             let pos = ui.allocate_space(vec2(18., 18.)).1.center();
-            Icon::Box.paint(ui, pos, 18., INK);
+            Icon::Box.paint(ui, pos, 18., ink());
             let name = if self.root.is_some() {
                 &self.sidebar.tree.title
             } else {
@@ -453,7 +457,7 @@ impl App {
             ui.set_width(440.);
             ui.horizontal(|ui| {
                 let pos = ui.allocate_space(vec2(28., 28.)).1.center();
-                Icon::AlertTriangle.paint(ui, pos, 26., ACCENT);
+                Icon::AlertTriangle.paint(ui, pos, 26., accent());
                 ui.label(RichText::new("Hold on..").size(17.).strong());
             });
             ui.add_space(6.);
@@ -485,8 +489,8 @@ impl App {
             ui.horizontal(|ui| {
                 if ui
                     .add(
-                        Button::new(RichText::new("Don't Save").color(BG).strong())
-                            .fill(RED)
+                        Button::new(RichText::new("Don't Save").color(on_accent()).strong())
+                            .fill(red())
                             .stroke(Stroke::NONE)
                             .corner_radius(4),
                     )
@@ -498,8 +502,8 @@ impl App {
                     let label = if count > 1 { "Save All" } else { "Save" };
                     if ui
                         .add(
-                            Button::new(RichText::new(label).color(BG).strong())
-                                .fill(ACCENT)
+                            Button::new(RichText::new(label).color(bg()).strong())
+                                .fill(accent())
                                 .stroke(Stroke::NONE)
                                 .corner_radius(4),
                         )
@@ -620,6 +624,16 @@ impl App {
                             self.page = Page::Folder;
                         }
                     }
+                    if self.prefs_tab {
+                        let active = self.page == Page::Preferences;
+                        let (clicked, closed, _) =
+                            request_tab(ui, "", "Preferences", active, false);
+                        if closed {
+                            self.close_preferences();
+                        } else if clicked {
+                            self.page = Page::Preferences;
+                        }
+                    }
                     if self.runner_tab && self.runner.is_some() {
                         let active = self.page == Page::Runner;
                         let (clicked, closed, _) = request_tab(ui, "", "Runner", active, false);
@@ -702,7 +716,7 @@ fn request_tab(
             .size()
             .x
     };
-    let name = painter.layout_no_wrap(title.into(), FontId::proportional(13.), INK);
+    let name = painter.layout_no_wrap(title.into(), FontId::proportional(13.), ink());
     let width = method_width + name.size().x.min(170.) + 30.;
     let (rect, response) = ui.allocate_exact_size(vec2(width, 35.), Sense::click());
     let painter = ui.painter_at(rect);
@@ -710,15 +724,15 @@ fn request_tab(
         rect,
         6,
         if selected {
-            BG
+            bg()
         } else if response.hovered() {
-            EDGE
+            edge()
         } else {
-            RAIL
+            rail()
         },
     );
     if selected {
-        painter.rect_stroke(rect, 6, Stroke::new(1_f32, EDGE), StrokeKind::Inside);
+        painter.rect_stroke(rect, 6, Stroke::new(1_f32, edge()), StrokeKind::Inside);
     }
     let p = rect.left_center() + vec2(10., 0.);
     if method.is_empty() {
@@ -727,7 +741,7 @@ fn request_tab(
         } else {
             Icon::Settings
         };
-        icon.paint(ui, p + vec2(7., 0.), 14., ACCENT);
+        icon.paint(ui, p + vec2(7., 0.), 14., accent());
     } else {
         painter.text(
             p,
@@ -737,18 +751,22 @@ fn request_tab(
             method_color(method),
         );
     }
-    let closable =
-        !matches!(method, "" | "gRPC" | "WebSocket") || method.is_empty() && title == "Git";
+    let closable = !matches!(method, "" | "gRPC" | "WebSocket")
+        || method.is_empty() && matches!(title, "Git" | "Preferences");
     let show_close = closable && response.hovered();
     let end = rect.right() - if show_close || dirty { 19. } else { 6. };
     painter
         .with_clip_rect(Rect::from_min_max(rect.min, pos2(end, rect.bottom())))
-        .galley(p + vec2(method_width + 5., -name.size().y / 2.), name, INK);
+        .galley(
+            p + vec2(method_width + 5., -name.size().y / 2.),
+            name,
+            ink(),
+        );
     let close_pos = rect.right_center() - vec2(10., 0.);
     if show_close {
-        Icon::X.paint(ui, close_pos, 13., MUTED);
+        Icon::X.paint(ui, close_pos, 13., muted());
     } else if dirty {
-        painter.circle_filled(close_pos, 3., ACCENT);
+        painter.circle_filled(close_pos, 3., accent());
     }
     let close = closable
         && (response.middle_clicked()

@@ -85,9 +85,11 @@ impl Proxy {
 impl Network {
     fn tls(&self, destination: Option<&Url>, protocol: Protocol) -> Result<TlsConnector, Error> {
         let mut roots = RootCertStore::empty();
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        if protocol == Protocol::Grpc {
-            roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+        if self.tls.keeps_builtin_roots(self.ca_bundle.as_deref()) {
+            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            if protocol == Protocol::Grpc {
+                roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+            }
         }
         let invalid = || Invalid("Invalid CA bundle or client identity");
         if let Some(path) = &self.ca_bundle {
@@ -99,11 +101,17 @@ impl Network {
             }
         }
         #[allow(deprecated)]
-        let provider = rustls::crypto::ring::default_provider();
-        let builder = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
             .with_safe_default_protocol_versions()
-            .map_err(|_| invalid())?
-            .with_root_certificates(roots);
+            .map_err(|_| invalid())?;
+        let builder = if self.tls.verify {
+            builder.with_root_certificates(roots)
+        } else {
+            builder
+                .dangerous()
+                .with_custom_certificate_verifier(Arc::new(AcceptAnyCertificate(provider)))
+        };
         let identity = destination.and_then(|target| {
             self.certificates
                 .iter()
@@ -375,5 +383,56 @@ impl Client {
             Some(tls) => secure(&target, stream, tls, protocol).await,
             None => Ok(stream),
         }
+    }
+}
+
+/// Preferences > General with "SSL/TLS Certificate Verification" off: any
+/// server certificate and host name is accepted, while the handshake's
+/// signatures are still checked.
+#[derive(Debug)]
+struct AcceptAnyCertificate(Arc<rustls::crypto::CryptoProvider>);
+
+impl rustls::client::danger::ServerCertVerifier for AcceptAnyCertificate {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &self.0.signature_verification_algorithms,
+        )
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &self.0.signature_verification_algorithms,
+        )
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        self.0.signature_verification_algorithms.supported_schemes()
     }
 }

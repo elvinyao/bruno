@@ -9,7 +9,7 @@
 //! Request cancellation drops the waiting future. A running blocking evaluation
 //! can finish within its own budget. OS resolver calls cannot be cancelled, so
 //! timed-out calls retain their limited worker slot until they actually exit.
-use crate::{Error, Network, Proxy};
+use crate::{Error, Network, Proxy, TlsPolicy};
 use reqwest::Url;
 use rquickjs::{Context, Function, Runtime};
 use std::{
@@ -57,7 +57,14 @@ impl Proxy {
 pub(crate) struct Cache(Mutex<Option<(Instant, Arc<str>)>>);
 
 impl Cache {
-    pub async fn load(&self, source: &Url, ca: Option<&Path>) -> Result<Arc<str>, Error> {
+    /// The PAC script at `source`. An HTTPS download trusts what requests
+    /// trust: the custom CA bundle and Preferences > General's TLS checks.
+    pub async fn load(
+        &self,
+        source: &Url,
+        ca: Option<&Path>,
+        tls: TlsPolicy,
+    ) -> Result<Arc<str>, Error> {
         let mut entry = self.0.lock().await;
         if let Some((when, text)) = entry.as_ref() {
             if when.elapsed() < TTL {
@@ -82,6 +89,7 @@ impl Cache {
             let network = Network {
                 proxy: Proxy::Direct,
                 ca_bundle: ca.map(Path::to_owned),
+                tls,
                 ..Default::default()
             };
             let client =

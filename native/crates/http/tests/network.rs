@@ -666,3 +666,45 @@ async fn ntlm_handshake_through_https_proxy_with_client_identity() {
     let messages = server.await.unwrap();
     assert_eq!(messages, [false, true, true]);
 }
+
+#[tokio::test]
+async fn an_https_pac_download_follows_the_tls_preferences() {
+    let pki = Pki::new();
+    let server = listener().await;
+    let addr = server.local_addr().unwrap();
+    let serve = tokio::spawn(async move {
+        loop {
+            let (tcp, _) = server.accept().await.unwrap();
+            let Ok(mut stream) = pki.acceptor(false).accept(tcp).await else {
+                continue;
+            };
+            headers(&mut stream).await;
+            let body = "function FindProxyForURL(url, host) { return 'DIRECT'; }";
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(reply.as_bytes()).await.unwrap();
+            let _ = stream.shutdown().await;
+        }
+    });
+    // The server's root is not trusted: only "SSL/TLS Certificate
+    // Verification" off lets the PAC file load, as it does requests.
+    for verify in [true, false] {
+        let client = Client::with_network(Network {
+            proxy: Proxy::pac(&format!("https://{addr}/proxy.pac")).unwrap(),
+            tls: bruno_http::TlsPolicy {
+                verify,
+                builtin_roots: true,
+            },
+            ..Default::default()
+        })
+        .unwrap();
+        let url = "http://example.com/".parse().unwrap();
+        let result = tokio::time::timeout(Duration::from_secs(10), client.for_url(&url))
+            .await
+            .unwrap();
+        assert_eq!(result.is_ok(), !verify, "verify {verify}");
+    }
+    serve.abort();
+}

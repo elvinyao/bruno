@@ -2,10 +2,12 @@
 //! native preferences. A local collection entry overrides the file until reset.
 #[cfg(test)]
 mod b5_qa_tests;
+#[cfg(test)]
+mod b9_tests;
 mod editor;
 #[cfg(test)]
 mod tests;
-pub use editor::Editor;
+pub use editor::{AppDefaults, Editor, Part};
 
 use crate::workspace::Preferences;
 use anyhow::{bail, ensure, Context, Result};
@@ -53,8 +55,9 @@ pub fn client(
     let (network, warnings) = settings.resolve_with_warnings(root, dotenv)?;
     let mut session = cache.lock().unwrap();
     if session.base.network() != &network {
+        // New settings keep the session's cookies.
         *session = Session {
-            base: Client::with_network(network)?,
+            base: session.base.rebuild(network)?,
             versions: Vec::new(),
             warnings,
         };
@@ -116,13 +119,144 @@ struct Settings {
 struct RequestSettings {
     client_certificates: Certificates,
     custom_ca_certificate: Ca,
+    #[serde(flatten)]
+    general: RequestPrefs,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+/// Preferences > General > "Use Custom CA Certificate" and its file.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
-struct Ca {
-    enabled: bool,
-    file_path: Option<String>,
+pub struct Ca {
+    pub enabled: bool,
+    pub file_path: Option<String>,
+}
+
+impl Ca {
+    /// The CA bundle requests trust: none until a file is chosen.
+    fn bundle(&self) -> Option<PathBuf> {
+        self.file_path
+            .as_deref()
+            .filter(|path| self.enabled && !path.is_empty())
+            .map(PathBuf::from)
+    }
+}
+
+/// Bruno's `request` preferences that Preferences > General edits, kept
+/// under the same keys and with the same defaults.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct RequestPrefs {
+    pub ssl_verification: bool,
+    /// `auto`, `http1` or `http2`.
+    pub http_version: String,
+    pub keep_default_ca_certificates: Toggle,
+    pub store_cookies: bool,
+    pub send_cookies: bool,
+    /// Milliseconds; 0 waits for ever.
+    #[serde(deserialize_with = "read_timeout")]
+    pub timeout: u64,
+    pub oauth2: OAuth2Prefs,
+}
+
+impl Default for RequestPrefs {
+    fn default() -> Self {
+        Self {
+            ssl_verification: true,
+            http_version: "http1".into(),
+            keep_default_ca_certificates: Toggle { enabled: true },
+            store_cookies: true,
+            send_cookies: true,
+            timeout: 0,
+            oauth2: OAuth2Prefs::default(),
+        }
+    }
+}
+
+impl RequestPrefs {
+    /// The app's HTTP version; an unknown value is HTTP/1.1, as Bruno's
+    /// `getHttpVersion` reads it.
+    pub fn version(&self) -> HttpVersion {
+        match self.http_version.as_str() {
+            "auto" => HttpVersion::Auto,
+            "http2" => HttpVersion::Http2,
+            _ => HttpVersion::Http1,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Toggle {
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct OAuth2Prefs {
+    pub use_system_browser: bool,
+}
+
+/// A timeout stored as a number or a numeric string; anything else, or a
+/// negative number, waits for ever.
+fn read_timeout<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::Number(n) => n
+            .as_u64()
+            .or_else(|| n.as_f64().filter(|f| *f > 0.).map(|f| f as u64))
+            .unwrap_or(0),
+        Value::String(text) => text.trim().parse::<f64>().map_or(0, |f| f.max(0.) as u64),
+        _ => 0,
+    })
+}
+
+/// The General preferences as last read or saved, for the UI thread and
+/// inheriting requests, so neither reads the file each time.
+static GENERAL: Mutex<Option<(RequestPrefs, Ca)>> = Mutex::new(None);
+
+/// Preferences > General's request settings and custom CA.
+pub fn general() -> (RequestPrefs, Ca) {
+    let mut cached = GENERAL.lock().unwrap_or_else(|e| e.into_inner());
+    cached
+        .get_or_insert_with(|| {
+            let settings = settings_path()
+                .and_then(|path| Settings::read(&path))
+                .unwrap_or_default();
+            (
+                settings.request.general,
+                settings.request.custom_ca_certificate,
+            )
+        })
+        .clone()
+}
+
+/// Writes Preferences > General's request settings and custom CA, keeping
+/// every other network setting as it is.
+pub fn save_general(request: &RequestPrefs, ca: &Ca) -> Result<()> {
+    // As every other save: a relative CA bundle would depend on the
+    // working folder.
+    if let Some(bundle) = ca.bundle() {
+        ensure!(
+            bundle.is_absolute(),
+            "Select an absolute path for the CA bundle"
+        );
+    }
+    let path = settings_path()?;
+    let mut settings = Settings::read(&path)?;
+    settings.request.general = request.clone();
+    settings.request.custom_ca_certificate = ca.clone();
+    settings.write(&path)?;
+    *GENERAL.lock().unwrap_or_else(|e| e.into_inner()) = Some((request.clone(), ca.clone()));
+    Ok(())
+}
+
+/// The timeout an inheriting request uses: Preferences > General.
+pub fn inherited_timeout_ms() -> u64 {
+    general().0.timeout
+}
+
+/// The HTTP version an inheriting collection uses: Preferences > General.
+pub fn inherited_http_version() -> HttpVersion {
+    general().0.version()
 }
 
 #[derive(Default, Clone, Serialize, Deserialize)]
@@ -132,7 +266,7 @@ struct Collection {
     client_certificates: Certificates,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 struct ProxySettings {
     disabled: bool,
@@ -142,7 +276,7 @@ struct ProxySettings {
     config: Endpoint,
 }
 
-#[derive(Default, Clone, Serialize, Deserialize)]
+#[derive(Default, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 struct Pac {
     source: String,
@@ -160,7 +294,7 @@ impl Default for ProxySettings {
     }
 }
 
-#[derive(Default, Clone, Serialize, Deserialize)]
+#[derive(Default, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 struct Endpoint {
     protocol: String,
@@ -180,7 +314,7 @@ fn read_port<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error>
     }
 }
 
-#[derive(Default, Clone, Serialize, Deserialize)]
+#[derive(Default, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 struct Auth {
     disabled: bool,
@@ -189,13 +323,13 @@ struct Auth {
     password: String,
 }
 
-#[derive(Default, Clone, Serialize, Deserialize)]
+#[derive(Default, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 struct Certificates {
     certs: Vec<Certificate>,
 }
 
-#[derive(Default, Clone, Serialize, Deserialize)]
+#[derive(Default, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 struct Certificate {
     disabled: bool,
@@ -377,12 +511,9 @@ impl Settings {
     }
 
     fn save(&self, path: &Path) -> Result<()> {
-        let ca = &self.request.custom_ca_certificate;
-        if ca.enabled {
+        if let Some(bundle) = self.request.custom_ca_certificate.bundle() {
             ensure!(
-                ca.file_path
-                    .as_deref()
-                    .is_some_and(|file| Path::new(file).is_absolute()),
+                bundle.is_absolute(),
                 "Select an absolute path for the CA bundle"
             );
         }
@@ -447,6 +578,15 @@ impl Settings {
                 }
             }
         }
+        self.write(path)?;
+        *GENERAL.lock().unwrap_or_else(|e| e.into_inner()) = Some((
+            self.request.general.clone(),
+            self.request.custom_ca_certificate.clone(),
+        ));
+        Ok(())
+    }
+
+    fn write(&self, path: &Path) -> Result<()> {
         let dir = path.parent().context("Missing preferences directory")?;
         fs::create_dir_all(dir)?;
         let mut file = tempfile::NamedTempFile::new_in(dir)?;
@@ -493,17 +633,14 @@ impl Settings {
                 _ => bail!("Unsupported global proxy source"),
             }
         };
-        let ca = &self.request.custom_ca_certificate;
-        let ca_bundle = if ca.enabled {
-            let path = PathBuf::from(ca.file_path.as_deref().unwrap_or_default());
+        let ca_bundle = self.request.custom_ca_certificate.bundle();
+        if let Some(path) = &ca_bundle {
             ensure!(
                 path.is_absolute(),
                 "Select an absolute path for the CA bundle"
             );
-            Some(path)
-        } else {
-            None
-        };
+        }
+        let general = &self.request.general;
         let mut certificates = Vec::new();
         let mut warnings = Vec::new();
         let collection_certs = collection
@@ -534,7 +671,15 @@ impl Settings {
                 ca_bundle,
                 certificates,
                 proxy_off_reason,
-                ..Default::default()
+                http_version: general.version(),
+                tls: bruno_http::TlsPolicy {
+                    verify: general.ssl_verification,
+                    builtin_roots: general.keep_default_ca_certificates.enabled,
+                },
+                cookies: bruno_http::CookiePolicy {
+                    store: general.store_cookies,
+                    send: general.send_cookies,
+                },
             },
             warnings,
         ))

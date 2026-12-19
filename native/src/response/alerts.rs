@@ -63,21 +63,21 @@ impl Alerts {
         let count = self.errors.len();
         let number = ui
             .painter()
-            .layout_no_wrap(count.to_string(), bold(9.), RED);
+            .layout_no_wrap(count.to_string(), bold(9.), red());
         let (rect, response) =
             ui.allocate_exact_size(vec2(22. + number.size().x, 24.), Sense::click());
         if response.hovered() {
-            ui.painter().rect_filled(rect, 3, LIFT);
+            ui.painter().rect_filled(rect, 3, lift());
         }
         paint_glyph(
             ui,
             rect.left_center() + vec2(11., 0.),
             16.,
-            RED,
+            red(),
             Glyph::Alert,
         );
         ui.painter()
-            .galley(pos2(rect.left() + 19., rect.top() + 3.), number, RED);
+            .galley(pos2(rect.left() + 19., rect.top() + 3.), number, red());
         let word = if count == 1 { "error" } else { "errors" };
         response.widget_info(|| {
             WidgetInfo::labeled(WidgetType::Button, true, format!("Show {count} {word}"))
@@ -111,7 +111,7 @@ impl Alerts {
             .is_some_and(|at| at.elapsed() < COPIED_FOR);
         let response = if copied {
             let (rect, response) = ui.allocate_exact_size(vec2(22., 22.), Sense::click());
-            Icon::Check.paint(ui, rect.center(), 16., GREEN);
+            Icon::Check.paint(ui, rect.center(), 16., green());
             ui.ctx().request_repaint_after(Duration::from_millis(200));
             response.on_hover_text("Copy error")
         } else {
@@ -132,7 +132,7 @@ impl Alerts {
         };
         let fill = self.full_pane;
         Frame::new()
-            .stroke(Stroke::new(1_f32, EDGE))
+            .stroke(Stroke::new(1_f32, edge()))
             .corner_radius(4)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -140,8 +140,10 @@ impl Alerts {
                     ui.set_height(38.);
                     ui.add_space(8.);
                     let (rect, _) = ui.allocate_exact_size(vec2(16., 16.), Sense::hover());
-                    paint_glyph(ui, rect.center(), 16., RED, Glyph::Alert);
-                    ui.add(Label::new(RichText::new(&title).font(bold(13.)).color(RED)).truncate());
+                    paint_glyph(ui, rect.center(), 16., red(), Glyph::Alert);
+                    ui.add(
+                        Label::new(RichText::new(&title).font(bold(13.)).color(red())).truncate(),
+                    );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_space(6.);
                         ui.spacing_mut().item_spacing.x = 2.;
@@ -202,35 +204,35 @@ impl Alerts {
         let open = self.expanded.contains(error.id);
         let top = ui.cursor().top();
         ui.painter()
-            .hline(ui.max_rect().x_range(), top, Stroke::new(1_f32, EDGE));
+            .hline(ui.max_rect().x_range(), top, Stroke::new(1_f32, edge()));
         ui.horizontal(|ui| {
             ui.set_height(30.);
             let width = ui.available_width() - 30.;
             let (rect, response) = ui.allocate_exact_size(vec2(width, 30.), Sense::click());
             if response.hovered() || open {
-                ui.painter().rect_filled(rect, 0, LIFT);
+                ui.painter().rect_filled(rect, 0, lift());
             }
             let icon = if open {
                 Icon::ChevronDown
             } else {
                 Icon::ChevronRight
             };
-            icon.paint(ui, rect.left_center() + vec2(18., 0.), 14., MUTED);
+            icon.paint(ui, rect.left_center() + vec2(18., 0.), 14., muted());
             let label = ui
                 .painter()
-                .layout_no_wrap(error.label.into(), bold(12.), INK);
+                .layout_no_wrap(error.label.into(), bold(12.), ink());
             let label_width = label.size().x;
             ui.painter().galley(
                 pos2(rect.left() + 32., rect.center().y - label.size().y / 2.),
                 label,
-                INK,
+                ink(),
             );
             if !open {
                 let room = (rect.right() - rect.left() - 32. - label_width - 12.).max(0.);
                 let preview = ui.painter().layout(
                     error.preview().to_owned(),
                     FontId::monospace(12.),
-                    MUTED,
+                    muted(),
                     f32::INFINITY,
                 );
                 let clip = Rect::from_min_size(
@@ -240,7 +242,7 @@ impl Alerts {
                 ui.painter().with_clip_rect(clip).galley(
                     pos2(clip.left(), rect.center().y - preview.size().y / 2.),
                     preview,
-                    MUTED,
+                    muted(),
                 );
             }
             response.widget_info(|| {
@@ -270,14 +272,14 @@ impl Alerts {
         let names = self.unresolved.clone();
         let inline = names.join(", ").chars().count() <= MAX_INLINE_NAMES_LENGTH;
         Frame::new()
-            .stroke(Stroke::new(1_f32, EDGE))
+            .stroke(Stroke::new(1_f32, edge()))
             .corner_radius(4)
             .inner_margin(Margin::same(12))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal_top(|ui| {
                     let (rect, _) = ui.allocate_exact_size(vec2(16., 18.), Sense::hover());
-                    paint_glyph(ui, rect.center(), 16., MUTED, Glyph::Info);
+                    paint_glyph(ui, rect.center(), 16., muted(), Glyph::Info);
                     let width = ui.available_width() - 28.;
                     ui.allocate_ui_with_layout(
                         vec2(width, 18.),
@@ -323,7 +325,7 @@ impl Alerts {
         };
         let button = ui
             .add(
-                Label::new(RichText::new(format!("{} {word}", names.len())).color(BLUE))
+                Label::new(RichText::new(format!("{} {word}", names.len())).color(blue()))
                     .sense(Sense::click()),
             )
             .on_hover_cursor(CursorIcon::PointingHand);
@@ -344,7 +346,7 @@ impl Alerts {
                     let response = if copied {
                         let (rect, response) =
                             ui.allocate_exact_size(vec2(22., 22.), Sense::click());
-                        Icon::Check.paint(ui, rect.center(), 14., GREEN);
+                        Icon::Check.paint(ui, rect.center(), 14., green());
                         response.on_hover_text(tip)
                     } else {
                         glyph_button(ui, Glyph::Copy, tip, true)
@@ -381,7 +383,7 @@ fn code(ui: &mut Ui, name: &str) {
         RichText::new(name)
             .monospace()
             .size(11.)
-            .background_color(LIFT),
+            .background_color(lift()),
     );
 }
 
@@ -402,7 +404,7 @@ fn details(ui: &mut Ui, error: &PaneError) {
                     RichText::new(&error.message)
                         .monospace()
                         .size(12.)
-                        .color(RED),
+                        .color(red()),
                 )
                 .wrap()
                 .selectable(true),

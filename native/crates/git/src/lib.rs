@@ -7,6 +7,7 @@
 mod git;
 mod status;
 mod ui;
+pub use ui::{set_colors, Colors};
 
 #[cfg(test)]
 #[path = "../tests/git/mod.rs"]

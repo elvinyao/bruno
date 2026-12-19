@@ -60,7 +60,7 @@ impl Editor {
         let dirty = self.dirty();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 0.;
-            let text = |t: &str| RichText::new(t).color(MUTED).size(12.);
+            let text = |t: &str| RichText::new(t).color(muted()).size(12.);
             ui.label(text("Configures authentication for the entire collection. This applies to all requests using the "));
             ui.label(text("Inherit").strong());
             ui.label(text(" option in the "));
@@ -68,7 +68,7 @@ impl Editor {
             ui.label(text(" tab."));
         });
         if let Some(error) = &self.error {
-            ui.colored_label(RED, error);
+            ui.colored_label(red(), error);
         }
         let Some(doc) = &mut self.doc else {
             return false;
@@ -124,7 +124,7 @@ impl Editor {
             if dirty {
                 ui.add_space(8.);
                 reload = ui
-                    .link(RichText::new("Discard changes").color(MUTED))
+                    .link(RichText::new("Discard changes").color(muted()))
                     .clicked();
             }
         });
@@ -135,7 +135,7 @@ impl Editor {
         let Some(doc) = &mut self.doc else {
             return false;
         };
-        if save || (doc.is_dirty() && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S))) {
+        if save || (doc.is_dirty() && ui.input_mut(|i| crate::prefs::keymap::consume(i, "save"))) {
             match doc.save() {
                 Ok(()) => {
                     self.error = None;

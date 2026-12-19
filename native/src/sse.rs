@@ -1,6 +1,6 @@
 //! A live, bounded SSE preview. The HTTP client keeps the original bytes for
 //! post-response scripts and the normal response viewer when the stream ends.
-use crate::theme::{ACCENT, GREEN, MUTED, RED};
+use crate::theme::{accent, green, muted, red};
 use eframe::egui::{self, Context, ScrollArea, Ui};
 use std::{
     collections::VecDeque,
@@ -136,7 +136,7 @@ impl Stream {
         }
         ui.horizontal_wrapped(|ui| {
             ui.colored_label(
-                if running { GREEN } else { MUTED },
+                if running { green() } else { muted() },
                 match (status, running) {
                     (101, true) => "GraphQL WS • Live",
                     (101, false) => "GraphQL WS • Stopped",
@@ -146,9 +146,9 @@ impl Stream {
             );
             if status != 101 {
                 let tint = match crate::response::status_ok(status) {
-                    Some(true) => GREEN,
-                    Some(false) => RED,
-                    None => MUTED,
+                    Some(true) => green(),
+                    Some(false) => red(),
+                    None => muted(),
                 };
                 ui.colored_label(tint, crate::response::status_text(status, running));
             }
@@ -176,7 +176,7 @@ impl Stream {
             .show_rows(ui, 20., rows.len(), |ui, range| {
                 for i in range {
                     ui.horizontal(|ui| {
-                        ui.colored_label(ACCENT, (first + i as u64).to_string());
+                        ui.colored_label(accent(), (first + i as u64).to_string());
                         ui.add(
                             egui::Label::new(egui::RichText::new(rows[i].as_ref()).monospace())
                                 .truncate()

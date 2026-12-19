@@ -13,14 +13,61 @@ mod controls;
 mod manager;
 pub(super) use manager::Manager;
 
-const BG: Color32 = Color32::from_rgb(255, 255, 255);
-const SIDEBAR: Color32 = Color32::from_rgb(248, 248, 248);
-const LINE: Color32 = Color32::from_rgb(230, 230, 230);
-const MUTED: Color32 = Color32::from_rgb(116, 116, 116);
-const INK: Color32 = Color32::from_rgb(51, 51, 51);
-const ACCENT: Color32 = Color32::from_rgb(184, 93, 9);
-const GREEN: Color32 = Color32::from_rgb(0, 120, 54);
-const RED: Color32 = Color32::from_rgb(180, 35, 44);
+/// The colours the Git panel paints with: the host app's theme.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Colors {
+    pub bg: Color32,
+    pub sidebar: Color32,
+    pub line: Color32,
+    pub muted: Color32,
+    pub ink: Color32,
+    pub accent: Color32,
+    /// Text on primary buttons.
+    pub on_accent: Color32,
+    pub green: Color32,
+    pub red: Color32,
+    pub blue: Color32,
+}
+
+impl Colors {
+    /// Bruno's Light theme, as the host app paints it before preferences
+    /// are read.
+    pub const LIGHT: Self = Self {
+        bg: Color32::from_rgb(255, 255, 255),
+        sidebar: Color32::from_rgb(248, 248, 248),
+        line: Color32::from_rgb(229, 229, 229),
+        muted: Color32::from_rgb(131, 131, 131),
+        ink: Color32::from_rgb(52, 52, 52),
+        accent: Color32::from_rgb(211, 127, 23),
+        on_accent: Color32::from_rgb(255, 255, 255),
+        green: Color32::from_rgb(46, 138, 84),
+        red: Color32::from_rgb(206, 79, 59),
+        blue: Color32::from_rgb(52, 106, 178),
+    };
+}
+
+thread_local! {
+    static COLORS: std::cell::Cell<Colors> = const { std::cell::Cell::new(Colors::LIGHT) };
+}
+
+/// Paints the Git panel on this thread with `colors` from now on.
+pub fn set_colors(colors: Colors) {
+    COLORS.with(|c| c.set(colors));
+}
+
+fn colors() -> Colors {
+    COLORS.with(std::cell::Cell::get)
+}
+
+macro_rules! color {
+    ($($name:ident => $field:ident),*) => { $( #[allow(non_snake_case)] fn $name() -> Color32 { colors().$field } )* };
+}
+color!(BG => bg, SIDEBAR => sidebar, LINE => line, MUTED => muted, INK => ink, ACCENT => accent, ON_ACCENT => on_accent, GREEN => green, RED => red);
+
+/// `color` over the panel background at `alpha`.
+fn tint(color: Color32, alpha: f32) -> Color32 {
+    BG().lerp_to_gamma(color, alpha)
+}
 
 fn pane(ui: &mut Ui, rect: Rect, id: &str) -> Ui {
     let mut child = ui.new_child(
@@ -34,7 +81,7 @@ fn pane(ui: &mut Ui, rect: Rect, id: &str) -> Ui {
 }
 
 fn caption(ui: &mut Ui, label: &str) {
-    ui.add(Label::new(RichText::new(label).size(12.).color(MUTED)).truncate())
+    ui.add(Label::new(RichText::new(label).size(12.).color(MUTED())).truncate())
         .on_hover_text(label);
 }
 
@@ -50,9 +97,9 @@ impl GitPanel {
                 .max_rect(rect)
                 .layout(Layout::top_down(Align::Min)),
         );
-        body.visuals_mut().override_text_color = Some(INK);
-        body.visuals_mut().selection.bg_fill = Color32::from_rgb(234, 240, 251);
-        body.painter().rect_filled(rect, 0, BG);
+        body.visuals_mut().override_text_color = Some(INK());
+        body.visuals_mut().selection.bg_fill = tint(colors().blue, 0.12);
+        body.painter().rect_filled(rect, 0, BG());
         let busy = self.job.is_some();
         let status = self.status.clone();
         let mut action = None;
@@ -116,12 +163,12 @@ impl GitPanel {
         let mut foot = pane(&mut body, footer.shrink2(vec2(12., 4.)), "feedback");
         foot.horizontal_centered(|ui| {
             if let Some(job) = &self.job {
-                ui.add(egui::Spinner::new().size(13.).color(ACCENT));
+                ui.add(egui::Spinner::new().size(13.).color(ACCENT()));
                 caption(ui, job.label);
             } else if let Some(notice) = self.notice {
                 let (color, text) = match notice {
-                    Ok(text) => (GREEN, text),
-                    Err(text) => (RED, text),
+                    Ok(text) => (GREEN(), text),
+                    Err(text) => (RED(), text),
                 };
                 ui.add(Label::new(RichText::new(text).color(color)).truncate())
                     .on_hover_text(text);
@@ -131,7 +178,7 @@ impl GitPanel {
         });
         for y in [bar.bottom(), footer.top()] {
             body.painter()
-                .hline(rect.x_range(), y, Stroke::new(1_f32, LINE));
+                .hline(rect.x_range(), y, Stroke::new(1_f32, LINE()));
         }
         let content = Rect::from_min_max(bar.left_bottom() + vec2(0., 1.), footer.right_top());
         if content.height() < 50. {
@@ -168,7 +215,7 @@ impl GitPanel {
                 Align2::CENTER_CENTER,
                 text,
                 FontId::proportional(15.),
-                MUTED,
+                MUTED(),
             );
             return action;
         };
@@ -180,10 +227,13 @@ impl GitPanel {
             if !compact {
                 sidebar.max.x = sidebar.left() + (content.width() * 0.32).clamp(260., 380.);
                 preview.min.x = sidebar.right() + 1.;
-                body.painter()
-                    .vline(sidebar.right(), sidebar.y_range(), Stroke::new(1_f32, LINE));
+                body.painter().vline(
+                    sidebar.right(),
+                    sidebar.y_range(),
+                    Stroke::new(1_f32, LINE()),
+                );
             }
-            body.painter().rect_filled(sidebar, 0, SIDEBAR);
+            body.painter().rect_filled(sidebar, 0, SIDEBAR());
             let mut left = pane(&mut body, sidebar.shrink(12.), "sidebar");
             if let Some(cmd) = self.changes(&mut left, status) {
                 action = Some(cmd);
@@ -212,14 +262,14 @@ impl GitPanel {
             short.push('…');
         }
         let (icon, _) = ui.allocate_exact_size(vec2(13., 18.), Sense::hover());
-        let stroke = Stroke::new(1.4_f32, ACCENT);
+        let stroke = Stroke::new(1.4_f32, ACCENT());
         let a = icon.min + vec2(3., 3.);
         let b = a + vec2(0., 12.);
         let c = a + vec2(8., 2.);
         ui.painter().line_segment([a, b], stroke);
         ui.painter().line_segment([c, b - vec2(0., 3.)], stroke);
         for center in [a, b, c] {
-            ui.painter().circle(center, 2., BG, stroke);
+            ui.painter().circle(center, 2., BG(), stroke);
         }
         if ui
             .add(Button::new(short).frame(false))
@@ -252,20 +302,20 @@ impl GitPanel {
             });
         let guard = status.commit_guard();
         let can_commit = ready && guard.is_none() && !self.message.trim().is_empty();
-        let button = Button::new(RichText::new("Commit staged").strong().color(BG))
-            .fill(if can_commit { ACCENT } else { MUTED })
+        let button = Button::new(RichText::new("Commit staged").strong().color(BG()))
+            .fill(if can_commit { ACCENT() } else { MUTED() })
             .min_size(vec2(ui.available_width(), 27.));
         if ui.add_enabled(can_commit, button).clicked() {
             action = Some(Action::Commit(self.message.clone()));
         }
         if status.outside > 0 {
             ui.colored_label(
-                ACCENT,
+                ACCENT(),
                 format!("{} staged outside this collection", status.outside),
             );
         }
         if status.operation || status.conflicts > 0 {
-            ui.colored_label(RED, guard.unwrap_or_default());
+            ui.colored_label(RED(), guard.unwrap_or_default());
         }
         ui.add_space(4.);
         ui.separator();
@@ -301,7 +351,7 @@ impl GitPanel {
                             Align2::LEFT_CENTER,
                             format!("{}   {}", area.label(), files.len()),
                             FontId::proportional(12.),
-                            MUTED,
+                            MUTED(),
                         );
                     }
                     offset += 1;
@@ -326,7 +376,7 @@ impl GitPanel {
                 Align2::CENTER_CENTER,
                 "Select a file to inspect changes",
                 FontId::proportional(14.),
-                MUTED,
+                MUTED(),
             );
             return None;
         };
@@ -366,7 +416,7 @@ impl GitPanel {
         }
         match &self.preview {
             Err(reason) => {
-                ui.colored_label(RED, *reason);
+                ui.colored_label(RED(), *reason);
             }
             Ok(lines) if lines.is_empty() => caption(ui, "No text changes"),
             Ok(lines) => {
@@ -381,18 +431,15 @@ impl GitPanel {
                                 || line.starts_with("diff ")
                                 || line.starts_with("index ")
                             {
-                                (MUTED, BG)
+                                (MUTED(), BG())
                             } else if line.starts_with('+') {
-                                (GREEN, Color32::from_rgb(228, 248, 233))
+                                (GREEN(), tint(GREEN(), 0.12))
                             } else if line.starts_with('-') {
-                                (RED, Color32::from_rgb(255, 235, 236))
+                                (RED(), tint(RED(), 0.1))
                             } else if line.starts_with("@@") {
-                                (
-                                    Color32::from_rgb(28, 88, 175),
-                                    Color32::from_rgb(233, 241, 254),
-                                )
+                                (colors().blue, tint(colors().blue, 0.1))
                             } else {
-                                (INK, BG)
+                                (INK(), BG())
                             };
                             let galley = ui.painter().layout_no_wrap(
                                 line.clone(),
@@ -427,15 +474,15 @@ fn toggle_label(file: &File) -> Option<&'static str> {
 fn file_row(ui: &mut Ui, file: &File, selected: bool, ready: bool) -> Option<Action> {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 26.), Sense::click());
     let color = match file.kind {
-        '?' | 'A' => GREEN,
-        'D' | 'U' => RED,
-        _ => ACCENT,
+        '?' | 'A' => GREEN(),
+        'D' | 'U' => RED(),
+        _ => ACCENT(),
     };
     if selected || response.hovered() {
         let fill = if selected {
-            Color32::from_rgb(247, 237, 224)
+            tint(ACCENT(), 0.14)
         } else {
-            LINE
+            LINE()
         };
         ui.painter().rect_filled(rect, 4, fill);
     }
@@ -453,7 +500,7 @@ fn file_row(ui: &mut Ui, file: &File, selected: bool, ready: bool) -> Option<Act
         Align2::LEFT_CENTER,
         display,
         FontId::proportional(13.),
-        INK,
+        INK(),
     );
     if let Some(label) = toggle_label(file) {
         let button = Rect::from_center_size(rect.right_center() - vec2(13., 0.), vec2(23., 22.));
@@ -461,7 +508,7 @@ fn file_row(ui: &mut Ui, file: &File, selected: bool, ready: bool) -> Option<Act
             .interact(button, response.id.with("toggle"), Sense::click())
             .on_hover_text(label);
         let center = button.center();
-        let stroke = Stroke::new(1.5_f32, if toggle.hovered() { ACCENT } else { MUTED });
+        let stroke = Stroke::new(1.5_f32, if toggle.hovered() { ACCENT() } else { MUTED() });
         ui.painter()
             .hline(center.x - 5. ..=center.x + 5., center.y, stroke);
         if file.area == Area::Working {

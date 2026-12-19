@@ -151,7 +151,7 @@ pub(crate) fn type_selector(
     let warning = crate::vartype::validate_with(&field.value, kind, resolvable);
     let label_rect = Rect::from_min_max(pos2(rect.right() - 62., rect.top()), rect.right_bottom());
     let response = ui.interact(label_rect, ui.id().with(("type", index)), Sense::click());
-    let color = if response.hovered() { INK } else { MUTED };
+    let color = if response.hovered() { ink() } else { muted() };
     ui.painter().text(
         label_rect.right_center() - vec2(14., 0.),
         Align2::RIGHT_CENTER,
@@ -181,7 +181,7 @@ pub(crate) fn type_selector(
             ui.id().with(("type-warning", index)),
             Sense::hover(),
         );
-        Icon::AlertTriangle.paint(ui, at, 13., ACCENT);
+        Icon::AlertTriangle.paint(ui, at, 13., accent());
         hover.on_hover_text(warning);
     }
     changed
@@ -222,7 +222,7 @@ fn table_with(ui: &mut Ui, rows: &mut Vec<Field>, mut columns: Columns<'_>) -> T
                 ne: 5,
                 ..Default::default()
             },
-            RAIL,
+            rail(),
         );
         let key_x = header.left() + left;
         let value_x = key_x + key_width;
@@ -241,7 +241,7 @@ fn table_with(ui: &mut Ui, rows: &mut Vec<Field>, mut columns: Columns<'_>) -> T
                 .interact(grip, ui.id().with(("resize", handle)), Sense::drag())
                 .on_hover_cursor(CursorIcon::ResizeColumn);
             if drag.hovered() || drag.dragged() {
-                painter.vline(x, header.y_range(), Stroke::new(2_f32, EDGE));
+                painter.vline(x, header.y_range(), Stroke::new(2_f32, edge()));
             }
             if drag.dragged() {
                 let delta = drag.drag_delta().x / inner.max(1.);
@@ -271,7 +271,7 @@ fn table_with(ui: &mut Ui, rows: &mut Vec<Field>, mut columns: Columns<'_>) -> T
                 Align2::LEFT_CENTER,
                 label,
                 FontId::proportional(13.),
-                MUTED,
+                muted(),
             );
             if column == 0 {
                 if let Some(sort) = columns.sort.as_deref_mut() {
@@ -282,7 +282,7 @@ fn table_with(ui: &mut Ui, rows: &mut Vec<Field>, mut columns: Columns<'_>) -> T
                             ui,
                             pos2(text.right() + 10., header.center().y),
                             sort.mode == SortMode::Asc,
-                            if click.hovered() { INK } else { MUTED },
+                            if click.hovered() { ink() } else { muted() },
                         );
                     }
                     let label = sort.mode.label();
@@ -300,7 +300,7 @@ fn table_with(ui: &mut Ui, rows: &mut Vec<Field>, mut columns: Columns<'_>) -> T
                         ui.id().with("value-tip"),
                         Sense::hover(),
                     );
-                    let color = if hover.hovered() { INK } else { MUTED };
+                    let color = if hover.hovered() { ink() } else { muted() };
                     painter.circle_stroke(center, 6., Stroke::new(1.2_f32, color));
                     painter.text(
                         center + vec2(0., 0.5),
@@ -329,7 +329,7 @@ fn table_with(ui: &mut Ui, rows: &mut Vec<Field>, mut columns: Columns<'_>) -> T
             let field = &mut *cells[i];
             let (rect, _) = ui.allocate_exact_size(vec2(width, 34.), Sense::hover());
             area = area.union(rect);
-            painter.hline(rect.x_range(), rect.top(), Stroke::new(1_f32, LIFT));
+            painter.hline(rect.x_range(), rect.top(), Stroke::new(1_f32, lift()));
             if i < count && !columns.fixed {
                 let checkbox =
                     Rect::from_center_size(rect.left_center() + vec2(15., 0.), vec2(18., 20.));
@@ -343,7 +343,7 @@ fn table_with(ui: &mut Ui, rows: &mut Vec<Field>, mut columns: Columns<'_>) -> T
                     ui,
                     del.center(),
                     15.,
-                    if response.hovered() { RED } else { MUTED },
+                    if response.hovered() { red() } else { muted() },
                 );
                 if response.on_hover_text("Remove row").clicked() {
                     remove = Some(i);
@@ -367,12 +367,12 @@ fn table_with(ui: &mut Ui, rows: &mut Vec<Field>, mut columns: Columns<'_>) -> T
                 if columns.fixed && hint == "Name" {
                     ui.put(
                         cell,
-                        Label::new(RichText::new(value.as_str()).color(INK)).truncate(),
+                        Label::new(RichText::new(value.as_str()).color(ink())).truncate(),
                     );
                     continue;
                 }
                 let id = ui.id().with((hint, i));
-                let hint_text = RichText::new(hint).color(Color32::from_gray(185));
+                let hint_text = RichText::new(hint).color(placeholder());
                 let response = if hint == "Name" {
                     let edit = TextEdit::singleline(value)
                         .id(id)
@@ -402,7 +402,7 @@ fn table_with(ui: &mut Ui, rows: &mut Vec<Field>, mut columns: Columns<'_>) -> T
                             ui.id().with(("row-error", hint, i)),
                             Sense::hover(),
                         );
-                        Icon::AlertTriangle.paint(ui, at, 13., RED);
+                        Icon::AlertTriangle.paint(ui, at, 13., red());
                         hover.on_hover_text(message);
                     }
                 }
@@ -421,7 +421,7 @@ fn table_with(ui: &mut Ui, rows: &mut Vec<Field>, mut columns: Columns<'_>) -> T
             }
         }
         if descriptions {
-            painter.vline(description_x, area.y_range(), Stroke::new(1_f32, LIFT));
+            painter.vline(description_x, area.y_range(), Stroke::new(1_f32, lift()));
         }
         let lines: &[f32] = if columns.fixed {
             &[value_x]
@@ -429,9 +429,9 @@ fn table_with(ui: &mut Ui, rows: &mut Vec<Field>, mut columns: Columns<'_>) -> T
             &[value_x, end]
         };
         for &x in lines {
-            painter.vline(x, area.y_range(), Stroke::new(1_f32, LIFT));
+            painter.vline(x, area.y_range(), Stroke::new(1_f32, lift()));
         }
-        painter.rect_stroke(area, 6, Stroke::new(1_f32, LIFT), StrokeKind::Inside);
+        painter.rect_stroke(area, 6, Stroke::new(1_f32, lift()), StrokeKind::Inside);
     });
     if let Some(i) = remove {
         rows.remove(i);
@@ -524,7 +524,7 @@ pub(crate) fn headers_inline(
     if let Some(state) = bulk {
         ui.push_id("bulk-text", |ui| {
             let frame = Frame::new()
-                .stroke(Stroke::new(1_f32, EDGE))
+                .stroke(Stroke::new(1_f32, edge()))
                 .corner_radius(6)
                 .inner_margin(6.);
             frame.show(ui, |ui| {
@@ -548,7 +548,7 @@ pub(crate) fn headers_inline(
         Layout::right_to_left(Align::Center),
         |ui| {
             if ui
-                .link(RichText::new(toggle).size(12.).color(BLUE))
+                .link(RichText::new(toggle).size(12.).color(blue()))
                 .clicked()
             {
                 *bulk = match bulk {
@@ -569,7 +569,7 @@ fn bulk(ui: &mut Ui, rows: &mut Vec<Field>) -> bool {
         Layout::right_to_left(Align::Center),
         |ui| {
             if ui
-                .link(RichText::new("Bulk Edit").size(12.).color(BLUE))
+                .link(RichText::new("Bulk Edit").size(12.).color(blue()))
                 .clicked()
             {
                 let text = rows
@@ -615,7 +615,7 @@ fn bulk(ui: &mut Ui, rows: &mut Vec<Field>) -> bool {
             })
             .collect();
         if parsed.is_none() {
-            ui.colored_label(RED, "Enter a name and colon on each line.");
+            ui.colored_label(red(), "Enter a name and colon on each line.");
         }
         ui.horizontal(|ui| {
             if ui.button("Cancel").clicked() {
@@ -673,7 +673,7 @@ pub(crate) fn checked_item(ui: &mut Ui, label: &str, selected: bool) -> Response
             ui,
             response.rect.right_center() - vec2(10., 0.),
             14.,
-            ACCENT,
+            accent(),
         );
     }
     response
@@ -713,19 +713,20 @@ fn beta_badge(ui: &Ui, item: &Response, text: &str) {
     let font = TextStyle::Button.resolve(ui.style());
     let width = ui
         .painter()
-        .layout_no_wrap(text.to_owned(), font, INK)
+        .layout_no_wrap(text.to_owned(), font, ink())
         .size()
         .x;
     let galley = ui
         .painter()
-        .layout_no_wrap("Beta".into(), FontId::proportional(10.), BLUE);
+        .layout_no_wrap("Beta".into(), FontId::proportional(10.), blue());
     let left = item.rect.left() + ui.spacing().button_padding.x + width + 6.;
     let rect = Rect::from_min_size(
         pos2(left, item.rect.center().y - galley.size().y / 2. - 1.),
         galley.size() + vec2(10., 2.),
     );
-    ui.painter().rect_filled(rect, 4., BLUE.gamma_multiply(0.1));
-    ui.painter().galley(rect.min + vec2(5., 1.), galley, BLUE);
+    ui.painter()
+        .rect_filled(rect, 4., blue().gamma_multiply(0.1));
+    ui.painter().galley(rect.min + vec2(5., 1.), galley, blue());
 }
 
 /// Where an authentication form is edited.
@@ -927,7 +928,7 @@ fn signed_auth_panel(ui: &mut Ui, req: &mut Request, form: &[logic::AuthField]) 
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.;
             let (rect, _) = ui.allocate_exact_size(vec2(16., 16.), Sense::hover());
-            Icon::Settings.paint(ui, rect.center(), 15., MUTED);
+            Icon::Settings.paint(ui, rect.center(), 15., muted());
             ui.label(RichText::new("Advanced Settings").strong());
         });
         ui.add_space(8.);
@@ -1017,14 +1018,14 @@ pub fn editor(
                 }
             });
             if let Some((_, title)) = sections[shown..].iter().find(|(s, _)| *s == *selected) {
-                ui.label(RichText::new(*title).color(ACCENT).size(12.));
+                ui.label(RichText::new(*title).color(accent()).size(12.));
             }
         }
         if *selected == Docs {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let label = if pane.docs_editing { "Preview" } else { "Edit" };
                 if ui
-                    .add(Button::new(RichText::new(label).size(12.).color(MUTED)).frame(false))
+                    .add(Button::new(RichText::new(label).size(12.).color(muted())).frame(false))
                     .clicked()
                 {
                     pane.docs_editing = !pane.docs_editing;
@@ -1076,7 +1077,7 @@ pub fn editor(
             .show(ui, |ui| {
                 edited |= match selected {
                     Params => {
-                        ui.label(RichText::new("Query").color(MUTED).size(12.));
+                        ui.label(RichText::new("Query").color(muted()).size(12.));
                         ui.add_space(5.);
                         let query = ui
                             .push_id("query", |ui| {
@@ -1091,7 +1092,7 @@ pub fn editor(
                         ui.add_space(8.);
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 4.;
-                            ui.label(RichText::new("Path").size(12.).color(MUTED));
+                            ui.label(RichText::new("Path").size(12.).color(muted()));
                             info_tip(ui, PATH_TIP);
                         });
                         ui.add_space(5.);
@@ -1188,7 +1189,7 @@ pub fn request_bar(
         ui.spacing_mut().item_spacing.x = 8.;
         let area = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width() - 74., 34.));
         ui.painter()
-            .rect_stroke(area, 6, Stroke::new(1_f32, EDGE), StrokeKind::Inside);
+            .rect_stroke(area, 6, Stroke::new(1_f32, edge()), StrokeKind::Inside);
         ui.add_space(10.);
         let method = ui.add(
             Label::new(

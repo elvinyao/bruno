@@ -4,11 +4,10 @@ use std::{
 };
 
 use egui::{
-    vec2, Align, Button, Color32, Layout, Modal, Rect, RichText, ScrollArea, TextBuffer, TextEdit,
-    Ui,
+    vec2, Align, Button, Layout, Modal, Rect, RichText, ScrollArea, TextBuffer, TextEdit, Ui,
 };
 
-use super::{caption, pane, GitPanel, Status, ACCENT, GREEN, MUTED, RED};
+use super::{caption, pane, GitPanel, Status, ACCENT, GREEN, MUTED, ON_ACCENT, RED};
 use crate::git::{clean_url, valid_remote, Action, RemoteEdit};
 
 pub(crate) enum Manager {
@@ -41,14 +40,14 @@ impl Manager {
 }
 
 fn primary(label: &str) -> Button<'_> {
-    Button::new(RichText::new(label).color(Color32::WHITE).strong())
-        .fill(ACCENT)
+    Button::new(RichText::new(label).color(ON_ACCENT()).strong())
+        .fill(ACCENT())
         .min_size(vec2(64., 26.))
 }
 
 fn section(ui: &mut Ui, title: &str) {
     ui.add_space(7.);
-    ui.label(RichText::new(title).size(11.).strong().color(MUTED));
+    ui.label(RichText::new(title).size(11.).strong().color(MUTED()));
 }
 
 pub(super) fn initialize(ui: &mut Ui, content: Rect, path: &Path, ready: bool) -> bool {
@@ -60,11 +59,11 @@ pub(super) fn initialize(ui: &mut Ui, content: Rect, path: &Path, ready: bool) -
         let a = icon.min + vec2(6., 5.);
         let b = a + vec2(0., 22.);
         let c = a + vec2(17., 3.);
-        let stroke = egui::Stroke::new(2_f32, MUTED);
+        let stroke = egui::Stroke::new(2_f32, MUTED());
         ui.painter().line_segment([a, b], stroke);
         ui.painter().line_segment([c, b - vec2(0., 6.)], stroke);
         for p in [a, b, c] {
-            ui.painter().circle(p, 3.5, super::BG, stroke);
+            ui.painter().circle(p, 3.5, super::BG(), stroke);
         }
         ui.strong("This folder is not in a Git repository");
         caption(ui, &path.to_string_lossy());
@@ -170,8 +169,8 @@ impl GitPanel {
                 caption(ui, job.label);
             } else if let Some(notice) = self.notice {
                 match notice {
-                    Ok(text) => ui.colored_label(GREEN, text),
-                    Err(text) => ui.colored_label(RED, text),
+                    Ok(text) => ui.colored_label(GREEN(), text),
+                    Err(text) => ui.colored_label(RED(), text),
                 };
             }
         });
@@ -194,7 +193,7 @@ fn branch_list(
         Some("Save edited requests before switching branches.")
     } else if status.can_stash_and_switch() {
         ui.colored_label(
-            ACCENT,
+            ACCENT(),
             "Switching branches will prompt you to stash local changes.",
         );
         None
@@ -202,7 +201,7 @@ fn branch_list(
         status.switch_guard()
     };
     if let Some(reason) = guard {
-        ui.colored_label(ACCENT, reason);
+        ui.colored_label(ACCENT(), reason);
     }
     ui.label("New branch from the current HEAD");
     ui.horizontal(|ui| {
@@ -230,7 +229,7 @@ fn branch_list(
     for branch in &status.branches.local {
         let current = branch.name == status.branch;
         ui.horizontal(|ui| {
-            ui.colored_label(GREEN, if current { "✓" } else { "   " });
+            ui.colored_label(GREEN(), if current { "✓" } else { "   " });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if !current {
                     let allow_delete =
@@ -238,7 +237,7 @@ fn branch_list(
                     if ui
                         .add_enabled(
                             allow_delete,
-                            Button::new(RichText::new("Delete").color(RED)).frame(false),
+                            Button::new(RichText::new("Delete").color(RED())).frame(false),
                         )
                         .clicked()
                     {
@@ -269,7 +268,7 @@ fn branch_list(
                         egui::Label::new(
                             RichText::new(format!("{upstream}  {track}"))
                                 .size(11.)
-                                .color(MUTED),
+                                .color(MUTED()),
                         )
                         .truncate(),
                     )
@@ -385,7 +384,7 @@ fn remote_list(
     let can_edit = status.prefix.is_empty() && !status.operation && status.conflicts == 0;
     if !can_edit {
         ui.colored_label(
-            ACCENT,
+            ACCENT(),
             "Manage remotes at the repository root after active operations finish.",
         );
     }
@@ -416,7 +415,7 @@ fn remote_list(
             if ui
                 .add_enabled(
                     can_edit && remote.removable,
-                    Button::new(RichText::new("Remove").color(RED)).frame(false),
+                    Button::new(RichText::new("Remove").color(RED())).frame(false),
                 )
                 .clicked()
             {

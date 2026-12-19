@@ -101,8 +101,8 @@ impl TestResults {
         let (total, failed) = rows.fold((0, 0), |(t, f), r| (t + 1, f + usize::from(!r.passed)));
         match (total, failed) {
             (0, _) => Mark::None,
-            (_, 0) => Mark::Tinted(total, GREEN),
-            (_, f) => Mark::Tinted(f, RED),
+            (_, 0) => Mark::Tinted(total, green()),
+            (_, f) => Mark::Tinted(f, red()),
         }
     }
 }
@@ -119,10 +119,26 @@ pub enum Action {
     Clear,
     ToggleLayout,
     Toast(ToastKind, String),
+    /// The Large Response Warning's "Preferences" link: General.
+    OpenPreferences,
 }
 
 /// Bruno's default `maxPreviewSizeMB`.
 const MAX_PREVIEW_BYTES: usize = 10 * 1024 * 1024;
+
+thread_local! {
+    /// Preferences > General > Max Preview Size, for this thread's viewers.
+    static MAX_PREVIEW: std::cell::Cell<usize> = const { std::cell::Cell::new(MAX_PREVIEW_BYTES) };
+}
+
+/// Responses larger than `bytes` open on the Large Response Warning.
+pub fn set_max_preview_bytes(bytes: usize) {
+    MAX_PREVIEW.with(|max| max.set(bytes));
+}
+
+pub(crate) fn max_preview_bytes() -> usize {
+    MAX_PREVIEW.with(std::cell::Cell::get)
+}
 /// Formatting larger bodies runs off the UI thread.
 const BACKGROUND_BYTES: usize = 512 * 1024;
 const ROW: f32 = 19.;
@@ -536,13 +552,15 @@ fn text_row(ui: &mut Ui, source: &TextLines, row: Range<usize>, font: &FontId) -
 
 fn tok_color(tok: Tok) -> Color32 {
     match tok {
-        Tok::Plain => INK,
-        Tok::Key => Color32::from_rgb(136, 57, 167),
-        Tok::Str => GREEN,
-        Tok::Number => ACCENT,
-        Tok::Atom | Tok::Tag => BLUE,
-        Tok::Attr => Color32::from_rgb(170, 90, 20),
-        Tok::Punct | Tok::Comment => MUTED,
+        Tok::Plain => ink(),
+        Tok::Key => palette().property,
+        Tok::Str => palette().string,
+        Tok::Number => palette().number,
+        Tok::Atom => palette().atom,
+        Tok::Tag => palette().tag,
+        Tok::Attr => palette().definition,
+        Tok::Punct => palette().operator,
+        Tok::Comment => palette().comment,
     }
 }
 
@@ -596,9 +614,9 @@ impl Body {
                     rect,
                     0,
                     if pos == cursor {
-                        Color32::from_rgb(255, 239, 179)
+                        tint(palette().search_current, 0.35)
                     } else {
-                        LIFT
+                        lift()
                     },
                 );
             }
@@ -607,7 +625,7 @@ impl Body {
                 Align2::RIGHT_CENTER,
                 (i + 1).to_string(),
                 FontId::monospace(11.),
-                MUTED,
+                muted(),
             );
             let text_rect = Rect::from_min_max(rect.min + vec2(74., 0.), rect.max);
             let mut row = ui.new_child(
@@ -769,12 +787,12 @@ fn glyph_button(ui: &mut Ui, glyph: Glyph, tip: &str, enabled: bool) -> Response
     let (rect, response) = ui.allocate_exact_size(vec2(22., 22.), sense);
     let hovered = enabled && response.hovered();
     if hovered {
-        ui.painter().rect_filled(rect, 4, EDGE);
+        ui.painter().rect_filled(rect, 4, edge());
     }
     let color = match (enabled, hovered) {
-        (false, _) => MUTED.gamma_multiply(0.45),
-        (true, true) => INK,
-        _ => MUTED,
+        (false, _) => muted().gamma_multiply(0.45),
+        (true, true) => ink(),
+        _ => muted(),
     };
     paint_glyph(ui, rect.center(), 16., color, glyph);
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, tip));
@@ -788,9 +806,9 @@ fn labelled_button(ui: &mut Ui, glyph: Glyph, label: &str, tip: &str, enabled: b
         Button::new(RichText::new(format!("      {label}")).size(12.)).min_size(vec2(0., 28.)),
     );
     let color = if enabled {
-        INK
+        ink()
     } else {
-        MUTED.gamma_multiply(0.45)
+        muted().gamma_multiply(0.45)
     };
     paint_glyph(
         ui,
@@ -806,10 +824,11 @@ fn labelled_button(ui: &mut Ui, glyph: Glyph, label: &str, tip: &str, enabled: b
 fn toggle_switch(ui: &mut Ui, on: bool, tip: &str) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(26., 14.), Sense::click());
     let how = ui.ctx().animate_bool(response.id, on);
-    let track = if on { ACCENT } else { Color32::from_gray(205) };
+    let track = if on { accent() } else { palette().edge_strong };
     ui.painter().rect_filled(rect, 7, track);
     let x = lerp(rect.left() + 7.0..=rect.right() - 7., how);
-    ui.painter().circle_filled(pos2(x, rect.center().y), 5., BG);
+    ui.painter()
+        .circle_filled(pos2(x, rect.center().y), 5., bg());
     response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, on, tip));
     response.on_hover_text(tip).clicked()
 }
@@ -830,14 +849,14 @@ fn format_mark(format: Format) -> &'static str {
 /// Bruno's ErrorBanner: a red panel with a title and its reason.
 fn error_banner(ui: &mut Ui, title: &str, message: &str) {
     Frame::new()
-        .fill(Color32::from_rgb(253, 236, 236))
-        .stroke(Stroke::new(1_f32, Color32::from_rgb(244, 199, 199)))
+        .fill(palette().danger_bg)
+        .stroke(Stroke::new(1_f32, tint(red(), 0.3)))
         .corner_radius(6)
         .inner_margin(Margin::symmetric(12, 10))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(title).font(bold(13.)).color(RED));
-            ui.label(RichText::new(message).size(12.).color(INK));
+            ui.label(RichText::new(title).font(bold(13.)).color(red()));
+            ui.label(RichText::new(message).size(12.).color(ink()));
         });
 }
 
@@ -1193,7 +1212,7 @@ impl Viewer {
                 }
             }
             if !shown.errors.is_empty() {
-                ui.colored_label(RED, "Failed");
+                ui.colored_label(red(), "Failed");
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.;
@@ -1202,7 +1221,7 @@ impl Viewer {
                         // Bruno's ClearTimeline replaces the actions there.
                         let clear = ui
                             .add(
-                                Label::new(RichText::new("Clear Timeline").size(12.).color(BLUE))
+                                Label::new(RichText::new("Clear Timeline").size(12.).color(blue()))
                                     .sense(Sense::click()),
                             )
                             .on_hover_cursor(CursorIcon::PointingHand)
@@ -1269,18 +1288,18 @@ impl Viewer {
         ui.label(
             RichText::new(format_size(size, 2))
                 .font(bold(12.))
-                .color(MUTED),
+                .color(muted()),
         )
         .on_hover_text(format!("{}B", format::group_digits(size)));
         ui.label(
             RichText::new(format::format_duration(reply.elapsed))
                 .font(bold(12.))
-                .color(MUTED),
+                .color(muted()),
         );
         let color = match status_ok(reply.status) {
-            Some(true) => GREEN,
-            Some(false) => RED,
-            None => INK,
+            Some(true) => green(),
+            Some(false) => red(),
+            None => ink(),
         };
         ui.label(
             RichText::new(status_text(reply.status, false))
@@ -1316,11 +1335,11 @@ impl Viewer {
             }
             let copy = if self.copy_pending.is_some() {
                 let (rect, response) = ui.allocate_exact_size(vec2(22., 22.), Sense::hover());
-                ui.put(rect.shrink(4.), Spinner::new().size(14.).color(MUTED));
+                ui.put(rect.shrink(4.), Spinner::new().size(14.).color(muted()));
                 response.on_hover_text("Copy response to clipboard")
             } else if self.copied.is_some() {
                 let (rect, response) = ui.allocate_exact_size(vec2(22., 22.), Sense::click());
-                Icon::Check.paint(ui, rect.center(), 16., GREEN);
+                Icon::Check.paint(ui, rect.center(), 16., green());
                 ui.ctx().request_repaint_after(Duration::from_millis(200));
                 response.on_hover_text("Copy response to clipboard")
             } else {
@@ -1371,7 +1390,7 @@ impl Viewer {
         };
         let button = ui.add(
             Button::new(RichText::new(format!("{prefix}  {}", format.label())).size(11.))
-                .right_text(RichText::new("▾").size(9.).color(MUTED))
+                .right_text(RichText::new("▾").size(9.).color(muted()))
                 .min_size(vec2(0., 22.))
                 .corner_radius(6),
         );
@@ -1380,7 +1399,7 @@ impl Viewer {
                 ui,
                 button.rect.left_center() + vec2(13., 0.),
                 13.,
-                ACCENT,
+                accent(),
                 true,
             );
         }
@@ -1414,7 +1433,7 @@ impl Viewer {
                     let item =
                         Button::new(format!("{:<3}  {}", format_mark(option), option.label()))
                             .frame(false)
-                            .right_text(RichText::new(tick).color(ACCENT))
+                            .right_text(RichText::new(tick).color(accent()))
                             .min_size(vec2(ui.available_width(), 22.));
                     if ui.add(item).clicked() {
                         self.format = Some(option);
@@ -1425,7 +1444,7 @@ impl Viewer {
     }
 
     fn response(&mut self, ui: &mut Ui, reply: &Reply, host: &Host) -> Option<Action> {
-        if reply.raw.len() > MAX_PREVIEW_BYTES && !self.large_shown {
+        if reply.raw.len() > max_preview_bytes() && !self.large_shown {
             return self.large_warning(ui, reply, host);
         }
         if self.preview {
@@ -1440,27 +1459,49 @@ impl Viewer {
         ui.add_space(18.);
         ui.vertical_centered(|ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(48., 48.), Sense::hover());
-            Icon::AlertTriangle.paint(ui, rect.center(), 42., ACCENT);
+            Icon::AlertTriangle.paint(ui, rect.center(), 42., accent());
             ui.add_space(6.);
             ui.label(RichText::new("Large Response Warning").font(bold(15.)));
             ui.add_space(2.);
             ui.label(
                 RichText::new("This response exceeds your configured preview size limit.")
                     .size(12.)
-                    .color(MUTED),
+                    .color(muted()),
             );
             ui.horizontal(|ui| {
                 let text = "Current response size: ";
                 let size = format_size(reply.raw.len() as u64, 1);
                 let width = ui.fonts(|f| {
-                    f.layout_no_wrap(format!("{text}{size}"), FontId::proportional(12.), INK)
+                    f.layout_no_wrap(format!("{text}{size}"), FontId::proportional(12.), ink())
                         .size()
                         .x
                 });
                 ui.add_space(((ui.available_width() - width) / 2.).max(0.));
                 ui.spacing_mut().item_spacing.x = 0.;
-                ui.label(RichText::new(text).size(12.).color(MUTED));
-                ui.label(RichText::new(size).font(bold(12.)).color(ACCENT));
+                ui.label(RichText::new(text).size(12.).color(muted()));
+                ui.label(RichText::new(size).font(bold(12.)).color(accent()));
+            });
+            ui.horizontal(|ui| {
+                let text = "You can configure this limit in Preferences.";
+                let width = ui.fonts(|f| {
+                    f.layout_no_wrap(text.into(), FontId::proportional(12.), ink())
+                        .size()
+                        .x
+                });
+                ui.add_space(((ui.available_width() - width) / 2.).max(0.));
+                ui.spacing_mut().item_spacing.x = 0.;
+                ui.label(
+                    RichText::new("You can configure this limit in ")
+                        .size(12.)
+                        .color(muted()),
+                );
+                if ui
+                    .link(RichText::new("Preferences").size(12.).color(blue()))
+                    .clicked()
+                {
+                    action = Some(Action::OpenPreferences);
+                }
+                ui.label(RichText::new(".").size(12.).color(muted()));
             });
             ui.add_space(12.);
             ui.horizontal(|ui| {
@@ -1733,7 +1774,7 @@ impl Viewer {
                                 format!("\"{name}\"")
                             };
                             ui.label(RichText::new(key).monospace().color(tok_color(Tok::Key)));
-                            ui.label(RichText::new(":").monospace().color(MUTED));
+                            ui.label(RichText::new(":").monospace().color(muted()));
                         }
                         match row.kind {
                             tree::Kind::Branch { open, array, len } => {
@@ -1743,17 +1784,17 @@ impl Viewer {
                                 } else {
                                     format!("{o}...{c}")
                                 };
-                                ui.label(RichText::new(text).monospace().color(MUTED));
+                                ui.label(RichText::new(text).monospace().color(muted()));
                                 let items = if len == 1 { "item" } else { "items" };
                                 ui.label(
                                     RichText::new(format!("{len} {items}"))
                                         .size(11.)
-                                        .color(MUTED),
+                                        .color(muted()),
                                 );
                             }
                             tree::Kind::Close { array } => {
                                 let text = if array { "]" } else { "}" };
-                                ui.label(RichText::new(text).monospace().color(MUTED));
+                                ui.label(RichText::new(text).monospace().color(muted()));
                             }
                             tree::Kind::Leaf => {
                                 let clicked = json_value(ui, node);
@@ -1823,25 +1864,25 @@ impl Viewer {
                             if chevron(ui, open).clicked() {
                                 toggled = Some((row.pointer.clone(), !open));
                             }
-                            ui.label(RichText::new(name).monospace().color(BLUE));
+                            ui.label(RichText::new(name).monospace().color(blue()));
                             let count = if array {
                                 format!("[{len}]")
                             } else {
                                 format!("{{{len}}}")
                             };
-                            ui.label(RichText::new(count).size(11.).color(MUTED));
+                            ui.label(RichText::new(count).size(11.).color(muted()));
                             return;
                         }
                         ui.add_space(14.);
-                        ui.label(RichText::new(name).monospace().color(BLUE));
-                        ui.label(RichText::new(":").monospace().color(MUTED));
+                        ui.label(RichText::new(name).monospace().color(blue()));
+                        ui.label(RichText::new(":").monospace().color(muted()));
                         let text = match value.pointer(&row.pointer) {
                             Some(Value::String(s)) => s.clone(),
                             Some(Value::Null) | None => "null".into(),
                             Some(other) => other.to_string(),
                         };
                         if text.is_empty() {
-                            ui.label(RichText::new("value").monospace().color(MUTED));
+                            ui.label(RichText::new("value").monospace().color(muted()));
                         } else if format::is_http_url(&text) {
                             let clicked = link_label(ui, RichText::new(&text).monospace(), &text);
                             action = action.take().or(clicked);
@@ -1873,9 +1914,9 @@ impl Viewer {
         ui.vertical_centered(|ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(64., 64.), Sense::hover());
             if web {
-                Icon::World.paint(ui, rect.center(), 54., EDGE);
+                Icon::World.paint(ui, rect.center(), 54., edge());
             } else {
-                paint_glyph(ui, rect.center(), 64., EDGE, Glyph::Off);
+                paint_glyph(ui, rect.center(), 64., edge(), Glyph::Off);
             }
             ui.add_space(10.);
             if no_preview {
@@ -1883,13 +1924,13 @@ impl Viewer {
                 ui.label(
                     RichText::new("Sorry, no preview is available for this content type.")
                         .size(12.)
-                        .color(MUTED),
+                        .color(muted()),
                 );
             } else {
                 let mime = detected
                     .map(str::to_owned)
                     .unwrap_or_else(|| format::extract_mime(&format::content_type(&reply.headers)));
-                ui.label(RichText::new(mime).size(12.).color(MUTED));
+                ui.label(RichText::new(mime).size(12.).color(muted()));
             }
             ui.add_space(12.);
             let label = if web {
@@ -1945,7 +1986,7 @@ impl Viewer {
                 }
                 for error in &reply.errors {
                     ui.add(
-                        Label::new(RichText::new(error).monospace().color(RED)).selectable(true),
+                        Label::new(RichText::new(error).monospace().color(red())).selectable(true),
                     );
                 }
                 if !reply.logs.is_empty() {
@@ -1980,8 +2021,8 @@ fn headers(ui: &mut Ui, reply: &Reply) {
                 .spacing(vec2(24., 6.))
                 .min_col_width(120.)
                 .show(ui, |ui| {
-                    ui.label(RichText::new("Name").font(bold(12.)).color(MUTED));
-                    ui.label(RichText::new("Value").font(bold(12.)).color(MUTED));
+                    ui.label(RichText::new("Name").font(bold(12.)).color(muted()));
+                    ui.label(RichText::new("Value").font(bold(12.)).color(muted()));
                     ui.end_row();
                     for (name, value) in &reply.headers {
                         ui.add(Label::new(RichText::new(name)).selectable(true));
@@ -2003,7 +2044,7 @@ fn chevron(ui: &mut Ui, open: bool) -> Response {
     } else {
         Icon::ChevronRight
     };
-    let color = if response.hovered() { INK } else { MUTED };
+    let color = if response.hovered() { ink() } else { muted() };
     icon.paint(ui, rect.center(), 13., color);
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
@@ -2012,15 +2053,15 @@ fn json_value(ui: &mut Ui, value: &Value) -> Option<Action> {
     let (text, color) = match value {
         Value::String(s) => {
             if format::is_http_url(s) {
-                let shown = RichText::new(format!("\"{s}\"")).monospace().color(GREEN);
+                let shown = RichText::new(format!("\"{s}\"")).monospace().color(green());
                 return link_label(ui, shown, s);
             }
-            (format!("\"{s}\""), GREEN)
+            (format!("\"{s}\""), green())
         }
-        Value::Number(n) => (n.to_string(), ACCENT),
-        Value::Bool(b) => (b.to_string(), BLUE),
-        Value::Null => ("null".into(), MUTED),
-        other => (other.to_string(), INK),
+        Value::Number(n) => (n.to_string(), accent()),
+        Value::Bool(b) => (b.to_string(), blue()),
+        Value::Null => ("null".into(), muted()),
+        other => (other.to_string(), ink()),
     };
     ui.add(Label::new(RichText::new(text).monospace().color(color)).truncate());
     None
@@ -2031,27 +2072,27 @@ fn group_header(ui: &mut Ui, text: &str, open: bool) -> bool {
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(vec2(width, 30.), Sense::click());
     if response.hovered() {
-        ui.painter().rect_filled(rect, 4, LIFT);
+        ui.painter().rect_filled(rect, 4, lift());
     }
     let icon = if open {
         Icon::ChevronDown
     } else {
         Icon::ChevronRight
     };
-    icon.paint(ui, rect.left_center() + vec2(10., 0.), 15., MUTED);
+    icon.paint(ui, rect.left_center() + vec2(10., 0.), 15., muted());
     ui.painter().text(
         rect.left_center() + vec2(24., 0.),
         Align2::LEFT_CENTER,
         text,
         bold(13.),
-        INK,
+        ink(),
     );
     response.widget_info(|| WidgetInfo::selected(WidgetType::CollapsingHeader, true, open, text));
     response.clicked()
 }
 
 fn test_row(ui: &mut Ui, row: &TestRow) {
-    let color = if row.passed { GREEN } else { RED };
+    let color = if row.passed { green() } else { red() };
     ui.horizontal(|ui| {
         ui.add_space(22.);
         let (rect, _) = ui.allocate_exact_size(vec2(16., 22.), Sense::hover());
@@ -2063,7 +2104,7 @@ fn test_row(ui: &mut Ui, row: &TestRow) {
         ui.horizontal(|ui| {
             ui.add_space(42.);
             ui.add(
-                Label::new(RichText::new(error).size(12.).color(RED))
+                Label::new(RichText::new(error).size(12.).color(red()))
                     .selectable(true)
                     .wrap(),
             );
@@ -2191,7 +2232,7 @@ pub fn sending(ui: &mut Ui, sent_at: Option<Instant>) -> bool {
     ui.vertical_centered(|ui| {
         ui.label(RichText::new(stopwatch(elapsed)).size(20.));
         ui.add_space(12.);
-        ui.add(Spinner::new().size(22.).color(MUTED));
+        ui.add(Spinner::new().size(22.).color(muted()));
         ui.add_space(14.);
         cancel = ui
             .add(Button::new("Cancel Request").min_size(vec2(0., 28.)))
@@ -2224,7 +2265,9 @@ fn empty_reply() -> &'static Reply {
 /// no such preference yet.
 pub fn request_error(ui: &mut Ui, error: &str) {
     ScrollArea::vertical().show(ui, |ui| {
-        ui.add(Label::new(RichText::new(format::error_message(error)).color(RED)).selectable(true));
+        ui.add(
+            Label::new(RichText::new(format::error_message(error)).color(red())).selectable(true),
+        );
     });
 }
 
@@ -2304,9 +2347,9 @@ mod tests {
             results.push(phase, row(true));
         }
         assert_eq!(results.counts(), [2, 2, 2, 1]);
-        assert_eq!(results.mark(), Mark::Tinted(7, GREEN));
+        assert_eq!(results.mark(), Mark::Tinted(7, green()));
         results.push("Tests", row(false));
-        assert_eq!(results.mark(), Mark::Tinted(1, RED));
+        assert_eq!(results.mark(), Mark::Tinted(1, red()));
     }
 
     fn reply(raw: &[u8], content_type: &str) -> Reply {

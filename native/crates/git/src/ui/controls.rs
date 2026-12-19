@@ -189,7 +189,7 @@ impl GitPanel {
                         );
                     });
                 if let Some(Err(error)) = self.notice {
-                    ui.colored_label(RED, error);
+                    ui.colored_label(RED(), error);
                 }
                 ui.add_enabled_ui(ready, |ui| {
                     ui.horizontal(|ui| {

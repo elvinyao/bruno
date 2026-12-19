@@ -96,24 +96,24 @@ impl Runner {
                     ui.label(
                         RichText::new(format!("({count} requests)"))
                             .size(11.)
-                            .color(MUTED),
+                            .color(muted()),
                     );
                 });
-                ui.label(RichText::new(text).size(12.).color(MUTED));
+                ui.label(RichText::new(text).size(12.).color(muted()));
                 ui.add_space(8.);
             }
             if loading {
                 ui.label(
                     RichText::new("Requests in this folder are still loading.")
                         .size(12.)
-                        .color(ACCENT),
+                        .color(accent()),
                 );
             }
             if in_progress {
                 ui.label(
                     RichText::new("A Collection Run is already in progress.")
                         .size(12.)
-                        .color(ACCENT),
+                        .color(accent()),
                 );
             }
             ui.add_space(4.);
@@ -130,8 +130,8 @@ impl Runner {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 10.;
                 let button = |label: &str| {
-                    Button::new(RichText::new(label).color(BG))
-                        .fill(ACCENT)
+                    Button::new(RichText::new(label).color(on_accent()))
+                        .fill(accent())
                         .stroke(Stroke::NONE)
                         .corner_radius(6)
                         .min_size(vec2(0., 30.))

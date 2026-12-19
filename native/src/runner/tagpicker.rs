@@ -37,7 +37,7 @@ pub fn include_exclude(
             ui.allocate_ui_with_layout(vec2(width, 0.), Layout::top_down(Align::Min), |ui| {
                 ui.set_width(width);
                 ui.spacing_mut().item_spacing.y = 6.;
-                ui.label(RichText::new(label).size(12.).color(MUTED));
+                ui.label(RichText::new(label).size(12.).color(muted()));
                 ui.push_id(label, |ui| {
                     changed |= picker.show(ui, tags, side, available, hint, label);
                 });
@@ -156,7 +156,7 @@ impl Picker {
             changed |= self.add(tags, side, available, &tag);
         }
         if !self.error.is_empty() {
-            ui.label(RichText::new(&self.error).size(12.).color(RED));
+            ui.label(RichText::new(&self.error).size(12.).color(red()));
         }
         let list = tags.list(side).clone();
         if !list.is_empty() {
@@ -181,19 +181,19 @@ impl Picker {
 fn chip(ui: &mut Ui, tag: &str) -> bool {
     let galley = ui
         .painter()
-        .layout_no_wrap(tag.into(), FontId::proportional(12.), INK);
+        .layout_no_wrap(tag.into(), FontId::proportional(12.), ink());
     let text_width = galley.size().x.min(200.);
     let size = vec2(22. + text_width + 24., 24.);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    ui.painter().rect_filled(rect, 6, LIFT);
+    ui.painter().rect_filled(rect, 6, lift());
     ui.painter()
-        .rect_stroke(rect, 6, Stroke::new(1_f32, EDGE), StrokeKind::Inside);
+        .rect_stroke(rect, 6, Stroke::new(1_f32, edge()), StrokeKind::Inside);
     paint_glyph(
         ui,
         Glyph::Tag,
         rect.left_center() + vec2(12., 0.),
         12.,
-        MUTED,
+        muted(),
     );
     let text_rect = Rect::from_min_size(
         pos2(rect.left() + 22., rect.center().y - galley.size().y / 2.),
@@ -201,17 +201,17 @@ fn chip(ui: &mut Ui, tag: &str) -> bool {
     );
     ui.painter()
         .with_clip_rect(text_rect)
-        .galley(text_rect.min, galley, INK);
+        .galley(text_rect.min, galley, ink());
     let x = Rect::from_center_size(rect.right_center() - vec2(12., 0.), vec2(16., 16.));
     let remove = ui.interact(x, ui.id().with(("remove", tag)), Sense::click());
     if remove.hovered() {
-        ui.painter().rect_filled(x, 4, EDGE);
+        ui.painter().rect_filled(x, 4, edge());
     }
     Icon::X.paint(
         ui,
         x.center(),
         11.,
-        if remove.hovered() { INK } else { MUTED },
+        if remove.hovered() { ink() } else { muted() },
     );
     let tip = format!("Remove {tag}");
     remove.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &tip));
@@ -224,7 +224,7 @@ fn chip(ui: &mut Ui, tag: &str) -> bool {
 
 fn galley_width(ui: &Ui, text: &str) -> f32 {
     ui.painter()
-        .layout_no_wrap(text.into(), FontId::proportional(12.), INK)
+        .layout_no_wrap(text.into(), FontId::proportional(12.), ink())
         .size()
         .x
 }

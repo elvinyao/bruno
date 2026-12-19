@@ -24,6 +24,103 @@ pub struct Network {
     /// Why [`Proxy::Direct`] was chosen, for Bruno's "Proxy mode: off
     /// (…)" timeline line: the collection's or the app's proxy is disabled.
     pub proxy_off_reason: Option<&'static str>,
+    pub tls: TlsPolicy,
+    pub cookies: CookiePolicy,
+}
+
+/// Preferences > General > Certificates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TlsPolicy {
+    /// "SSL/TLS Certificate Verification". Off accepts any server
+    /// certificate and host name.
+    pub verify: bool,
+    /// "Keep Default CA Certificates": trust the bundled roots beside a
+    /// custom CA bundle. Without a bundle the defaults are always kept.
+    pub builtin_roots: bool,
+}
+
+impl Default for TlsPolicy {
+    fn default() -> Self {
+        Self {
+            verify: true,
+            builtin_roots: true,
+        }
+    }
+}
+
+impl TlsPolicy {
+    /// Whether the bundled roots are trusted with `ca_bundle` configured.
+    pub fn keeps_builtin_roots(&self, ca_bundle: Option<&std::path::Path>) -> bool {
+        self.builtin_roots || ca_bundle.is_none()
+    }
+}
+
+/// Preferences > General > "Store Cookies automatically" and "Send
+/// Cookies automatically".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CookiePolicy {
+    pub store: bool,
+    pub send: bool,
+}
+
+impl Default for CookiePolicy {
+    fn default() -> Self {
+        Self {
+            store: true,
+            send: true,
+        }
+    }
+}
+
+/// A session's cookie jar behind its cookie policy: responses only add
+/// cookies while storing is on, and requests only carry them while sending
+/// is on. Scripts reach the jar itself.
+pub(crate) struct Cookies {
+    pub(crate) jar: Jar,
+    store: std::sync::atomic::AtomicBool,
+    send: std::sync::atomic::AtomicBool,
+}
+
+impl Default for Cookies {
+    fn default() -> Self {
+        Self::new(CookiePolicy::default())
+    }
+}
+
+impl Cookies {
+    pub(crate) fn new(policy: CookiePolicy) -> Self {
+        Self {
+            jar: Jar::default(),
+            store: policy.store.into(),
+            send: policy.send.into(),
+        }
+    }
+
+    fn set_policy(&self, policy: CookiePolicy) {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.store.store(policy.store, Relaxed);
+        self.send.store(policy.send, Relaxed);
+    }
+}
+
+impl reqwest::cookie::CookieStore for Cookies {
+    fn set_cookies(
+        &self,
+        headers: &mut dyn Iterator<Item = &reqwest::header::HeaderValue>,
+        url: &Url,
+    ) {
+        if self.store.load(std::sync::atomic::Ordering::Relaxed) {
+            self.jar.set_cookies(headers, url);
+        }
+    }
+
+    fn cookies(&self, url: &Url) -> Option<reqwest::header::HeaderValue> {
+        if self.send.load(std::sync::atomic::Ordering::Relaxed) {
+            self.jar.cookies(url)
+        } else {
+            None
+        }
+    }
 }
 
 /// Bruno's HTTP version modes.
@@ -424,7 +521,7 @@ fn append_private_key(buf: &mut Vec<u8>, der: &[u8]) -> Result<(), Error> {
 impl Network {
     pub(crate) fn build(
         &self,
-        jar: Arc<Jar>,
+        jar: Arc<Cookies>,
         mtls: Option<(&Url, &ClientCertificate)>,
         has_fallback: bool,
     ) -> Result<reqwest::Client, Error> {
@@ -432,6 +529,12 @@ impl Network {
             .use_rustls_tls()
             .cookie_provider(jar)
             .redirect(reqwest::redirect::Policy::none());
+        if !self.tls.verify {
+            builder = builder.danger_accept_invalid_certs(true);
+        }
+        if !self.tls.keeps_builtin_roots(self.ca_bundle.as_deref()) {
+            builder = builder.tls_built_in_root_certs(false);
+        }
         if has_fallback {
             builder = builder.connect_timeout(ROUTE_TIMEOUT);
         }
@@ -464,7 +567,7 @@ impl Network {
 impl Client {
     /// Start a fresh cookie session. Reads optional CA roots synchronously.
     pub fn with_network(network: Network) -> Result<Self, Error> {
-        let jar = Arc::new(Jar::default());
+        let jar = Arc::new(Cookies::new(network.cookies));
         let inner = network.build(jar.clone(), None, false)?;
         Ok(Self {
             inner,
@@ -472,6 +575,25 @@ impl Client {
             pac: Arc::default(),
             jar,
         })
+    }
+
+    /// This session's cookies under other network settings, whose cookie
+    /// policy then applies to every client of the session. Reads optional
+    /// CA roots synchronously.
+    pub fn rebuild(&self, network: Network) -> Result<Self, Error> {
+        let inner = network.build(self.jar.clone(), None, false)?;
+        self.jar.set_policy(network.cookies);
+        Ok(Self {
+            inner,
+            network: Arc::new(network),
+            pac: Arc::default(),
+            jar: self.jar.clone(),
+        })
+    }
+
+    /// Whether two clients belong to one cookie session.
+    pub fn shares_cookies_with(&self, other: &Client) -> bool {
+        Arc::ptr_eq(&self.jar, &other.jar)
     }
 
     /// The same session (cookies, proxy, trust roots and identities) with
@@ -536,7 +658,7 @@ impl Client {
         };
         let script = self
             .pac
-            .load(source, self.network.ca_bundle.as_deref())
+            .load(source, self.network.ca_bundle.as_deref(), self.network.tls)
             .await?;
         let target = url.clone();
         tokio::task::spawn_blocking(move || crate::pac::routes(&script, &target))
@@ -699,6 +821,72 @@ impl Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn url(text: &str) -> Url {
+        Url::parse(text).unwrap()
+    }
+
+    #[test]
+    fn the_cookie_policy_gates_storing_and_sending() {
+        use reqwest::cookie::CookieStore;
+        let header = reqwest::header::HeaderValue::from_static("sid=1; Path=/");
+        let site = url("https://example.com/");
+        let off = Cookies::new(CookiePolicy {
+            store: false,
+            send: true,
+        });
+        off.set_cookies(&mut std::iter::once(&header), &site);
+        assert!(off.cookies(&site).is_none());
+        // Cookies already in the jar (as scripts set them) stay unsent
+        // while sending is off.
+        let quiet = Cookies::new(CookiePolicy {
+            store: true,
+            send: false,
+        });
+        quiet.set_cookies(&mut std::iter::once(&header), &site);
+        assert!(quiet.cookies(&site).is_none());
+        assert!(quiet.jar.cookies(&site).is_some());
+        quiet.set_policy(CookiePolicy::default());
+        assert_eq!(quiet.cookies(&site).unwrap(), "sid=1");
+    }
+
+    #[test]
+    fn tls_policy_keeps_bundled_roots_unless_a_custom_ca_replaces_them() {
+        let policy = TlsPolicy {
+            verify: true,
+            builtin_roots: false,
+        };
+        assert!(policy.keeps_builtin_roots(None));
+        assert!(!policy.keeps_builtin_roots(Some(std::path::Path::new("/ca.pem"))));
+        assert!(TlsPolicy::default().keeps_builtin_roots(Some(std::path::Path::new("/ca.pem"))));
+        assert!(TlsPolicy::default().verify);
+        assert!(CookiePolicy::default().store && CookiePolicy::default().send);
+    }
+
+    #[test]
+    fn a_rebuilt_client_keeps_its_cookies_under_the_new_policy() {
+        use reqwest::cookie::CookieStore;
+        let client = Client::with_network(Network::default()).unwrap();
+        let site = url("https://example.com/");
+        let header = reqwest::header::HeaderValue::from_static("sid=2; Path=/");
+        client.jar.set_cookies(&mut std::iter::once(&header), &site);
+        let quiet = client
+            .rebuild(Network {
+                cookies: CookiePolicy {
+                    store: true,
+                    send: false,
+                },
+                tls: TlsPolicy {
+                    verify: false,
+                    builtin_roots: true,
+                },
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(quiet.shares_cookies_with(&client));
+        assert!(quiet.jar.cookies(&site).is_none());
+        assert!(!quiet.network().tls.verify);
+    }
 
     #[test]
     fn a_disabled_proxy_logs_its_reason() {

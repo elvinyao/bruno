@@ -90,7 +90,7 @@ impl Controls<'_> {
             }
         }
         if let Some(error) = &self.panel.error {
-            ui.colored_label(crate::theme::RED, error);
+            ui.colored_label(crate::theme::red(), error);
         }
         if req.auth_type == "inherit" {
             return false;

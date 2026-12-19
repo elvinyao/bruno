@@ -2,7 +2,7 @@
 //! CodeEditor / SingleLineEditor, utils/codemirror (autocomplete.js,
 //! brunoVarInfo.js), utils/common/codemirror.js (variable overlay) and
 //! components/CodeMirrorSearch.
-use super::layout::{self, Marks, Mode, INVALID, VALID};
+use super::layout::{self, invalid, valid, Marks, Mode};
 use super::marks::*;
 use super::*;
 use eframe::egui;
@@ -229,41 +229,44 @@ fn color_of(text: &str, mode: Mode, part: &str) -> Option<Color32> {
 #[test]
 fn variable_marks_land_on_the_right_bytes_after_multibyte_text() {
     let text = "日本 {{host}} é {{nope}}\nü{{$guid}}🙂{{process.env.SECRET}}";
-    assert_eq!(color_of(text, Mode::Plain, "{{host}}"), Some(VALID));
-    assert_eq!(color_of(text, Mode::Plain, "{{nope}}"), Some(INVALID));
-    assert_eq!(color_of(text, Mode::Plain, "{{$guid}}"), Some(VALID));
+    assert_eq!(color_of(text, Mode::Plain, "{{host}}"), Some(valid()));
+    assert_eq!(color_of(text, Mode::Plain, "{{nope}}"), Some(invalid()));
+    assert_eq!(color_of(text, Mode::Plain, "{{$guid}}"), Some(valid()));
     assert_eq!(
         color_of(text, Mode::Plain, "{{process.env.SECRET}}"),
-        Some(VALID)
+        Some(valid())
     );
     // Same in JSON and JavaScript modes, where tokens cut the line too.
     let json = "{\"名前\": \"{{host}}\", \"é\": {{nope}}}";
-    assert_eq!(color_of(json, Mode::Json, "{{host}}"), Some(VALID));
-    assert_eq!(color_of(json, Mode::Json, "{{nope}}"), Some(INVALID));
+    assert_eq!(color_of(json, Mode::Json, "{{host}}"), Some(valid()));
+    assert_eq!(color_of(json, Mode::Json, "{{nope}}"), Some(invalid()));
     let js = "// ü\nconst a = \"{{nope}}\"; // {{host}}";
-    assert_eq!(color_of(js, Mode::JavaScript, "{{nope}}"), Some(INVALID));
+    assert_eq!(color_of(js, Mode::JavaScript, "{{nope}}"), Some(invalid()));
     let url = "https://例え.jp/:id/{{host}}?q=é";
-    assert_eq!(color_of(url, Mode::Url, "{{host}}"), Some(VALID));
-    assert_eq!(color_of(url, Mode::Url, ":id"), Some(VALID));
+    assert_eq!(color_of(url, Mode::Url, "{{host}}"), Some(valid()));
+    assert_eq!(color_of(url, Mode::Url, ":id"), Some(valid()));
 }
 
 #[test]
 fn nested_unclosed_and_spaced_braces() {
     // JS overlay reads `{{{{a}}}}` as the name `{{a`: red, like here.
-    assert_eq!(color_of("{{{{a}}}}", Mode::Plain, "{{{{a}}"), Some(INVALID));
+    assert_eq!(
+        color_of("{{{{a}}}}", Mode::Plain, "{{{{a}}"),
+        Some(invalid())
+    );
     // Unclosed: nothing marked in either.
     assert!(spans("{{open", Mode::Plain)
         .iter()
-        .all(|(_, c)| *c != INVALID && *c != VALID));
+        .all(|(_, c)| *c != invalid() && *c != valid()));
     // `{{ host }}`: Rust trims like its interpolation (checklist RQ-046).
     assert_eq!(
         color_of("{{ host }}", Mode::Plain, "{{ host }}"),
-        Some(VALID)
+        Some(valid())
     );
     // A dynamic name with spaces is not generated, so it stays red.
     assert_eq!(
         color_of("{{ $guid }}", Mode::Plain, "{{ $guid }}"),
-        Some(INVALID)
+        Some(invalid())
     );
 }
 
@@ -271,8 +274,8 @@ fn nested_unclosed_and_spaced_braces() {
 /// `{{}}` and `{{a}b}}` are red there (name "" and "a}b").
 #[test]
 fn empty_and_braced_names_are_red_like_the_js_overlay() {
-    assert_eq!(color_of("x {{}} y", Mode::Plain, "{{}}"), Some(INVALID));
-    assert_eq!(color_of("{{a}b}}", Mode::Plain, "{{a}b}}"), Some(INVALID));
+    assert_eq!(color_of("x {{}} y", Mode::Plain, "{{}}"), Some(invalid()));
+    assert_eq!(color_of("{{a}b}}", Mode::Plain, "{{a}b}}"), Some(invalid()));
 }
 
 // ---------------------------------------------------------------------------
@@ -855,11 +858,9 @@ fn the_galley_is_laid_out_again_only_when_its_inputs_change() {
     let font = FontId::monospace(13.);
     let mut out: Vec<Arc<Galley>> = Vec::new();
     let mut lay = |text: &str, known: &Known, search: &[std::ops::Range<usize>], dark: bool| {
-        ctx.set_visuals(if dark {
-            Visuals::dark()
-        } else {
-            Visuals::light()
-        });
+        // B9: the theme's palette, not egui's visuals, colours the text.
+        let theme = &crate::palettes::THEMES[if dark { 7 } else { 0 }];
+        crate::theme::apply(&ctx, theme, 13.);
         let _ = ctx.run(RawInput::default(), |ctx| {
             CentralPanel::default().show(ctx, |ui| {
                 let marks = Marks {
@@ -900,7 +901,8 @@ fn the_galley_is_laid_out_again_only_when_its_inputs_change() {
     assert!(!same(3, 4));
     assert!(!same(4, 5));
     assert!(!same(5, 6));
-    // The variable turned green once it resolved.
+    // The variable turned green once it resolved (light theme colours).
+    crate::theme::set_palette(crate::palettes::THEMES[0].palette);
     let colour_of_var = |g: &Galley| {
         g.job
             .sections
@@ -908,8 +910,8 @@ fn the_galley_is_laid_out_again_only_when_its_inputs_change() {
             .find(|s| &g.job.text[s.byte_range.clone()] == "{{nope}}")
             .map(|s| s.format.color)
     };
-    assert_eq!(colour_of_var(&out[0]), Some(INVALID));
-    assert_eq!(colour_of_var(&out[4]), Some(VALID));
+    assert_eq!(colour_of_var(&out[0]), Some(invalid()));
+    assert_eq!(colour_of_var(&out[4]), Some(valid()));
 }
 
 #[test]

@@ -82,7 +82,7 @@ impl Editor {
 
     fn errors(&mut self, ui: &mut Ui) -> bool {
         if let Some(err) = &self.error {
-            ui.colored_label(RED, err);
+            ui.colored_label(red(), err);
             if ui.link("Reload").clicked() {
                 let root = std::mem::take(&mut self.root);
                 *self = Self::default();
@@ -129,7 +129,7 @@ impl Editor {
             self.editing_docs = false;
             return false;
         }
-        if (save || ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S)))
+        if (save || ui.input_mut(|i| crate::prefs::keymap::consume(i, "save")))
             && (!doc.is_dirty() || self.save())
         {
             self.editing_docs = false;
@@ -155,7 +155,7 @@ impl Editor {
             _ => None,
         };
         if let Some(text) = description {
-            ui.label(RichText::new(text).color(MUTED).size(12.));
+            ui.label(RichText::new(text).color(muted()).size(12.));
             ui.add_space(12.);
         }
         if !self.errors(ui) {
@@ -232,7 +232,7 @@ impl Editor {
             if dirty {
                 ui.add_space(8.);
                 discard = ui
-                    .link(RichText::new("Discard changes").color(MUTED))
+                    .link(RichText::new("Discard changes").color(muted()))
                     .clicked();
             }
         });
@@ -242,7 +242,7 @@ impl Editor {
             self.load(&root);
             return false;
         }
-        if dirty && (save || ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S))) {
+        if dirty && (save || ui.input_mut(|i| crate::prefs::keymap::consume(i, "save"))) {
             return self.save();
         }
         false

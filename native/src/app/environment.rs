@@ -286,11 +286,11 @@ impl App {
             Icon::Key
         };
         let color = if missing {
-            RED
+            red()
         } else if empty {
-            MUTED
+            muted()
         } else {
-            INK
+            ink()
         };
         let key = self::picker(ui, &active, Some(icon), color).on_hover_text(if missing {
             format!("{active} (missing)")
@@ -306,14 +306,19 @@ impl App {
                 ui.weak("No .env files yet");
             }
             if missing {
-                ui.colored_label(RED, format!("{active} (missing)"));
+                ui.colored_label(red(), format!("{active} (missing)"));
             }
             ScrollArea::vertical().max_height(300.).show(ui, |ui| {
                 for name in &tree.dotenv {
                     let selected = &active == name;
                     let row = ui.selectable_label(selected, name);
                     if selected {
-                        Icon::Check.paint(ui, row.rect.right_center() - vec2(12., 0.), 15., GREEN);
+                        Icon::Check.paint(
+                            ui,
+                            row.rect.right_center() - vec2(12., 0.),
+                            15.,
+                            green(),
+                        );
                     }
                     if row.clicked() {
                         self.selection.dotenv = (name != ".env").then(|| name.clone());
@@ -344,15 +349,15 @@ fn picker(ui: &mut Ui, label: &str, icon: Option<Icon>, color: Color32) -> Respo
     let max_label = (ui.clip_rect().width() * 0.17).clamp(80., 140.);
     let width = galley.size().x.min(max_label) + left + 23.;
     let (rect, response) = ui.allocate_exact_size(vec2(width, 24.), Sense::click());
-    let border = if color == RED {
-        RED
+    let border = if color == red() {
+        red()
     } else if response.hovered() {
-        MUTED
+        muted()
     } else {
-        EDGE
+        edge()
     };
     if response.hovered() {
-        ui.painter().rect_filled(rect, 6, RAIL);
+        ui.painter().rect_filled(rect, 6, rail());
     }
     ui.painter()
         .rect_stroke(rect, 6, Stroke::new(1_f32, border), StrokeKind::Inside);
@@ -371,7 +376,7 @@ fn selector_row(ui: &mut Ui, label: &str, color: Option<Color32>, selected: bool
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 26.), Sense::click());
     if selected || response.hovered() {
         ui.painter()
-            .rect_filled(rect, 4, if selected { LIFT } else { RAIL });
+            .rect_filled(rect, 4, if selected { lift() } else { rail() });
     }
     color_dot(ui, rect.left_center() + vec2(10., 0.), 8., color);
     let x = if color.is_some() { 22. } else { 8. };
@@ -385,7 +390,7 @@ fn selector_row(ui: &mut Ui, label: &str, color: Option<Color32>, selected: bool
         Align2::LEFT_CENTER,
         label,
         font,
-        color.unwrap_or(INK),
+        color.unwrap_or(ink()),
     );
     response
         .widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, label));
@@ -413,11 +418,11 @@ fn trigger(ui: &mut Ui, segments: &[Segment]) -> Response {
         .iter()
         .map(|seg| {
             let tint = if seg.invalid {
-                RED
+                red()
             } else if seg.label == "No Environment" {
-                MUTED
+                muted()
             } else {
-                seg.color.unwrap_or(INK)
+                seg.color.unwrap_or(ink())
             };
             let galley =
                 ui.painter()
@@ -446,14 +451,14 @@ fn trigger(ui: &mut Ui, segments: &[Segment]) -> Response {
         };
         let fill = match seg.color {
             Some(color) => color.gamma_multiply(if hovered { 0.2 } else { 0.12 }),
-            None if hovered => RAIL,
+            None if hovered => rail(),
             None => Color32::TRANSPARENT,
         };
         ui.painter().rect_filled(part, corners, fill);
         let icon = if seg.color.is_some() || seg.invalid {
             tint
         } else {
-            MUTED
+            muted()
         };
         let at = part.left_center() + vec2(15., 0.);
         if seg.global {
@@ -467,7 +472,7 @@ fn trigger(ui: &mut Ui, segments: &[Segment]) -> Response {
         x += widths[i];
         if !last {
             ui.painter()
-                .vline(x, rect.y_range().shrink(5.), Stroke::new(1_f32, EDGE));
+                .vline(x, rect.y_range().shrink(5.), Stroke::new(1_f32, edge()));
         }
         if last {
             Icon::ChevronDown.paint(ui, rect.right_center() - vec2(12., 0.), 12., icon);
@@ -475,13 +480,13 @@ fn trigger(ui: &mut Ui, segments: &[Segment]) -> Response {
     }
     let invalid = segments.iter().any(|s| s.invalid);
     let border = if invalid {
-        RED
+        red()
     } else if colored {
         Color32::TRANSPARENT
     } else if hovered {
-        MUTED
+        muted()
     } else {
-        EDGE
+        edge()
     };
     ui.painter()
         .rect_stroke(rect, 6, Stroke::new(1_f32, border), StrokeKind::Inside);
@@ -563,7 +568,7 @@ impl App {
                 ui.horizontal(|ui| {
                     if workspace {
                         let (r, _) = ui.allocate_exact_size(vec2(16., 20.), Sense::hover());
-                        Icon::World.paint(ui, r.center(), 15., INK);
+                        Icon::World.paint(ui, r.center(), 15., ink());
                         ui.label(RichText::new("Global Environments").font(bold(13.)));
                         return;
                     }
@@ -579,9 +584,9 @@ impl App {
                     ui.vertical_centered(|ui| {
                         let (r, _) = ui.allocate_exact_size(vec2(32., 32.), Sense::hover());
                         if tab == Space::Global {
-                            Icon::World.paint(ui, r.center(), 26., MUTED);
+                            Icon::World.paint(ui, r.center(), 26., muted());
                         } else {
-                            paint_glyph(ui, Glyph::Database, r.center(), 26., MUTED);
+                            paint_glyph(ui, Glyph::Database, r.center(), 26., muted());
                         }
                         ui.label(RichText::new("Ready to get started?").strong());
                         ui.weak(match tab {
@@ -617,7 +622,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.;
                     let (r, _) = ui.allocate_exact_size(vec2(18., 22.), Sense::hover());
-                    Icon::Search.paint(ui, r.center(), 13., MUTED);
+                    Icon::Search.paint(ui, r.center(), 13., muted());
                     let input = ui.add(
                         TextEdit::singleline(search)
                             .id(id)
@@ -654,15 +659,15 @@ impl App {
                 let (rect, response) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 26.), Sense::click());
                 if response.hovered() {
-                    ui.painter().rect_filled(rect, 4, RAIL);
+                    ui.painter().rect_filled(rect, 4, rail());
                 }
-                Icon::Settings.paint(ui, rect.left_center() + vec2(12., 0.), 14., MUTED);
+                Icon::Settings.paint(ui, rect.left_center() + vec2(12., 0.), 14., muted());
                 ui.painter().text(
                     rect.left_center() + vec2(26., 0.),
                     Align2::LEFT_CENTER,
                     "Configure",
                     FontId::proportional(13.),
-                    INK,
+                    ink(),
                 );
                 response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Configure"));
                 if response.clicked() {

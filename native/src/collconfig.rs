@@ -18,9 +18,6 @@ pub const REQUEST_TYPES: [(&str, &str); 4] = [
     ("ws", "WebSocket"),
 ];
 
-/// What Inherit resolves to: Bruno's app preference default (HTTP/1.1).
-pub const INHERITED_HTTP_VERSION: bruno_http::HttpVersion = bruno_http::HttpVersion::Http1;
-
 /// Collection HTTP version choices. An empty id is Inherit.
 pub const HTTP_VERSIONS: [(&str, &str); 3] =
     [("auto", "Auto"), ("http1", "HTTP/1.1"), ("http2", "HTTP/2")];
@@ -275,7 +272,7 @@ impl Config {
         match id.as_str() {
             "auto" => bruno_http::HttpVersion::Auto,
             "http2" => bruno_http::HttpVersion::Http2,
-            _ => INHERITED_HTTP_VERSION,
+            _ => crate::network::inherited_http_version(),
         }
     }
 }

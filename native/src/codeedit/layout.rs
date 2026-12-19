@@ -29,23 +29,31 @@ pub enum Mode {
 /// as Bruno turns its language modes off for very large text.
 pub const SYNTAX_LIMIT: usize = 512 * 1024;
 
-/// Bruno's light theme: `codemirror.variable` and its syntax colours.
-pub const VALID: Color32 = Color32::from_rgb(46, 138, 84);
-pub const INVALID: Color32 = Color32::from_rgb(206, 79, 59);
+/// The theme's `codemirror.variable.valid` colour.
+pub fn valid() -> Color32 {
+    palette().valid
+}
 
+/// The theme's `codemirror.variable.invalid` colour.
+pub fn invalid() -> Color32 {
+    palette().invalid
+}
+
+/// The theme's `codemirror.tokens` colours.
 fn token_color(tok: Tok) -> Color32 {
+    let p = palette();
     match tok {
-        Tok::Key | Tok::Tag => Color32::from_rgb(52, 106, 178),
-        Tok::Str => Color32::from_rgb(150, 93, 44),
-        Tok::Number => Color32::from_rgb(184, 61, 126),
-        Tok::Atom => Color32::from_rgb(185, 70, 85),
-        Tok::Attr => Color32::from_rgb(106, 74, 181),
-        Tok::Plain => INK,
-        Tok::Punct | Tok::Comment => MUTED,
+        Tok::Key => p.property,
+        Tok::Tag => p.tag,
+        Tok::Str => p.string,
+        Tok::Number => p.number,
+        Tok::Atom => p.atom,
+        Tok::Attr => p.purple,
+        Tok::Plain => p.ink,
+        Tok::Punct => p.operator,
+        Tok::Comment => p.comment,
     }
 }
-const MATCH: Color32 = Color32::from_rgb(255, 239, 179);
-const CURRENT: Color32 = Color32::from_rgb(255, 205, 80);
 
 /// What besides the text decides its colours.
 pub struct Marks<'a> {
@@ -196,19 +204,21 @@ pub fn job(text: &str, mode: Mode, marks: &Marks<'_>, font: FontId, wrap: f32) -
                 while hits.get(hit).is_some_and(|(_, r)| r.end <= a) {
                     hit += 1;
                 }
-                let mut color = tokens.get(token).map_or(INK, |(_, tok)| token_color(*tok));
-                if let Some((_, valid)) = vars.get(var).filter(|(p, _)| p.whole.contains(&a)) {
-                    color = if *valid { VALID } else { INVALID };
+                let mut color = tokens
+                    .get(token)
+                    .map_or(ink(), |(_, tok)| token_color(*tok));
+                if let Some((_, defined)) = vars.get(var).filter(|(p, _)| p.whole.contains(&a)) {
+                    color = if *defined { valid() } else { invalid() };
                 } else if line_params.get(param).is_some_and(|r| r.contains(&a)) {
-                    color = VALID;
+                    color = valid();
                 }
                 let background = hits.get(hit).filter(|(_, r)| r.contains(&a)).map_or(
                     Color32::TRANSPARENT,
                     |(i, _)| {
                         if Some(*i) == marks.current {
-                            CURRENT
+                            tint(palette().search_current, 0.45)
                         } else {
-                            MATCH
+                            tint(palette().search_match, 0.22)
                         }
                     },
                 );
@@ -216,7 +226,7 @@ pub fn job(text: &str, mode: Mode, marks: &Marks<'_>, font: FontId, wrap: f32) -
             }
         }
         if raw.len() > line.len() {
-            push(&mut job, end..end + 1, format(INK, Color32::TRANSPARENT));
+            push(&mut job, end..end + 1, format(ink(), Color32::TRANSPARENT));
         }
         base += raw.len();
     }
@@ -224,7 +234,7 @@ pub fn job(text: &str, mode: Mode, marks: &Marks<'_>, font: FontId, wrap: f32) -
         job.sections.push(LayoutSection {
             leading_space: 0.,
             byte_range: 0..0,
-            format: format(INK, Color32::TRANSPARENT),
+            format: format(ink(), Color32::TRANSPARENT),
         });
     }
     if !marks.hidden.is_empty() {
@@ -320,7 +330,9 @@ pub fn galley(
     marks.hidden.hash(&mut hasher);
     wrap.to_bits().hash(&mut hasher);
     font.size.to_bits().hash(&mut hasher);
-    ui.visuals().dark_mode.hash(&mut hasher);
+    // The theme's colours and the code font are part of the layout.
+    palette_generation().hash(&mut hasher);
+    fonts_generation().hash(&mut hasher);
     let key = hasher.finish();
     let cache = id.with("galley");
     if let Some(Cached(at, galley)) = ui.data(|d| d.get_temp::<Cached>(cache)) {

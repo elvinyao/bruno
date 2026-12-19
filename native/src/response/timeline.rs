@@ -9,12 +9,14 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
-/// Bruno's purple and yellow text colours, for TLS and info lines and the
-/// badges of script requests.
-const PURPLE: Color32 = Color32::from_rgb(130, 80, 223);
-const YELLOW: Color32 = Color32::from_rgb(176, 124, 0);
-/// The theme's warning colour, for 3xx statuses.
-const AMBER: Color32 = Color32::from_rgb(196, 120, 0);
+/// The theme's purple and yellow text colours, for TLS and info lines and
+/// the badges of script requests.
+fn purple() -> Color32 {
+    crate::theme::palette().purple
+}
+fn yellow() -> Color32 {
+    crate::theme::palette().yellow
+}
 /// The body bytes an entry shows in its Body blocks; a token call keeps
 /// no more.
 const BODY_BYTES: usize = 2 * 1024 * 1024;
@@ -35,8 +37,8 @@ pub enum Kind {
 impl Kind {
     fn badge(self) -> (&'static str, Color32) {
         match self {
-            Kind::Main => ("request", GREEN),
-            Kind::OAuth => ("oauth2.0", BLUE),
+            Kind::Main => ("request", green()),
+            Kind::OAuth => ("oauth2.0", blue()),
         }
     }
 }
@@ -608,13 +610,13 @@ impl Timeline {
         } else {
             Icon::ChevronRight
         };
-        icon.paint(ui, rect.left_center() + vec2(7., 0.), 12., MUTED);
+        icon.paint(ui, rect.left_center() + vec2(7., 0.), 12., muted());
         ui.painter().text(
             rect.left_center() + vec2(18., 0.),
             Align2::LEFT_CENTER,
             title,
             bold(12.),
-            INK,
+            ink(),
         );
         response
             .widget_info(|| WidgetInfo::selected(WidgetType::CollapsingHeader, true, open, title));
@@ -643,7 +645,9 @@ impl Timeline {
             .spacing(vec2(16., 4.))
             .show(ui, |ui| {
                 for (name, value) in headers {
-                    ui.add(Label::new(RichText::new(name).size(12.).color(MUTED)).selectable(true));
+                    ui.add(
+                        Label::new(RichText::new(name).size(12.).color(muted())).selectable(true),
+                    );
                     ui.add(
                         Label::new(RichText::new(value).size(12.).monospace())
                             .wrap()
@@ -678,7 +682,7 @@ impl Timeline {
         let Some(answer) = &entry.response else {
             if let Some(error) = &entry.error {
                 ui.add(
-                    Label::new(RichText::new(format::error_message(error)).color(RED))
+                    Label::new(RichText::new(format::error_message(error)).color(red()))
                         .wrap()
                         .selectable(true),
                 );
@@ -767,11 +771,11 @@ impl Timeline {
                     format_size(size as u64, 2)
                 ))
                 .size(11.)
-                .color(MUTED),
+                .color(muted()),
             );
         }
         Frame::new()
-            .stroke(Stroke::new(1_f32, EDGE))
+            .stroke(Stroke::new(1_f32, edge()))
             .corner_radius(4)
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.;
@@ -789,20 +793,20 @@ impl Timeline {
 fn empty(ui: &mut Ui, text: &str) {
     ui.horizontal(|ui| {
         ui.add_space(18.);
-        ui.label(RichText::new(text).size(12.).color(MUTED));
+        ui.label(RichText::new(text).size(12.).color(muted()));
     });
 }
 
 /// A filter chip: its label and count, the active one underlined.
 fn filter_chip(ui: &mut Ui, label: &str, count: usize, active: bool) -> bool {
-    let color = if active { INK } else { MUTED };
+    let color = if active { ink() } else { muted() };
     let text = ui
         .painter()
         .layout_no_wrap(label.into(), FontId::proportional(12.), color);
     let tint = if active {
-        ACCENT
+        accent()
     } else {
-        MUTED.gamma_multiply(0.6)
+        muted().gamma_multiply(0.6)
     };
     let number = ui
         .painter()
@@ -810,7 +814,7 @@ fn filter_chip(ui: &mut Ui, label: &str, count: usize, active: bool) -> bool {
     let width = text.size().x + number.size().x + 26.;
     let (rect, response) = ui.allocate_exact_size(vec2(width, 26.), Sense::click());
     if active || response.hovered() {
-        ui.painter().rect_filled(rect, 4, LIFT);
+        ui.painter().rect_filled(rect, 4, lift());
     }
     let left = rect.left() + 10.;
     let y = rect.center().y;
@@ -828,10 +832,10 @@ fn filter_chip(ui: &mut Ui, label: &str, count: usize, active: bool) -> bool {
 /// Bruno's Status column: coloured by class on a light tint of its colour.
 fn status_color(code: Option<u16>) -> Color32 {
     match code {
-        Some(200..=299) => GREEN,
-        Some(300..=399) => AMBER,
-        Some(400..=599) => RED,
-        _ => MUTED,
+        Some(200..=299) => green(),
+        Some(300..=399) => crate::theme::warning(),
+        Some(400..=599) => red(),
+        _ => muted(),
     }
 }
 
@@ -855,7 +859,7 @@ fn entry_row(ui: &mut Ui, entry: &Exchange, open: bool, runner: bool) -> Respons
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(vec2(width, 30.), Sense::click());
     if response.hovered() || open {
-        ui.painter().rect_filled(rect, 4, LIFT);
+        ui.painter().rect_filled(rect, 4, lift());
     }
     let mut row = ui.new_child(
         UiBuilder::new()
@@ -869,7 +873,7 @@ fn entry_row(ui: &mut Ui, entry: &Exchange, open: bool, runner: bool) -> Respons
         Icon::ChevronRight
     };
     let (chev, _) = row.allocate_exact_size(vec2(14., 14.), Sense::hover());
-    icon.paint(&row, chev.center(), 14., MUTED);
+    icon.paint(&row, chev.center(), 14., muted());
     status_chip(&mut row, entry);
     row.label(
         RichText::new(entry.method.to_ascii_uppercase())
@@ -882,7 +886,7 @@ fn entry_row(ui: &mut Ui, entry: &Exchange, open: bool, runner: bool) -> Respons
         row.painter().layout_no_wrap(
             relative_time(entry.at, SystemTime::now()),
             FontId::proportional(11.),
-            MUTED,
+            muted(),
         )
     });
     let trailing = badge_text.size().x + 16. + time.as_ref().map_or(0., |t| t.size().x + 10.) + 8.;
@@ -901,7 +905,7 @@ fn entry_row(ui: &mut Ui, entry: &Exchange, open: bool, runner: bool) -> Respons
         .galley(pill.center() - badge_text.size() / 2., badge_text, tint);
     if let Some(time) = time {
         let (at, hover) = row.allocate_exact_size(time.size(), Sense::hover());
-        row.painter().galley(at.min, time, MUTED);
+        row.painter().galley(at.min, time, muted());
         hover.on_hover_text(iso8601(entry.at));
     }
     let label = format!("{} {}", entry.method, entry.url);
@@ -931,26 +935,26 @@ fn response_meta(ui: &mut Ui, answer: &Answer) {
             ui.label(
                 RichText::new(format!("{}ms", elapsed.as_millis()))
                     .size(12.)
-                    .color(MUTED),
+                    .color(muted()),
             );
         }
         ui.label(
             RichText::new(format_size(answer.size as u64, 2))
                 .size(12.)
-                .color(MUTED),
+                .color(muted()),
         );
     });
 }
 
 fn log_color(kind: LogKind) -> Color32 {
     match kind {
-        LogKind::Request => BLUE,
-        LogKind::Response => GREEN,
-        LogKind::Error => RED,
-        LogKind::Tls => PURPLE,
-        LogKind::Info => YELLOW,
-        LogKind::Timing => INK,
-        _ => MUTED,
+        LogKind::Request => blue(),
+        LogKind::Response => green(),
+        LogKind::Error => red(),
+        LogKind::Tls => purple(),
+        LogKind::Info => yellow(),
+        LogKind::Timing => ink(),
+        _ => muted(),
     }
 }
 
@@ -966,7 +970,7 @@ fn network(ui: &mut Ui, log: &[LogLine]) {
                     let (rect, _) =
                         ui.allocate_exact_size(vec2(ui.available_width(), 1.), Sense::hover());
                     ui.painter()
-                        .hline(rect.x_range(), rect.center().y, Stroke::new(1_f32, EDGE));
+                        .hline(rect.x_range(), rect.center().y, Stroke::new(1_f32, edge()));
                     ui.add_space(6.);
                 }
                 continue;

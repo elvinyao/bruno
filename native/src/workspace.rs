@@ -9,7 +9,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default, Serialize)]
 pub struct Preferences {
     pub last: Option<PathBuf>,
     #[serde(default)]
@@ -19,6 +19,45 @@ pub struct Preferences {
     /// The active global environment file of each workspace.
     #[serde(default)]
     pub global_environments: BTreeMap<PathBuf, String>,
+    /// Preferences: Bruno's app-wide settings under its own keys.
+    #[serde(flatten)]
+    pub app: crate::prefs::AppPrefs,
+}
+
+/// Each part of the file is read on its own, so one bad value (a
+/// mistyped preference, a stale tab) costs only that value: the rest of
+/// the file, the last collection, tabs and selections included, is kept.
+impl<'de> Deserialize<'de> for Preferences {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let serde_json::Value::Object(mut map) = value else {
+            return Err(serde::de::Error::custom("preferences must be an object"));
+        };
+        fn entries<V: serde::de::DeserializeOwned>(
+            value: Option<serde_json::Value>,
+        ) -> BTreeMap<PathBuf, V> {
+            let Some(serde_json::Value::Object(map)) = value else {
+                return BTreeMap::new();
+            };
+            map.into_iter()
+                .filter_map(|(key, value)| Some((key.into(), serde_json::from_value(value).ok()?)))
+                .collect()
+        }
+        let last = map
+            .remove("last")
+            .and_then(|value| serde_json::from_value(value).ok());
+        let selections = entries(map.remove("selections"));
+        let tabs = entries(map.remove("tabs"));
+        let global_environments = entries(map.remove("global_environments"));
+        let app = crate::prefs::AppPrefs::lenient(&serde_json::Value::Object(map));
+        Ok(Self {
+            last,
+            selections,
+            tabs,
+            global_environments,
+            app,
+        })
+    }
 }
 
 #[derive(Default, Clone, PartialEq, Eq, Serialize, Deserialize)]

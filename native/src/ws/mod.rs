@@ -121,11 +121,11 @@ impl Workspace {
     }
 
     fn draw(&mut self, ui: &mut Ui, rt: &Runtime, root: Option<&Path>, selection: &Selection) {
-        let shortcut = |key| {
-            self.pending.is_none() && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, key))
+        let shortcut = |action| {
+            self.pending.is_none() && ui.input_mut(|i| crate::prefs::keymap::consume(i, action))
         };
-        let save = shortcut(Key::S);
-        let execute = shortcut(Key::Enter);
+        let save = shortcut("save");
+        let execute = shortcut("sendRequest");
         ui.horizontal(|ui| {
             if ui.button("+ New").clicked() {
                 self.request_action(Action::New);
@@ -144,13 +144,13 @@ impl Workspace {
                 self.save(root);
             }
             if self.is_dirty() {
-                ui.colored_label(ACCENT, "Edited");
+                ui.colored_label(accent(), "Edited");
             }
             if let Some(path) = &self.doc.path {
                 ui.add(
                     Label::new(
                         RichText::new(path.file_name().unwrap_or_default().to_string_lossy())
-                            .color(MUTED),
+                            .color(muted()),
                     )
                     .truncate(),
                 )
@@ -164,10 +164,10 @@ impl Workspace {
         let connected = state == State::Connected;
         ui.horizontal(|ui| {
             let (label, color, button) = match state {
-                State::Closed => ("Offline", MUTED, "Connect"),
-                State::Connecting => ("Connecting", ACCENT, "Cancel"),
-                State::Connected => ("Connected", GREEN, "Disconnect"),
-                State::Closing => ("Closing", MUTED, "Closing"),
+                State::Closed => ("Offline", muted(), "Connect"),
+                State::Connecting => ("Connecting", accent(), "Cancel"),
+                State::Connected => ("Connected", green(), "Disconnect"),
+                State::Closing => ("Closing", muted(), "Closing"),
             };
             ui.colored_label(color, label);
             let width = (ui.available_width() - 121.).max(80.);
@@ -204,7 +204,7 @@ impl Workspace {
                 if ui.small_button("Dismiss").clicked() {
                     self.error = None;
                 }
-                ui.colored_label(RED, error);
+                ui.colored_label(red(), error);
             });
         }
 
@@ -213,7 +213,7 @@ impl Workspace {
             .resizable(true)
             .default_height(height * 0.46)
             .height_range(110.0..=(height - 158.).max(110.))
-            .frame(Frame::new().fill(BG).inner_margin(6))
+            .frame(Frame::new().fill(bg()).inner_margin(6))
             .show_inside(ui, |ui| self.events(ui, history.as_ref()));
         CentralPanel::default()
             .frame(Frame::new())
@@ -239,7 +239,7 @@ impl Workspace {
                         }
                     }
                     if !transport::supported_auth(&req.auth_type) {
-                        ui.colored_label(RED, "Unsupported auth")
+                        ui.colored_label(red(), "Unsupported auth")
                             .on_hover_text(&req.auth_type);
                     }
                     if self.tab == Tab::Message {
@@ -260,7 +260,7 @@ impl Workspace {
                     composer(ui, req);
                 } else {
                     if !idle {
-                        ui.colored_label(MUTED, "Disconnect to edit the handshake.");
+                        ui.colored_label(muted(), "Disconnect to edit the handshake.");
                     }
                     ui.add_enabled_ui(idle, |ui| {
                         ScrollArea::vertical()
@@ -307,10 +307,10 @@ impl Workspace {
         ui.horizontal(|ui| {
             section(ui, "EVENTS");
             let count = history.map_or(0, |h| h.events.len());
-            ui.colored_label(MUTED, format!("{count} / {HISTORY_SIZE}"));
+            ui.colored_label(muted(), format!("{count} / {HISTORY_SIZE}"));
             if let Some(history) = history {
                 if history.removed > 0 {
-                    ui.colored_label(MUTED, format!("{} older removed", history.removed));
+                    ui.colored_label(muted(), format!("{} older removed", history.removed));
                 }
                 if ui.small_button("Clear").clicked() {
                     if let Some(session) = &self.session {
@@ -329,16 +329,16 @@ impl Workspace {
                 for i in rows {
                     let event = &history.events[i];
                     let (kind, color) = match event.direction {
-                        Direction::In => ("RECV", GREEN),
-                        Direction::Out => ("SENT", BLUE),
-                        Direction::Info => ("INFO", MUTED),
-                        Direction::Error => ("ERROR", RED),
+                        Direction::In => ("RECV", green()),
+                        Direction::Out => ("SENT", blue()),
+                        Direction::Info => ("INFO", muted()),
+                        Direction::Error => ("ERROR", red()),
                     };
                     ui.horizontal(|ui| {
                         ui.monospace(format!("{:7.2}s", event.elapsed.as_secs_f32()));
                         ui.colored_label(color, kind);
                         if !event.label.is_empty() {
-                            ui.colored_label(MUTED, &event.label);
+                            ui.colored_label(muted(), &event.label);
                         }
                         let text = event
                             .text
@@ -379,7 +379,7 @@ fn dialog(root: Option<&Path>) -> rfd::FileDialog {
 fn auth_panel(ui: &mut Ui, req: &mut Request) {
     if !transport::supported_auth(&req.auth_type) {
         ui.colored_label(
-            RED,
+            red(),
             "This authorization type is read-only and cannot connect.",
         );
         return;
@@ -403,7 +403,7 @@ fn auth_panel(ui: &mut Ui, req: &mut Request) {
         });
     if req.auth_type == "inherit" {
         ui.colored_label(
-            MUTED,
+            muted(),
             "Uses the nearest folder or collection authorization.",
         );
     }
@@ -433,7 +433,7 @@ fn auth_panel(ui: &mut Ui, req: &mut Request) {
                     let header = ui.selectable_label(current == "header", "Header");
                     let query = ui.selectable_label(current == "query", "Query");
                     if !matches!(current, "header" | "query") {
-                        ui.colored_label(RED, "Unsupported placement");
+                        ui.colored_label(red(), "Unsupported placement");
                     }
                     if header.clicked() {
                         field.value = "header".into();
@@ -547,7 +547,7 @@ fn composer(ui: &mut Ui, req: &mut Request) {
                 }
             });
         if msg.kind == "binary" {
-            ui.colored_label(MUTED, "Base64");
+            ui.colored_label(muted(), "Base64");
         }
     });
     let msg = &mut req.messages[req.selected];

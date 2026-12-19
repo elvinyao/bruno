@@ -559,16 +559,13 @@ impl Engine {
     }
 }
 
-/// The timeout an inheriting request uses. Bruno takes it from Preferences >
-/// General, whose default of 0 disables the timeout; Bruno Native has no such
-/// preference yet.
-pub const INHERITED_TIMEOUT_MS: u64 = 0;
-
 fn transport(req: &Request) -> bruno_http::Request {
     bruno_http::Request {
         encode_url: req.settings.encode_url,
         timeout: std::time::Duration::from_millis(
-            req.settings.timeout_ms.unwrap_or(INHERITED_TIMEOUT_MS),
+            req.settings
+                .timeout_ms
+                .unwrap_or_else(crate::network::inherited_timeout_ms),
         ),
         max_redirects: if req.settings.follow_redirects {
             req.settings.max_redirects
@@ -586,7 +583,7 @@ type Script = (String, &'static str);
 /// GraphQL); Inherit, or no collection, takes Bruno's default.
 fn collection_http_version(root: Option<&Path>, graphql: bool) -> bruno_http::HttpVersion {
     root.and_then(|root| crate::collconfig::read(root).ok())
-        .map_or(crate::collconfig::INHERITED_HTTP_VERSION, |config| {
+        .map_or_else(crate::network::inherited_http_version, |config| {
             config.version_for(graphql)
         })
 }
@@ -1588,3 +1585,7 @@ mod b8_tests;
 #[cfg(test)]
 #[path = "engine/b8_qa_tests.rs"]
 mod b8_qa_tests;
+
+#[cfg(test)]
+#[path = "engine/b9_qa_tests.rs"]
+mod b9_qa_tests;

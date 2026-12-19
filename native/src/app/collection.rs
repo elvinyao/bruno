@@ -102,7 +102,7 @@ impl App {
             if self.collection_section == Overview && !self.settings.editing_docs() {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let response = ui.add(
-                        Button::new(RichText::new("Edit").color(MUTED))
+                        Button::new(RichText::new("Edit").color(muted()))
                             .frame(false)
                             .min_size(vec2(0., 26.)),
                     );
@@ -110,7 +110,7 @@ impl App {
                         edit_docs = true;
                     }
                     let pencil = ui.cursor().right_center() + vec2(-6., 0.);
-                    paint_glyph(ui, Glyph::Pencil, pencil, 13., MUTED);
+                    paint_glyph(ui, Glyph::Pencil, pencil, 13., muted());
                     ui.add_space(16.);
                 });
             }
@@ -123,7 +123,7 @@ impl App {
             Auth => {
                 if self.settings.dirty() {
                     ui.colored_label(
-                        ACCENT,
+                        accent(),
                         "Save or discard the collection draft before editing authentication.",
                     );
                 } else {
@@ -134,7 +134,7 @@ impl App {
             Headers | Vars | Script | Tests => {
                 if self.collection_auth.dirty() {
                     ui.colored_label(
-                        ACCENT,
+                        accent(),
                         "Save or discard authentication changes in Auth first.",
                     );
                     return;
@@ -173,7 +173,7 @@ impl App {
         let editing = self.settings.editing_docs();
         let mut saved = false;
         if let Some(message) = &self.sidebar.tree.scope_error {
-            ui.colored_label(RED, message);
+            ui.colored_label(red(), message);
         }
         ScrollArea::vertical()
             .id_salt(("collection", self.collection_section))
@@ -184,36 +184,28 @@ impl App {
                         ui.set_width(left);
                         let tree = &self.sidebar.tree;
                         heading(ui, Icon::Box, &tree.title);
-                        info(ui, Icon::Folder, BLUE, "Location", |ui| {
+                        info(ui, Icon::Folder, blue(), "Location", |ui| {
                             ui.weak(root.display().to_string());
                         });
-                        let row = info(
-                            ui,
-                            Icon::Key,
-                            Color32::from_rgb(196, 120, 30),
-                            "Version",
-                            |ui| {
-                                ui.horizontal_wrapped(|ui| {
-                                    match version.as_deref() {
-                                        Some(version) if !version.is_empty() => {
-                                            ui.add(
-                                                Label::new(RichText::new(version).color(MUTED))
-                                                    .truncate(),
-                                            )
-                                            .on_hover_text(version);
-                                        }
-                                        _ => {
-                                            ui.label(
-                                                RichText::new("Not Set").italics().color(MUTED),
-                                            );
-                                        }
+                        let row = info(ui, Icon::Key, palette().warning, "Version", |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                match version.as_deref() {
+                                    Some(version) if !version.is_empty() => {
+                                        ui.add(
+                                            Label::new(RichText::new(version).color(muted()))
+                                                .truncate(),
+                                        )
+                                        .on_hover_text(version);
                                     }
-                                    if ui.link("change").clicked() {
-                                        open_version = true;
+                                    _ => {
+                                        ui.label(RichText::new("Not Set").italics().color(muted()));
                                     }
-                                });
-                            },
-                        );
+                                }
+                                if ui.link("change").clicked() {
+                                    open_version = true;
+                                }
+                            });
+                        });
                         if ui
                             .interact(row, ui.id().with("version-row"), Sense::click())
                             .on_hover_cursor(CursorIcon::PointingHand)
@@ -221,7 +213,7 @@ impl App {
                         {
                             open_version = true;
                         }
-                        info(ui, Icon::World, GREEN, "Environments", |ui| {
+                        info(ui, Icon::World, green(), "Environments", |ui| {
                             let count = tree.environments.len();
                             if ui.link(plural(count, "collection environment")).clicked() {
                                 self.collection_section = Environments;
@@ -236,16 +228,10 @@ impl App {
                                 manage = true;
                             }
                         });
-                        info(
-                            ui,
-                            Icon::Send,
-                            Color32::from_rgb(140, 69, 180),
-                            "Requests",
-                            |ui| {
-                                let count = tree.rows.iter().filter(|r| !r.directory).count();
-                                ui.weak(format!("{} in collection", plural(count, "request")));
-                            },
-                        );
+                        info(ui, Icon::Send, palette().purple, "Requests", |ui| {
+                            let count = tree.rows.iter().filter(|r| !r.directory).count();
+                            ui.weak(format!("{} in collection", plural(count, "request")));
+                        });
                     });
                     ui.add_space(20.);
                     ui.vertical(|ui| {
@@ -375,7 +361,7 @@ fn heading(ui: &mut Ui, icon: Icon, title: &str) {
 
 fn heading_inline(ui: &mut Ui, icon: Icon, title: &str) {
     let rect = ui.allocate_space(vec2(21., 22.)).1;
-    icon.paint(ui, rect.center(), 19., INK);
+    icon.paint(ui, rect.center(), 19., ink());
     ui.add(Label::new(RichText::new(title).font(bold(17.))).truncate())
         .on_hover_text(title);
 }

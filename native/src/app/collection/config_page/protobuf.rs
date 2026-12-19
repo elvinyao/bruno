@@ -27,15 +27,15 @@ fn title(ui: &mut Ui, text: &str, tip: &str) {
 
 fn warning(ui: &mut Ui, text: &str) {
     Frame::new()
-        .fill(RED.gamma_multiply(0.07))
+        .fill(red().gamma_multiply(0.07))
         .corner_radius(6)
         .inner_margin(Margin::symmetric(8, 6))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 let rect = ui.allocate_space(vec2(14., 14.)).1;
-                Icon::AlertTriangle.paint(ui, rect.center(), 13., RED);
-                ui.label(RichText::new(text).color(RED).size(12.));
+                Icon::AlertTriangle.paint(ui, rect.center(), 13., red());
+                ui.label(RichText::new(text).color(red()).size(12.));
             });
         });
     ui.add_space(8.);
@@ -62,7 +62,7 @@ fn table(
     mut row: impl FnMut(&mut Ui, usize, &[f32]),
 ) {
     Frame::new()
-        .stroke(Stroke::new(1_f32, EDGE))
+        .stroke(Stroke::new(1_f32, edge()))
         .corner_radius(8)
         .inner_margin(Margin::symmetric(12, 8))
         .show(ui, |ui| {
@@ -79,28 +79,28 @@ fn table(
                     cell(ui, *width, |ui| {
                         if *heading == "Actions" {
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                ui.label(RichText::new(*heading).color(MUTED).size(11.5));
+                                ui.label(RichText::new(*heading).color(muted()).size(11.5));
                             });
                         } else {
-                            ui.label(RichText::new(*heading).color(MUTED).size(11.5));
+                            ui.label(RichText::new(*heading).color(muted()).size(11.5));
                         }
                     });
                 }
             });
             let line = ui.available_rect_before_wrap();
             ui.painter()
-                .hline(line.x_range(), line.top() + 2., Stroke::new(1_f32, EDGE));
+                .hline(line.x_range(), line.top() + 2., Stroke::new(1_f32, edge()));
             ui.add_space(6.);
             if rows == 0 {
                 ui.vertical_centered(|ui| {
                     ui.add_space(8.);
                     let rect = ui.allocate_space(vec2(26., 26.)).1;
                     if empty.0 {
-                        Icon::Folder.paint(ui, rect.center(), 22., MUTED);
+                        Icon::Folder.paint(ui, rect.center(), 22., muted());
                     } else {
-                        paint_glyph(ui, Glyph::File, rect.center(), 20., MUTED);
+                        paint_glyph(ui, Glyph::File, rect.center(), 20., muted());
                     }
-                    ui.label(RichText::new(empty.1).color(MUTED).size(12.5));
+                    ui.label(RichText::new(empty.1).color(muted()).size(12.5));
                     ui.add_space(8.);
                 });
             }
@@ -114,20 +114,20 @@ fn table(
 fn name_cell(ui: &mut Ui, folder: bool, name: &str, exists: bool) {
     let rect = ui.allocate_space(vec2(16., 16.)).1;
     if folder {
-        Icon::Folder.paint(ui, rect.center(), 15., MUTED);
+        Icon::Folder.paint(ui, rect.center(), 15., muted());
     } else {
-        paint_glyph(ui, Glyph::File, rect.center(), 14., MUTED);
+        paint_glyph(ui, Glyph::File, rect.center(), 14., muted());
     }
     ui.add(Label::new(name).truncate()).on_hover_text(name);
     if !exists {
         let rect = ui.allocate_space(vec2(14., 14.)).1;
-        Icon::AlertTriangle.paint(ui, rect.center(), 12., RED);
+        Icon::AlertTriangle.paint(ui, rect.center(), 12., red());
     }
 }
 
 fn add_link(ui: &mut Ui, label: &str) -> bool {
     ui.add_space(4.);
-    ui.add(Button::new(RichText::new(label).color(ACCENT).size(12.5)).frame(false))
+    ui.add(Button::new(RichText::new(label).color(accent()).size(12.5)).frame(false))
         .clicked()
 }
 
@@ -136,7 +136,7 @@ impl App {
         let page = &mut self.config_page;
         page.load(root);
         if let Some(error) = &page.error {
-            ui.colored_label(RED, error);
+            ui.colored_label(red(), error);
             if ui.link("Reload").clicked() {
                 page.file = None;
                 page.error = None;
@@ -183,7 +183,7 @@ impl App {
                         cell(ui, widths[0], |ui| name_cell(ui, false, name, *exists));
                         cell(ui, widths[1], |ui| {
                             let path = &protobuf.proto_files[index];
-                            ui.add(Label::new(RichText::new(path).color(MUTED).size(12.)).truncate())
+                            ui.add(Label::new(RichText::new(path).color(muted()).size(12.)).truncate())
                                 .on_hover_text(path.as_str());
                         });
                         cell(ui, widths[2], |ui| {
@@ -245,7 +245,7 @@ impl App {
                         cell(ui, widths[1], |ui| name_cell(ui, true, name, *exists));
                         cell(ui, widths[2], |ui| {
                             ui.add(
-                                Label::new(RichText::new(&import.path).color(MUTED).size(12.))
+                                Label::new(RichText::new(&import.path).color(muted()).size(12.))
                                     .truncate(),
                             )
                             .on_hover_text(import.path.as_str());

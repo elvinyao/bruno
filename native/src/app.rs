@@ -1,6 +1,8 @@
 mod auth_editor;
 #[cfg(test)]
 mod b6b_qa_tests;
+#[cfg(test)]
+mod b9_qa_tests;
 mod chrome;
 mod collection;
 mod dotenv_pane;
@@ -12,6 +14,7 @@ mod env_table;
 mod environment;
 mod folder;
 mod items;
+mod preferences;
 mod snapshot;
 mod tab_close;
 use crate::{
@@ -54,6 +57,8 @@ struct Tab {
     /// The running send's timeline record, kept for a cancel.
     recording: Option<crate::response::timeline::Recorder>,
     sent_at: Option<std::time::Instant>,
+    /// When auto save last saw this tab edited.
+    edited_at: Option<std::time::Instant>,
 }
 
 impl Drop for Tab {
@@ -85,6 +90,7 @@ impl Tab {
             running: None,
             recording: None,
             sent_at: None,
+            edited_at: None,
         }
     }
     fn path(&self) -> Option<&Path> {
@@ -119,17 +125,12 @@ impl Tab {
                     ui,
                     center - vec2(0., area.height().min(480.) * 0.22),
                     area.height().min(550.) * 0.26,
-                    EDGE,
+                    edge(),
                 );
-                let modifier = if cfg!(target_os = "macos") {
-                    "Cmd"
-                } else {
-                    "Ctrl"
-                };
-                for (i, (label, key)) in [
-                    ("Send Request", "Enter"),
-                    ("New Request", "N"),
-                    ("Edit Environments", "E"),
+                for (i, (label, action)) in [
+                    ("Send Request", "sendRequest"),
+                    ("New Request", "newRequest"),
+                    ("Edit Environments", "editEnvironment"),
                 ]
                 .iter()
                 .enumerate()
@@ -145,14 +146,14 @@ impl Tab {
                         Align2::RIGHT_CENTER,
                         label,
                         FontId::proportional(13.),
-                        INK,
+                        ink(),
                     );
                     ui.painter().text(
                         p + vec2(8., 0.),
                         Align2::LEFT_CENTER,
-                        format!("{modifier} + {key}"),
+                        crate::prefs::keymap::shortcut_text(action),
                         FontId::proportional(13.),
-                        INK,
+                        ink(),
                     );
                 }
             }
@@ -191,6 +192,8 @@ enum Page {
     Folder,
     /// The collection's Runner tab.
     Runner,
+    /// The Preferences tab.
+    Preferences,
 }
 
 pub(crate) enum FileAction {
@@ -331,7 +334,23 @@ pub struct App {
     surroundings_pending: HashSet<SurroundingsKey>,
     /// The editors' variables and the fingerprint they were built for.
     known: (u64, std::sync::Arc<crate::codeedit::Known>),
+    preferences: crate::prefs::Page,
+    /// Whether the Preferences tab is open.
+    prefs_tab: bool,
+    applied: preferences::Applied,
 }
+
+/// Bruno's "Switch to tab N" actions, by position.
+const SWITCH_TO_TAB: [&str; 8] = [
+    "switchToTab1",
+    "switchToTab2",
+    "switchToTab3",
+    "switchToTab4",
+    "switchToTab5",
+    "switchToTab6",
+    "switchToTab7",
+    "switchToTab8",
+];
 
 impl App {
     pub fn new(ctx: &egui::Context) -> Result<Self> {
@@ -403,6 +422,9 @@ impl App {
             surroundings: HashMap::new(),
             surroundings_pending: HashSet::new(),
             known: Default::default(),
+            preferences: Default::default(),
+            prefs_tab: false,
+            applied: Default::default(),
         };
         if let Some(path) = std::env::args_os()
             .nth(1)
@@ -1025,10 +1047,12 @@ impl App {
     }
 
     fn choose(&mut self, ctx: &egui::Context) {
-        if let Some(path) = rfd::FileDialog::new()
-            .set_title("Open Bruno collection")
-            .pick_folder()
-        {
+        let mut dialog = rfd::FileDialog::new().set_title("Open Bruno collection");
+        let location = &self.prefs.app.general.default_location;
+        if !location.is_empty() && Path::new(location).is_dir() {
+            dialog = dialog.set_directory(location);
+        }
+        if let Some(path) = dialog.pick_folder() {
             self.confirm(ctx, Confirm::Switch(path));
         }
     }
@@ -1057,6 +1081,14 @@ impl App {
         }
     }
     fn content(&mut self, ui: &mut Ui) {
+        if self.page == Page::Preferences {
+            if self.prefs_tab {
+                self.preferences_page(ui);
+            } else {
+                self.page = Page::Requests;
+            }
+            return;
+        }
         if self.page == Page::Overview {
             self.overview(ui);
             return;
@@ -1146,14 +1178,14 @@ impl App {
                         .resizable(true)
                         .default_height(height * 0.46)
                         .height_range(118.0..=(height - 127.).max(118.))
-                        .frame(Frame::new().fill(BG).inner_margin(6))
+                        .frame(Frame::new().fill(bg()).inner_margin(6))
                         .show_inside(ui, |ui| reply_action = tab.render_reply(ui, stacked));
                 } else {
                     SidePanel::right("response-side")
                         .resizable(true)
                         .default_width(width * 0.54)
                         .width_range(320.0..=(width - 335.))
-                        .frame(Frame::new().fill(BG).inner_margin(Margin {
+                        .frame(Frame::new().fill(bg()).inner_margin(Margin {
                             left: 16,
                             ..Default::default()
                         }))
@@ -1370,51 +1402,124 @@ impl App {
             }
             Action::ToggleLayout => self.stacked = !self.stacked,
             Action::Toast(kind, text) => self.toasts.push(kind, text),
+            Action::OpenPreferences => self.open_preferences(crate::prefs::Tab::General),
         }
     }
+    /// The app's keybindings, read from Preferences > Keybindings.
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        let pressed = |key| ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, key));
-        let shifted =
-            |key| ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, key));
-        if shifted(Key::T) {
+        use crate::prefs::keymap::consume;
+        let fired = |action: &str| ctx.input_mut(|i| consume(i, action));
+        if fired("openPreferences") {
+            self.open_preferences(crate::prefs::Tab::General);
+        } else if fired("closeBruno") {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        } else if fired("zoomIn") {
+            self.zoom(Some(10));
+        } else if fired("zoomOut") {
+            self.zoom(Some(-10));
+        } else if fired("resetZoom") {
+            self.zoom(None);
+        } else if fired("collapseSidebar") {
+            self.hide_sidebar = !self.hide_sidebar;
+        } else if fired("reopenLastClosedTab") {
             self.reopen_closed(ctx);
-        } else if shifted(Key::W) {
+        } else if fired("closeAllTabs") {
             if self.page == Page::Requests {
                 let ids = self.tabs.iter().map(|tab| tab.id).collect();
                 self.close_tabs(ctx, ids);
             }
-        } else if pressed(Key::O) {
+        } else if fired("openCollection") || fired("importCollection") {
+            // Bruno Native imports nothing yet (B12): both open a folder.
             self.choose(ctx);
-        } else if pressed(Key::E) {
+        } else if fired("editEnvironment") {
             if self.root.is_some() {
                 self.page = Page::Overview;
                 self.collection_section = collection::Section::Environments;
             }
-        } else if pressed(Key::N) {
+        } else if fired("newRequest") {
             // On a focused sidebar folder, Bruno creates the request there.
             match self.sidebar.focused(ctx) {
                 Some((path, true)) if self.root.is_some() => self.new_request_dialog(path),
                 _ => self.new_tab(),
             }
+        } else if fired("saveAllTabs") {
+            self.save_all_tabs();
+        } else if let Some(position) = (1..=8).find(|&n| fired(SWITCH_TO_TAB[n - 1])) {
+            self.switch_to_tab(position - 1);
+        } else if fired("switchToLastTab") {
+            self.switch_to_tab(self.tabs.len().saturating_sub(1));
+        } else if fired("switchToPreviousTab") {
+            self.cycle_tab(-1);
+        } else if fired("switchToNextTab") {
+            self.cycle_tab(1);
+        } else if self.page == Page::Preferences {
+            if fired("closeTab") {
+                self.close_preferences();
+            }
         } else if self.page == Page::Folder {
-            if pressed(Key::W) {
+            if fired("closeTab") {
                 self.close_folder_settings();
             }
         } else if self.page == Page::Runner {
-            if pressed(Key::W) {
+            if fired("closeTab") {
                 self.close_runner_tab();
             }
         } else if self.page == Page::Requests {
-            if pressed(Key::S) && self.tabs[self.active].dirty {
+            if fired("save") && self.tabs[self.active].dirty {
                 if let Err(e) = self.save(ctx) {
                     self.error = Some(format!("{e:#}"));
                 }
-            } else if pressed(Key::Enter) {
+            } else if fired("sendRequest") {
                 self.send(ctx, self.tabs[self.active].stream.started(), false);
-            } else if pressed(Key::W) {
+            } else if fired("closeTab") {
                 self.close_tabs(ctx, vec![self.tabs[self.active].id]);
-            } else if pressed(Key::J) {
+            } else if fired("changeLayout") {
                 self.stacked = !self.stacked;
+            } else if fired("moveTabLeft") {
+                self.move_tab(-1);
+            } else if fired("moveTabRight") {
+                self.move_tab(1);
+            }
+        }
+    }
+
+    /// Bruno's Switch to Tab at Position: the n-th request tab.
+    fn switch_to_tab(&mut self, index: usize) {
+        if index < self.tabs.len() {
+            self.active = index;
+            self.page = Page::Requests;
+        }
+    }
+
+    /// Bruno's Previous / Next Tab, wrapping around.
+    fn cycle_tab(&mut self, step: isize) {
+        let count = self.tabs.len() as isize;
+        if count > 1 {
+            self.active = (self.active as isize + step).rem_euclid(count) as usize;
+            self.page = Page::Requests;
+        }
+    }
+
+    /// Bruno's Move Tab Left / Right.
+    fn move_tab(&mut self, step: isize) {
+        let target = self.active as isize + step;
+        if target >= 0 && (target as usize) < self.tabs.len() {
+            self.tabs.swap(self.active, target as usize);
+            self.active = target as usize;
+        }
+    }
+
+    /// Bruno's Save All Tabs: every request tab with changes and a file.
+    fn save_all_tabs(&mut self) {
+        let ids: Vec<u64> = self
+            .tabs
+            .iter()
+            .filter(|tab| tab.dirty && tab.file.is_some())
+            .map(|tab| tab.id)
+            .collect();
+        for id in ids {
+            if let Err(error) = self.save_now(id) {
+                self.error = Some(format!("{error:#}"));
             }
         }
     }
@@ -1426,6 +1531,7 @@ fn is_yaml_collection(path: &Path) -> bool {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.apply_preferences(ctx);
         self.receive(ctx);
         self.check_files(ctx);
         self.sync_global(ctx);
@@ -1455,9 +1561,12 @@ impl eframe::App for App {
             && self.env_io.is_none()
             && !self.file_pending
             && self.scan.is_none()
+            && !(self.page == Page::Preferences && self.preferences.recording())
         {
             self.shortcuts(ctx);
         }
+        self.open_requested_preferences(ctx);
+        self.auto_save(ctx);
         if (self.file_pending || self.scan.is_some()) && self.confirm.is_none() {
             CentralPanel::default().show(ctx, |ui| {
                 ui.centered_and_justified(|ui| {
@@ -1467,12 +1576,12 @@ impl eframe::App for App {
             return;
         }
         TopBottomPanel::bottom("status")
-            .frame(Frame::new().fill(RAIL))
+            .frame(Frame::new().fill(rail()))
             .show(ctx, |ui| {
                 ui.add_enabled_ui(!switching, |ui| self.footer(ui));
             });
         TopBottomPanel::top("toolbar")
-            .frame(Frame::new().fill(RAIL))
+            .frame(Frame::new().fill(rail()))
             .show(ctx, |ui| {
                 ui.add_enabled_ui(!switching, |ui| self.toolbar(ui));
             });
@@ -1481,7 +1590,7 @@ impl eframe::App for App {
             TopBottomPanel::bottom("error").show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     dismiss = ui.button("Dismiss").clicked();
-                    ui.colored_label(RED, error);
+                    ui.colored_label(red(), error);
                 });
             });
             if dismiss {
@@ -1496,7 +1605,7 @@ impl eframe::App for App {
                 .resizable(true)
                 .default_width(249.)
                 .width_range(208.0..=380.0)
-                .frame(Frame::new().fill(RAIL))
+                .frame(Frame::new().fill(rail()))
                 .show(ctx, |ui| self.side(ui));
         }
         if self.file_pending {
@@ -1504,7 +1613,7 @@ impl eframe::App for App {
         }
         let previous = self.selection.clone();
         CentralPanel::default()
-            .frame(Frame::new().fill(BG))
+            .frame(Frame::new().fill(bg()))
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.;
                 ui.add_enabled_ui(!switching, |ui| {

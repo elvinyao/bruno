@@ -415,12 +415,12 @@ fn a_lint_error_reddens_its_line_number() {
     let mut text = "{\n  \"a\": 1\n  \"b\": 2\n}".to_owned();
     let out = h.code(vec![], &mut text, Mode::Json);
     let three = texts(&out).into_iter().find(|t| t.0 == "3").unwrap();
-    assert_eq!(three.2, RED);
+    assert_eq!(three.2, red());
     let two = texts(&out).into_iter().find(|t| t.0 == "2").unwrap();
-    assert_ne!(two.2, RED);
+    assert_ne!(two.2, red());
     let mut text = "{\"a\": {{x}}}".to_owned();
     let out = h.code(vec![], &mut text, Mode::Json);
-    assert!(texts(&out).iter().all(|t| t.2 != RED));
+    assert!(texts(&out).iter().all(|t| t.2 != red()));
 }
 
 #[test]
@@ -940,13 +940,13 @@ fn var_fields_colour_variables_in_the_font_asked_for() {
     assert!(url_sections.iter().all(|s| s.1 == FontFamily::Monospace));
     assert!(url_sections
         .iter()
-        .any(|s| s.0 == "{{host}}" && s.2 == layout::VALID));
+        .any(|s| s.0 == "{{host}}" && s.2 == layout::valid()));
     // Not a request URL: `/:id` is no path parameter.
     assert!(url_sections
         .iter()
-        .all(|s| !s.0.contains(":id") || s.2 != layout::VALID));
+        .all(|s| !s.0.contains(":id") || s.2 != layout::valid()));
     let meta_sections = sections(&out, "{{missing}}");
     assert!(meta_sections
         .iter()
-        .any(|s| s.2 == layout::INVALID && s.1 == FontFamily::Proportional));
+        .any(|s| s.2 == layout::invalid() && s.1 == FontFamily::Proportional));
 }

@@ -2,11 +2,12 @@
 #[path = "../src"]
 #[allow(dead_code)]
 mod app {
+    pub mod palettes;
     pub mod response;
     pub mod theme;
     pub mod toast;
 }
-use app::{response, theme, toast};
+use app::{palettes, response, theme, toast};
 use eframe::egui::*;
 use response::{Body, Reply, Viewer};
 use std::time::{Duration, Instant};

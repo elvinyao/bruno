@@ -51,7 +51,7 @@ fn operation_picker(ui: &mut Ui, body: &mut Graphql) -> bool {
                             .add(TextEdit::singleline(selected).hint_text("Operation name"))
                             .changed();
                     } else {
-                        ui.colored_label(RED, format!("{error:#}"));
+                        ui.colored_label(red(), format!("{error:#}"));
                     }
                 }
             }
@@ -143,7 +143,7 @@ impl Panel {
                 return;
             }
             Some(Err(error)) => {
-                ui.colored_label(RED, format!("{error:#}"));
+                ui.colored_label(red(), format!("{error:#}"));
                 return;
             }
             Some(Ok(schema)) => schema,
@@ -222,7 +222,7 @@ impl Panel {
                         ui.label(
                             RichText::new(format!("{} {}", ty.kind, ty.name))
                                 .strong()
-                                .color(ACCENT),
+                                .color(accent()),
                         );
                         if !ty.description.is_empty() {
                             ui.label(&ty.description);

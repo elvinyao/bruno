@@ -147,11 +147,11 @@ fn set_cursor(ctx: &Context, id: Id, text: &str, select: Range<usize>) {
 
 fn scope_badge(ui: &mut Ui, label: &str) {
     Frame::new()
-        .fill(LIFT)
+        .fill(lift())
         .corner_radius(4)
         .inner_margin(Margin::symmetric(5, 1))
         .show(ui, |ui| {
-            ui.label(RichText::new(label).size(11.).color(MUTED));
+            ui.label(RichText::new(label).size(11.).color(muted()));
         });
 }
 
@@ -265,14 +265,14 @@ fn complete(
                                             RichText::new(name)
                                                 .monospace()
                                                 .size(12.)
-                                                .color(if selected { ACCENT } else { INK }),
+                                                .color(if selected { accent() } else { ink() }),
                                         )
                                         .truncate()
                                         .selectable(false),
                                     );
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                         ui.label(
-                                            RichText::new(scope.label()).size(11.).color(MUTED),
+                                            RichText::new(scope.label()).size(11.).color(muted()),
                                         );
                                     });
                                     label
@@ -280,8 +280,11 @@ fn complete(
                                 .response;
                             let row = ui.interact(row.rect, id.with(("hint", i)), Sense::click());
                             if selected {
-                                ui.painter()
-                                    .rect_filled(row.rect, 3, ACCENT.gamma_multiply(0.08));
+                                ui.painter().rect_filled(
+                                    row.rect,
+                                    3,
+                                    accent().gamma_multiply(0.08),
+                                );
                                 if scroll_to {
                                     row.scroll_to_me(None);
                                 }
@@ -403,16 +406,16 @@ fn card(ui: &mut Ui, id: Id, name: &str, found: Found<'_>, known: &Known) {
         Found::Missing => "Undefined",
     };
     ui.horizontal(|ui| {
-        ui.label(RichText::new(name).monospace().strong().color(INK));
+        ui.label(RichText::new(name).monospace().strong().color(ink()));
         scope_badge(ui, label);
     });
     let warning = |ui: &mut Ui, text: String| {
         ui.add_space(4.);
-        ui.label(RichText::new(text).size(12.).color(RED));
+        ui.label(RichText::new(text).size(12.).color(red()));
     };
     let note = |ui: &mut Ui, text: &str| {
         ui.add_space(4.);
-        ui.label(RichText::new(text).size(11.).italics().color(MUTED));
+        ui.label(RichText::new(text).size(11.).italics().color(muted()));
     };
     let process = matches!(found, Found::ProcessEnv(_) | Found::NoProcessEnv);
     let dynamic = matches!(found, Found::Dynamic(_) | Found::UnknownDynamic);
@@ -456,7 +459,7 @@ fn card(ui: &mut Ui, id: Id, name: &str, found: Found<'_>, known: &Known) {
     ui.horizontal_top(|ui| {
         let shown: String = value.chars().take(2000).collect();
         ui.add(
-            Label::new(RichText::new(shown).monospace().size(12.).color(INK))
+            Label::new(RichText::new(shown).monospace().size(12.).color(ink()))
                 .wrap()
                 .selectable(true),
         );
@@ -800,12 +803,13 @@ impl Find {
                     "0 results".into()
                 })
                 .size(12.)
-                .color(MUTED),
+                .color(muted()),
             );
             let toggle = |ui: &mut Ui, on: &mut bool, label: &str, tip: &str| {
-                let text = RichText::new(label)
-                    .size(12.)
-                    .color(if *on { ACCENT } else { MUTED });
+                let text =
+                    RichText::new(label)
+                        .size(12.)
+                        .color(if *on { accent() } else { muted() });
                 if ui
                     .add(Button::new(text).frame(false).selected(*on))
                     .on_hover_text(tip)
@@ -1344,7 +1348,7 @@ fn api_complete(
                                             RichText::new(hint)
                                                 .monospace()
                                                 .size(12.)
-                                                .color(if selected { ACCENT } else { INK }),
+                                                .color(if selected { accent() } else { ink() }),
                                         )
                                         .selectable(false),
                                     );
@@ -1353,7 +1357,9 @@ fn api_complete(
                                     {
                                         ui.add(
                                             Label::new(
-                                                RichText::new(entry.summary).size(11.).color(MUTED),
+                                                RichText::new(entry.summary)
+                                                    .size(11.)
+                                                    .color(muted()),
                                             )
                                             .truncate()
                                             .selectable(false),
@@ -1364,8 +1370,11 @@ fn api_complete(
                             let row =
                                 ui.interact(row.rect, id.with(("api-hint", i)), Sense::click());
                             if selected {
-                                ui.painter()
-                                    .rect_filled(row.rect, 3, ACCENT.gamma_multiply(0.08));
+                                ui.painter().rect_filled(
+                                    row.rect,
+                                    3,
+                                    accent().gamma_multiply(0.08),
+                                );
                                 if scroll_to {
                                     row.scroll_to_me(None);
                                 }
@@ -1418,11 +1427,11 @@ fn api_doc(ui: &mut Ui, id: Id, entry: &api::Entry) {
         RichText::new(format!("{parent}{}", entry.signature))
             .monospace()
             .size(12.)
-            .color(INK),
+            .color(ink()),
     );
     if !entry.summary.is_empty() {
         ui.add_space(4.);
-        ui.label(RichText::new(entry.summary).size(12.).color(INK));
+        ui.label(RichText::new(entry.summary).size(12.).color(ink()));
     }
     for paragraph in entry
         .description
@@ -1431,12 +1440,12 @@ fn api_doc(ui: &mut Ui, id: Id, entry: &api::Entry) {
     {
         ui.add_space(4.);
         let flat: Vec<&str> = paragraph.split_whitespace().collect();
-        ui.label(RichText::new(flat.join(" ")).size(12.).color(MUTED));
+        ui.label(RichText::new(flat.join(" ")).size(12.).color(muted()));
     }
     if !entry.example.is_empty() {
         ui.add_space(6.);
         Frame::new()
-            .fill(LIFT)
+            .fill(lift())
             .corner_radius(4)
             .inner_margin(6)
             .show(ui, |ui| {
@@ -1445,7 +1454,7 @@ fn api_doc(ui: &mut Ui, id: Id, entry: &api::Entry) {
                         RichText::new(entry.example)
                             .monospace()
                             .size(11.)
-                            .color(INK),
+                            .color(ink()),
                     );
                     let copied = id.with("api-copied");
                     let recently = ui

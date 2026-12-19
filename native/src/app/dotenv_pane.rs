@@ -60,30 +60,31 @@ pub(super) enum DotAction {
 fn badge(ui: &mut Ui, count: usize) {
     let text = ui
         .painter()
-        .layout_no_wrap(count.to_string(), FontId::proportional(10.), MUTED);
+        .layout_no_wrap(count.to_string(), FontId::proportional(10.), muted());
     let size = vec2((text.size().x + 10.).max(18.), 16.);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    ui.painter().rect_filled(rect, 8, LIFT);
+    ui.painter().rect_filled(rect, 8, lift());
     ui.painter()
-        .galley(rect.center() - text.size() / 2., text, MUTED);
+        .galley(rect.center() - text.size() / 2., text, muted());
 }
 
 /// The two-button Table / Raw switch.
 fn view_toggle(ui: &mut Ui, raw: bool) -> Option<bool> {
     let mut choice = None;
     Frame::new()
-        .fill(RAIL)
+        .fill(rail())
         .corner_radius(6)
         .inner_margin(Margin::same(2))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.x = 2.;
             for (label, value) in [("Table", false), ("Raw", true)] {
                 let selected = raw == value;
-                let text = RichText::new(label)
-                    .size(12.)
-                    .color(if selected { INK } else { MUTED });
+                let text =
+                    RichText::new(label)
+                        .size(12.)
+                        .color(if selected { ink() } else { muted() });
                 let button = Button::new(text)
-                    .fill(if selected { BG } else { Color32::TRANSPARENT })
+                    .fill(if selected { bg() } else { Color32::TRANSPARENT })
                     .stroke(Stroke::NONE)
                     .corner_radius(4)
                     .min_size(vec2(48., 22.));
@@ -115,13 +116,13 @@ impl App {
             } else {
                 Icon::ChevronRight
             };
-            chevron.paint(ui, rect.left_center() + vec2(6., 0.), 11., MUTED);
+            chevron.paint(ui, rect.left_center() + vec2(6., 0.), 11., muted());
             let title = ui.painter().text(
                 rect.left_center() + vec2(16., 0.),
                 Align2::LEFT_CENTER,
                 ".ENV FILES",
                 bold(11.),
-                MUTED,
+                muted(),
             );
             let mut child = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(
                 pos2(title.right() + 6., rect.center().y - 8.),
@@ -147,9 +148,9 @@ impl App {
             let is_open = open.as_deref() == Some(name.as_str());
             let inside = ui.rect_contains_pointer(rect);
             let fill = if is_open {
-                LIFT
+                lift()
             } else if inside {
-                RAIL
+                rail()
             } else {
                 Color32::TRANSPARENT
             };
@@ -165,7 +166,7 @@ impl App {
                     Align2::LEFT_CENTER,
                     name,
                     font,
-                    INK,
+                    ink(),
                 );
             response.widget_info(|| {
                 WidgetInfo::selected(WidgetType::SelectableLabel, true, is_open, name)
@@ -175,26 +176,26 @@ impl App {
                     Rect::from_center_size(rect.right_center() - vec2(28., 0.), vec2(48., 20.));
                 if *name == in_use {
                     ui.painter()
-                        .rect_filled(tag, 10, GREEN.gamma_multiply(0.14));
+                        .rect_filled(tag, 10, green().gamma_multiply(0.14));
                     ui.painter().text(
                         tag.center(),
                         Align2::CENTER_CENTER,
                         "In use",
                         FontId::proportional(11.),
-                        GREEN,
+                        green(),
                     );
                 } else if inside {
                     let id = ui.id().with(("dotenv-use", name));
                     let use_button = ui.interact(tag, id, Sense::click());
                     if use_button.hovered() {
-                        ui.painter().rect_filled(tag, 10, EDGE);
+                        ui.painter().rect_filled(tag, 10, edge());
                     }
                     ui.painter().text(
                         tag.center(),
                         Align2::CENTER_CENTER,
                         "Use",
                         FontId::proportional(11.),
-                        ACCENT,
+                        accent(),
                     );
                     use_button.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Use"));
                     let tip = format!("Use {name} for {{{{process.env.*}}}} in this collection");
@@ -239,7 +240,7 @@ impl App {
                 cancel = close.clicked() || (input.lost_focus() && !enter && !hovered);
             });
             if let Some(error) = error {
-                ui.colored_label(RED, error.as_str());
+                ui.colored_label(red(), error.as_str());
             }
             if cancel {
                 pane.creating = None;
@@ -463,7 +464,7 @@ impl App {
             if doc.dirty() {
                 ui.add_space(2.);
                 let (r, _) = ui.allocate_exact_size(vec2(10., 10.), Sense::hover());
-                ui.painter().circle_filled(r.center(), 3.5, ACCENT);
+                ui.painter().circle_filled(r.center(), 3.5, accent());
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if exists {
@@ -516,13 +517,13 @@ impl App {
             pane.revision += 1;
         }
         if let Some(error) = &pane.error {
-            ui.colored_label(RED, error);
+            ui.colored_label(red(), error);
         }
         if delete {
             let name = doc.name.clone();
             self.open_env_dialog(EnvDialog::DeleteDotEnv { name });
         }
-        let shortcut = ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S));
+        let shortcut = ui.input_mut(|i| crate::prefs::keymap::consume(i, "save"));
         if save || shortcut {
             self.save_dotenv();
         }
@@ -542,7 +543,7 @@ fn table(ui: &mut Ui, doc: &mut Doc) {
             ne: 5,
             ..Default::default()
         },
-        RAIL,
+        rail(),
     );
     for (x, label) in [(10., "Name"), (name_width + 10., "Value")] {
         painter.text(
@@ -550,7 +551,7 @@ fn table(ui: &mut Ui, doc: &mut Doc) {
             Align2::LEFT_CENTER,
             label,
             FontId::proportional(13.),
-            MUTED,
+            muted(),
         );
     }
     let mut area = header;
@@ -563,7 +564,7 @@ fn table(ui: &mut Ui, doc: &mut Doc) {
         let row = &mut doc.rows[index];
         let (rect, _) = ui.allocate_exact_size(vec2(width, ROW), Sense::hover());
         area = area.union(rect);
-        painter.hline(rect.x_range(), rect.top(), Stroke::new(1_f32, LIFT));
+        painter.hline(rect.x_range(), rect.top(), Stroke::new(1_f32, lift()));
         let room = if error.is_some() && row.touched {
             30.
         } else {
@@ -591,7 +592,7 @@ fn table(ui: &mut Ui, doc: &mut Doc) {
                 ui.id().with(("dotenv-error", index)),
                 Sense::hover(),
             );
-            Icon::AlertTriangle.paint(ui, at, 14., RED);
+            Icon::AlertTriangle.paint(ui, at, 14., red());
             icon.on_hover_text(error);
         }
         let value_rect = Rect::from_min_max(
@@ -618,9 +619,9 @@ fn table(ui: &mut Ui, doc: &mut Doc) {
     painter.vline(
         area.left() + name_width,
         area.y_range(),
-        Stroke::new(1_f32, LIFT),
+        Stroke::new(1_f32, lift()),
     );
-    painter.rect_stroke(area, 6, Stroke::new(1_f32, LIFT), StrokeKind::Inside);
+    painter.rect_stroke(area, 6, Stroke::new(1_f32, lift()), StrokeKind::Inside);
     if let Some(index) = grew {
         doc.name_changed(index);
     }

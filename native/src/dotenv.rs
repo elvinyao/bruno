@@ -1,6 +1,6 @@
 //! Collection-local dotenv selection is independent of the open editor.
 use crate::{
-    theme::{ACCENT, EDGE, INK, MUTED, RED},
+    theme::{accent, edge, ink, muted, red},
     workspace::Selection,
 };
 use anyhow::{ensure, Context as _, Result};
@@ -443,21 +443,10 @@ impl Manager {
         let mut action = None;
         let mut discard = false;
         let mut cancel = false;
-        // Use the shell's light theme and proportional font. Keep the dialog
-        // legible in a collection opened under the legacy dark shell too.
-        let (ink, muted, edge, accent, red) = if ctx.style().visuals.dark_mode {
-            (
-                Color32::from_gray(51),
-                Color32::from_gray(119),
-                Color32::from_gray(230),
-                Color32::from_rgb(217, 119, 6),
-                Color32::from_rgb(185, 28, 28),
-            )
-        } else {
-            (INK, MUTED, EDGE, ACCENT, RED)
-        };
+        // The active theme's colours and the shell's proportional font.
+        let (ink, muted, edge, accent, red) = (ink(), muted(), edge(), accent(), red());
         let frame = Frame::popup(&ctx.style())
-            .fill(Color32::WHITE)
+            .fill(crate::theme::palette().modal_bg)
             .stroke(Stroke::new(1_f32, edge))
             .corner_radius(8)
             .inner_margin(18);
@@ -466,9 +455,6 @@ impl Manager {
             .backdrop_color(Color32::from_black_alpha(72))
             .show(ctx, |ui| {
                 let style = ui.style_mut();
-                if style.visuals.dark_mode {
-                    style.visuals = Visuals::light();
-                }
                 style.visuals.override_text_color = Some(ink);
                 style.visuals.widgets.noninteractive.bg_stroke = Stroke::new(1_f32, edge);
                 style.visuals.selection.bg_fill = accent.gamma_multiply(0.13);
@@ -482,10 +468,14 @@ impl Manager {
                     .text_styles
                     .insert(TextStyle::Button, FontId::proportional(13.));
                 let primary = |title: &str| {
-                    Button::new(RichText::new(title).color(Color32::WHITE).strong())
-                        .fill(accent)
-                        .stroke(Stroke::NONE)
-                        .corner_radius(4)
+                    Button::new(
+                        RichText::new(title)
+                            .color(crate::theme::on_accent())
+                            .strong(),
+                    )
+                    .fill(accent)
+                    .stroke(Stroke::NONE)
+                    .corner_radius(4)
                 };
                 if confirming {
                     ui.set_width(344.);
@@ -560,7 +550,7 @@ impl Manager {
                     ui.colored_label(red, error);
                 }
                 ui.separator();
-                let mut save = ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S));
+                let mut save = ui.input_mut(|i| crate::prefs::keymap::consume(i, "save"));
                 ui.horizontal(|ui| {
                     if let Some(draft) = &self.draft {
                         let creating = draft.original.is_none();

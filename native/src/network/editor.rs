@@ -1,5 +1,5 @@
 use super::{settings_path, Certificate, Certificates, Collection, ProxySettings, Settings};
-use crate::theme::{primary, section, tab, RED};
+use crate::theme::{primary, red, section, tab};
 use anyhow::Result;
 use eframe::egui::{self, Button, ComboBox, Id, Modal, ScrollArea, TextEdit, Ui};
 use std::path::{Path, PathBuf};
@@ -69,7 +69,7 @@ impl Editor {
                                     ui.add_enabled_ui(false, |ui| collection_form(ui, collection));
                                 }
                                 Err(error) => {
-                                    ui.colored_label(RED, error.to_string());
+                                    ui.colored_label(red(), error.to_string());
                                 }
                             }
                         }
@@ -91,7 +91,7 @@ impl Editor {
                 });
             ui.separator();
             if let Some(error) = &self.error {
-                ui.colored_label(RED, error);
+                ui.colored_label(red(), error);
             }
             ui.horizontal(|ui| {
                 if primary(ui, "Save locally").clicked() {
@@ -139,7 +139,14 @@ fn path_field(ui: &mut Ui, label: &str, text: &mut String) {
 }
 
 fn proxy_form(ui: &mut Ui, proxy: &mut ProxySettings, global: bool) {
-    section(ui, "PROXY");
+    proxy_fields(ui, proxy, global, true);
+}
+
+/// The proxy form, under its own heading unless the page has one.
+fn proxy_fields(ui: &mut Ui, proxy: &mut ProxySettings, global: bool, heading: bool) {
+    if heading {
+        section(ui, "PROXY");
+    }
     let inherit = if global {
         proxy.source == "inherit"
     } else {
@@ -239,6 +246,10 @@ fn proxy_form(ui: &mut Ui, proxy: &mut ProxySettings, global: bool) {
 fn certificates_form(ui: &mut Ui, settings: &mut Certificates) {
     ui.separator();
     section(ui, "CLIENT CERTIFICATES");
+    certificate_fields(ui, settings);
+}
+
+fn certificate_fields(ui: &mut Ui, settings: &mut Certificates) {
     ui.weak("First matching HTTPS rule wins. Collection rules come before app defaults.");
     let mut remove = None;
     let mut up = None;
@@ -296,5 +307,74 @@ fn certificates_form(ui: &mut Ui, settings: &mut Certificates) {
             kind: "cert".into(),
             ..Default::default()
         });
+    }
+}
+
+/// Preferences > Proxy and Client Certificates: the app defaults of the
+/// network settings, saved as soon as they are valid, as Bruno saves
+/// preferences while they are edited.
+pub struct AppDefaults {
+    settings: Settings,
+    error: Option<String>,
+}
+
+/// Which app default a Preferences tab edits.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    Proxy,
+    Certificates,
+}
+
+impl AppDefaults {
+    pub fn load() -> Result<Self> {
+        Ok(Self {
+            settings: Settings::read(&settings_path()?)?,
+            error: None,
+        })
+    }
+
+    /// Draws `part`; true when a change was saved.
+    pub fn show(&mut self, ui: &mut Ui, part: Part) -> bool {
+        // Only these two parts are edited here.
+        let before = (
+            self.settings.proxy.clone(),
+            self.settings.request.client_certificates.clone(),
+        );
+        ui.push_id(("app-defaults", part as u8), |ui| match part {
+            Part::Proxy => proxy_fields(ui, &mut self.settings.proxy, true, false),
+            Part::Certificates => {
+                certificate_fields(ui, &mut self.settings.request.client_certificates)
+            }
+        });
+        ui.weak("For passwords and passphrases use {{process.env.NAME}} from the selected dotenv.");
+        if let Some(error) = &self.error {
+            ui.colored_label(red(), error);
+        }
+        if self.settings.proxy == before.0 && self.settings.request.client_certificates == before.1
+        {
+            return false;
+        }
+        // Keep what was saved by other tabs since this one was opened.
+        let saved = settings_path().and_then(|path| {
+            let mut current = Settings::read(&path)?;
+            match part {
+                Part::Proxy => current.proxy = self.settings.proxy.clone(),
+                Part::Certificates => {
+                    current.request.client_certificates =
+                        self.settings.request.client_certificates.clone()
+                }
+            }
+            current.save(&path)
+        });
+        match saved {
+            Ok(()) => {
+                self.error = None;
+                true
+            }
+            Err(error) => {
+                self.error = Some(format!("{error:#}"));
+                false
+            }
+        }
     }
 }

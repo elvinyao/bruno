@@ -10,13 +10,13 @@
 | SH-002 | 标题栏：窗口按钮 Minimize / Maximize(Restore) / Close（Win/Linux） | AppTitleBar/index.js | IPC 最小化/最大化/关闭，最大化时图标切换为 Restore | 已有 | 由 OS 原生窗口装饰提供（main.rs ViewportBuilder） |
 | SH-003 | 标题栏：AppMenu "Menu" 汉堡按钮（Win/Linux） | AppTitleBar/AppMenu/index.js | 弹出 File/Edit/View/Help 二级菜单 | 部分 | chrome.rs `Icon::Menu` → `menu()`，但菜单项为 Open collection/New request/Requests/WebSocket/gRPC/Run collection/Git/Refresh/Network，无二级结构 |
 | SH-004 | 菜单 File/Collection › "Open Collection" | AppMenu；bruno-electron/src/app/menu-template.js | 打开 collection（原生菜单发 IPC 打开） | 已有 | chrome.rs `menu()` "Open collection…"→ rfd 选目录 |
-| SH-005 | 菜单 File › "Preferences" | AppMenu | 打开 Preferences 标签页 | 部分 | 仅有 "Network"（network::Editor），无完整偏好设置页 |
+| SH-005 | 菜单 File › "Preferences" | AppMenu | 打开 Preferences 标签页 | 已有 | B9：菜单 "Preferences" 打开偏好设置标签页（Network 仍保留给集合本机覆盖） |
 | SH-006 | 菜单 File/Collection › "Quit"（Cmd+Q / Ctrl+Shift+Q） | AppMenu；menu-template.js | 退出应用（含未保存确认流程） | 部分 | 无菜单项；关闭窗口时 app.rs `Confirm::Quit` 弹未保存确认 |
 | SH-007 | 原生菜单 Collection › "Force Quit" | menu-template.js | 跳过确认强制退出 | 缺失 |  |
 | SH-008 | 原生菜单 Collection › "Open Recent" / "Clear Recent" | menu-template.js | 系统最近文档列表 / 清空 | 部分 | chrome.rs 工作区下拉列出 `prefs.selections` 中历史 collection 可切换；无清空 |
 | SH-009 | 菜单 Edit › Undo / Redo / Cut / Copy / Paste / Select All（及 macOS Hide / Hide Others） | AppMenu；menu-template.js | 编辑操作 | 部分 | 无菜单；egui TextEdit 内置快捷键可用；Hide 由 macOS 系统处理 |
 | SH-010 | 菜单 View › "Developer Tools"（Toggle DevTools） | AppMenu；menu-template.js | 打开 Chromium 开发者工具 | 缺失 | egui 无对应（可用 egui inspection 替代，需决定） |
-| SH-011 | 菜单 View › "Reset Zoom"/"Actual Size" / "Zoom In" / "Zoom Out" | AppMenu；menu-template.js | 界面缩放 Cmd+0 / Cmd+Plus / Cmd+- | 部分 | 无菜单；eframe 0.32 默认 `zoom_with_keyboard` 提供快捷键缩放（未显式配置/未持久化） |
+| SH-011 | 菜单 View › "Reset Zoom"/"Actual Size" / "Zoom In" / "Zoom Out" | AppMenu；menu-template.js | 界面缩放 Cmd+0 / Cmd+Plus / Cmd+- | 部分 | B9：无菜单；Zoom In/Out/Reset 快捷键改为键位表驱动（步长 10%，50–150%）并写入 display.zoomPercentage |
 | SH-012 | 菜单 View › "Full Screen"（togglefullscreen） | AppMenu；menu-template.js | 切换全屏 | 缺失 | 可用 ViewportCommand::Fullscreen 实现 |
 | SH-013 | 原生菜单 Window › Minimize / Close | menu-template.js | 最小化 / 关闭窗口 | 部分 | 仅 OS 窗口按钮 |
 | SH-014 | 菜单 Help › "About Bruno"（About 对话框，bruno-electron/src/app/about-bruno.js） | AppMenu；menu-template.js | 显示版本等信息窗口 | 缺失 | 仅状态栏显示版本号 |
@@ -36,9 +36,9 @@
 | SH-028 | macOS Rosetta 警告横幅（× 关闭） | pages/Bruno/index.js | x64 版在 Apple Silicon 运行时警告 | 缺失 | 原生构建基本不适用 |
 | SH-029 | 全局错误边界页 "Oops! Something went wrong"（返回应用按钮、Stack Trace、Inspect tab） | pages/ErrorBoundary；TabPanelErrorBoundary | 渲染异常兜底 | 缺失 | Rust 以底部错误条显示 Result 错误；panic 无兜底 UI |
 | SH-030 | 关闭应用未保存确认 "Unsaved changes"（"Hold on.." 列出未保存项可点击跳转、Don't save / Cancel / "Save and Close"） | providers/App/ConfirmAppClose/SaveRequestsModal | 退出前保存/丢弃 | 部分 | app.rs "Discard unsaved changes?"（Keep editing / Discard），无列表、无"保存并关闭" |
-| SH-031 | 状态栏 Preferences 齿轮按钮（tooltip "Preferences"） | StatusBar/index.js | 打开 Preferences 标签页 | 部分 | chrome.rs `footer()` 齿轮 "Network settings" 仅打开网络设置 |
-| SH-032 | 状态栏主题下拉（调色板图标 "Change Theme"）：Appearance 模式 Light / Dark / System | StatusBar/ThemeDropdown | 切换明暗模式 | 缺失 | theme.rs 固定 `Visuals::light()` |
-| SH-033 | 主题下拉：Light 主题列表 / Dark 主题列表（键盘 Esc/Enter/Tab 导航） | StatusBar/ThemeDropdown | 选择具体主题变体 | 缺失 |  |
+| SH-031 | 状态栏 Preferences 齿轮按钮（tooltip "Preferences"） | StatusBar/index.js | 打开 Preferences 标签页 | 已有 | B9：状态栏齿轮 tooltip "Preferences"，打开偏好设置 |
+| SH-032 | 状态栏主题下拉（调色板图标 "Change Theme"）：Appearance 模式 Light / Dark / System | StatusBar/ThemeDropdown | 切换明暗模式 | 已有 | B9：状态栏调色板按钮 "Change Theme"：Appearance Light / Dark / System |
+| SH-033 | 主题下拉：Light 主题列表 / Dark 主题列表（键盘 Esc/Enter/Tab 导航） | StatusBar/ThemeDropdown | 选择具体主题变体 | 部分 | B9：按模式列出 Light/Dark 主题（System 两列 + Active 标记）；无 Esc/Enter/Tab 键盘导航 |
 | SH-034 | 状态栏 Notifications 铃铛（未读数徽标，"Check all Notifications"） | Notifications/index.js | 打开通知弹窗 | 缺失 | cloud（通知来自远端服务） |
 | SH-035 | 状态栏 GitHub Repository 按钮 | StatusBar/index.js | 外部打开 GitHub 仓库 | 缺失 |  |
 | SH-036 | 状态栏 "Search" 按钮（Global Search） | StatusBar/index.js | 打开 GlobalSearchModal | 部分 | chrome.rs footer "Search" 只聚焦侧栏过滤框 |
@@ -210,30 +210,30 @@
 | SH-202 | 快捷键 Close Tab（Cmd/Ctrl+W） | providers/Hotkeys/keyMappings.js；RequestTab | 关闭当前标签 | 已有 | app.rs `shortcuts()`（仅 Requests 页） |
 | SH-203 | 快捷键 Close All Tabs（Cmd/Ctrl+Shift+W） | Hotkeys | 关闭全部标签 | 已有 | B1：Cmd/Ctrl+Shift+W |
 | SH-204 | 快捷键 Save（Cmd/Ctrl+S） | Hotkeys；RequestTab | 保存当前 | 已有 | app.rs `shortcuts()`；各设置编辑器亦支持 |
-| SH-205 | 快捷键 Save All Tabs（Cmd/Ctrl+Shift+S） | Hotkeys | 保存全部标签 | 缺失 |  |
+| SH-205 | 快捷键 Save All Tabs（Cmd/Ctrl+Shift+S） | Hotkeys | 保存全部标签 | 已有 | B9：Save All Tabs 保存所有有文件的未保存请求标签 |
 | SH-206 | 快捷键 Save All in Workspace（Alt+Shift+S） | Hotkeys | 保存工作区全部草稿 | 缺失 |  |
 | SH-207 | 快捷键 Reopen Last Closed Tab（Cmd/Ctrl+Shift+T） | Hotkeys | 重开关闭的标签 | 已有 | B1：Cmd/Ctrl+Shift+T，保留 50 条 |
-| SH-208 | 快捷键 Switch to Tab 1–8（Cmd/Ctrl+1…8）/ Last Tab（Cmd/Ctrl+9） | Hotkeys | 按位置切换标签 | 缺失 |  |
-| SH-209 | 快捷键 Previous / Next Tab（Shift+Cmd/Ctrl+[ / ]） | Hotkeys | 切换标签 | 缺失 |  |
-| SH-210 | 快捷键 Move Tab Left / Right（Cmd/Ctrl+[ / ]） | Hotkeys | 移动标签 | 缺失 |  |
+| SH-208 | 快捷键 Switch to Tab 1–8（Cmd/Ctrl+1…8）/ Last Tab（Cmd/Ctrl+9） | Hotkeys | 按位置切换标签 | 已有 | B9：Cmd/Ctrl+1…8 / 9 按位置切换请求标签 |
+| SH-209 | 快捷键 Previous / Next Tab（Shift+Cmd/Ctrl+[ / ]） | Hotkeys | 切换标签 | 已有 | B9：Shift+Cmd/Ctrl+[ / ] 循环切换 |
+| SH-210 | 快捷键 Move Tab Left / Right（Cmd/Ctrl+[ / ]） | Hotkeys | 移动标签 | 已有 | B9：Cmd/Ctrl+[ / ] 左右移动当前标签 |
 | SH-211 | 快捷键 Search Sidebar（Cmd/Ctrl+F） | Sidebar/index.js | 打开侧栏搜索 | 缺失 | 仅按钮 |
 | SH-212 | 快捷键 Copy / Paste / Clone / Rename Item（Cmd/Ctrl+C / V / D / R，焦点在侧栏行时） | CollectionRow；CollectionItemRow | 侧栏项操作 | 已有 | B1：行获得焦点时 Cmd/Ctrl+C/V/D/R |
-| SH-213 | 快捷键 Collapse Sidebar（Cmd/Ctrl+\） | Hotkeys | 折叠侧栏 | 缺失 |  |
+| SH-213 | 快捷键 Collapse Sidebar（Cmd/Ctrl+\） | Hotkeys | 折叠侧栏 | 已有 | B9：Cmd/Ctrl+\ 折叠/展开侧栏 |
 | SH-214 | 快捷键 Send Request（Cmd/Ctrl+Enter） | RequestTabPanel | 发送请求 | 已有 | app.rs `shortcuts()`；空响应区占位提示亦列出 |
-| SH-215 | 快捷键 Change Orientation（Cmd/Ctrl+J） | Hotkeys | 切换响应布局 | 缺失 |  |
+| SH-215 | 快捷键 Change Orientation（Cmd/Ctrl+J） | Hotkeys | 切换响应布局 | 已有 | B9：Cmd/Ctrl+J（B3）改由键位表驱动，方向写入 layout.responsePaneOrientation |
 | SH-216 | 快捷键 Prettify（Alt+Shift+F） | RequestBodyMode 等 | 格式化正文 | 缺失 | 归编辑器清单 |
 | SH-217 | 快捷键 Trigger Autocomplete（Alt+Space / Ctrl+Space） | Hotkeys | 编辑器补全 | 部分 | B7：codeedit 编辑器获焦时 Ctrl+Space / Alt+Space 弹出变量补全（仅精确组合键，不输入空格/macOS 不换行空格）；B7b：WebSocket/gRPC 的 URL、消息与脚本编辑器已接入，脚本编辑器无单词时列出 bru/req/res 全局（同 JS showRootHints）；参数 Bulk Edit 对话框仍为纯文本框（B7c）（同 RQ-150） |
-| SH-218 | 快捷键 Import Collection（Cmd/Ctrl+O） | CollectionsSection；OpenCollectionModal | 打开导入页 | 部分 | Rust Cmd+O 绑定为"打开 collection 目录"（语义不同） |
-| SH-219 | 快捷键 Open Collection Folder（Cmd/Ctrl+Shift+O） | CollectionsSection；OpenCollectionModal | 打开选目录页 | 部分 | 功能由 Rust Cmd+O 提供，键位不同 |
+| SH-218 | 快捷键 Import Collection（Cmd/Ctrl+O） | CollectionsSection；OpenCollectionModal | 打开导入页 | 部分 | B9：Cmd/Ctrl+O 按 JS 绑定 importCollection，但 Rust 无导入（B12），暂与 Open Collection Folder 一样打开目录 |
+| SH-219 | 快捷键 Open Collection Folder（Cmd/Ctrl+Shift+O） | CollectionsSection；OpenCollectionModal | 打开选目录页 | 已有 | B9：Cmd/Ctrl+Shift+O 打开集合目录（默认起始目录取 Default Location） |
 | SH-220 | 快捷键 Edit Environment（Cmd/Ctrl+E） | Hotkeys | 打开环境设置 | 已有 | app.rs → Overview/Environments |
 | SH-221 | 快捷键 New Request（Cmd/Ctrl+N） | RequestTab；CollectionRow | 打开 New Request 弹窗 | 部分 | app.rs 直接新建无标题标签 |
 | SH-222 | 快捷键 Global Search（Cmd/Ctrl+K） | StatusBar | 打开全局搜索 | 缺失 |  |
-| SH-223 | 快捷键 Zoom In / Zoom Out / Reset Zoom（Cmd/Ctrl+= / - / 0） | Hotkeys | 缩放 | 部分 | eframe 默认键盘缩放（未验证 Ctrl+= 映射） |
+| SH-223 | 快捷键 Zoom In / Zoom Out / Reset Zoom（Cmd/Ctrl+= / - / 0） | Hotkeys | 缩放 | 已有 | B9：键位表驱动的缩放，关闭 egui 自带键盘缩放，持久化 |
 | SH-224 | 快捷键 Open in Terminal（Cmd/Ctrl+T） | Hotkeys | 打开终端 | 缺失 |  |
-| SH-225 | 快捷键 Open Preferences（Cmd/Ctrl+,） | Hotkeys | 打开偏好设置 | 缺失 |  |
-| SH-226 | 快捷键 Close Bruno（Cmd+Q / Ctrl+Shift+Q） | Hotkeys | 退出应用 | 部分 | macOS 由系统默认菜单处理（未验证）；Linux/Win 无 |
-| SH-227 | 快捷键显示文本（菜单项右侧 shortcut、tooltip 中快捷键，按 OS 显示 ⌘/Ctrl/Super） | hooks/useKeybindingDisplayText；keyMappings.js | 提示快捷键 | 部分 | 仅响应空白区占位显示 "Cmd/Ctrl + Enter/N/E" |
-| SH-228 | 快捷键可自定义（偏好设置 Keybindings，所有绑定从偏好读取） | Preferences/Keybindings；useKeybinding | 用户重映射 | 缺失 | 归 Preferences 清单；影响本区所有快捷键实现方式 |
+| SH-225 | 快捷键 Open Preferences（Cmd/Ctrl+,） | Hotkeys | 打开偏好设置 | 已有 | B9：Cmd/Ctrl+, 打开偏好设置 |
+| SH-226 | 快捷键 Close Bruno（Cmd+Q / Ctrl+Shift+Q） | Hotkeys | 退出应用 | 已有 | B9：Cmd+Q / Ctrl+Shift+Q 关闭窗口（有未保存改动时仍弹确认） |
+| SH-227 | 快捷键显示文本（菜单项右侧 shortcut、tooltip 中快捷键，按 OS 显示 ⌘/Ctrl/Super） | hooks/useKeybindingDisplayText；keyMappings.js | 提示快捷键 | 部分 | B9：空状态占位按当前键位与 OS 显示（⌘/Ctrl/Super）；菜单项右侧快捷键文本仍为 egui 默认格式 |
+| SH-228 | 快捷键可自定义（偏好设置 Keybindings，所有绑定从偏好读取） | Preferences/Keybindings；useKeybinding | 用户重映射 | 已有 | B9：Preferences > Keybindings 自定义，app 快捷键、各编辑器保存、侧栏 Clone/Rename 读取键位表 |
 
 ## Notes
 

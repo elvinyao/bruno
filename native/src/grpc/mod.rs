@@ -7,13 +7,13 @@ pub(crate) use document::Document;
 mod wire;
 
 use crate::{
-    theme::{self, ACCENT, GREEN, RED},
+    theme::{self, accent, green, red},
     workspace::Selection,
 };
 use anyhow::Result;
 use collection::Collection;
 use document::Row;
-use eframe::egui::{self, Button, ComboBox, Key, Modifiers, ScrollArea, TextEdit, Ui};
+use eframe::egui::{self, Button, ComboBox, Key, ScrollArea, TextEdit, Ui};
 use std::{
     path::Path,
     sync::mpsc,
@@ -100,16 +100,16 @@ impl Response {
     fn show(&self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.strong("Response");
-            ui.colored_label(if self.failed { RED } else { GREEN }, &self.status);
+            ui.colored_label(if self.failed { red() } else { green() }, &self.status);
             if !self.text.is_empty() && ui.button("Copy").clicked() {
                 ui.ctx().copy_text(self.text.clone());
             }
         });
         if self.passed + self.failed_tests + self.script_errors > 0 {
             let color = if self.failed_tests + self.script_errors > 0 {
-                RED
+                red()
             } else {
-                GREEN
+                green()
             };
             ui.colored_label(
                 color,
@@ -210,7 +210,7 @@ impl Workspace {
                 let label = if exists {
                     egui::RichText::new(name)
                 } else {
-                    egui::RichText::new(format!("{name}  !")).color(crate::theme::RED)
+                    egui::RichText::new(format!("{name}  !")).color(crate::theme::red())
                 };
                 let selected = self.doc.request.proto == *path;
                 let response = ui
@@ -467,7 +467,7 @@ impl Workspace {
                 }
             }
             if self.dirty() {
-                ui.colored_label(ACCENT, "Edited");
+                ui.colored_label(accent(), "Edited");
             }
             if let Some(path) = &self.doc.path {
                 ui.add(egui::Label::new(path.to_string_lossy()).truncate())
@@ -562,7 +562,7 @@ impl Workspace {
                         }
                     });
                 if let Some(method) = self.method() {
-                    ui.colored_label(ACCENT, method.kind());
+                    ui.colored_label(accent(), method.kind());
                 } else if !self.methods.is_empty() {
                     ui.weak("Choose method");
                 }
@@ -642,7 +642,7 @@ impl Workspace {
                 if ui.button("Dismiss").clicked() {
                     self.error.clear();
                 }
-                ui.colored_label(RED, &self.error);
+                ui.colored_label(red(), &self.error);
             });
         }
         ui.separator();
@@ -657,8 +657,10 @@ impl Workspace {
     }
 }
 
+/// The Save or Send Request keybinding.
 fn shortcut(ui: &Ui, key: Key) -> bool {
-    ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, key))
+    let action = if key == Key::S { "save" } else { "sendRequest" };
+    ui.input_mut(|input| crate::prefs::keymap::consume(input, action))
 }
 
 fn request_dialog(root: Option<&Path>) -> rfd::FileDialog {

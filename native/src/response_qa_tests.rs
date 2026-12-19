@@ -1549,7 +1549,7 @@ fn tests_tab_groups_and_label() {
     }
     results.push("Tests", row(false));
     results.push("Pre-request", row(false));
-    assert_eq!(results.mark(), Mark::Tinted(2, RED));
+    assert_eq!(results.mark(), Mark::Tinted(2, red()));
 }
 
 fn reply(raw: Vec<u8>, content_type: &str) -> Reply {

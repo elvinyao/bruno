@@ -114,7 +114,7 @@ fn item_menu(ui: &mut Ui, directory: bool, can_paste: bool) -> Option<Command> {
     }
     add(ui, "Info", None, Command::Info);
     if ui
-        .add(Button::new(RichText::new("Delete").color(RED)))
+        .add(Button::new(RichText::new("Delete").color(red())))
         .clicked()
     {
         chosen = Some(Command::Delete);
@@ -139,13 +139,13 @@ fn more_button(ui: &mut Ui, rect: Rect, id: Id, row_hovered: bool) -> Response {
     debug_assert_eq!(Popup::default_response_id(&response), id.with("popup"));
     if row_hovered || open {
         if response.hovered() || open {
-            ui.painter().rect_filled(button, 4, EDGE);
+            ui.painter().rect_filled(button, 4, edge());
         }
         Icon::Dots.paint(
             ui,
             button.center(),
             15.,
-            if response.hovered() { INK } else { MUTED },
+            if response.hovered() { ink() } else { muted() },
         );
     }
     if row_hovered || open {
@@ -223,9 +223,9 @@ impl Sidebar {
             } else if paste && self.can_paste {
                 i.events.retain(|e| !matches!(e, Event::Paste(_)));
                 Some(Command::Paste)
-            } else if i.consume_key(Modifiers::COMMAND, Key::D) {
+            } else if crate::prefs::keymap::consume(i, "cloneItem") {
                 Some(Command::Clone)
-            } else if i.consume_key(Modifiers::COMMAND, Key::R) {
+            } else if crate::prefs::keymap::consume(i, "renameItem") {
                 Some(Command::Rename)
             } else {
                 None
@@ -244,7 +244,7 @@ impl Sidebar {
             ui.set_height(29.);
             ui.add_space(11.);
             let pos = ui.allocate_space(vec2(15., 15.)).1.center();
-            Icon::Box.paint(ui, pos, 15., MUTED);
+            Icon::Box.paint(ui, pos, 15., muted());
             ui.add_space(5.);
             ui.label(RichText::new("Collections").font(bold(12.)));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -320,7 +320,7 @@ impl Sidebar {
         }
         let focused = r.has_focus();
         if r.contains_pointer() || focused {
-            ui.painter().rect_filled(rect, 0, EDGE);
+            ui.painter().rect_filled(rect, 0, edge());
         }
         let p = rect.left_center();
         let arrow = if self.collapsed {
@@ -328,13 +328,13 @@ impl Sidebar {
         } else {
             Icon::ChevronDown
         };
-        arrow.paint(ui, p + vec2(16., 0.), 14., MUTED);
+        arrow.paint(ui, p + vec2(16., 0.), 14., muted());
         ui.painter_at(rect).text(
             p + vec2(28., 0.),
             Align2::LEFT_CENTER,
             &self.tree.title,
             FontId::proportional(13.),
-            INK,
+            ink(),
         );
         let more = more_button(ui, rect, root_id, r.contains_pointer());
         let mut command = None;
@@ -423,7 +423,7 @@ fn tree_row(ui: &mut Ui, row: &Row, closed: bool, active: bool, filtered: bool) 
         painter.rect_stroke(
             rect.shrink(1.),
             2,
-            Stroke::new(1_f32, EDGE),
+            Stroke::new(1_f32, edge()),
             StrokeKind::Inside,
         );
     }
@@ -432,9 +432,9 @@ fn tree_row(ui: &mut Ui, row: &Row, closed: bool, active: bool, filtered: bool) 
             rect,
             0,
             if active {
-                Color32::from_gray(234)
+                crate::theme::palette().surface1
             } else {
-                LIFT
+                lift()
             },
         );
     }
@@ -443,7 +443,7 @@ fn tree_row(ui: &mut Ui, row: &Row, closed: bool, active: bool, filtered: bool) 
         painter.vline(
             rect.left() + 18. + level as f32 * 16.,
             rect.y_range(),
-            Stroke::new(1_f32, EDGE),
+            Stroke::new(1_f32, edge()),
         );
     }
     let p = rect.left_center() + vec2(30. + depth as f32 * 16., 0.);
@@ -453,8 +453,8 @@ fn tree_row(ui: &mut Ui, row: &Row, closed: bool, active: bool, filtered: bool) 
         } else {
             Icon::ChevronDown
         };
-        arrow.paint(ui, p, 13., MUTED);
-        Icon::Folder.paint(ui, p + vec2(17., 0.), 15., MUTED);
+        arrow.paint(ui, p, 13., muted());
+        Icon::Folder.paint(ui, p + vec2(17., 0.), 15., muted());
         30.
     } else {
         let method = match row.method.as_str() {
@@ -481,7 +481,7 @@ fn tree_row(ui: &mut Ui, row: &Row, closed: bool, active: bool, filtered: bool) 
         Align2::LEFT_CENTER,
         &row.title,
         FontId::proportional(13.),
-        INK,
+        ink(),
     );
     r.on_hover_text(row.path.to_string_lossy())
 }

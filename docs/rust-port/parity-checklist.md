@@ -12,15 +12,15 @@
 
 | 分区 | 文件 | 行数 | 已有 | 部分 | 缺失 |
 |---|---|---|---|---|---|
-| 外壳、侧栏、菜单、快捷键 | [checklist/01-shell-sidebar.md](checklist/01-shell-sidebar.md) | 228 | 45 | 45 | 138 |
-| HTTP 请求编辑 | [checklist/02-http-request.md](checklist/02-http-request.md) | 162 | 55 | 58 | 49 |
+| 外壳、侧栏、菜单、快捷键 | [checklist/01-shell-sidebar.md](checklist/01-shell-sidebar.md) | 228 | 59 | 41 | 128 |
+| HTTP 请求编辑 | [checklist/02-http-request.md](checklist/02-http-request.md) | 162 | 60 | 58 | 44 |
 | GraphQL / gRPC / WebSocket / SSE | [checklist/03-protocols.md](checklist/03-protocols.md) | 213 | 58 | 67 | 88 |
-| 响应面板、Runner、Devtools、Cookies | [checklist/04-response-runner.md](checklist/04-response-runner.md) | 212 | 106 | 34 | 72 |
+| 响应面板、Runner、Devtools、Cookies | [checklist/04-response-runner.md](checklist/04-response-runner.md) | 212 | 108 | 33 | 71 |
 | 环境、变量、.env | [checklist/05-environments.md](checklist/05-environments.md) | 180 | 129 | 23 | 28 |
-| 集合设置、文件夹设置、偏好设置 | [checklist/06-settings.md](checklist/06-settings.md) | 254 | 133 | 43 | 78 |
+| 集合设置、文件夹设置、偏好设置 | [checklist/06-settings.md](checklist/06-settings.md) | 254 | 175 | 38 | 41 |
 | Git | [checklist/07-git.md](checklist/07-git.md) | 151 | 32 | 53 | 66 |
 | 其他（导入导出、API Spec、Mock、AI 等） | [checklist/08-misc.md](checklist/08-misc.md) | 340 | 4 | 30 | 306 |
-| **合计** | | **1740** | **562** | **353** | **825** |
+| **合计** | | **1740** | **625** | **343** | **772** |
 
 各分区文件末尾的 Notes 记录了 egui 难点和需要取舍的地方。
 
@@ -51,7 +51,7 @@
 | B6 | Runner 页面 | 页面形态、delay、tags 过滤、结果筛选、Run Again、Reset、详情面板 | 完成 |
 | B7 | 共享代码编辑器 | 变量着色、`{{` 补全、悬停提示、查找替换、折叠、语法高亮 | B7a、B7b 完成；剩余（JS lint、悬停卡片编辑/跳转/添加到作用域、编辑器状态保存、多行单元格）在 B7c |
 | B8 | 认证补齐 | Digest、NTLM、AWS SigV4、WSSE、EdgeGrid（UI + 引擎） | 完成（敏感字段提示见 RQ-116） |
-| B9 | 偏好设置与主题 | Preferences 各页签、暗色/主题、快捷键页 | 待做 |
+| B9 | 偏好设置与主题 | Preferences 各页签、暗色/主题、快捷键页 | 完成（AI 页按 D2 不做；Cache 页 Rust 无对应缓存） |
 | B10 | Git 补齐 | Stage/Unstage/Discard all、Clone、可视化 diff、强制删分支、焦点刷新 | 待做 |
 | B11 | 工具类 | Generate Code、Cookies 管理、Devtools 控制台/网络日志 | 待做 |
 | B12 | 导入导出 | Bruno/Postman/Insomnia/OpenAPI 导入，导出 | 待做 |
@@ -89,3 +89,4 @@
 | 2026-12-18 | B7a | e568970 | 共享代码编辑器：变量着色（有效/无效）、悬停卡片（显示并复制解析后的值）、`{{` 补全与 Ctrl+Space、查找替换（大小写、整词、全部替换）、行号；用于请求、脚本、测试、Docs、文件夹与集合设置；120 个动态变量 `{{$random…}}` 与 JS 列表一致；3 项改为已有、10 项改为部分 | 920 通过、0 失败、12 忽略；clippy 0 警告；QA 新增 47 个测试，评审 1 个阻断（中文文本悬停崩溃）与 6 条应修、QA 17 处问题全部修复 |
 | 2026-12-19 | B7b | 17f3359 | 代码折叠（JSON/JS/GraphQL/XML，Ctrl/Cmd+Y/I）、Tab/Shift+Tab 缩进、Ctrl/Cmd+/ 注释切换（按 CodeMirror 行为）、JSON 语法检查、bru/req/res API 补全与说明面板；WS/gRPC 的 URL、消息、脚本、Headers/Metadata、Auth 字段改用共享编辑器（变量着色、悬停、补全）；8 项改为已有 | 979 通过、0 失败、12 忽略；clippy 0 警告；评审 2 个阻断（折叠后编辑崩溃）与 2 条应修全部修复；QA 新增 22 个测试（含随机编辑模糊测试），发现 4 处行为差异已修复 |
 | 2026-12-19 | B8 | 5f3bdfc | 认证补齐：Digest（401 质询重试，MD5/SHA-256）、NTLM（v1/v2 握手，手写 MD4，同一连接完成）、AWS SigV4（含 Profile 静态凭据）、WSSE、Akamai EdgeGrid；请求、文件夹、集合三级与继承；.bru/.yml 读写；跨域重定向不再发送凭据（D9），Timeline 遮盖 NTLM 值；md-5、des、libc 从 Cargo.lock 已有版本改为直接依赖，未新增包；12 项改为已有 | 1081 通过、0 失败、12 忽略；clippy 0 警告；QA 新增 54 个测试，评审 4 条应修与 QA 8 处差异全部修复 |
+| 2026-12-19 | B9 | (待填) | 偏好设置窗口（General、Display/主题、Proxy、Keybindings 等页签，校验与保存同 JS）、22 套 JS 主题（由 tools/gen_palettes 从 JS 主题生成，颜色逐项一致）、跟随系统明暗、代码字体与字号、缩放、默认超时、自动保存、快捷键查看与编辑（冲突与保留键检查）；ab_glyph 从 Cargo.lock 已有版本改为直接依赖；63 项改为已有 | 1163 通过、0 失败、12 忽略；clippy 0 警告；QA 新增 28 个测试，评审 4 条应修与 QA 4 处问题全部修复（一个坏配置值不再清空整个文件，损坏字体不再导致启动崩溃） |

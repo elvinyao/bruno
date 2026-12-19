@@ -57,9 +57,9 @@ fn check(ui: &mut Ui, checked: bool, mixed: bool, label: &str) -> Response {
     let on = checked || mixed;
     let r = Rect::from_center_size(rect.center(), vec2(14., 14.));
     if on {
-        ui.painter().rect_filled(r, 3, ACCENT);
+        ui.painter().rect_filled(r, 3, accent());
     } else {
-        let edge = if response.hovered() { MUTED } else { EDGE };
+        let edge = if response.hovered() { muted() } else { edge() };
         ui.painter()
             .rect_stroke(r, 3, Stroke::new(1.2_f32, edge), StrokeKind::Inside);
     }
@@ -67,10 +67,10 @@ fn check(ui: &mut Ui, checked: bool, mixed: bool, label: &str) -> Response {
         let y = r.center().y;
         ui.painter().line_segment(
             [pos2(r.left() + 3.5, y), pos2(r.right() - 3.5, y)],
-            Stroke::new(1.6_f32, Color32::WHITE),
+            Stroke::new(1.6_f32, crate::theme::on_accent()),
         );
     } else if checked {
-        Icon::Check.paint(ui, r.center(), 12., Color32::WHITE);
+        Icon::Check.paint(ui, r.center(), 12., crate::theme::on_accent());
     }
     response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, checked, label));
     response
@@ -80,18 +80,18 @@ fn check(ui: &mut Ui, checked: bool, mixed: bool, label: &str) -> Response {
 fn count(ui: &mut Ui, n: usize) {
     let text = ui
         .painter()
-        .layout_no_wrap(n.to_string(), FontId::proportional(10.5), MUTED);
+        .layout_no_wrap(n.to_string(), FontId::proportional(10.5), muted());
     let (rect, _) =
         ui.allocate_exact_size(vec2((text.size().x + 10.).max(18.), 16.), Sense::hover());
-    ui.painter().rect_filled(rect, 8, LIFT);
+    ui.painter().rect_filled(rect, 8, lift());
     ui.painter()
-        .galley(rect.center() - text.size() / 2., text, MUTED);
+        .galley(rect.center() - text.size() / 2., text, muted());
 }
 
 fn footer(ui: &mut Ui, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut Ui)) {
     ui.add_space(6.);
     let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.), Sense::hover());
-    ui.painter().rect_filled(line, 0, LIFT);
+    ui.painter().rect_filled(line, 0, lift());
     ui.add_space(8.);
     ui.horizontal(|ui| {
         left(ui);
@@ -100,7 +100,7 @@ fn footer(ui: &mut Ui, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut Ui)) 
 }
 
 fn title(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).font(bold(16.)).color(INK));
+    ui.label(RichText::new(text).font(bold(16.)).color(ink()));
     ui.add_space(8.);
 }
 
@@ -248,7 +248,7 @@ impl App {
                         let all = export.visible.iter().all(|&i| export.selected[i]);
                         let label = if all { "Deselect All" } else { "Select All" };
                         if ui
-                            .link(RichText::new(label).size(12.).color(ACCENT))
+                            .link(RichText::new(label).size(12.).color(accent()))
                             .clicked()
                         {
                             for &i in &export.visible {
@@ -272,7 +272,7 @@ impl App {
                     .collect();
                 let warnings = envio::unselected_parents(&links, &export.selected);
                 Frame::new()
-                    .stroke(Stroke::new(1_f32, LIFT))
+                    .stroke(Stroke::new(1_f32, lift()))
                     .corner_radius(6)
                     .inner_margin(Margin::symmetric(8, 6))
                     .show(ui, |ui| {
@@ -296,8 +296,10 @@ impl App {
                                         ui.add_space(22.);
                                         let (r, _) =
                                             ui.allocate_exact_size(vec2(14., 14.), Sense::hover());
-                                        Icon::AlertTriangle.paint(ui, r.center(), 12., ACCENT);
-                                        ui.label(RichText::new("inherits").size(12.).color(MUTED));
+                                        Icon::AlertTriangle.paint(ui, r.center(), 12., accent());
+                                        ui.label(
+                                            RichText::new("inherits").size(12.).color(muted()),
+                                        );
                                         ui.label(
                                             RichText::new(warnings[i].join(", "))
                                                 .size(12.)
@@ -454,11 +456,11 @@ impl App {
             let envs = import.envs.as_deref().unwrap_or_default();
             let total = envs.len();
             ui.horizontal(|ui| {
-                ui.label(RichText::new(heading).font(bold(16.)).color(INK));
+                ui.label(RichText::new(heading).font(bold(16.)).color(ink()));
                 ui.label(
                     RichText::new(format!("{} found", total + import.invalid.len()))
                         .size(12.)
-                        .color(MUTED),
+                        .color(muted()),
                 );
             });
             ui.add_space(6.);
@@ -469,7 +471,7 @@ impl App {
                 .count();
             if duplicates > 0 || !import.invalid.is_empty() {
                 Frame::new()
-                    .fill(ACCENT.gamma_multiply(0.08))
+                    .fill(accent().gamma_multiply(0.08))
                     .corner_radius(6)
                     .inner_margin(Margin::symmetric(10, 7))
                     .show(ui, |ui| {
@@ -477,7 +479,7 @@ impl App {
                         if duplicates > 0 {
                             ui.horizontal(|ui| {
                                 let (r, _) = ui.allocate_exact_size(vec2(14., 14.), Sense::hover());
-                                Icon::AlertTriangle.paint(ui, r.center(), 13., ACCENT);
+                                Icon::AlertTriangle.paint(ui, r.center(), 13., accent());
                                 ui.label(RichText::new(duplicates.to_string()).strong());
                                 let verb = if duplicates > 1 { "exist" } else { "exists" };
                                 ui.label(format!("already {verb} with the same name"));
@@ -486,7 +488,7 @@ impl App {
                         if !import.invalid.is_empty() {
                             ui.horizontal(|ui| {
                                 let (r, _) = ui.allocate_exact_size(vec2(14., 14.), Sense::hover());
-                                paint_glyph(ui, Glyph::Ban, r.center(), 13., RED);
+                                paint_glyph(ui, Glyph::Ban, r.center(), 13., red());
                                 ui.label(RichText::new(import.invalid.len().to_string()).strong());
                                 ui.label("could not be read and will be skipped");
                             });
@@ -497,7 +499,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.;
                 let (r, _) = ui.allocate_exact_size(vec2(22., 28.), Sense::hover());
-                Icon::Search.paint(ui, r.center(), 13., MUTED);
+                Icon::Search.paint(ui, r.center(), 13., muted());
                 ui.add(
                     TextEdit::singleline(&mut import.filter)
                         .hint_text("Filter by name")
@@ -506,7 +508,7 @@ impl App {
                 );
             });
             let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.), Sense::hover());
-            ui.painter().rect_filled(line, 0, LIFT);
+            ui.painter().rect_filled(line, 0, lift());
             let query = import.filter.trim().to_lowercase();
             let matches = |name: &str| name.to_lowercase().contains(&query);
             let group = |status: Status| -> Vec<usize> {
@@ -580,7 +582,7 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.;
                         let (r, _) = ui.allocate_exact_size(vec2(16., 16.), Sense::hover());
-                        paint_glyph(ui, Glyph::Ban, r.center(), 13., RED);
+                        paint_glyph(ui, Glyph::Ban, r.center(), 13., red());
                         if group_header(ui, "Could not be read", invalid.len(), import.collapsed[2])
                         {
                             import.collapsed[2] = !import.collapsed[2];
@@ -597,7 +599,7 @@ impl App {
                                         Label::new(RichText::new(&item.file_name).size(13.))
                                             .truncate(),
                                     );
-                                    ui.label(RichText::new(&item.error).size(11.5).color(RED));
+                                    ui.label(RichText::new(&item.error).size(11.5).color(red()));
                                 });
                             });
                         }
@@ -613,7 +615,7 @@ impl App {
                 ui,
                 |ui| {
                     ui.label(RichText::new(format!("{n}/{total}")).strong());
-                    ui.label(RichText::new("selected").color(MUTED));
+                    ui.label(RichText::new("selected").color(muted()));
                 },
                 |ui| {
                     ui.spacing_mut().item_spacing.x = 8.;
@@ -676,13 +678,13 @@ impl App {
             ui.painter().rect(
                 rect,
                 10,
-                if active { ACCENT.gamma_multiply(0.06) } else { RAIL },
-                Stroke::new(1_f32, if active { ACCENT } else { EDGE }),
+                if active { accent().gamma_multiply(0.06) } else { rail() },
+                Stroke::new(1_f32, if active { accent() } else { edge() }),
                 StrokeKind::Inside,
             );
             let c = rect.center();
-            let tint = if active { ACCENT } else { MUTED };
-            ui.painter().circle_filled(c - vec2(0., 38.), 22., BG);
+            let tint = if active { accent() } else { muted() };
+            ui.painter().circle_filled(c - vec2(0., 38.), 22., bg());
             paint_glyph(ui, Glyph::Import, c - vec2(0., 38.), 20., tint);
             if hovering {
                 ui.painter().text(
@@ -690,7 +692,7 @@ impl App {
                     Align2::CENTER_CENTER,
                     "Drop your environment files here",
                     bold(14.),
-                    ACCENT,
+                    accent(),
                 );
             } else {
                 ui.painter().text(
@@ -698,17 +700,17 @@ impl App {
                     Align2::CENTER_CENTER,
                     "Import your environments",
                     bold(14.),
-                    INK,
+                    ink(),
                 );
                 let text = ui.painter().layout(
                     "Drag & drop JSON files or click to browse. Supports both Bruno and Postman formats."
                         .to_owned(),
                     FontId::proportional(12.),
-                    MUTED,
+                    muted(),
                     rect.width() - 80.,
                 );
                 let at = pos2(c.x - text.size().x / 2., c.y + 18.);
-                ui.painter().galley(at, text, MUTED);
+                ui.painter().galley(at, text, muted());
             }
             zone.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Import your environments"));
             if zone.clicked() {
@@ -863,7 +865,7 @@ fn group_header(ui: &mut Ui, title: &str, n: usize, collapsed: bool) -> bool {
                 Icon::ChevronDown
             };
             let (r, _) = ui.allocate_exact_size(vec2(12., 26.), Sense::hover());
-            chevron.paint(ui, r.center(), 11., MUTED);
+            chevron.paint(ui, r.center(), 11., muted());
             ui.label(RichText::new(title).font(bold(13.)));
             count(ui, n);
         })
@@ -877,7 +879,7 @@ fn group_header(ui: &mut Ui, title: &str, n: usize, collapsed: bool) -> bool {
 fn resolution(ui: &mut Ui, replace: bool) -> bool {
     let mut choice = replace;
     Frame::new()
-        .fill(RAIL)
+        .fill(rail())
         .corner_radius(6)
         .inner_margin(Margin::same(2))
         .show(ui, |ui| {
@@ -887,11 +889,12 @@ fn resolution(ui: &mut Ui, replace: bool) -> bool {
                 ("Replace", true, "Replace existing"),
             ] {
                 let selected = replace == value;
-                let text = RichText::new(label)
-                    .size(12.)
-                    .color(if selected { INK } else { MUTED });
+                let text =
+                    RichText::new(label)
+                        .size(12.)
+                        .color(if selected { ink() } else { muted() });
                 let button = Button::new(text)
-                    .fill(if selected { BG } else { Color32::TRANSPARENT })
+                    .fill(if selected { bg() } else { Color32::TRANSPARENT })
                     .stroke(Stroke::NONE)
                     .corner_radius(4)
                     .min_size(vec2(54., 20.));

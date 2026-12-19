@@ -148,7 +148,7 @@ Rust 侧对应：集合设置页 = `app/collection.rs` + `app/collection/setting
 | ST-141 | 集合证书 / 弹窗 "Passphrase"（secret + SensitiveFieldWarning） | ClientCertSettings | | 部分 | B5：明文口令只提示不发送（dotenv 策略）；明文不可显示，dotenv 引用可显示 |
 | ST-142 | 集合证书 / 弹窗 "Add" / Cancel + 表单校验 | ClientCertSettings | 确认添加 | 已有 | B5：提交后显示校验错误 |
 | ST-143 | 集合证书 / "Save" | ClientCertSettings | 保存 bruno.json | 已有 | B5 |
-| ST-144 | 集合 HTTP / 标题 "HTTP Settings" + "HTTP Version"(Beta) 下拉 Inherit (X) / Auto / HTTP/1.1 / HTTP/2 + "Save" | CollectionSettings/HttpSettings | 集合级 HTTP 版本 | 已有 | B5：同 resolveHttpVersion：Inherit 取应用偏好，Rust 尚无该偏好，故取 JS 默认 HTTP/1.1，显示 Inherit (HTTP/1.1)；引擎按请求应用，每种版本的客户端随会话缓存（共享 cookie） |
+| ST-144 | 集合 HTTP / 标题 "HTTP Settings" + "HTTP Version"(Beta) 下拉 Inherit (X) / Auto / HTTP/1.1 / HTTP/2 + "Save" | CollectionSettings/HttpSettings | 集合级 HTTP 版本 | 已有 | B5：同 resolveHttpVersion：Inherit 取应用偏好；引擎按请求应用，每种版本的客户端随会话缓存（共享 cookie）；B9：Inherit 显示并采用 Preferences > General 的 HTTP 版本 |
 | ST-145 | 集合 GraphQL / 标题 "GraphQL Settings" + "HTTP Version"(Beta) 下拉 + "Save" | CollectionSettings/GraphqlSettings | GraphQL 请求 HTTP 版本 | 已有 | B5：GraphQL 请求与 schema 拉取使用；Inherit 同 HTTP（HTTP/1.1） |
 | ST-146 | FolderSettings / 入口（侧栏文件夹 "Settings" → folder-settings 标签） | RequestTabPanel:542 | 打开文件夹设置 | 已有 | B5：侧栏文件夹菜单 "Settings" → 文件夹设置标签（app/folder.rs）；同时只开一个；有未保存改动时关闭或打开另一文件夹设置会弹 JS ConfirmFolderClose 同款确认框（"Hold on.."，Don't Save / Cancel / Save）；切换集合/退出时计入未保存草稿 |
 | ST-147 | FolderSettings / 页签 "Headers" + 计数 | FolderSettings/index.js | | 已有 | B5：folderconfig.rs tab_mark |
@@ -168,40 +168,40 @@ Rust 侧对应：集合设置页 = `app/collection.rs` + `app/collection/setting
 | ST-161 | FolderSettings Docs / DocsEditor + 编辑态 "Save" | FolderSettings/Documentation | | 已有 | B5：Markdown 预览，双击进入编辑 |
 | ST-162 | FolderSettings Settings / 说明 "Configure settings for this folder." | FolderSettings/Settings | | 已有 | B5 |
 | ST-163 | FolderSettings Settings / Tags 输入（placeholder "e.g. Production ready"）+ 自动补全 + 标签 "Remove tag" + 继承标签显示 | FolderSettings/Settings/Tags + TagList | | 已有 | B5：复用请求 tag_list（自动补全、可删 chip、继承标签）；该页额外有 Save 按钮 |
-| ST-164 | Preferences / 入口：状态栏 "Open Preferences"、Cmd/Ctrl+,、LargeResponseWarning 链接 → preferences 标签页 | StatusBar, Hotkeys | 打开首选项 | 部分 | 仅 "Network" 弹窗（footer "Network settings"、菜单 "Network"）承载部分网络首选项 |
-| ST-165 | Preferences / 左侧页签 "General" | Preferences/index.js | | 缺失 | |
-| ST-166 | Preferences / 左侧页签 "Themes" | Preferences/index.js | | 缺失 | |
-| ST-167 | Preferences / 左侧页签 "Display" | Preferences/index.js | | 缺失 | |
-| ST-168 | Preferences / 左侧页签 "Proxy" | Preferences/index.js | | 部分 | Network 弹窗 "App defaults" 页签 |
-| ST-169 | Preferences / 左侧页签 "Client Certificates" | Preferences/index.js | | 部分 | 同上 |
-| ST-170 | Preferences / 左侧页签 "Keybindings" | Preferences/index.js | | 缺失 | |
-| ST-171 | Preferences / 左侧页签 "AI" | Preferences/index.js | | 缺失 | |
-| ST-172 | Preferences / 左侧页签 "Cache" | Preferences/index.js | | 缺失 | |
-| ST-173 | Preferences / 左侧页签 "Support" | Preferences/index.js | | 缺失 | |
-| ST-174 | Preferences / 左侧页签 "Beta" | Preferences/index.js | | 缺失 | |
-| ST-175 | General / 标题 "General Settings"；分组 Requests, Certificates, Cookies & Authorization, Auto Save, Response, Default Location | Preferences/General + SettingsLayout | 分组布局 | 缺失 | |
-| ST-176 | General / "HTTP Version"(Beta) 下拉 Auto / HTTP/1.1 / HTTP/2，hint "Select the HTTP version to use for sending the request" | General | 全局 HTTP 版本 | 缺失 | |
-| ST-177 | General / "Request Timeout (ms)" + 校验 | General | 全局默认超时 | 缺失 | Rust 仅请求级 Timeout |
-| ST-178 | General / "SSL/TLS Certificate Verification" 复选框 | General | 关闭证书校验 | 缺失 | |
-| ST-179 | General / "Use Custom CA Certificate" 复选框 | General | 启用自定义 CA | 部分 | "Trust an additional CA bundle (PEM)" |
-| ST-180 | General / CA 文件 "Select File"、文件名显示、"Remove custom CA certificate" | General | 选择/清除 CA 文件 | 部分 | "CA bundle" path_field + "Browse…" |
-| ST-181 | General / "Keep Default CA Certificates"（嵌套，仅自定义 CA 时可用） | General | 是否保留系统 CA | 缺失 | |
-| ST-182 | General / "Store Cookies automatically" | General | 存储 cookie 开关 | 缺失 | Rust 始终存于会话 jar |
-| ST-183 | General / "Send Cookies automatically" | General | 发送 cookie 开关 | 缺失 | Rust 始终发送 |
-| ST-184 | General / "Use System Browser for OAuth2 Authorization" | General | OAuth2 用系统浏览器 | 缺失 | Rust OAuth2 固定使用回环回调方式，无开关 |
-| ST-185 | General / "Enable Auto Save" | General | 自动保存开关 | 缺失 | |
-| ST-186 | General / "Auto Save Delay (ms)"（≥500 校验，未启用时禁用） | General | 自动保存间隔 | 缺失 | |
-| ST-187 | General / "Max Preview Size (in MB)" + InfoTip "Higher limits may impact performance and memory usage." | General | 响应预览上限 | 缺失 | |
-| ST-188 | General / "Default Location" 输入（placeholder "Click to browse for default location"）+ "Browse" | General | 新工作区/集合默认路径 | 缺失 | |
-| ST-189 | General / 首选项自动保存（防抖 + Yup 校验错误） | General formik + debounce | 无保存按钮，改动即存 | 部分 | Rust 网络设置需点 "Save locally" |
-| ST-190 | Themes / 标题 "Appearance" + 模式按钮 Light / Dark / System | Preferences/Themes | 切换明暗/跟随系统 | 缺失 | theme.rs 固定 Visuals::light() |
-| ST-191 | Themes / "Light Theme" 变体卡片（light, light-monochrome, light-pastel, catppuccin-latte, gruvbox-light-soft/medium/hard, vscode-light, cyberdream-light） | Themes + themes/index.js | 选择浅色主题 | 缺失 | |
-| ST-192 | Themes / "Dark Theme" 变体卡片（dark, dark-monochrome, dark-pastel, catppuccin-frappe/macchiato/mocha, gruvbox-dark-*, nord, dracula, vscode-dark, cyberdream-dark） | Themes | 选择深色主题 | 缺失 | |
-| ST-193 | Display / 标题 "Display" + "Code Editor Font" 文本框 | Display/Font | 代码字体（防抖保存） | 缺失 | |
-| ST-194 | Display / "Font Size" 数字框 | Display/Font | 代码字号 | 缺失 | |
-| ST-195 | Display / "Interface Zoom" 下拉 50%–150% + 选中勾 | Display/Zoom | 界面缩放 | 缺失 | |
-| ST-196 | Display / 缩放重置按钮（非 100% 时显示） | Display/Zoom | 恢复 100% | 缺失 | |
-| ST-197 | Prefs Proxy / 标题 "Proxy Settings" | Preferences/ProxySettings | | 部分 | "PROXY" 小节 |
+| ST-164 | Preferences / 入口：状态栏 "Open Preferences"、Cmd/Ctrl+,、LargeResponseWarning 链接 → preferences 标签页 | StatusBar, Hotkeys | 打开首选项 | 已有 | B9：状态栏齿轮、菜单 "Preferences"、Cmd/Ctrl+,、大响应警告链接 → Preferences 标签页（prefs/page.rs） |
+| ST-165 | Preferences / 左侧页签 "General" | Preferences/index.js |  | 已有 | B9 |
+| ST-166 | Preferences / 左侧页签 "Themes" | Preferences/index.js |  | 已有 | B9 |
+| ST-167 | Preferences / 左侧页签 "Display" | Preferences/index.js |  | 已有 | B9 |
+| ST-168 | Preferences / 左侧页签 "Proxy" | Preferences/index.js |  | 已有 | B9：嵌入 App defaults 代理表单，改动有效即保存 |
+| ST-169 | Preferences / 左侧页签 "Client Certificates" | Preferences/index.js |  | 已有 | B9：嵌入 App defaults 客户端证书表单，改动有效即保存 |
+| ST-170 | Preferences / 左侧页签 "Keybindings" | Preferences/index.js |  | 已有 | B9 |
+| ST-171 | Preferences / 左侧页签 "AI" | Preferences/index.js |  | 缺失 | B9：按 D2 不做，页签不显示 |
+| ST-172 | Preferences / 左侧页签 "Cache" | Preferences/index.js |  | 缺失 | B9：Rust 无文件缓存/搜索缓存/TLS 会话缓存开关，页签不显示 |
+| ST-173 | Preferences / 左侧页签 "Support" | Preferences/index.js |  | 已有 | B9 |
+| ST-174 | Preferences / 左侧页签 "Beta" | Preferences/index.js |  | 已有 | B9 |
+| ST-175 | General / 标题 "General Settings"；分组 Requests, Certificates, Cookies & Authorization, Auto Save, Response, Default Location | Preferences/General + SettingsLayout | 分组布局 | 已有 | B9：标题与六个分组同 JS |
+| ST-176 | General / "HTTP Version"(Beta) 下拉 Auto / HTTP/1.1 / HTTP/2，hint "Select the HTTP version to use for sending the request" | General | 全局 HTTP 版本 | 已有 | B9：存 request.httpVersion，集合 Inherit 与无集合请求采用该值 |
+| ST-177 | General / "Request Timeout (ms)" + 校验 | General | 全局默认超时 | 已有 | B9：同 JS 校验文案；继承超时的请求采用该值 |
+| ST-178 | General / "SSL/TLS Certificate Verification" 复选框 | General | 关闭证书校验 | 已有 | B9：关闭后 HTTP（reqwest）与 WS/gRPC/HTTPS 代理隧道（rustls）都不校验证书和主机名 |
+| ST-179 | General / "Use Custom CA Certificate" 复选框 | General | 启用自定义 CA | 已有 | B9 |
+| ST-180 | General / CA 文件 "Select File"、文件名显示、"Remove custom CA certificate" | General | 选择/清除 CA 文件 | 已有 | B9："Select File" / 文件名 + "Remove custom CA certificate"；启用但未选文件时不生效（不再报错） |
+| ST-181 | General / "Keep Default CA Certificates"（嵌套，仅自定义 CA 时可用） | General | 是否保留系统 CA | 已有 | B9：仅启用且已选 CA 文件时可用；关闭后只信任该 CA |
+| ST-182 | General / "Store Cookies automatically" | General | 存储 cookie 开关 | 已有 | B9：关闭后响应的 Set-Cookie 不入 jar（Native 无脚本 cookie API） |
+| ST-183 | General / "Send Cookies automatically" | General | 发送 cookie 开关 | 已有 | B9：关闭后请求不带 jar 中的 cookie |
+| ST-184 | General / "Use System Browser for OAuth2 Authorization" | General | OAuth2 用系统浏览器 | 部分 | B9：选项可存取；Rust OAuth2 按 D3 始终用系统浏览器 + 回环回调 |
+| ST-185 | General / "Enable Auto Save" | General | 自动保存开关 | 部分 | B9：自动保存有文件的请求标签；集合/文件夹设置、环境草稿未自动保存 |
+| ST-186 | General / "Auto Save Delay (ms)"（≥500 校验，未启用时禁用） | General | 自动保存间隔 | 已有 | B9：≥500 校验、未启用时禁用，停止编辑满延迟后保存 |
+| ST-187 | General / "Max Preview Size (in MB)" + InfoTip "Higher limits may impact performance and memory usage." | General | 响应预览上限 | 已有 | B9：InfoTip 同 JS，上限 500 MB，留空保持原值 |
+| ST-188 | General / "Default Location" 输入（placeholder "Click to browse for default location"）+ "Browse" | General | 新工作区/集合默认路径 | 部分 | B9：只读输入 + "Browse"；Rust 无新建工作区/集合，用作打开集合目录对话框的起始目录 |
+| ST-189 | General / 首选项自动保存（防抖 + Yup 校验错误） | General formik + debounce | 无保存按钮，改动即存 | 已有 | B9：改动即存（无防抖）；任一字段无效时整表不保存（含 Enable Auto Save 与 Default Location），离开字段后显示错误 |
+| ST-190 | Themes / 标题 "Appearance" + 模式按钮 Light / Dark / System | Preferences/Themes | 切换明暗/跟随系统 | 已有 | B9：Light / Dark / System（跟随系统明暗） |
+| ST-191 | Themes / "Light Theme" 变体卡片（light, light-monochrome, light-pastel, catppuccin-latte, gruvbox-light-soft/medium/hard, vscode-light, cyberdream-light） | Themes + themes/index.js | 选择浅色主题 | 已有 | B9：9 套浅色主题卡片（预览按主题配色绘制），调色板由 JS 主题对象生成（palettes.rs） |
+| ST-192 | Themes / "Dark Theme" 变体卡片（dark, dark-monochrome, dark-pastel, catppuccin-frappe/macchiato/mocha, gruvbox-dark-*, nord, dracula, vscode-dark, cyberdream-dark） | Themes | 选择深色主题 | 已有 | B9：13 套深色主题卡片 |
+| ST-193 | Display / 标题 "Display" + "Code Editor Font" 文本框 | Display/Font | 代码字体（防抖保存） | 已有 | B9：按字体名在系统字体目录查找（名称或 Name-Regular），用于代码编辑器；离开输入框时生效 |
+| ST-194 | Display / "Font Size" 数字框 | Display/Font | 代码字号 | 部分 | B9：1–32 夹取，代码编辑器生效；响应体查看器行高固定仍为 13px |
+| ST-195 | Display / "Interface Zoom" 下拉 50%–150% + 选中勾 | Display/Zoom | 界面缩放 | 已有 | B9：50%–150% 下拉 + 勾选 |
+| ST-196 | Display / 缩放重置按钮（非 100% 时显示） | Display/Zoom | 恢复 100% | 已有 | B9：非 100% 时显示重置按钮 |
+| ST-197 | Prefs Proxy / 标题 "Proxy Settings" | Preferences/ProxySettings |  | 已有 | B9 |
 | ST-198 | Prefs Proxy / "Mode" 分段 Off / Custom / System Proxy / PAC | ProxySettings PROXY_MODE_OPTIONS | | 已有 | "Direct"/"Manual"/"System"/"PAC" |
 | ST-199 | Prefs Proxy / System Proxy 面板：标题+加载转圈、说明、错误 "Error loading system proxy settings"、"Proxy source:" | ProxySettings/SystemProxy | 展示系统代理来源 | 缺失 | |
 | ST-200 | Prefs Proxy / System Proxy 只读字段 http_proxy, https_proxy, no_proxy, pac_url + 提示 "These values cannot be directly updated in Bruno…" | SystemProxy | 展示 | 缺失 | |
@@ -214,25 +214,25 @@ Rust 侧对应：集合设置页 = `app/collection.rs` + `app/collection/setting
 | ST-207 | Prefs Proxy / PAC "URL" / "File" 切换 | ProxySettings | 切换输入方式 | 部分 | 单一 "PAC URL or file" 字段 + "Browse…" |
 | ST-208 | Prefs Proxy / PAC URL 输入（placeholder "https://example.com/proxy.pac"）/ File "Select File" + 描述 | ProxySettings | | 部分 | 同上 |
 | ST-209 | Prefs Proxy / PAC "Refetch" | ProxySettings handleRefreshPac | 重新下载 PAC | 缺失 | |
-| ST-210 | Prefs Proxy / 自动保存（防抖） | ProxySettings | | 部分 | "Save locally"/"Cancel" + "Saving resets cookies and session variables." |
-| ST-211 | Prefs 证书 / 标题 + 说明 "Add client certificates to be used for specific domains." | Preferences/ClientCertSettings | | 部分 | App defaults 页签 "CLIENT CERTIFICATES" |
-| ST-212 | Prefs 证书 / 列表、空态、启用开关、"Remove certificate"、Passphrase 显隐 | Preferences/ClientCertSettings | 与集合证书相同交互，立即保存 | 部分 | 同 ST-132~136；需手动保存 |
+| ST-210 | Prefs Proxy / 自动保存（防抖） | ProxySettings |  | 已有 | B9：改动有效即保存（无效时显示错误不保存）；设置变化不再清空 cookie |
+| ST-211 | Prefs 证书 / 标题 + 说明 "Add client certificates to be used for specific domains." | Preferences/ClientCertSettings |  | 已有 | B9 |
+| ST-212 | Prefs 证书 / 列表、空态、启用开关、"Remove certificate"、Passphrase 显隐 | Preferences/ClientCertSettings | 与集合证书相同交互，立即保存 | 部分 | B9：改动有效即保存；启用为复选框；Passphrase 仍须为 {{process.env.X}} 引用（D7） |
 | ST-213 | Prefs 证书 / "Add Client Certificate" 弹窗（说明：绝对路径、Domain、Type、文件、Passphrase、"Add"） | Preferences/ClientCertSettings | | 部分 | 内联新增，"Use absolute file paths for app defaults." |
-| ST-214 | Keybindings / 标题 "Keybindings" + 全局启用 ToggleSwitch | Preferences/Keybindings | 启用/停用所有快捷键 | 缺失 | |
-| ST-215 | Keybindings / "Reset Default" + toast "All shortcuts have been reset to default" | Keybindings | 全部恢复默认 | 缺失 | |
-| ST-216 | Keybindings / 表格 "Command" / "Keybinding"，按分组标题 | Keybindings | 展示键帽（按 OS） | 缺失 | |
-| ST-217 | Keybindings / 行编辑 "Customize keys"：录制组合键（最多 3 键）、Backspace/Delete 清空、错误 "Shortcut can't be empty." 与冲突提示、成功闪烁 | Keybindings | 自定义快捷键 | 缺失 | |
-| ST-218 | Keybindings / 行 "Reset to default" | Keybindings | 单项恢复 | 缺失 | |
-| ST-219 | Keybindings / 只读 "Reserved shortcut"（锁图标）+ 空态 "No key bindings available" | Keybindings | | 缺失 | |
-| ST-220 | 快捷键/Tabs：Close Tab ⌘W, Close All Tabs ⌘⇧W, Save ⌘S, Save All Tabs ⌘⇧S, Save All in Workspace ⌥⇧S, Reopen Last Closed Tab ⌘⇧T, Switch to Tab at Position ⌘1–⌘8, Switch to Last Tab ⌘9, Previous/Next Tab ⌘⇧[ / ⌘⇧], Move Tab Left/Right ⌘[ / ⌘] | providers/Hotkeys/keyMappings.js | 默认绑定 | 部分 | app.rs shortcuts 仅 ⌘S、⌘W（Requests 页） |
-| ST-221 | 快捷键/Sidebar：Search Sidebar ⌘F, Copy Item ⌘C, Paste Item ⌘V, Clone Item ⌘D, Rename Item ⌘R, Collapse Sidebar ⌘\ | keyMappings.js | | 缺失 | |
-| ST-222 | 快捷键/Requests：Send Request ⌘↵, Change Orientation ⌘J, Prettify ⌥⇧F | keyMappings.js | | 部分 | 仅 ⌘↵；方向切换只有工具栏按钮 "Side by side"/"Stack request and response" |
-| ST-223 | 快捷键/Editor：Trigger Autocomplete ⌥Space | keyMappings.js | | 缺失 | |
-| ST-224 | 快捷键/Collections & Environment：Import Collection ⌘O, Open Collection Folder ⌘⇧O, Edit Environment ⌘E, New Request ⌘N | keyMappings.js | | 部分 | ⌘O 在 Rust 是打开集合文件夹；⌘E、⌘N 已有 |
+| ST-214 | Keybindings / 标题 "Keybindings" + 全局启用 ToggleSwitch | Preferences/Keybindings | 启用/停用所有快捷键 | 已有 | B9：标题 + 全局开关（关闭后所有快捷键不响应） |
+| ST-215 | Keybindings / "Reset Default" + toast "All shortcuts have been reset to default" | Keybindings | 全部恢复默认 | 已有 | B9：无自定义时禁用；toast 同 JS |
+| ST-216 | Keybindings / 表格 "Command" / "Keybinding"，按分组标题 | Keybindings | 展示键帽（按 OS） | 已有 | B9：分组表头与键帽按 OS（⌘ / Ctrl / Super） |
+| ST-217 | Keybindings / 行编辑 "Customize keys"：录制组合键（最多 3 键）、Backspace/Delete 清空、错误 "Shortcut can't be empty." 与冲突提示、成功闪烁 | Keybindings | 自定义快捷键 | 已有 | B9：录制最多 3 键、Backspace/Delete 清空、同 JS 校验（保留键、冲突、修饰键规则）、成功闪烁；Esc 取消；错误显示在输入框右侧而非浮层；另保留文本编辑键（⌘/Ctrl+A、方向键、Home/End、PageUp/Down、Backspace 组合） |
+| ST-218 | Keybindings / 行 "Reset to default" | Keybindings | 单项恢复 | 已有 | B9：删除覆盖项恢复默认 |
+| ST-219 | Keybindings / 只读 "Reserved shortcut"（锁图标）+ 空态 "No key bindings available" | Keybindings |  | 已有 | B9：只读行悬停显示锁；本 OS 无可列行时显示空态 "No key bindings available"（存空值的行不列出，同 JS） |
+| ST-220 | 快捷键/Tabs：Close Tab ⌘W, Close All Tabs ⌘⇧W, Save ⌘S, Save All Tabs ⌘⇧S, Save All in Workspace ⌥⇧S, Reopen Last Closed Tab ⌘⇧T, Switch to Tab at Position ⌘1–⌘8, Switch to Last Tab ⌘9, Previous/Next Tab ⌘⇧[ / ⌘⇧], Move Tab Left/Right ⌘[ / ⌘] | providers/Hotkeys/keyMappings.js | 默认绑定 | 部分 | B9：除 Save All in Workspace（无工作区）外全部按键位表生效 |
+| ST-221 | 快捷键/Sidebar：Search Sidebar ⌘F, Copy Item ⌘C, Paste Item ⌘V, Clone Item ⌘D, Rename Item ⌘R, Collapse Sidebar ⌘\ | keyMappings.js |  | 部分 | B9：Copy/Paste（系统剪贴板事件）、Clone/Rename、Collapse Sidebar 生效；Search Sidebar 未接（与编辑器查找冲突） |
+| ST-222 | 快捷键/Requests：Send Request ⌘↵, Change Orientation ⌘J, Prettify ⌥⇧F | keyMappings.js |  | 部分 | B9：Send Request、Change Orientation 生效；Prettify 未做 |
+| ST-223 | 快捷键/Editor：Trigger Autocomplete ⌥Space | keyMappings.js |  | 部分 | B9：补全仍为 B7 的固定 Ctrl/Alt+Space，不读键位表 |
+| ST-224 | 快捷键/Collections & Environment：Import Collection ⌘O, Open Collection Folder ⌘⇧O, Edit Environment ⌘E, New Request ⌘N | keyMappings.js |  | 部分 | B9：Edit Environment、New Request、Open Collection Folder 生效；Import Collection 暂同打开目录（B12） |
 | ST-225 | 快捷键/Search：Global Search ⌘K | keyMappings.js | | 缺失 | |
-| ST-226 | 快捷键/View：Zoom In ⌘=, Zoom Out ⌘-, Reset Zoom ⌘0 | keyMappings.js | | 部分 | egui 默认 zoom_with_keyboard 生效（未显式配置），未持久化 |
+| ST-226 | 快捷键/View：Zoom In ⌘=, Zoom Out ⌘-, Reset Zoom ⌘0 | keyMappings.js |  | 已有 | B9：键位表驱动并持久化 |
 | ST-227 | 快捷键/Developer Tool：Open in Terminal ⌘T | keyMappings.js | | 缺失 | |
-| ST-228 | 快捷键/Others：Open Preferences ⌘, / Close Bruno ⌘Q | keyMappings.js | | 部分 | ⌘Q 仅系统默认；无 Preferences |
+| ST-228 | 快捷键/Others：Open Preferences ⌘, / Close Bruno ⌘Q | keyMappings.js |  | 已有 | B9：Open Preferences、Close Bruno |
 | ST-229 | AI / 标题 "AI" + Beta 徽章 + 子页签 "Configuration" / "Autocomplete" / "Security" | Preferences/AI | | 缺失 | |
 | ST-230 | AI Config / "AI Features" 总开关 + 说明 "Turn on to configure providers and models. Your keys stay local." + 关闭时提示 | Preferences/AI | | 缺失 | |
 | ST-231 | AI Config / "Providers" 列表：ProviderCard 开关、"API Key"、Replace key / Remove key / Test connection / Cancel、"Models" 逐个开关 | Preferences/AI/ProviderCard | | 缺失 | |
@@ -241,21 +241,21 @@ Rust 侧对应：集合设置页 = `app/collection.rs` + `app/collection/setting
 | ST-234 | AI Config / 兼容端点卡：Display name、Base URL、API Key、"Chat Completions"/"Responses API"、Models（Model id / Label）增删、Test connection、删除端点 | Preferences/AI/CompatEndpointCard | | 缺失 | |
 | ST-235 | AI Autocomplete / "Inline Autocomplete" 开关、"Model"（"Auto (fastest available)"）、"Trigger"（Aggressive / Debounced / Manual）、"Keymap"（Tab / Esc） | Preferences/AI/AutocompletePane | | 缺失 | |
 | ST-236 | AI Security / "Redact sensitive header values"、"Custom redacted headers"、"Redact sensitive body keys"、"Redact secret variable values"、"Custom redacted variables"、"Redact response values" | Preferences/AI/SecurityPane | | 缺失 | |
-| ST-237 | Cache / 标题 "Cache" + "File cache"(Beta) 开关 + 说明 + "Clear cache" | Preferences/Cache | | 缺失 | |
-| ST-238 | Cache / "Search cache" 说明 + "Clear search cache" | Preferences/Cache | | 缺失 | |
-| ST-239 | Cache / "SSL session cache" 开关 + 说明 + "Clear cache" | Preferences/Cache | | 缺失 | |
-| ST-240 | Support / 标题 "Support"；"Help" 组："Documentation"、"Report Issues"（外链+描述） | Preferences/Support | 打开外部链接 | 缺失 | |
-| ST-241 | Support / "Community" 组："GitHub"、"Discord"、"Twitter"、"LinkedIn" | Preferences/Support | 打开外部链接 | 缺失 | |
-| ST-242 | Beta / 标题 "Beta Features" + 列表 AI Assistant / File cache / Akamai EdgeGrid / HTTP/2 + 跳转 "Go to AI/Cache/General settings" + "View docs" + 空态 | Preferences/Beta | | 缺失 | |
+| ST-237 | Cache / 标题 "Cache" + "File cache"(Beta) 开关 + 说明 + "Clear cache" | Preferences/Cache |  | 缺失 | B9：Rust 无文件缓存 |
+| ST-238 | Cache / "Search cache" 说明 + "Clear search cache" | Preferences/Cache |  | 缺失 | B9：Rust 无搜索缓存 |
+| ST-239 | Cache / "SSL session cache" 开关 + 说明 + "Clear cache" | Preferences/Cache |  | 缺失 | B9：Rust 连接池常开，无开关 |
+| ST-240 | Support / 标题 "Support"；"Help" 组："Documentation"、"Report Issues"（外链+描述） | Preferences/Support | 打开外部链接 | 已有 | B9：用系统浏览器打开 |
+| ST-241 | Support / "Community" 组："GitHub"、"Discord"、"Twitter"、"LinkedIn" | Preferences/Support | 打开外部链接 | 已有 | B9 |
+| ST-242 | Beta / 标题 "Beta Features" + 列表 AI Assistant / File cache / Akamai EdgeGrid / HTTP/2 + 跳转 "Go to AI/Cache/General settings" + "View docs" + 空态 | Preferences/Beta |  | 部分 | B9：列出 Akamai EdgeGrid、HTTP/2 及 "Go to General settings" / "View docs"；AI Assistant（D2）与 File cache 不列 |
 | ST-243 | JS 沙箱 / 集合头触发图标（盾牌/代码）+ ToolHint "Safe Mode"/"Developer Mode" | SecuritySettings/JsSandboxMode | 打开沙箱菜单 | 部分 | app/chrome.rs 盾牌按钮 "Script permissions" |
 | ST-244 | JS 沙箱 / 菜单标题 "JavaScript Sandbox" | JsSandboxMode | | 缺失 | |
 | ST-245 | JS 沙箱 / 选项 "Safe Mode" + "Recommended" + 描述 | JsSandboxMode | 单选 | 部分 | Rust 默认即安全沙箱，无该选项文案 |
 | ST-246 | JS 沙箱 / 选项 "Developer Mode" + 警告 "Use only if you trust the authors of the collection" + 描述 | JsSandboxMode | 单选 | 部分 | "Collection modules" 复选框（仅允许本地 CommonJS/JSON 模块，仅本会话） |
 | ST-247 | JS 沙箱 / 持久化到集合 securityConfig + 失败 toast "Failed to update sandbox mode" | JsSandboxMode | | 缺失 | Selection.modules 为 serde(skip) |
-| ST-248 | InheritableSettingsInput / "Timeout (ms)" 继承占位（Preferences 值）、Override 按钮、Inherit 按钮、"Inherited from Preferences" 来源链接 | components/InheritableSettingsInput（RequestPane/Settings 使用） | 请求超时继承全局 | 缺失 | editor.rs 请求 Settings 仅 DragValue "Timeout" + "0 disables the timeout" |
+| ST-248 | InheritableSettingsInput / "Timeout (ms)" 继承占位（Preferences 值）、Override 按钮、Inherit 按钮、"Inherited from Preferences" 来源链接 | components/InheritableSettingsInput（RequestPane/Settings 使用） | 请求超时继承全局 | 已有 | B9：继承占位与 Override/Inherit 采用 Preferences 的超时（RQ-142）；信息图标悬停/点击显示 "Inherited from Preferences"，点 "Preferences" 打开 Preferences > General |
 | ST-249 | SettingsInput / "Max Redirects" + 说明 | components/SettingsInput | 数字输入 | 已有 | "Maximum redirects" DragValue |
 | ST-250 | ToggleSwitch（证书、Keybindings、AI、Cache 使用） | components/ToggleSwitch | 开关控件 | 部分 | Rust 用 checkbox 代替，视觉不同 |
-| ST-251 | CheckboxSetting / SettingsGroup / SettingsField / FormField / SegmentedControl / SettingsHeader 布局 | Preferences/SettingsLayout 等 | 统一表单样式（标签、描述、错误） | 部分 | Rust 用 theme::section + selectable_label，缺描述/错误位 |
+| ST-251 | CheckboxSetting / SettingsGroup / SettingsField / FormField / SegmentedControl / SettingsHeader 布局 | Preferences/SettingsLayout 等 | 统一表单样式（标签、描述、错误） | 已有 | B9：偏好设置页的分组/字段/提示/错误布局 |
 | ST-252 | RadioButton（设置区未使用；用于 GenerateDocumentation / ResponseExample） | components/RadioButton | 单选 | 部分 | egui 原生 radio 可替代；消费方不在本区 |
 | ST-253 | Accordion（设置区未使用；用于 Cookies） | components/Accordion | 折叠面板 | 部分 | egui CollapsingHeader 可替代；消费方不在本区 |
 | ST-254 | SensitiveFieldWarning（Auth/Proxy/证书密钥字段） | components/SensitiveFieldWarning | 明文密钥警告并可一键替换为 secret 变量 | 缺失 | |

@@ -1,4 +1,4 @@
-use super::layout::{self, Marks, Mode, INVALID, VALID};
+use super::layout::{self, invalid, valid, Marks, Mode};
 use super::marks::*;
 use super::*;
 use eframe::egui;
@@ -237,19 +237,21 @@ fn colors(
 fn layout_colours_variables_by_whether_they_resolve() {
     let spans = colors("{{host}}/x/{{nope}}/{{$guid}}", Mode::Plain, &[], None);
     let color_of = |part: &str| spans.iter().find(|(t, _, _)| t == part).unwrap().1;
-    assert_eq!(color_of("{{host}}"), VALID);
-    assert_eq!(color_of("{{nope}}"), INVALID);
-    assert_eq!(color_of("{{$guid}}"), VALID);
+    assert_eq!(color_of("{{host}}"), valid());
+    assert_eq!(color_of("{{nope}}"), invalid());
+    assert_eq!(color_of("{{$guid}}"), valid());
     // JSON tokens around a variable keep their colours.
     let spans = colors("{\"a\": \"{{id}}\", \"n\": 1}", Mode::Json, &[], None);
-    assert!(spans.iter().any(|(t, c, _)| t == "{{id}}" && *c == VALID));
+    assert!(spans.iter().any(|(t, c, _)| t == "{{id}}" && *c == valid()));
     assert!(spans
         .iter()
-        .any(|(t, c, _)| t == "\"a\"" && *c != VALID && *c != INK));
+        .any(|(t, c, _)| t == "\"a\"" && *c != valid() && *c != ink()));
     // URL path parameters.
     let spans = colors("https://h/:id?q={{x}}", Mode::Url, &[], None);
-    assert!(spans.iter().any(|(t, c, _)| t == ":id" && *c == VALID));
-    assert!(spans.iter().any(|(t, c, _)| t == "{{x}}" && *c == INVALID));
+    assert!(spans.iter().any(|(t, c, _)| t == ":id" && *c == valid()));
+    assert!(spans
+        .iter()
+        .any(|(t, c, _)| t == "{{x}}" && *c == invalid()));
 }
 
 #[test]
@@ -285,7 +287,7 @@ fn large_text_skips_language_colours_but_keeps_variables() {
     );
     // Plain lines merge into one section; the variable gets its own.
     assert_eq!(job.sections.len(), 2);
-    assert_eq!(job.sections[1].format.color, INVALID);
+    assert_eq!(job.sections[1].format.color, invalid());
 }
 
 // Headless frames.

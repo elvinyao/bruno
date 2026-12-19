@@ -43,7 +43,9 @@ pub mod trace;
 mod upload;
 
 pub use interpolate::{interpolate, interpolate_json, unresolved};
-pub use network::{ClientCertificate, HttpVersion, IdentityFiles, Network, Proxy};
+pub use network::{
+    ClientCertificate, CookiePolicy, HttpVersion, IdentityFiles, Network, Proxy, TlsPolicy,
+};
 pub use oauth1::OAuth1;
 pub use request::{ApiKeyLocation, Auth, BodyKind, Request};
 pub use sign::{wsse_header, AwsV4, EdgeGrid};
@@ -128,7 +130,7 @@ pub struct Response {
 pub struct Client {
     inner: reqwest::Client,
     network: Arc<Network>,
-    jar: Arc<reqwest::cookie::Jar>,
+    jar: Arc<network::Cookies>,
     pac: Arc<pac::Cache>,
 }
 

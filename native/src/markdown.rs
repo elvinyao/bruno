@@ -694,7 +694,7 @@ fn rich(span: &Span, size: f32) -> RichText {
     if span.code {
         text = text
             .font(FontId::monospace(size - 1.))
-            .background_color(LIFT);
+            .background_color(lift());
     }
     text
 }
@@ -714,7 +714,7 @@ fn spans_ui(ui: &mut Ui, spans: &[Span], size: f32, color: Color32) {
                 match &span.link {
                     Some(url) if web_url(url) => {
                         ui.add(Hyperlink::from_label_and_url(
-                            rich(&piece, size).color(BLUE),
+                            rich(&piece, size).color(blue()),
                             url,
                         ))
                         .on_hover_text(url);
@@ -730,7 +730,7 @@ fn spans_ui(ui: &mut Ui, spans: &[Span], size: f32, color: Color32) {
 
 /// Render parsed Markdown.
 pub fn show(ui: &mut Ui, blocks: &[Block]) {
-    show_blocks(ui, blocks, INK);
+    show_blocks(ui, blocks, ink());
 }
 
 /// Parsed documents kept between frames, most recently used first.
@@ -792,19 +792,19 @@ fn show_block(ui: &mut Ui, block: &Block, color: Color32) {
                     ..s.clone()
                 })
                 .collect();
-            spans_ui(ui, &strong, size, if *level == 6 { MUTED } else { color });
+            spans_ui(ui, &strong, size, if *level == 6 { muted() } else { color });
             if *level <= 2 {
                 let rect = ui.available_rect_before_wrap();
                 ui.painter()
-                    .hline(rect.x_range(), rect.top() + 1., Stroke::new(1_f32, EDGE));
+                    .hline(rect.x_range(), rect.top() + 1., Stroke::new(1_f32, edge()));
                 ui.add_space(4.);
             }
         }
         Block::Paragraph(spans) => spans_ui(ui, spans, 13., color),
         Block::Code(code) => {
             Frame::new()
-                .fill(RAIL)
-                .stroke(Stroke::new(1_f32, EDGE))
+                .fill(rail())
+                .stroke(Stroke::new(1_f32, edge()))
                 .corner_radius(6)
                 .inner_margin(10)
                 .show(ui, |ui| {
@@ -812,7 +812,9 @@ fn show_block(ui: &mut Ui, block: &Block, color: Color32) {
                     ScrollArea::horizontal()
                         .id_salt(ui.next_auto_id())
                         .show(ui, |ui| {
-                            ui.add(Label::new(RichText::new(code).monospace().color(INK)).extend());
+                            ui.add(
+                                Label::new(RichText::new(code).monospace().color(ink())).extend(),
+                            );
                         });
                 });
         }
@@ -841,17 +843,17 @@ fn show_block(ui: &mut Ui, block: &Block, color: Color32) {
         Block::Quote(inner) => {
             let response = ui.horizontal_top(|ui| {
                 ui.add_space(14.);
-                ui.vertical(|ui| show_blocks(ui, inner, MUTED));
+                ui.vertical(|ui| show_blocks(ui, inner, muted()));
             });
             let rect = response.response.rect;
             ui.painter()
-                .vline(rect.left() + 3., rect.y_range(), Stroke::new(3_f32, EDGE));
+                .vline(rect.left() + 3., rect.y_range(), Stroke::new(3_f32, edge()));
         }
         Block::Rule => {
             ui.add_space(4.);
             let rect = ui.available_rect_before_wrap();
             ui.painter()
-                .hline(rect.x_range(), rect.top(), Stroke::new(2_f32, EDGE));
+                .hline(rect.x_range(), rect.top(), Stroke::new(2_f32, edge()));
             ui.add_space(6.);
         }
         Block::Table {
@@ -860,7 +862,7 @@ fn show_block(ui: &mut Ui, block: &Block, color: Color32) {
             rows,
         } => {
             Frame::new()
-                .stroke(Stroke::new(1_f32, EDGE))
+                .stroke(Stroke::new(1_f32, edge()))
                 .corner_radius(4)
                 .inner_margin(6)
                 .show(ui, |ui| {

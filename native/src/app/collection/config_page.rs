@@ -83,7 +83,7 @@ impl Page {
 fn settings_header(ui: &mut Ui, title: &str, description: &str) {
     ui.label(RichText::new(title).font(bold(16.)));
     ui.add_space(2.);
-    ui.label(RichText::new(description).color(MUTED).size(12.));
+    ui.label(RichText::new(description).color(muted()).size(12.));
     ui.add_space(16.);
 }
 
@@ -94,15 +94,15 @@ fn field_label(ui: &mut Ui, label: &str) {
 
 fn hint(ui: &mut Ui, text: &str) {
     ui.add_space(3.);
-    ui.label(RichText::new(text).color(MUTED).size(11.5));
+    ui.label(RichText::new(text).color(muted()).size(11.5));
 }
 
 /// Bruno's segmented control.
 fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, items: &[(T, &str)]) -> bool {
     let mut changed = false;
     Frame::new()
-        .fill(RAIL)
-        .stroke(Stroke::new(1_f32, EDGE))
+        .fill(rail())
+        .stroke(Stroke::new(1_f32, edge()))
         .corner_radius(7)
         .inner_margin(3.)
         .show(ui, |ui| {
@@ -110,15 +110,16 @@ fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, items: &[(T, &str)
                 ui.spacing_mut().item_spacing.x = 2.;
                 for (item, label) in items {
                     let selected = *value == *item;
-                    let text =
-                        RichText::new(*label)
-                            .size(12.5)
-                            .color(if selected { INK } else { MUTED });
+                    let text = RichText::new(*label).size(12.5).color(if selected {
+                        ink()
+                    } else {
+                        muted()
+                    });
                     let response = ui.add(
                         Button::new(text)
-                            .fill(if selected { BG } else { Color32::TRANSPARENT })
+                            .fill(if selected { bg() } else { Color32::TRANSPARENT })
                             .stroke(if selected {
-                                Stroke::new(1_f32, EDGE)
+                                Stroke::new(1_f32, edge())
                             } else {
                                 Stroke::NONE
                             })
@@ -139,11 +140,11 @@ fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, items: &[(T, &str)
 fn toggle(ui: &mut Ui, on: &mut bool, tip: &str) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(26., 15.), Sense::click());
     let t = ui.ctx().animate_bool(response.id, *on);
-    let fill = Color32::from_gray(200).lerp_to_gamma(ACCENT, t);
+    let fill = palette().edge_strong.lerp_to_gamma(accent(), t);
     ui.painter().rect_filled(rect, 8, fill);
     let x = egui::lerp(rect.left() + 7.5..=rect.right() - 7.5, t);
     ui.painter()
-        .circle_filled(pos2(x, rect.center().y), 5.5, BG);
+        .circle_filled(pos2(x, rect.center().y), 5.5, bg());
     response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, *on, tip));
     if response.on_hover_text(tip).clicked() {
         *on = !*on;
@@ -155,11 +156,11 @@ fn toggle(ui: &mut Ui, on: &mut bool, tip: &str) -> bool {
 /// The Beta badge beside HTTP Version.
 fn beta(ui: &mut Ui) {
     Frame::new()
-        .fill(BLUE.gamma_multiply(0.1))
+        .fill(blue().gamma_multiply(0.1))
         .corner_radius(4)
         .inner_margin(Margin::symmetric(5, 1))
         .show(ui, |ui| {
-            ui.label(RichText::new("Beta").size(10.).color(BLUE));
+            ui.label(RichText::new("Beta").size(10.).color(blue()));
         });
 }
 
@@ -203,7 +204,7 @@ impl App {
         let flags = self.settings_indicators(root);
         let page = &mut self.config_page;
         if let Some(error) = &page.error {
-            ui.colored_label(RED, error);
+            ui.colored_label(red(), error);
             if ui.link("Reload").clicked() {
                 page.file = None;
                 page.error = None;
@@ -224,7 +225,7 @@ impl App {
             ui.painter().vline(
                 rect.left() - 4.,
                 rect.top()..=rect.top() + ui.available_height().max(300.),
-                Stroke::new(1_f32, EDGE),
+                Stroke::new(1_f32, edge()),
             );
             ui.add_space(20.);
             ui.vertical(|ui| {
@@ -247,7 +248,7 @@ impl App {
         let mut focus_to = None;
         for (group, items) in SETTINGS_GROUPS {
             ui.add_space(4.);
-            ui.label(RichText::new(group).color(MUTED).size(11.).strong());
+            ui.label(RichText::new(group).color(muted()).size(11.).strong());
             ui.add_space(4.);
             for &(section, label) in items {
                 let active = self.settings_section == section;
@@ -257,13 +258,13 @@ impl App {
                 let response = ui.interact(rect, id, Sense::click()).union(response);
                 if active || response.hovered() || response.has_focus() {
                     ui.painter()
-                        .rect_filled(rect, 6, if active { LIFT } else { RAIL });
+                        .rect_filled(rect, 6, if active { lift() } else { rail() });
                 }
                 if response.has_focus() {
                     ui.painter().rect_stroke(
                         rect,
                         6,
-                        Stroke::new(1_f32, ACCENT.gamma_multiply(0.6)),
+                        Stroke::new(1_f32, accent().gamma_multiply(0.6)),
                         StrokeKind::Inside,
                     );
                 }
@@ -274,7 +275,7 @@ impl App {
                     SettingsSection::Http => Icon::Send,
                     SettingsSection::Graphql => Icon::Box,
                 };
-                let color = if active { INK } else { MUTED };
+                let color = if active { ink() } else { muted() };
                 icon.paint(ui, rect.left_center() + vec2(16., 0.), 15., color);
                 let text = ui.painter().text(
                     rect.left_center() + vec2(32., 0.),
@@ -287,7 +288,7 @@ impl App {
                     ui.painter().circle_filled(
                         pos2(text.right() + 7., rect.center().y - 3.),
                         2.4,
-                        ACCENT,
+                        accent(),
                     );
                 }
                 response.widget_info(|| {
@@ -426,7 +427,7 @@ impl App {
         if local {
             ui.add_space(6.);
             ui.colored_label(
-                ACCENT,
+                accent(),
                 "A local network override on this device takes precedence over these settings.",
             );
         }
@@ -524,18 +525,18 @@ impl App {
         let mut remove = None;
         if certs.is_empty() {
             Frame::new()
-                .stroke(Stroke::new(1_f32, EDGE))
+                .stroke(Stroke::new(1_f32, edge()))
                 .corner_radius(8)
                 .inner_margin(Margin::same(22))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.vertical_centered(|ui| {
                         let rect = ui.allocate_space(vec2(26., 26.)).1;
-                        Icon::ShieldCheck.paint(ui, rect.center(), 22., MUTED);
+                        Icon::ShieldCheck.paint(ui, rect.center(), 22., muted());
                         ui.label(RichText::new("No client certificates").font(bold(13.)));
                         ui.label(
                             RichText::new("Certificates added here are sent automatically with requests to their matching domains.")
-                                .color(MUTED)
+                                .color(muted())
                                 .size(12.),
                         );
                     });
@@ -543,10 +544,10 @@ impl App {
         }
         for (index, cert) in certs.iter_mut().enumerate() {
             Frame::new()
-                .stroke(Stroke::new(1_f32, EDGE))
+                .stroke(Stroke::new(1_f32, edge()))
                 .corner_radius(8)
                 .inner_margin(Margin::symmetric(12, 10))
-                .fill(if cert.enabled { BG } else { RAIL })
+                .fill(if cert.enabled { bg() } else { rail() })
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal_top(|ui| {
@@ -555,7 +556,7 @@ impl App {
                             ui,
                             rect.center(),
                             19.,
-                            if cert.enabled { INK } else { MUTED },
+                            if cert.enabled { ink() } else { muted() },
                         );
                         ui.add_space(6.);
                         ui.vertical(|ui| {
@@ -603,7 +604,7 @@ impl App {
                                     ui.add_sized(
                                         [86., 18.],
                                         Label::new(
-                                            RichText::new("Passphrase").color(MUTED).size(12.),
+                                            RichText::new("Passphrase").color(muted()).size(12.),
                                         ),
                                     );
                                     ui.label(if shown {
@@ -620,7 +621,7 @@ impl App {
                                         ui,
                                         rect.center(),
                                         14.,
-                                        if eye.hovered() { INK } else { MUTED },
+                                        if eye.hovered() { ink() } else { muted() },
                                         shown,
                                     );
                                     let tip = if shown {
@@ -708,7 +709,7 @@ impl App {
                 RichText::new(
                     "The certificate and key files are stored as paths relative to the collection.",
                 )
-                .color(MUTED)
+                .color(muted())
                 .size(12.),
             );
             ui.add_space(12.);
@@ -729,7 +730,7 @@ impl App {
                             ui.spacing_mut().item_spacing.x = 2.;
                             ui.add_sized(
                                 [56., 22.],
-                                Label::new(RichText::new(scheme).color(MUTED)),
+                                Label::new(RichText::new(scheme).color(muted())),
                             );
                             ui.add(
                                 TextEdit::singleline(&mut cert.domain)
@@ -738,7 +739,7 @@ impl App {
                             );
                         });
                         if let Some(message) = domain_error {
-                            ui.colored_label(RED, message);
+                            ui.colored_label(red(), message);
                         }
                     });
                     ui.end_row();
@@ -767,7 +768,7 @@ impl App {
                         ui.vertical(|ui| {
                             file_input(ui, root, label, path);
                             if let Some(message) = error {
-                                ui.colored_label(RED, message);
+                                ui.colored_label(red(), message);
                             }
                         });
                         ui.end_row();
@@ -847,18 +848,17 @@ impl App {
         } else {
             &mut file.config.http_version
         };
-        // Bruno Native has no app-wide HTTP version yet: Inherit takes
-        // Bruno's default preference.
-        let inherit = "Inherit (HTTP/1.1)";
+        // Inherit takes Preferences > General's HTTP version.
+        let inherit = inherit_label();
         let label = HTTP_VERSIONS
             .iter()
             .find(|(id, _)| *id == version.as_str())
-            .map_or(inherit, |(_, label)| label)
+            .map_or(inherit.as_str(), |(_, label)| label)
             .to_owned();
         let picker = dropdown(ui, &label, 240., true);
         Popup::menu(&picker).width(240.).show(|ui| {
             let inherited = version.is_empty() || version == "inherit";
-            if editor::checked_item(ui, inherit, inherited).clicked() {
+            if editor::checked_item(ui, &inherit, inherited).clicked() {
                 version.clear();
             }
             for (id, name) in HTTP_VERSIONS {
@@ -892,29 +892,29 @@ impl App {
             ui.label(RichText::new("Change Collection Version").font(bold(15.)));
             ui.add_space(4.);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Collection:").color(MUTED));
+                ui.label(RichText::new("Collection:").color(muted()));
                 ui.label(RichText::new(name).strong());
             });
             ui.add_space(10.);
             Frame::new()
-                .stroke(Stroke::new(1_f32, EDGE))
+                .stroke(Stroke::new(1_f32, edge()))
                 .corner_radius(8)
                 .inner_margin(12.)
                 .show(ui, |ui| {
                     ui.horizontal_top(|ui| {
                         ui.vertical(|ui| {
                             ui.set_width(200.);
-                            ui.label(RichText::new("Current Version").color(MUTED).size(12.));
+                            ui.label(RichText::new("Current Version").color(muted()).size(12.));
                             if current.is_empty() {
-                                ui.label(RichText::new("Not Set").italics().color(MUTED));
+                                ui.label(RichText::new("Not Set").italics().color(muted()));
                             } else {
                                 ui.label(&current);
                             }
                         });
                         let rect = ui.allocate_space(vec2(30., 34.)).1;
-                        Icon::ChevronsRight.paint(ui, rect.center(), 16., MUTED);
+                        Icon::ChevronsRight.paint(ui, rect.center(), 16., muted());
                         ui.vertical(|ui| {
-                            ui.label(RichText::new("New Version").color(MUTED).size(12.));
+                            ui.label(RichText::new("New Version").color(muted()).size(12.));
                             let edit = ui.add(
                                 TextEdit::singleline(input)
                                     .hint_text("e.g. v1.0.0")
@@ -943,7 +943,7 @@ impl App {
                             file.version_key(),
                             file.file_name()
                         ))
-                        .color(MUTED)
+                        .color(muted())
                         .size(12.),
                     );
                 });
@@ -971,7 +971,7 @@ impl App {
                     close = true;
                 }
                 if let Some(reason) = reason.filter(|_| file.is_dirty()) {
-                    ui.label(RichText::new(reason).color(MUTED).size(11.5));
+                    ui.label(RichText::new(reason).color(muted()).size(11.5));
                 }
             });
             if can_submit && ui.input(|i| i.key_pressed(Key::Enter)) {
@@ -1007,7 +1007,7 @@ fn cert_field(ui: &mut Ui, label: &str, value: &str, title: &str) {
     ui.horizontal(|ui| {
         ui.add_sized(
             [86., 18.],
-            Label::new(RichText::new(label).color(MUTED).size(12.)),
+            Label::new(RichText::new(label).color(muted()).size(12.)),
         );
         ui.add(Label::new(value).truncate()).on_hover_text(title);
     });
@@ -1025,8 +1025,8 @@ fn file_input(ui: &mut Ui, root: &Path, label: &str, path: &mut String) {
         return;
     }
     Frame::new()
-        .fill(RAIL)
-        .stroke(Stroke::new(1_f32, EDGE))
+        .fill(rail())
+        .stroke(Stroke::new(1_f32, edge()))
         .corner_radius(5)
         .inner_margin(Margin::symmetric(8, 3))
         .show(ui, |ui| {
@@ -1061,13 +1061,13 @@ fn outside_warning(ui: &mut Ui, root: &Path, path: &str) {
     }
     ui.add_space(4.);
     ui.horizontal(|ui| {
-        Icon::AlertTriangle.paint(ui, ui.cursor().min + vec2(7., 8.), 13., ACCENT);
+        Icon::AlertTriangle.paint(ui, ui.cursor().min + vec2(7., 8.), 13., accent());
         ui.add_space(16.);
         ui.label(
             RichText::new(
                 "Outside the collection. Requests use it only from a local network override.",
             )
-            .color(ACCENT)
+            .color(accent())
             .size(11.5),
         );
     });
@@ -1081,12 +1081,22 @@ fn dotenv_warning(ui: &mut Ui, value: &str) {
     }
     ui.add_space(4.);
     ui.horizontal(|ui| {
-        Icon::AlertTriangle.paint(ui, ui.cursor().min + vec2(7., 8.), 13., ACCENT);
+        Icon::AlertTriangle.paint(ui, ui.cursor().min + vec2(7., 8.), 13., accent());
         ui.add_space(16.);
         ui.label(
             RichText::new("Requests use this only as {{process.env.NAME}} from the selected .env.")
-                .color(ACCENT)
+                .color(accent())
                 .size(11.5),
         );
     });
+}
+
+/// "Inherit (…)" with the app's HTTP version from Preferences > General.
+fn inherit_label() -> String {
+    let app = crate::network::general().0;
+    let name = HTTP_VERSIONS
+        .iter()
+        .find(|(id, _)| *id == crate::prefs::http_version_id(&app.http_version))
+        .map_or("HTTP/1.1", |(_, name)| name);
+    format!("Inherit ({name})")
 }

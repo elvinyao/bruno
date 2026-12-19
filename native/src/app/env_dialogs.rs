@@ -49,8 +49,8 @@ impl EnvDialog {
 
 fn primary_button(ui: &mut Ui, label: &str) -> bool {
     ui.add(
-        Button::new(RichText::new(label).color(BG).strong())
-            .fill(ACCENT)
+        Button::new(RichText::new(label).color(bg()).strong())
+            .fill(accent())
             .stroke(Stroke::NONE)
             .corner_radius(4),
     )
@@ -59,8 +59,8 @@ fn primary_button(ui: &mut Ui, label: &str) -> bool {
 
 fn danger_button(ui: &mut Ui, label: &str) -> bool {
     ui.add(
-        Button::new(RichText::new(label).color(BG).strong())
-            .fill(RED)
+        Button::new(RichText::new(label).color(bg()).strong())
+            .fill(red())
             .stroke(Stroke::NONE)
             .corner_radius(4),
     )
@@ -297,7 +297,7 @@ impl App {
                     let error = envmodel::rename_error(name, &files, None);
                     if *touched || !name.is_empty() {
                         if let Some(error) = &error {
-                            ui.colored_label(RED, error);
+                            ui.colored_label(red(), error);
                         }
                     }
                     let (cancel, create) = buttons(ui, "Create", false);
@@ -336,7 +336,7 @@ impl App {
                         .or_else(|| envmodel::name_error(name, &files, None));
                     if *touched {
                         if let Some(error) = &error {
-                            ui.colored_label(RED, error);
+                            ui.colored_label(red(), error);
                         }
                     }
                     let (cancel, copy) = buttons(ui, "Copy", false);
@@ -376,14 +376,14 @@ impl App {
                     if let Some(active) = active.as_ref().filter(|a| files.contains(a)) {
                         ui.add_space(6.);
                         Frame::new()
-                            .fill(Color32::from_rgb(253, 246, 236))
+                            .fill(palette().warning_bg)
                             .corner_radius(6)
                             .inner_margin(Margin::symmetric(10, 8))
                             .show(ui, |ui| {
                                 ui.horizontal_wrapped(|ui| {
                                     let (r, _) =
                                         ui.allocate_exact_size(vec2(18., 18.), Sense::hover());
-                                    Icon::AlertTriangle.paint(ui, r.center(), 15., ACCENT);
+                                    Icon::AlertTriangle.paint(ui, r.center(), 15., accent());
                                     ui.label(RichText::new(envmodel::stem(active)).strong());
                                     let scope = if global { "workspace" } else { "collection" };
                                     ui.label(format!("is your active environment. Deleting it leaves the {scope} with no environment selected."));
@@ -408,7 +408,7 @@ impl App {
                     title(ui, "Unsaved changes");
                     ui.horizontal(|ui| {
                         let (r, _) = ui.allocate_exact_size(vec2(20., 20.), Sense::hover());
-                        Icon::AlertTriangle.paint(ui, r.center(), 17., ACCENT);
+                        Icon::AlertTriangle.paint(ui, r.center(), 17., accent());
                         ui.label(RichText::new("Hold on..").strong());
                     });
                     ui.label("You have unsaved changes in this environment.");

@@ -21,7 +21,7 @@ impl Uploads {
             self.files.retain(|key, _| used.contains(key));
         }
         if let Some(error) = &self.error {
-            ui.colored_label(crate::theme::RED, error);
+            ui.colored_label(crate::theme::red(), error);
         }
         changed
     }
