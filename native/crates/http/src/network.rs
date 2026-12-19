@@ -490,6 +490,23 @@ impl Client {
         })
     }
 
+    /// The same session on a fresh HTTP/1.1-only connection pool.
+    pub(crate) async fn http1_session(&self) -> Result<Self, Error> {
+        let mut network = (*self.network).clone();
+        network.http_version = HttpVersion::Http1;
+        let jar = self.jar.clone();
+        let built = network.clone();
+        let inner = tokio::task::spawn_blocking(move || built.build(jar, None, false))
+            .await
+            .map_err(|_| Invalid("Could not prepare the network route"))??;
+        Ok(Self {
+            inner,
+            network: Arc::new(network),
+            pac: self.pac.clone(),
+            jar: self.jar.clone(),
+        })
+    }
+
     /// Configured reqwest 0.12 session for other transports. Shares cookies,
     /// proxy and trust roots. Redirects are disabled. Use for_url for mTLS and PAC routes.
     pub fn inner(&self) -> &reqwest::Client {
@@ -556,6 +573,52 @@ impl Client {
         .map_err(|_| Invalid("Could not prepare the network route"))?
     }
 
+    /// A transport for an NTLM handshake to `url`'s origin: one that sends
+    /// each hop on the connection the server last answered on. A client
+    /// identity through an HTTPS proxy goes over the nested stream, as
+    /// `dispatch` sends it. Takes the first route; PAC fallbacks are not
+    /// tried here.
+    pub(crate) async fn pin(&self, url: &Url) -> Result<Pinned, Error> {
+        let route = self
+            .routes(url)
+            .await?
+            .into_iter()
+            .next()
+            .ok_or(Invalid("Missing network route"))?;
+        if self.certificate(url).is_some() && route.https_proxy(url)? {
+            let send = self
+                .nested_connect(url.clone(), route.clone(), false)
+                .await?;
+            return Ok(Pinned::Nested(Box::new(NestedRoute {
+                url: url.clone(),
+                route,
+                send,
+            })));
+        }
+        Ok(Pinned::Pool(self.transport(url, route, false).await?))
+    }
+
+    /// Send one hop on a pinned transport. A nested connection that the
+    /// server closed is opened again, as reqwest's pool would.
+    pub(crate) async fn send_pinned(
+        &self,
+        pinned: &mut Pinned,
+        request: reqwest::Request,
+    ) -> Result<reqwest::Response, Error> {
+        match pinned {
+            Pinned::Pool(client) => Ok(client.execute(request).await?),
+            Pinned::Nested(nested) => {
+                let NestedRoute { url, route, send } = &mut **nested;
+                if send.ready().await.is_err() {
+                    *send = self
+                        .nested_connect(url.clone(), route.clone(), false)
+                        .await?;
+                }
+                self.nested_send(send, request).await
+            }
+        }
+    }
+
     /// Execute a single hop. Never replay a request after a response or an
     /// ambiguous send failure, including for a non-idempotent upload.
     pub async fn dispatch(&self, request: reqwest::Request) -> Result<reqwest::Response, Error> {
@@ -590,6 +653,21 @@ impl Client {
         }
         Err(Invalid("Missing network route"))
     }
+}
+
+/// The transport an NTLM handshake keeps for one origin.
+pub(crate) enum Pinned {
+    /// A reqwest client with its own HTTP/1.1 pool.
+    Pool(reqwest::Client),
+    /// One connection over a nested HTTPS-proxy stream.
+    Nested(Box<NestedRoute>),
+}
+
+/// Where a nested connection goes, to open it again once it is closed.
+pub(crate) struct NestedRoute {
+    url: Url,
+    route: Proxy,
+    send: socket::Nested,
 }
 
 impl Error {

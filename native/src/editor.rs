@@ -5,11 +5,14 @@ use eframe::egui::*;
 
 mod oauth1;
 
+#[cfg(test)]
+#[path = "editor/b8_tests.rs"]
+mod b8_tests;
 pub(crate) mod bulk;
 mod logic;
 mod settings;
 
-pub(crate) use logic::{auth_mode_label, AUTH_MODES};
+pub(crate) use logic::{auth_mode_label, AUTH_MODES, COLLECTION_AUTH_MODES};
 pub use logic::{inherited_auth, Sort};
 use logic::{Cell, SortMode};
 pub(crate) use settings::tag_list;
@@ -684,18 +687,45 @@ fn auth_mode_menu(ui: &mut Ui, mode: &mut String, collection: bool) -> bool {
     let mut changed = false;
     let label = auth_mode_label(mode).to_owned();
     let picker = dropdown(ui, &label, 0., false);
+    let ids: Vec<&str> = if collection {
+        COLLECTION_AUTH_MODES.to_vec()
+    } else {
+        AUTH_MODES.iter().map(|m| m.0).collect()
+    };
     Popup::menu(&picker).width(190.).show(|ui| {
-        for (id, name, available) in AUTH_MODES {
-            if !available || (collection && id == "inherit") {
-                continue;
+        for id in ids {
+            let name = auth_mode_label(id);
+            let item = checked_item(ui, name, mode == id);
+            if logic::auth_mode_beta(id) {
+                beta_badge(ui, &item, name);
             }
-            if checked_item(ui, name, mode == id).clicked() && mode != id {
+            if item.clicked() && mode != id {
                 *mode = id.into();
                 changed = true;
             }
         }
     });
     changed
+}
+
+/// Bruno's "Beta" status badge after a menu item's text.
+fn beta_badge(ui: &Ui, item: &Response, text: &str) {
+    let font = TextStyle::Button.resolve(ui.style());
+    let width = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font, INK)
+        .size()
+        .x;
+    let galley = ui
+        .painter()
+        .layout_no_wrap("Beta".into(), FontId::proportional(10.), BLUE);
+    let left = item.rect.left() + ui.spacing().button_padding.x + width + 6.;
+    let rect = Rect::from_min_size(
+        pos2(left, item.rect.center().y - galley.size().y / 2. - 1.),
+        galley.size() + vec2(10., 2.),
+    );
+    ui.painter().rect_filled(rect, 4., BLUE.gamma_multiply(0.1));
+    ui.painter().galley(rect.min + vec2(5., 1.), galley, BLUE);
 }
 
 /// Where an authentication form is edited.
@@ -743,6 +773,7 @@ pub(crate) fn auth_form(
             "basic" => &["username", "password"],
             "bearer" => &["token"],
             "apikey" => &["key", "value", "placement"],
+            mode if logic::signed_auth_form(mode).is_some() => bruno_files::auth_fields(mode),
             _ => &[],
         };
         if before != req.auth_type {
@@ -773,6 +804,9 @@ pub(crate) fn auth_form(
     }
     if req.auth_type == "oauth1" {
         return oauth1::panel(ui, &mut req.auth) || changed;
+    }
+    if let Some(form) = logic::signed_auth_form(&req.auth_type) {
+        return signed_auth_panel(ui, req, form) || changed;
     }
     ui.add_space(6.);
     Grid::new("auth").spacing([14., 10.]).show(ui, |ui| {
@@ -820,6 +854,85 @@ pub(crate) fn auth_form(
             ui.end_row();
         }
     });
+    changed
+}
+
+/// The Digest, NTLM, WSSE, AWS Sig v4 and Akamai EdgeGrid forms: Bruno's
+/// labels in its order, masked secrets with the eye toggle, and the
+/// EdgeGrid "Advanced Settings" with their InfoTips. A field the file
+/// lacks is added when it is first filled in.
+fn signed_auth_panel(ui: &mut Ui, req: &mut Request, form: &[logic::AuthField]) -> bool {
+    let mut changed = false;
+    let mode = req.auth_type.clone();
+    // Bruno shows the request URL where no EdgeGrid Base URL is set.
+    let url_hint = if req.url.trim().is_empty() {
+        "Value or {{variable}}".to_owned()
+    } else {
+        req.url.clone()
+    };
+    ui.add_space(6.);
+    let mut rows = |ui: &mut Ui, advanced: bool| {
+        Grid::new(("auth", advanced))
+            .spacing([14., 10.])
+            .show(ui, |ui| {
+                for spec in form.iter().filter(|f| f.advanced == advanced) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.;
+                        ui.label(spec.label);
+                        if let Some(tip) = spec.tip {
+                            info_tip(ui, tip);
+                        }
+                    });
+                    let at = req.auth.iter().position(|f| f.name == spec.name);
+                    let mut scratch = String::new();
+                    let value = match at {
+                        Some(i) => &mut req.auth[i].value,
+                        None => &mut scratch,
+                    };
+                    let hint = if spec.name == "baseURL" {
+                        url_hint.as_str()
+                    } else {
+                        "Value or {{variable}}"
+                    };
+                    let edited = if spec.secret {
+                        secret_edit(ui, (mode.as_str(), spec.name), value, hint, 350.).changed()
+                    } else {
+                        crate::codeedit::var_field(
+                            ui,
+                            VarText::new(value)
+                                .id(ui.id().with(("auth", mode.as_str(), spec.name)))
+                                .hint(hint),
+                            350.,
+                        )
+                        .changed()
+                    };
+                    if edited {
+                        changed = true;
+                        if at.is_none() {
+                            req.auth.push(Field {
+                                name: spec.name.into(),
+                                value: scratch,
+                                enabled: true,
+                                ..Field::default()
+                            });
+                        }
+                    }
+                    ui.end_row();
+                }
+            });
+    };
+    rows(ui, false);
+    if form.iter().any(|f| f.advanced) {
+        ui.add_space(14.);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.;
+            let (rect, _) = ui.allocate_exact_size(vec2(16., 16.), Sense::hover());
+            Icon::Settings.paint(ui, rect.center(), 15., MUTED);
+            ui.label(RichText::new("Advanced Settings").strong());
+        });
+        ui.add_space(8.);
+        rows(ui, true);
+    }
     changed
 }
 

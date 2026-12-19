@@ -1349,6 +1349,19 @@ fn set_auth(file: &Bru<'_>, edits: &mut Vec<Edit>, old: &Request, new: &Request)
                     file.set(edits, &block, &f.name, &f.value)?;
                 }
             }
+        } else if new.auth_type == "ntlm" && file.block(&block)?.is_none() {
+            // jsonToBru ends a new ntlm block with a blank line.
+            let nl = file.nl;
+            let mut content = String::new();
+            for f in &fields {
+                content.push_str(&format!(
+                    "  {}: {}{nl}",
+                    encode_key(f)?,
+                    encode_value(&f.value, nl)?
+                ));
+            }
+            content.push_str(nl);
+            file.append(edits, &block, content);
         } else {
             file.set_fields(edits, &block, &fields)?;
         }

@@ -730,6 +730,37 @@ pub(crate) fn auth(kind: &str, fields: &[Field]) -> Result<bruno_http::Auth> {
                 _ => bail!("Unsupported API key placement"),
             },
         },
+        "digest" => Auth::Digest {
+            username: value("username"),
+            password: value("password"),
+        },
+        "ntlm" => Auth::Ntlm {
+            username: value("username"),
+            password: value("password"),
+            domain: value("domain"),
+        },
+        "wsse" => Auth::Wsse {
+            username: value("username"),
+            password: value("password"),
+        },
+        "awsv4" => Auth::AwsV4(bruno_http::AwsV4 {
+            access_key_id: value("accessKeyId"),
+            secret_access_key: value("secretAccessKey"),
+            session_token: value("sessionToken"),
+            service: value("service"),
+            region: value("region"),
+            profile_name: value("profileName"),
+        }),
+        "akamai-edgegrid" => Auth::EdgeGrid(bruno_http::EdgeGrid {
+            access_token: value("accessToken"),
+            client_token: value("clientToken"),
+            client_secret: value("clientSecret"),
+            base_url: value("baseURL"),
+            nonce: value("nonce"),
+            timestamp: value("timestamp"),
+            headers_to_sign: value("headersToSign"),
+            max_body_size: value("maxBodySize"),
+        }),
         _ => bail!("Unsupported authorization: {kind}"),
     })
 }
@@ -1549,3 +1580,11 @@ mod b5_qa_tests;
 #[cfg(test)]
 #[path = "engine/b6b_qa_tests.rs"]
 mod b6b_qa_tests;
+
+#[cfg(test)]
+#[path = "engine/b8_tests.rs"]
+mod b8_tests;
+
+#[cfg(test)]
+#[path = "engine/b8_qa_tests.rs"]
+mod b8_qa_tests;

@@ -27,6 +27,8 @@ use tower::{service_fn, ServiceExt};
 pub trait Stream: AsyncRead + AsyncWrite + Send + Unpin + Sync {}
 impl<T: AsyncRead + AsyncWrite + Send + Unpin + Sync> Stream for T {}
 pub type Socket = Box<dyn Stream>;
+/// One HTTP/1.1 connection over a nested (HTTPS proxy) stream.
+pub(super) type Nested = hyper::client::conn::http1::SendRequest<reqwest::Body>;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Protocol {
@@ -248,17 +250,40 @@ impl Client {
         route: Proxy,
         has_fallback: bool,
     ) -> Result<reqwest::Response, Error> {
-        use reqwest::{cookie::CookieStore, header, ResponseBuilderExt};
-        let url = request.url().clone();
-        let stream = self
-            .connect_route(url.clone(), Protocol::Http1, route, has_fallback)
+        let mut send = self
+            .nested_connect(request.url().clone(), route, has_fallback)
             .await?;
-        let (mut send, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
+        self.nested_send(&mut send, request).await
+    }
+
+    /// An HTTP/1.1 connection over the nested stream, to send one request
+    /// after another on (NTLM authenticates the connection).
+    pub(super) async fn nested_connect(
+        &self,
+        url: Url,
+        route: Proxy,
+        has_fallback: bool,
+    ) -> Result<Nested, Error> {
+        let stream = self
+            .connect_route(url, Protocol::Http1, route, has_fallback)
+            .await?;
+        let (send, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
             .await
             .map_err(|_| Invalid("HTTP handshake failed"))?;
         tokio::spawn(async move {
             let _ = connection.await;
         });
+        Ok(send)
+    }
+
+    /// Send `request` on a nested connection, with the session's cookies.
+    pub(super) async fn nested_send(
+        &self,
+        send: &mut Nested,
+        request: reqwest::Request,
+    ) -> Result<reqwest::Response, Error> {
+        use reqwest::{cookie::CookieStore, header, ResponseBuilderExt};
+        let url = request.url().clone();
         let mut outgoing: hyper::Request<reqwest::Body> = request.try_into()?;
         let authority = outgoing
             .uri()

@@ -38,6 +38,7 @@ mod oauth1;
 mod pac;
 pub use encoding::encode_component;
 mod request;
+mod sign;
 pub mod trace;
 mod upload;
 
@@ -45,6 +46,7 @@ pub use interpolate::{interpolate, interpolate_json, unresolved};
 pub use network::{ClientCertificate, HttpVersion, IdentityFiles, Network, Proxy};
 pub use oauth1::OAuth1;
 pub use request::{ApiKeyLocation, Auth, BodyKind, Request};
+pub use sign::{wsse_header, AwsV4, EdgeGrid};
 pub use tokio_util::sync::CancellationToken;
 pub use trace::{LogKind, LogLine, Trace};
 pub use upload::{UploadPart, MAX_UPLOAD_BYTES, MAX_UPLOAD_PARTS};
@@ -77,6 +79,10 @@ pub enum Error {
     InvalidHeader,
     #[error("OAuth 1.0: {0}")]
     OAuth1(&'static str),
+    /// A signing scheme refused the request, such as EdgeGrid without its
+    /// tokens.
+    #[error("{0}")]
+    Auth(&'static str),
     #[error("invalid redirect location")]
     InvalidRedirect,
     #[error("redirect limit exceeded")]
@@ -171,22 +177,54 @@ impl Client {
         let limit = request.max_response_bytes;
         let observer = request.on_sse.clone();
         let trace = request.trace.clone();
-        let (mut outgoing, mut oauth1) = request.build(&self.inner).await?;
+        let (mut outgoing, hooks) = request.build(&self.inner).await?;
+        let (mut signer, mut challenge) = (hooks.signer, hooks.challenge);
+        // NTLM authenticates one connection: run its handshake on a fresh
+        // HTTP/1.1-only pool, so each retry reuses the connection that the
+        // server just answered on.
+        let pinned = match &challenge {
+            Some(c) if c.pins_connection() => Some(self.http1_session().await?),
+            _ => None,
+        };
+        let mut route: Option<(reqwest::Url, network::Pinned)> = None;
         let mut redirects = 0;
         let (mut incoming, hop_started) = loop {
             // All body modes use replayable in-memory bytes. Keep the template
             // separate so reqwest can select fresh cookies for every destination.
-            let next = match &oauth1 {
-                Some(config) => config.signed_copy(&mut outgoing).await?,
+            let next = match &signer {
+                Some(signer) => signer.signed_copy(&mut outgoing).await?,
                 None => outgoing.try_clone().ok_or(Error::CannotReplay)?,
             };
             if let Some(trace) = &trace {
-                self.trace_request(trace, &next);
+                self.trace_request(trace, &next, challenge.as_ref());
             }
             let hop_started = Instant::now();
-            let response = self.dispatch(next).await?;
+            let response = match &pinned {
+                Some(session) => {
+                    let url = next.url().clone();
+                    if route
+                        .as_ref()
+                        .is_none_or(|(at, _)| at.origin() != url.origin())
+                    {
+                        route = Some((url.clone(), session.pin(&url).await?));
+                    }
+                    let pinned = &mut route.as_mut().expect("route chosen above").1;
+                    session.send_pinned(pinned, next).await?
+                }
+                None => self.dispatch(next).await?,
+            };
             if let Some(trace) = &trace {
                 trace_response(trace, &response, hop_started);
+            }
+            if let Some(answer) = challenge
+                .as_mut()
+                .map(|c| c.answer(&response, &outgoing))
+                .transpose()?
+                .flatten()
+            {
+                drain(response).await;
+                outgoing.headers_mut().insert(AUTHORIZATION, answer);
+                continue;
             }
             if max_redirects == 0 {
                 break (response, hop_started);
@@ -217,10 +255,11 @@ impl Client {
                     );
                 }
             }
-            if outgoing.url().origin() != target.origin() {
+            let same_origin = outgoing.url().origin() == target.origin();
+            if !same_origin {
                 // A signature is bound to the signed URL, as Bruno skips
                 // re-signing AWS SigV4 requests across origins.
-                oauth1 = None;
+                signer = None;
             }
             let before = trace.as_ref().map(|_| outgoing.headers().clone());
             let method = outgoing.method().clone();
@@ -230,6 +269,9 @@ impl Client {
                 target,
                 forward_authorization,
             );
+            if let Some(challenge) = &mut challenge {
+                challenge.redirected(&mut outgoing, same_origin, forward_authorization);
+            }
             if let (Some(trace), Some(before)) = (&trace, before) {
                 trace_follow(trace, &before, &outgoing, &method, response.status());
             }
@@ -306,7 +348,12 @@ impl Client {
 
     /// Bruno's request interceptor log for one hop: the request line, its
     /// data, the proxy mode and the headers sent.
-    fn trace_request(&self, trace: &Trace, request: &reqwest::Request) {
+    fn trace_request(
+        &self,
+        trace: &Trace,
+        request: &reqwest::Request,
+        challenge: Option<&sign::Challenge>,
+    ) {
         use reqwest::cookie::CookieStore;
         let url = request.url().as_str();
         let now = std::time::SystemTime::now();
@@ -341,6 +388,14 @@ impl Client {
         // The client adds Accept and the session's cookies when the request
         // has none; Host and Content-Length come from the connection.
         let mut headers = trace::header_list(request.headers());
+        // An NTLM message is a credential: log its scheme only.
+        if let Some(challenge) = challenge {
+            for ((_, shown), (name, value)) in headers.iter_mut().zip(request.headers()) {
+                if name == AUTHORIZATION && challenge.redacts(value) {
+                    *shown = "NTLM <redacted>".into();
+                }
+            }
+        }
         if !request.headers().contains_key(ACCEPT) {
             headers.push(("accept".into(), "*/*".into()));
         }
@@ -368,6 +423,18 @@ impl Client {
                 body,
             });
         });
+    }
+}
+
+/// Read a challenge response to its end (up to 1 MiB) so its connection
+/// goes back to the pool for the retry.
+async fn drain(mut response: reqwest::Response) {
+    let mut read = 0;
+    while let Ok(Some(chunk)) = response.chunk().await {
+        read += chunk.len();
+        if read > 1024 * 1024 {
+            break;
+        }
     }
 }
 

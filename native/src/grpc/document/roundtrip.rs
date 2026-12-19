@@ -238,3 +238,21 @@ fn removing_last_hook_keeps_yaml_comments() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn wsse_auth_round_trips() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    for ext in ["bru", "yml"] {
+        let path = dir.path().join(format!("wsse.{ext}"));
+        let mut doc = Document::new();
+        doc.request.set_auth("wsse");
+        doc.request.set_auth_field("username", "bob".into());
+        doc.request.set_auth_field("password", "{{pw}}".into());
+        reopen(&mut doc, &path)?;
+        assert_eq!(doc.request.auth, "wsse");
+        assert_eq!(doc.request.auth_fields.len(), 2);
+        let text = std::fs::read_to_string(&path)?;
+        assert!(text.contains("wsse"), "{text}");
+    }
+    Ok(())
+}

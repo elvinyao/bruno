@@ -527,12 +527,43 @@ fn raw(mode: &str) -> bool {
     matches!(mode, "json" | "text" | "xml" | "sparql")
 }
 
+/// AWS Sig v4 fields, in Bruno's file order.
+pub const AWSV4_FIELDS: &[&str] = &[
+    "accessKeyId",
+    "secretAccessKey",
+    "sessionToken",
+    "service",
+    "region",
+    "profileName",
+];
+
+/// Akamai EdgeGrid fields, in Bruno's file order.
+pub const EDGEGRID_FIELDS: &[&str] = &[
+    "accessToken",
+    "clientToken",
+    "clientSecret",
+    "nonce",
+    "timestamp",
+    "baseURL",
+    "headersToSign",
+    "maxBodySize",
+];
+
+/// The fields Bruno stores for an authentication mode, in file order.
+pub fn auth_fields(mode: &str) -> &'static [&'static str] {
+    auth_keys(mode)
+}
+
 fn auth_keys(mode: &str) -> &'static [&'static str] {
     match mode {
         "oauth1" => OAUTH1_FIELDS,
         "bearer" => &["token"],
         "basic" => &["username", "password"],
         "apikey" => &["key", "value", "placement"],
+        "digest" | "wsse" => &["username", "password"],
+        "ntlm" => &["username", "password", "domain"],
+        "awsv4" => AWSV4_FIELDS,
+        "akamai-edgegrid" => EDGEGRID_FIELDS,
         "oauth2" => &[
             "grant_type",
             "authorization_url",
@@ -621,6 +652,20 @@ fn validate(old: &Request, new: &Request) -> Result<()> {
                 {
                     return Err(Invalid("Use a variable such as {{process.env.SECRET}} to save an OAuth 2 secret or password"));
                 }
+            }
+        }
+        // Check the body limit only when it changes, so a value a file
+        // already holds never blocks an edit of another field.
+        let max_body = |request: &Request| {
+            (request.auth_type == "akamai-edgegrid")
+                .then(|| request.auth.iter().find(|f| f.name == "maxBodySize"))
+                .flatten()
+                .map(|f| f.value.clone())
+        };
+        if let Some(value) = max_body(new).filter(|value| Some(value) != max_body(old).as_ref()) {
+            if !value.is_empty() && value.parse::<u64>().map(|n| n.to_string()) != Ok(value.clone())
+            {
+                return Err(Invalid("Max Body Size must be a number of bytes"));
             }
         }
         let keys = auth_keys(&new.auth_type);

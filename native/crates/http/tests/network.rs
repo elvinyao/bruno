@@ -591,3 +591,78 @@ async fn pac_failover_only_retries_connection_failures() {
         .unwrap();
     server.await.unwrap();
 }
+
+/// B8 (RQ-094): the NTLM handshake to an mTLS destination through an
+/// HTTPS proxy runs on one nested connection, like any request there.
+#[tokio::test]
+async fn ntlm_handshake_through_https_proxy_with_client_identity() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let files = tempfile::tempdir().unwrap();
+    let pki = Pki::new();
+    let ca = files.path().join("trusted.pem");
+    let pfx = files.path().join("identity.p12");
+    fs::write(&ca, pki.root.pem()).unwrap();
+    fs::write(&pfx, pki.pfx()).unwrap();
+    let proxy = listener().await;
+    let target = "127.0.0.1:8544";
+    let client = Client::with_network(Network {
+        proxy: Proxy::manual(
+            "https",
+            "127.0.0.1",
+            Some(proxy.local_addr().unwrap().port()),
+            None,
+            "",
+        )
+        .unwrap(),
+        ca_bundle: Some(ca),
+        certificates: vec![ClientCertificate::new(
+            target,
+            IdentityFiles::Pkcs12(pfx),
+            "temporary".into(),
+        )
+        .unwrap()],
+        ..Default::default()
+    })
+    .unwrap();
+    let mut type2 = b"NTLMSSP\0\x02\0\0\0\0\0\0\0\x30\0\0\0".to_vec();
+    type2.extend_from_slice(&0x0008_0001u32.to_le_bytes());
+    type2.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+    type2.extend_from_slice(&[0; 16]);
+    let type2 = STANDARD.encode(type2);
+    let server = tokio::spawn(async move {
+        let (tcp, _) = proxy.accept().await.unwrap();
+        let mut outer = pki.acceptor(false).accept(tcp).await.unwrap();
+        assert!(headers(&mut outer)
+            .await
+            .starts_with(&format!("connect {target} ")));
+        outer.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await.unwrap();
+        let mut origin = pki.acceptor(true).accept(outer).await.unwrap();
+        assert_eq!(
+            &origin.get_ref().1.peer_certificates().unwrap()[0],
+            pki.client.der()
+        );
+        let mut messages = Vec::new();
+        for reply in [
+            "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: NTLM\r\nContent-Length: 0\r\n\r\n".to_owned(),
+            format!("HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: NTLM {type2}\r\nContent-Length: 0\r\n\r\n"),
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".to_owned(),
+        ] {
+            let message = headers(&mut origin).await;
+            messages.push(message.contains("\r\nauthorization: ntlm "));
+            origin.write_all(reply.as_bytes()).await.unwrap();
+            origin.flush().await.unwrap();
+        }
+        messages
+    });
+    let mut req = request(format!("https://{target}/secure"));
+    req.auth = bruno_http::Auth::Ntlm {
+        username: "bob".into(),
+        password: "pw".into(),
+        domain: "CORP".into(),
+    };
+    let response = client.execute(req).await.unwrap();
+    assert_eq!(response.status, 200);
+    assert_eq!(response.body, b"ok");
+    let messages = server.await.unwrap();
+    assert_eq!(messages, [false, true, true]);
+}

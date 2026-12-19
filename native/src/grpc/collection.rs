@@ -167,7 +167,8 @@ pub(super) fn authorize(
             ("authorization".into(),format!("Basic {encoded}"))
         }
         Auth::ApiKey {name,value,location:ApiKeyLocation::Header} => (resolve(&name),resolve(&value)),
-        _ => anyhow::bail!("gRPC supports Basic, Bearer and header API keys. Use metadata for other authorization."),
+        Auth::Wsse {username,password} => ("x-wsse".into(),bruno_http::wsse_header(&resolve(&username),&resolve(&password))),
+        _ => anyhow::bail!("gRPC supports Basic, Bearer, WSSE and header API keys. Use metadata for other authorization."),
     };
     merge(
         metadata,
@@ -271,4 +272,34 @@ async fn resolves_saved_and_inherited_authorization_for_grpc() -> Result<()> {
         assert_eq!(req.metadata[0].value, expected.replace("example","after-hook"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod b8_wsse {
+    use super::*;
+
+    #[test]
+    fn wsse_becomes_metadata() {
+        let mut metadata = vec![Row {
+            name: "X-WSSE".into(),
+            value: "old".into(),
+            ..Default::default()
+        }];
+        let vars = BTreeMap::from([("u".to_owned(), "bob".to_owned())]);
+        let auth = bruno_http::Auth::Wsse {
+            username: "{{u}}".into(),
+            password: "p".into(),
+        };
+        authorize(&mut metadata, auth, &vars).unwrap();
+        assert_eq!(metadata.len(), 1);
+        assert_eq!(metadata[0].name, "x-wsse");
+        assert!(metadata[0]
+            .value
+            .starts_with("UsernameToken Username=\"bob\", PasswordDigest=\""));
+        let digest = bruno_http::Auth::Digest {
+            username: "u".into(),
+            password: "p".into(),
+        };
+        assert!(authorize(&mut metadata, digest, &vars).is_err());
+    }
 }

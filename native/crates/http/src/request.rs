@@ -1,4 +1,5 @@
 use crate::interpolate::{interpolate, interpolate_json, interpolate_url};
+use crate::sign::{Challenge, Signer};
 use crate::{upload, CancellationToken, Error, UploadPart};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, AUTHORIZATION, CONTENT_TYPE};
 use reqwest::{Method, Url};
@@ -23,6 +24,13 @@ pub enum BodyKind {
     },
 }
 
+/// What a request's auth does on the wire after it is built.
+#[derive(Default)]
+pub(crate) struct Hooks {
+    pub signer: Option<Signer>,
+    pub challenge: Option<Challenge>,
+}
+
 #[derive(Clone, Copy)]
 pub enum ApiKeyLocation {
     Header,
@@ -44,6 +52,24 @@ pub enum Auth {
         value: String,
         location: ApiKeyLocation,
     },
+    /// Answers a `WWW-Authenticate: Digest` challenge once.
+    Digest {
+        username: String,
+        password: String,
+    },
+    /// NTLM handshake over one kept-alive HTTP/1.1 connection.
+    Ntlm {
+        username: String,
+        password: String,
+        domain: String,
+    },
+    /// An `X-WSSE` UsernameToken header.
+    Wsse {
+        username: String,
+        password: String,
+    },
+    AwsV4(crate::AwsV4),
+    EdgeGrid(crate::EdgeGrid),
 }
 
 /// A single execution. Clones share the cancellation token. Use a fresh token
@@ -122,10 +148,46 @@ pub(crate) fn validate_url(url: &Url) -> Result<(), Error> {
 }
 
 impl Request {
-    pub(crate) fn into_oauth1(self) -> Option<crate::OAuth1> {
+    /// The per-hop signer and challenge answer of this request's auth.
+    pub(crate) async fn hooks(self) -> Hooks {
+        let vars = &self.vars;
+        let r = |s: &String| interpolate(s, vars);
         match self.auth {
-            Auth::OAuth1(config) => Some(config.resolve(&self.vars)),
-            _ => None,
+            Auth::OAuth1(config) => Hooks {
+                signer: Some(Signer::OAuth1(config.resolve(vars))),
+                challenge: None,
+            },
+            Auth::AwsV4(config) => {
+                let mut config = config.resolve(vars);
+                if !config.profile_name.trim().is_empty() {
+                    // Reads the shared AWS files off the runtime's workers.
+                    let fallback = config.clone();
+                    config = tokio::task::spawn_blocking(move || config.with_profile())
+                        .await
+                        .unwrap_or(fallback);
+                }
+                Hooks {
+                    signer: config.usable().then_some(Signer::AwsV4(config)),
+                    challenge: None,
+                }
+            }
+            Auth::EdgeGrid(config) => Hooks {
+                signer: Some(Signer::EdgeGrid(config.resolve(vars))),
+                challenge: None,
+            },
+            Auth::Digest { username, password } => Hooks {
+                signer: None,
+                challenge: Challenge::digest(r(&username), r(&password)),
+            },
+            Auth::Ntlm {
+                username,
+                password,
+                domain,
+            } => Hooks {
+                signer: None,
+                challenge: Some(Challenge::ntlm(r(&username), r(&password), r(&domain))),
+            },
+            _ => Hooks::default(),
         }
     }
 
@@ -194,6 +256,29 @@ impl Request {
                     scan(value);
                 }
             }
+            Auth::Digest { username, password } | Auth::Wsse { username, password } => {
+                scan(username);
+                scan(password);
+            }
+            Auth::Ntlm {
+                username,
+                password,
+                domain,
+            } => {
+                scan(username);
+                scan(password);
+                scan(domain);
+            }
+            Auth::AwsV4(config) => {
+                for value in config.values() {
+                    scan(value);
+                }
+            }
+            Auth::EdgeGrid(config) => {
+                for value in config.values() {
+                    scan(value);
+                }
+            }
             Auth::None => {}
         }
         names
@@ -228,14 +313,14 @@ impl Request {
             _ => return Err(Error::InvalidUrl),
         };
         url.set_scheme(scheme).map_err(|_| Error::InvalidUrl)?;
-        let (mut request, signer) = self.build_at(client.inner(), url).await?;
+        let (mut request, hooks) = self.build_at(client.inner(), url).await?;
         if !request.headers().contains_key("cookie") {
             if let Some(cookie) = client.jar.cookies(request.url()) {
                 request.headers_mut().insert("cookie", cookie);
             }
         }
-        match signer {
-            Some(oauth) => oauth.signed_copy(&mut request).await,
+        match hooks.signer {
+            Some(signer) => signer.signed_copy(&mut request).await,
             None => Ok(request),
         }
     }
@@ -243,7 +328,7 @@ impl Request {
     pub(crate) async fn build(
         self,
         client: &reqwest::Client,
-    ) -> Result<(reqwest::Request, Option<crate::OAuth1>), Error> {
+    ) -> Result<(reqwest::Request, Hooks), Error> {
         let url = self.resolved_url()?;
         self.build_at(client, url).await
     }
@@ -252,7 +337,7 @@ impl Request {
         mut self,
         client: &reqwest::Client,
         mut url: Url,
-    ) -> Result<(reqwest::Request, Option<crate::OAuth1>), Error> {
+    ) -> Result<(reqwest::Request, Hooks), Error> {
         let method = Method::from_bytes(self.method.trim().to_ascii_uppercase().as_bytes())
             .map_err(|_| Error::InvalidMethod)?;
         let is_get = method == Method::GET;
@@ -306,6 +391,10 @@ impl Request {
         match &self.auth {
             Auth::None
             | Auth::OAuth1(_)
+            | Auth::Digest { .. }
+            | Auth::Ntlm { .. }
+            | Auth::AwsV4(_)
+            | Auth::EdgeGrid(_)
             | Auth::ApiKey {
                 location: ApiKeyLocation::Query,
                 ..
@@ -328,6 +417,14 @@ impl Request {
                 headers
                     .try_insert(header_name(&self.resolve(name))?, value)
                     .map_err(|_| Error::InvalidHeader)?;
+            }
+            Auth::Wsse { username, password } => {
+                let value =
+                    crate::sign::wsse_header(&self.resolve(username), &self.resolve(password));
+                // Node writes a Latin-1 user name as its own bytes.
+                let mut value = crate::sign::latin1_header(&value)?;
+                value.set_sensitive(true);
+                headers.insert("x-wsse", value);
             }
         }
 
@@ -390,7 +487,8 @@ impl Request {
             }
             BodyKind::Text => {}
         }
-        Ok((builder.build()?, self.into_oauth1()))
+        let request = builder.build()?;
+        Ok((request, self.hooks().await))
     }
 }
 

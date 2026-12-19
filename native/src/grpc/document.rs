@@ -59,6 +59,7 @@ pub(super) fn auth_keys(mode: &str) -> &'static [&'static str] {
         "basic" => &["username", "password"],
         "bearer" => &["token"],
         "apikey" | "apiKey" => &["key", "value", "placement"],
+        "wsse" => &["username", "password"],
         _ => &[],
     }
 }

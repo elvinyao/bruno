@@ -453,7 +453,7 @@ impl App {
                 ui.add_space(10.);
                 let supported = matches!(
                     doc.scope().auth_type.as_str(),
-                    "none" | "inherit" | "basic" | "bearer" | "apikey" | "oauth1" | "oauth2"
+                    "none" | "inherit" | "basic" | "bearer" | "apikey" | "oauth1" | "oauth2" | "digest" | "ntlm" | "wsse" | "awsv4" | "akamai-edgegrid"
                 );
                 if !supported {
                     ui.label(format!(

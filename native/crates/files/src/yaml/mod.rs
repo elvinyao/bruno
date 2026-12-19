@@ -177,6 +177,13 @@ fn auth(v: &Value, default: &str) -> Result<(String, Vec<Field>)> {
                 });
             }
         }
+        if mode == "akamai-edgegrid" && !fields.iter().any(|f| f.name == "maxBodySize") {
+            // bruno-filestore leaves an empty body limit out.
+            fields.push(Field {
+                name: "maxBodySize".into(),
+                ..Field::default()
+            });
+        }
     }
     Ok((mode, fields))
 }
@@ -627,8 +634,19 @@ fn set_auth(http: &mut Value, old: &Request, new: &Request) -> Result<()> {
     }
     for f in &new.auth {
         if !old.auth.contains(f) || old.auth_type != new.auth_type {
+            if f.name == "maxBodySize" && f.value.is_empty() {
+                // bruno-filestore leaves an empty (null) body limit out.
+                map.remove("maxBodySize");
+                continue;
+            }
             let value = if new.auth_type == "oauth1" {
                 oauth1::yaml_value(f, map.get(f.name.as_str()))?
+            } else if f.name == "maxBodySize" {
+                // Bruno keeps the EdgeGrid body limit as a number.
+                f.value
+                    .parse::<u64>()
+                    .map(Value::from)
+                    .map_err(|_| Invalid("Max Body Size must be a number of bytes"))?
             } else {
                 f.value.clone().into()
             };

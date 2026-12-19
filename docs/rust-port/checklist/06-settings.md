@@ -68,26 +68,26 @@ Rust 侧对应：集合设置页 = `app/collection.rs` + `app/collection/setting
 | ST-061 | Vars / "Save" | CollectionSettings/Vars | 保存 | 已有 | |
 | ST-062 | Auth / 说明 "Configures authentication for the entire collection…Inherit…Auth tab." | CollectionSettings/Auth | 说明 | 已有 | B5：JS 说明文字 |
 | ST-063 | Auth / 模式下拉（MenuDropdown + 选中勾） | CollectionSettings/Auth/AuthMode | 切换 auth mode | 已有 | B5：自定义下拉 + 选中勾，人类可读名称 |
-| ST-064 | Auth / 选项 "AWS Sig v4" | AuthMode | 切换 | 缺失 | B5：留 B8，下拉已列出（不可选） |
+| ST-064 | Auth / 选项 "AWS Sig v4" | AuthMode | 切换 | 已有 | B8：可选，表单与引擎同 RQ-096 |
 | ST-065 | Auth / 选项 "Basic Auth" | AuthMode | 切换 | 已有 | |
-| ST-066 | Auth / 选项 "WSSE Auth" | AuthMode | 切换 | 缺失 | B5：留 B8，下拉已列出 |
+| ST-066 | Auth / 选项 "WSSE Auth" | AuthMode | 切换 | 已有 | B8：可选，同 RQ-095 |
 | ST-067 | Auth / 选项 "Bearer Token" | AuthMode | 切换 | 已有 | |
-| ST-068 | Auth / 选项 "Digest Auth" | AuthMode | 切换 | 缺失 | B5：留 B8，下拉已列出 |
-| ST-069 | Auth / 选项 "NTLM Auth" | AuthMode | 切换 | 缺失 | B5：留 B8，下拉已列出 |
+| ST-068 | Auth / 选项 "Digest Auth" | AuthMode | 切换 | 已有 | B8：可选，同 RQ-093 |
+| ST-069 | Auth / 选项 "NTLM Auth" | AuthMode | 切换 | 已有 | B8：可选，同 RQ-094 |
 | ST-070 | Auth / 选项 "OAuth 1.0" | AuthMode | 切换 | 已有 | |
 | ST-071 | Auth / 选项 "OAuth 2.0" | AuthMode | 切换 | 已有 | |
 | ST-072 | Auth / 选项 "API Key" | AuthMode | 切换 | 已有 | |
-| ST-073 | Auth / 选项 "Akamai EdgeGrid" + "Beta" 徽章 | AuthMode | 切换 | 缺失 | B5：留 B8，下拉已列出 |
+| ST-073 | Auth / 选项 "Akamai EdgeGrid" + "Beta" 徽章 | AuthMode | 切换 | 已有 | B8：可选，菜单项后带 "Beta" 徽章 |
 | ST-074 | Auth / 选项 "No Auth" | AuthMode | 切换 | 已有 | |
-| ST-075 | Auth/AWS / 字段 Access Key ID, Secret Access Key, Session Token, Service, Region, Profile Name | Auth/AwsV4Auth | 变量编辑器，密钥字段可遮罩 | 缺失 | B5：留 B8 |
+| ST-075 | Auth/AWS / 字段 Access Key ID, Secret Access Key, Session Token, Service, Region, Profile Name | Auth/AwsV4Auth | 变量编辑器，密钥字段可遮罩 | 已有 | B8：Access Key ID / Secret Access Key / Session Token / Service / Region / Profile Name，密钥遮罩+眼睛，其余为变量编辑器；引擎见 RQ-096 |
 | ST-076 | Auth/Basic / 字段 Username, Password（遮罩+显示切换） | Auth/BasicAuth | 编辑凭据 | 已有 | B5：Username/Password 标签 + 遮罩切换 |
 | ST-077 | Auth/Bearer / 字段 Token | Auth/BearerAuth | 编辑 token | 已有 | B5：Token 字段 |
-| ST-078 | Auth/Digest / Username, Password | Auth/DigestAuth | 编辑 | 缺失 | B5：留 B8 |
-| ST-079 | Auth/NTLM / Username, Password, Domain | Auth/NTLMAuth | 编辑 | 缺失 | B5：留 B8 |
-| ST-080 | Auth/WSSE / Username, Password | Auth/WsseAuth | 编辑 | 缺失 | B5：留 B8 |
+| ST-078 | Auth/Digest / Username, Password | Auth/DigestAuth | 编辑 | 已有 | B8：同 RQ-093 |
+| ST-079 | Auth/NTLM / Username, Password, Domain | Auth/NTLMAuth | 编辑 | 已有 | B8：同 RQ-094 表单；握手限制见 RQ-094 |
+| ST-080 | Auth/WSSE / Username, Password | Auth/WsseAuth | 编辑 | 已有 | B8：同 RQ-095 |
 | ST-081 | Auth/API Key / Key, Value | Auth/ApiKeyAuth | 编辑 | 已有 | B5：Key/Value 字段 |
 | ST-082 | Auth/API Key / "Add To" 下拉 Header / Query Params | Auth/ApiKeyAuth | 设置放置位置 | 已有 | B5：Add To 下拉 Header / Query Params |
-| ST-083 | Auth/EdgeGrid / Access Token, Client Token, Client Secret, Base URL + "Advanced Settings"（Nonce, Timestamp, Headers to Sign, Max Body Size，带 tooltip） | Auth/EdgeGridAuth | 编辑 | 缺失 | B5：留 B8 |
+| ST-083 | Auth/EdgeGrid / Access Token, Client Token, Client Secret, Base URL + "Advanced Settings"（Nonce, Timestamp, Headers to Sign, Max Body Size，带 tooltip） | Auth/EdgeGridAuth | 编辑 | 已有 | B8：同 RQ-097，含 Advanced Settings 与 tooltip |
 | ST-084 | Auth/OAuth2 / Grant Type "Password Credentials" | RequestPane/Auth/OAuth2/GrantTypeSelector | 选择授权类型 | 已有 | oauth2/ui.rs |
 | ST-085 | Auth/OAuth2 / Grant Type "Authorization Code" | GrantTypeSelector | 同上 | 已有 | oauth2/ui.rs |
 | ST-086 | Auth/OAuth2 / Grant Type "Implicit" | GrantTypeSelector | 同上 | 缺失 | B5：需 fragment 回调捕获，留 B8 |

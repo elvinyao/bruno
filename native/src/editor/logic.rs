@@ -423,22 +423,139 @@ pub fn variable_error(field: &Field, cell: Cell) -> Option<&'static str> {
     )
 }
 
-/// Bruno's authentication modes in its menu order, with whether Bruno
-/// Native can edit and send each yet.
+/// Bruno's authentication modes in the request and folder menu order,
+/// with whether Bruno Native can edit and send each.
 pub const AUTH_MODES: [(&str, &str, bool); 12] = [
-    ("awsv4", "AWS Sig v4", false),
+    ("awsv4", "AWS Sig v4", true),
     ("basic", "Basic Auth", true),
-    ("wsse", "WSSE Auth", false),
     ("bearer", "Bearer Token", true),
-    ("digest", "Digest Auth", false),
-    ("ntlm", "NTLM Auth", false),
+    ("digest", "Digest Auth", true),
+    ("ntlm", "NTLM Auth", true),
     ("oauth1", "OAuth 1.0", true),
     ("oauth2", "OAuth 2.0", true),
+    ("wsse", "WSSE Auth", true),
     ("apikey", "API Key", true),
-    ("akamai-edgegrid", "Akamai EdgeGrid", false),
+    ("akamai-edgegrid", "Akamai EdgeGrid", true),
     ("inherit", "Inherit", true),
     ("none", "No Auth", true),
 ];
+
+/// The collection settings menu, which lists WSSE third and has no
+/// Inherit.
+pub const COLLECTION_AUTH_MODES: [&str; 11] = [
+    "awsv4",
+    "basic",
+    "wsse",
+    "bearer",
+    "digest",
+    "ntlm",
+    "oauth1",
+    "oauth2",
+    "apikey",
+    "akamai-edgegrid",
+    "none",
+];
+
+/// Modes whose menu entry carries Bruno's "Beta" badge.
+pub fn auth_mode_beta(mode: &str) -> bool {
+    mode == "akamai-edgegrid"
+}
+
+/// One field of the Digest, NTLM, WSSE, AWS Sig v4 and EdgeGrid forms, in
+/// Bruno's form order: name, label, whether it is masked, its InfoTip and
+/// whether it sits under "Advanced Settings".
+pub struct AuthField {
+    pub name: &'static str,
+    pub label: &'static str,
+    pub secret: bool,
+    pub tip: Option<&'static str>,
+    pub advanced: bool,
+}
+
+const fn plain(name: &'static str, label: &'static str) -> AuthField {
+    AuthField {
+        name,
+        label,
+        secret: false,
+        tip: None,
+        advanced: false,
+    }
+}
+
+const fn secret(name: &'static str, label: &'static str) -> AuthField {
+    AuthField {
+        name,
+        label,
+        secret: true,
+        tip: None,
+        advanced: false,
+    }
+}
+
+const fn advanced(name: &'static str, label: &'static str, tip: &'static str) -> AuthField {
+    AuthField {
+        name,
+        label,
+        secret: false,
+        tip: Some(tip),
+        advanced: true,
+    }
+}
+
+const USER_PASSWORD: &[AuthField] = &[
+    plain("username", "Username"),
+    secret("password", "Password"),
+];
+const NTLM: &[AuthField] = &[
+    plain("username", "Username"),
+    secret("password", "Password"),
+    plain("domain", "Domain"),
+];
+const AWSV4: &[AuthField] = &[
+    plain("accessKeyId", "Access Key ID"),
+    secret("secretAccessKey", "Secret Access Key"),
+    secret("sessionToken", "Session Token"),
+    plain("service", "Service"),
+    plain("region", "Region"),
+    plain("profileName", "Profile Name"),
+];
+const EDGEGRID: &[AuthField] = &[
+    secret("accessToken", "Access Token"),
+    secret("clientToken", "Client Token"),
+    secret("clientSecret", "Client Secret"),
+    advanced("baseURL", "Base URL", "Defaults to the request URL if not specified."),
+    advanced(
+        "nonce",
+        "Nonce",
+        "A unique nonce is required per request. Defaults to an auto-generated UUID v4 if not provided.",
+    ),
+    advanced(
+        "timestamp",
+        "Timestamp",
+        "UTC timestamp of when the request is signed (yyyyMMddTHH:mm:ss+0000). Defaults to current time if not provided.",
+    ),
+    advanced(
+        "headersToSign",
+        "Headers to Sign",
+        "Comma-separated list of headers to include in the signature.",
+    ),
+    advanced(
+        "maxBodySize",
+        "Max Body Size",
+        "Maximum message body size to include in the signature, in bytes. Defaults to 131072.",
+    ),
+];
+
+/// The form of a Digest, NTLM, WSSE, AWS Sig v4 or EdgeGrid mode.
+pub fn signed_auth_form(mode: &str) -> Option<&'static [AuthField]> {
+    match mode {
+        "digest" | "wsse" => Some(USER_PASSWORD),
+        "ntlm" => Some(NTLM),
+        "awsv4" => Some(AWSV4),
+        "akamai-edgegrid" => Some(EDGEGRID),
+        _ => None,
+    }
+}
 
 /// The menu label of an authentication mode id.
 pub fn auth_mode_label(mode: &str) -> &str {
@@ -492,6 +609,21 @@ mod row_checks {
         assert_eq!(auth_mode_label("none"), "No Auth");
         assert_eq!(auth_mode_label("custom"), "custom");
         assert_eq!(auth_field_label("placement"), "Add To");
-        assert!(AUTH_MODES.iter().filter(|m| !m.2).count() == 5);
+        assert!(AUTH_MODES.iter().all(|m| m.2));
+        assert_eq!(auth_mode_label("akamai-edgegrid"), "Akamai EdgeGrid");
+        assert!(auth_mode_beta("akamai-edgegrid") && !auth_mode_beta("ntlm"));
+        // Every form field is one Bruno stores for the mode, and back.
+        for mode in ["digest", "ntlm", "wsse", "awsv4", "akamai-edgegrid"] {
+            let form = signed_auth_form(mode).unwrap();
+            let stored = bruno_files::auth_fields(mode);
+            assert_eq!(form.len(), stored.len(), "{mode}");
+            assert!(form.iter().all(|f| stored.contains(&f.name)), "{mode}");
+        }
+        assert!(signed_auth_form("basic").is_none());
+        assert_eq!(
+            COLLECTION_AUTH_MODES.len() + 1,
+            AUTH_MODES.len(),
+            "the collection menu has every mode but Inherit"
+        );
     }
 }

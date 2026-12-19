@@ -136,7 +136,7 @@ JS 来源路径均相对 `packages/bruno-app/src/components/`（Docs Explorer �
 | PR-128 | gRPC Auth › `Bearer Token` | GrpcAuthMode | — | 已有 | `Bearer` |
 | PR-129 | gRPC Auth › `API Key` | GrpcAuthMode | — | 部分 | `API key (header)`，仅 header 放置，非 header 时提示 `gRPC supports header placement only.` + `Use header` |
 | PR-130 | gRPC Auth › `OAuth 2.0` | GrpcAuthMode | — | 缺失 | — |
-| PR-131 | gRPC Auth › `WSSE Auth` | GrpcAuthMode | — | 缺失 | — |
+| PR-131 | gRPC Auth › `WSSE Auth` | GrpcAuthMode | — | 已有 | B8：grpc/editor.rs `WSSE Auth`（Username / Password），以 `x-wsse` 元数据发送，.bru/.yml 往返 |
 | PR-132 | gRPC Auth › `Inherit`（显示继承来源） | GrpcAuth | 显示有效认证来源 | 部分 | 说明 `Use the nearest folder or collection authorization.`，不显示来源名 |
 | PR-133 | gRPC Auth › `No Auth` | GrpcAuthMode | — | 已有 | `None`；native 另有 `Inline metadata` 模式 |
 | PR-134 | gRPC Script › 子页签 `Before Call Start` / `Before Message Send` / `After Message Receive` / `After Call End`（有代码圆点/错误红点） | RequestPane/GrpcScript | 切换 4 个钩子编辑器，默认打开有代码者 | 部分 | grpc/editor.rs scripts 下拉 `Before call`/`Before message send`/`After message receive`/`After call`/`Tests`（有代码加 `•`）+ `Remove`；native 多 `Tests` 阶段 |

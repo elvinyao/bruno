@@ -89,7 +89,17 @@ impl Editor {
                 let req = doc.request_mut();
                 if !matches!(
                     req.auth_type.as_str(),
-                    "none" | "basic" | "bearer" | "apikey" | "oauth1" | "oauth2"
+                    "none"
+                        | "basic"
+                        | "bearer"
+                        | "apikey"
+                        | "oauth1"
+                        | "oauth2"
+                        | "digest"
+                        | "ntlm"
+                        | "wsse"
+                        | "awsv4"
+                        | "akamai-edgegrid"
                 ) {
                     ui.label(format!(
                         "Unsupported authentication mode: {}",

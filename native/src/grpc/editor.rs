@@ -43,13 +43,14 @@ impl Workspace {
 }
 
 fn auth(ui: &mut Ui, request: &mut Request) {
-    const MODES: [(&str, &str); 6] = [
+    const MODES: [(&str, &str); 7] = [
         ("none", "None"),
         ("inline", "Inline metadata"),
         ("inherit", "Inherit"),
         ("basic", "Basic"),
         ("bearer", "Bearer"),
         ("apikey", "API key (header)"),
+        ("wsse", "WSSE Auth"),
     ];
     let current = match request.auth.as_str() {
         "" => "none",
