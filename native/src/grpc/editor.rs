@@ -2,7 +2,7 @@ use super::{
     document::{auth_keys, Request, PHASES},
     edit_messages, edit_metadata, theme, Workspace,
 };
-use eframe::egui::{ComboBox, ScrollArea, TextEdit, Ui};
+use eframe::egui::{ComboBox, ScrollArea, Ui};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Tab {
@@ -122,11 +122,14 @@ fn auth(ui: &mut Ui, request: &mut Request) {
                         width,
                     )
                 } else {
-                    let input = TextEdit::singleline(&mut value)
-                        .id_salt(("grpc-auth", name))
-                        .hint_text("{{variable}}")
-                        .desired_width(f32::INFINITY);
-                    ui.add(input)
+                    let width = ui.available_width();
+                    crate::codeedit::var_field(
+                        ui,
+                        crate::codeedit::VarText::new(&mut value)
+                            .id(ui.id().with(("grpc-auth", name)))
+                            .hint("{{variable}}"),
+                        width,
+                    )
                 };
                 if response.changed() {
                     request.set_auth_field(name, value);
@@ -157,17 +160,14 @@ fn scripts(ui: &mut Ui, request: &mut Request, index: &mut usize) {
     let phase = PHASES[*index].0;
     let mut draft = String::new();
     let source = request.scripts.get_mut(phase).unwrap_or(&mut draft);
+    let script = crate::codeedit::Script::grpc(phase)
+        .unwrap_or(crate::codeedit::Script::GrpcBeforeCallStart);
     ScrollArea::vertical()
         .id_salt(("grpc-script", phase))
         .show(ui, |ui| {
-            ui.add_sized(
-                ui.available_size(),
-                TextEdit::multiline(source)
-                    .id_salt(("grpc-code", phase))
-                    .code_editor()
-                    .desired_rows(12)
-                    .hint_text("Write a JavaScript hook here…"),
-            );
+            ui.push_id(("grpc-code", phase), |ui| {
+                crate::codeedit::script(ui, source, "Write a JavaScript hook here…", script);
+            });
         });
     if !draft.is_empty() {
         request.scripts.insert(phase.into(), draft);

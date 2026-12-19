@@ -21,6 +21,8 @@ pub enum Mode {
     JavaScript,
     /// A request URL: `:pathParams` are marked too.
     Url,
+    /// A GraphQL query: not coloured, but folded and commented with `#`.
+    GraphQl,
 }
 
 /// Above this many bytes only variables and search matches are coloured,
@@ -50,6 +52,9 @@ pub struct Marks<'a> {
     pub known: Option<&'a Known>,
     pub search: &'a [Range<usize>],
     pub current: Option<usize>,
+    /// Folded text: laid out without height or colour. Ranges that do
+    /// not fit the text laid out are left out.
+    pub hidden: &'a [Range<usize>],
 }
 
 fn push(job: &mut LayoutJob, range: Range<usize>, format: TextFormat) {
@@ -74,7 +79,7 @@ fn lang(mode: Mode) -> Option<Lang> {
         Mode::Json => Some(Lang::Json),
         Mode::Xml => Some(Lang::Xml),
         Mode::JavaScript => Some(Lang::JavaScript),
-        Mode::Plain | Mode::Url => None,
+        Mode::Plain | Mode::Url | Mode::GraphQl => None,
     }
 }
 
@@ -222,7 +227,72 @@ pub fn job(text: &str, mode: Mode, marks: &Marks<'_>, font: FontId, wrap: f32) -
             format: format(INK, Color32::TRANSPARENT),
         });
     }
+    if !marks.hidden.is_empty() {
+        // Ranges found for other text (the text before this frame's
+        // keystroke) may cut a character in two or run past the end:
+        // only sorted ranges that fit this text are hidden.
+        let mut fit: Vec<Range<usize>> = Vec::with_capacity(marks.hidden.len());
+        for r in marks.hidden {
+            if r.start < r.end
+                && r.end <= text.len()
+                && text.is_char_boundary(r.start)
+                && text.is_char_boundary(r.end)
+                && fit.last().is_none_or(|last| last.end <= r.start)
+            {
+                fit.push(r.clone());
+            }
+        }
+        if !fit.is_empty() {
+            hide(&mut job, &fit, &font);
+        }
+    }
     job
+}
+
+/// Lay the hidden ranges out with no height, width to speak of or colour,
+/// so a folded block's lines take no room.
+fn hide(job: &mut LayoutJob, hidden: &[Range<usize>], font: &FontId) {
+    let format = TextFormat {
+        font_id: FontId::new(1., font.family.clone()),
+        line_height: Some(0.),
+        color: Color32::TRANSPARENT,
+        ..Default::default()
+    };
+    let mut sections = Vec::with_capacity(job.sections.len() + hidden.len() * 2);
+    let mut h = 0;
+    for section in std::mem::take(&mut job.sections) {
+        let mut at = section.byte_range.start;
+        let end = section.byte_range.end;
+        while at < end {
+            while hidden.get(h).is_some_and(|r| r.end <= at) {
+                h += 1;
+            }
+            match hidden.get(h) {
+                Some(r) if r.start <= at => {
+                    let to = r.end.min(end);
+                    sections.push(LayoutSection {
+                        leading_space: 0.,
+                        byte_range: at..to,
+                        format: format.clone(),
+                    });
+                    at = to;
+                }
+                next => {
+                    let to = next.map_or(end, |r| r.start.min(end));
+                    sections.push(LayoutSection {
+                        leading_space: section.leading_space,
+                        byte_range: at..to,
+                        format: section.format.clone(),
+                    });
+                    at = to;
+                }
+            }
+        }
+        if section.byte_range.is_empty() {
+            sections.push(section);
+        }
+    }
+    job.sections = sections;
 }
 
 #[derive(Clone)]
@@ -247,6 +317,7 @@ pub fn galley(
     marks.known.map(Known::stamp).hash(&mut hasher);
     marks.search.hash(&mut hasher);
     marks.current.hash(&mut hasher);
+    marks.hidden.hash(&mut hasher);
     wrap.to_bits().hash(&mut hasher);
     font.size.to_bits().hash(&mut hasher);
     ui.visuals().dark_mode.hash(&mut hasher);

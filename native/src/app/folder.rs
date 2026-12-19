@@ -410,12 +410,12 @@ impl App {
                     ScrollArea::vertical()
                         .max_height((ui.available_height() - footer).max(160.))
                         .show(ui, |ui| {
-                            let text = if page.post {
-                                &mut scope.post_script
+                            let (text, script) = if page.post {
+                                (&mut scope.post_script, crate::codeedit::Script::PostResponse)
                             } else {
-                                &mut scope.pre_script
+                                (&mut scope.pre_script, crate::codeedit::Script::PreRequest)
                             };
-                            editor::code(ui, text, "", crate::codeedit::Mode::JavaScript);
+                            crate::codeedit::script(ui, text, "", script);
                         });
                 });
             }
@@ -427,7 +427,7 @@ impl App {
                 ScrollArea::vertical()
                     .max_height((ui.available_height() - footer).max(160.))
                     .show(ui, |ui| {
-                        editor::code(ui, &mut doc.scope_mut().tests, "", crate::codeedit::Mode::JavaScript);
+                        crate::codeedit::script(ui, &mut doc.scope_mut().tests, "", crate::codeedit::Script::Tests);
                     });
             }
             FolderTab::Vars => {

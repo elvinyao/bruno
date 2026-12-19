@@ -121,6 +121,11 @@ fn regular_file(path: &Path) -> Result<fs::Metadata> {
 }
 
 impl Document {
+    /// The request's own variables, for the editors' variable colours.
+    pub(crate) fn variables(&self) -> Vec<Field> {
+        self.request.vars.clone()
+    }
+
     pub fn open(path: &Path) -> Result<Self> {
         regular_file(path)?;
         let source = fs::read_to_string(path)?;

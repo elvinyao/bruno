@@ -155,6 +155,9 @@ pub struct Workspace {
     /// The collection's proto files (stored path, name, exists), read from
     /// bruno.json once each time the Collection menu opens.
     collection_protos: Option<Vec<(String, String, bool)>>,
+    /// Enter was pressed in the URL field this frame: run, as Bruno's
+    /// single-line editor does.
+    url_enter: bool,
 }
 
 impl Default for Workspace {
@@ -167,6 +170,7 @@ impl Default for Workspace {
             include: String::new(),
             methods: Vec::new(),
             auto_load: false,
+            url_enter: false,
             selected: 0,
             tab: editor::Tab::Messages,
             script_phase: 0,
@@ -530,11 +534,14 @@ impl Workspace {
             ui.horizontal(|ui| {
                 let req = &mut self.doc.request;
                 let width = (ui.available_width() - 145.) * 0.5;
-                ui.add(
-                    TextEdit::singleline(&mut req.url)
-                        .desired_width(width)
-                        .hint_text("grpc://host:port"),
+                let url = crate::codeedit::var_field(
+                    ui,
+                    crate::codeedit::VarText::new(&mut req.url)
+                        .id(ui.id().with("grpc-url"))
+                        .hint("grpc://host:port"),
+                    width,
                 );
+                self.url_enter = url.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                 ComboBox::from_id_salt("grpc-method")
                     .width(width)
                     .truncate()
@@ -562,6 +569,7 @@ impl Workspace {
             });
         });
         self.actions(ui, rt, collection);
+        self.url_enter = false;
     }
 
     fn actions(&mut self, ui: &mut Ui, rt: &Runtime, collection: Collection) {
@@ -593,7 +601,8 @@ impl Workspace {
                 } else {
                     "Send"
                 };
-                if theme::primary(ui, button).clicked() || shortcut(ui, Key::Enter) {
+                let enter = std::mem::take(&mut self.url_enter);
+                if theme::primary(ui, button).clicked() || shortcut(ui, Key::Enter) || enter {
                     self.start(rt, collection, method.clone());
                 }
                 ui.weak(format!(
@@ -678,15 +687,19 @@ fn edit_metadata(ui: &mut Ui, rows: &mut Vec<Row>) {
                     ui.checkbox(&mut enabled, "");
                     row.disabled = !enabled;
                     let width = ui.available_width() - 68.;
-                    ui.add(
-                        TextEdit::singleline(&mut row.name)
-                            .desired_width(width * 0.4)
-                            .hint_text("Name"),
+                    crate::codeedit::var_field(
+                        ui,
+                        crate::codeedit::VarText::new(&mut row.name)
+                            .id(ui.id().with(("grpc-metadata-name", index)))
+                            .hint("Name"),
+                        width * 0.4,
                     );
-                    ui.add(
-                        TextEdit::singleline(&mut row.value)
-                            .desired_width(width * 0.6)
-                            .hint_text("Value"),
+                    crate::codeedit::var_field(
+                        ui,
+                        crate::codeedit::VarText::new(&mut row.value)
+                            .id(ui.id().with(("grpc-metadata-value", index)))
+                            .hint("Value"),
+                        width * 0.6,
                     );
                     if ui.button("×").clicked() {
                         remove = Some(index);
@@ -718,13 +731,9 @@ fn edit_messages(ui: &mut Ui, rows: &mut Vec<Row>, selected: &mut usize) {
         ScrollArea::vertical()
             .id_salt(("grpc-message", *selected))
             .show(ui, |ui| {
-                ui.add_sized(
-                    ui.available_size(),
-                    TextEdit::multiline(&mut row.value)
-                        .code_editor()
-                        .id_salt(("grpc-body", *selected))
-                        .desired_rows(12),
-                );
+                ui.push_id(("grpc-body", *selected), |ui| {
+                    crate::codeedit::code(ui, &mut row.value, "", crate::codeedit::Mode::Json);
+                });
             });
     } else {
         ui.weak("Empty message  {}");

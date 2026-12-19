@@ -141,6 +141,20 @@ fn parse(bru: bool, text: &str) -> Result<Request> {
 }
 
 impl Document {
+    /// The request's own variables, for the editors' variable colours.
+    pub(crate) fn variables(&self) -> Vec<bruno_files::Field> {
+        self.request
+            .vars
+            .iter()
+            .map(|(name, value)| bruno_files::Field {
+                name: name.clone(),
+                value: value.clone(),
+                enabled: true,
+                ..Default::default()
+            })
+            .collect()
+    }
+
     pub fn new() -> Self {
         let request = Request {
             name: "Untitled".into(),

@@ -127,7 +127,7 @@ impl Panel {
                             ui,
                             &mut req.graphql.query,
                             "query Example {\n  __typename\n}",
-                            crate::codeedit::Mode::Plain,
+                            crate::codeedit::Mode::GraphQl,
                         )
                     }
                 })

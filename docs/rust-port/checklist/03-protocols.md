@@ -38,7 +38,7 @@ JS 来源路径均相对 `packages/bruno-app/src/components/`（Docs Explorer �
 | PR-030 | GraphQL › Query 编辑器 schema 自动补全 | QueryEditor hintOptions、onHasCompletion | 输入字母自动弹提示；`Ctrl-Space`/`Cmd-Space`/`Alt-Space`/`Shift-Space` 手动触发；提示带类型与描述 | 缺失 | — |
 | PR-031 | GraphQL › Query 编辑器 lint 校验 | QueryEditor lint | 依据 schema 标注错误 | 缺失 | 仅发送时 graphql/mod.rs `operations()` 报解析错误 |
 | PR-032 | GraphQL › Query 编辑器 悬停信息 / 点击跳转文档 | QueryEditor info/jump | 悬停显示字段说明；点击打开 Docs Explorer 定位到该类型/字段 | 缺失 | — |
-| PR-033 | GraphQL › Query 编辑器 代码折叠 | QueryEditor foldGutter | 折叠块 | 缺失 | — |
+| PR-033 | GraphQL › Query 编辑器 代码折叠 | QueryEditor foldGutter | 折叠块 | 已有 | B7b：GraphQL Query 编辑器（codeedit Mode::GraphQl）括号折叠（跳过字符串、`"""` 块字符串与 `#` 注释）、Ctrl/Cmd+Y/I、`#` 注释切换；Query 仍无 GraphQL 语法着色 |
 | PR-034 | GraphQL › Query 编辑器 自动闭合括号/匹配括号 | QueryEditor | autoCloseBrackets、matchBrackets | 缺失 | — |
 | PR-035 | GraphQL › Query 编辑器 查找栏 | QueryEditor CodeMirrorSearch | Ctrl/Cmd+F 打开搜索替换栏 | 缺失 | — |
 | PR-036 | GraphQL › Query 编辑器 快捷键 `Shift-Ctrl-P` / `Shift-Ctrl-F` / 全局 Prettify `Alt+Shift+F` | QueryEditor extraKeys、useKeybinding('prettify') | 格式化 query | 缺失 | — |
@@ -82,7 +82,7 @@ JS 来源路径均相对 `packages/bruno-app/src/components/`（Docs Explorer �
 | PR-074 | Docs Explorer › 状态 `Error fetching schema` / `No Schema Available` / 加载 spinner | DocExplorer.tsx | 状态提示 | 部分 | `Fetch the schema to browse types and fields.` / 红字错误；无 spinner |
 | PR-075 | 集合设置 › `GraphQL Settings` › `HTTP Version`（Inherit/Auto/HTTP/1.1/HTTP/2，Beta）+ `Save` | CollectionSettings/GraphqlSettings | 为集合内 GraphQL 请求指定 HTTP 版本 | 已有 | B5：见 ST-145（集合设置 GraphQL 页，Inherit = HTTP/1.1） |
 | PR-076 | gRPC › 地址栏协议标识 `gRPC` | RequestPane/GrpcQueryUrl | 左侧彩色 gRPC 标记 | 已有 | grpc/mod.rs controls `ui.strong("gRPC")` |
-| PR-077 | gRPC › URL 输入（变量高亮/补全、Enter 发送、Cmd+S 保存） | GrpcQueryUrl SingleLineEditor | 编辑服务器地址 | 部分 | grpc/mod.rs 纯 TextEdit，占位 `grpc://host:port`；无变量高亮/补全 |
+| PR-077 | gRPC › URL 输入（变量高亮/补全、Enter 发送、Cmd+S 保存） | GrpcQueryUrl SingleLineEditor | 编辑服务器地址 | 已有 | B7b：grpc/mod.rs URL 用 codeedit::VarText：变量着色（不标 `/:x` 路径参数，同 JS）/悬停/`{{` 补全，Enter 发送，Cmd/Ctrl+S 保存；占位 `grpc://host:port` |
 | PR-078 | gRPC › URL 变化自动反射（防抖） | GrpcQueryUrl onUrlChange、useReflectionManagement | 未选 proto 时自动调用反射加载方法 | 缺失 | native 需手动点 `Reflect` |
 | PR-079 | gRPC › 切换环境自动重新加载方法 | GrpcQueryUrl useEffect | 环境变化时按当前模式重新加载 | 缺失 | — |
 | PR-080 | gRPC › 方法下拉触发器（类型图标 + 短方法名 / `Select Method`） | GrpcQueryUrl/MethodDropdown | 显示当前方法 | 部分 | grpc/mod.rs ComboBox 显示完整路径 / `Select method`，旁边文字显示 kind |
@@ -128,9 +128,9 @@ JS 来源路径均相对 `packages/bruno-app/src/components/`（Docs Explorer �
 | PR-120 | gRPC › `Add Message`（客户端流底部按钮 / 空状态按钮） | GrpcBody | 追加 `{}` 消息并滚到底 | 已有 | `+ Message` |
 | PR-121 | gRPC › 空状态 `No gRPC messages available` | GrpcBody | 无消息提示 | 部分 | `Empty message  {}` |
 | PR-122 | gRPC › 非客户端流只显示第 1 条消息 | GrpcBody messagesToShow | unary/server-streaming 隐藏多余消息 | 缺失 | native 始终显示全部消息 |
-| PR-123 | gRPC › 消息 JSON 编辑器（变量高亮、滚动位置记忆、Cmd+Enter 发送） | GrpcBody SingleGrpcMessage CodeEditor | 编辑消息 | 部分 | 纯 code_editor TextEdit |
+| PR-123 | gRPC › 消息 JSON 编辑器（变量高亮、滚动位置记忆、Cmd+Enter 发送） | GrpcBody SingleGrpcMessage CodeEditor | 编辑消息 | 部分 | B7b：消息用 codeedit::code JSON 模式：语法高亮、变量着色/悬停/补全、jsonlint、折叠、查找替换、Ctrl/Cmd+Enter 发送；滚动位置仅会话内按消息保留，不持久化（同 RQ-152，B7c） |
 | PR-124 | gRPC › Prettify 快捷键 `Alt+Shift+F` | GrpcBody useKeybinding('prettify') | 格式化光标所在消息 | 缺失 | — |
-| PR-125 | gRPC › Metadata 表格 + `Add Metadata` | GrpcRequestPane → RequestHeaders | 增删改启用元数据 | 部分 | grpc/mod.rs edit_metadata：`+ Metadata`、勾选、Name/Value、`×`、提示 `Use base64 for -bin values`；无批量编辑/变量补全 |
+| PR-125 | gRPC › Metadata 表格 + `Add Metadata` | GrpcRequestPane → RequestHeaders | 增删改启用元数据 | 部分 | grpc/mod.rs edit_metadata：`+ Metadata`、勾选、Name/Value、`×`、提示 `Use base64 for -bin values`；Name/Value 为 codeedit 单行编辑器（B7b：变量着色/悬停/`{{` 补全）；无批量编辑 |
 | PR-126 | gRPC Auth › 模式下拉 | GrpcAuth/GrpcAuthMode | 选择认证模式 | 已有 | grpc/editor.rs auth ComboBox |
 | PR-127 | gRPC Auth › `Basic Auth` | GrpcAuthMode | — | 已有 | `Basic`（Username/Password） |
 | PR-128 | gRPC Auth › `Bearer Token` | GrpcAuthMode | — | 已有 | `Bearer` |
@@ -166,7 +166,7 @@ JS 来源路径均相对 `packages/bruno-app/src/components/`（Docs Explorer �
 | PR-158 | 集合设置 › Protobuf › `Import Paths (n)` 表（启用勾选 `Enable/Disable this import path`、`No import paths added`） | CollectionSettings/Protobuf | 管理 import 路径 | 缺失 | — |
 | PR-159 | 集合设置 › Protobuf › `Replace directory` / `Remove import path` / `+ Add Import Path` / `Save` | CollectionSettings/Protobuf | 修改并保存 | 缺失 | — |
 | PR-160 | WebSocket › 地址栏协议标识 `WS` | RequestPane/WsQueryUrl | 标记 | 部分 | ws/mod.rs 以状态文本 `Offline`/`Connecting`/`Connected`/`Closing` 代替 |
-| PR-161 | WebSocket › URL 输入 `ws://localhost:8080 or wss://example.com` | WsQueryUrl SingleLineEditor | 变量高亮/补全，Enter 运行 | 部分 | ws/mod.rs 等宽 TextEdit，占位 `ws:// or wss://{{host}}`；连接中不可编辑 |
+| PR-161 | WebSocket › URL 输入 `ws://localhost:8080 or wss://example.com` | WsQueryUrl SingleLineEditor | 变量高亮/补全，Enter 运行 | 已有 | B7b：ws/mod.rs URL 用 codeedit::VarText（等宽字体）：变量着色/悬停/`{{` 补全，Enter 连接；占位同 JS `ws://localhost:8080 or wss://example.com`。差异：连接中 URL 不可编辑（Rust 保留） |
 | PR-162 | WebSocket › 保存图标 `Save (⌘S)` | WsQueryUrl | 保存 | 已有 | `Save` 按钮 + Cmd+S，`Edited` 标记 |
 | PR-163 | WebSocket › `Connect`（插头图标，连接中闪烁） | WsQueryUrl handleConnect | 仅建立连接 | 已有 | `Connect`（primary）；连接中显示 `Cancel` |
 | PR-164 | WebSocket › `Close Connection` / `Disconnecting...`（toast `WebSocket connection closed`） | WsQueryUrl handleDisconnect | 关闭连接 | 已有 | `Disconnect`，关闭中 `Closing` 禁用 |
@@ -189,13 +189,13 @@ JS 来源路径均相对 `packages/bruno-app/src/components/`（Docs Explorer �
 | PR-181 | WebSocket › 单条消息 `Send`（悬停按钮） | SingleWSMessage onSendMessage | 发送该条；失败 toast `Failed to send message` | 部分 | 只能发送选中条；错误红字 + `Dismiss` |
 | PR-182 | WebSocket › 单条消息 `Delete`（多于 1 条时） | SingleWSMessage onDeleteMessage | 删除 | 已有 | `−`（悬停 `Remove message`），≤1 条禁用 |
 | PR-183 | WebSocket › 消息类型下拉（`Raw` 分组：`JSON` / `XML` / `TEXT`） | WsBody/BodyMode | 切换消息格式与编辑器模式 | 已有 | composer 下拉 `text`/`json`/`xml`/`binary`（native 多 binary/Base64） |
-| PR-184 | WebSocket › 消息编辑器（语法模式、变量高亮、搜索、高度自适应） | SingleWSMessage CodeEditor | 编辑消息体 | 部分 | 纯 code_editor，占位 `Message or {{variable}}` / `Base64 bytes, e.g. AAH/` |
+| PR-184 | WebSocket › 消息编辑器（语法模式、变量高亮、搜索、高度自适应） | SingleWSMessage CodeEditor | 编辑消息体 | 已有 | B7b：消息用 codeedit::code：按消息类型 JSON/XML/纯文本着色，变量着色/悬停/补全，查找替换，JSON lint 与折叠；占位 `Message or {{variable}}` / `Base64 bytes, e.g. AAH/`；高度填满消息区（Rust 无手风琴） |
 | PR-185 | WebSocket › Prettify 快捷键 `Alt+Shift+F` | WSRequestPane useKeybinding | 格式化全部 | 缺失 | — |
 | PR-186 | WebSocket Settings › `Timeout`（ms，提示 `Timeout in milliseconds`，默认取偏好，非数字报错） | RequestPane/WSSettingsPane | 连接超时 | 缺失 | ws/transport.rs 握手超时硬编码 20 s |
 | PR-187 | WebSocket Settings › `Keep Alive Interval`（ms，`0 (zero) = off`） | WSSettingsPane | 定时 ping 保活 | 缺失 | — |
 | PR-188 | WebSocket Auth › 模式 `Basic Auth` / `Bearer Token` / `API Key` / `Inherit` / `No Auth` | WSRequestPane/WSAuth | 认证 | 已有 | ws/mod.rs auth_panel：`None`/`Inherit`/`Basic`/`Bearer`/`API key`（Header/Query 放置） |
 | PR-189 | WebSocket Auth › `OAuth 2.0` | WSAuthMode | — | 缺失 | — |
-| PR-190 | WebSocket › Headers 表格 `Add Headers` | WSRequestPane → RequestHeaders | 增删改启用 | 部分 | ws/mod.rs headers：`+ Header`、勾选、`Header`/`Value or {{variable}}`、`×`；无批量编辑 |
+| PR-190 | WebSocket › Headers 表格 `Add Headers` | WSRequestPane → RequestHeaders | 增删改启用 | 部分 | ws/mod.rs headers：`+ Header`、勾选、`Header`/`Value or {{variable}}`、`×`；Header/Value 为 codeedit 单行编辑器（B7b：变量着色/悬停/`{{` 补全）；无批量编辑 |
 | PR-191 | WebSocket 响应 › 页签 `Messages` | ResponsePane/WsResponsePane | 收发消息列表 | 部分 | ws/mod.rs 底部可调高 `EVENTS` 面板 |
 | PR-192 | WebSocket 响应 › 页签 `Headers`（握手响应头，`No headers received`） | WsResponsePane/WSResponseHeaders | 显示响应头 | 缺失 | 仅记录 `Connected · HTTP 101` |
 | PR-193 | WebSocket 响应 › 页签 `Timeline` | WsResponsePane → Timeline | 时间线 | 缺失 | — |

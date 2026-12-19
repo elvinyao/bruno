@@ -199,6 +199,7 @@ fn spans(text: &str, mode: Mode) -> Vec<(std::ops::Range<usize>, Color32)> {
             known: Some(&k),
             search: &[],
             current: None,
+            hidden: &[],
         },
         FontId::monospace(13.),
         f32::INFINITY,
@@ -865,6 +866,7 @@ fn the_galley_is_laid_out_again_only_when_its_inputs_change() {
                     known: Some(known),
                     search,
                     current: None,
+                    hidden: &[],
                 };
                 out.push(layout::galley(
                     ui,
@@ -959,6 +961,7 @@ fn one_long_line_with_many_matches_lays_out_in_linear_time() {
                 known: Some(&k),
                 search,
                 current: Some(0),
+                hidden: &[],
             },
             FontId::monospace(13.),
             f32::INFINITY,

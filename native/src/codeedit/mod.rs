@@ -6,14 +6,25 @@
 //! The request page hands the variables in scope to every editor drawn in
 //! the same pass with [`set_known`]; an editor drawn without them colours
 //! only its language.
+mod api;
+mod api_manifest;
 #[cfg(test)]
 mod b7a_qa_tests;
+#[cfg(test)]
+mod b7b_qa_tests;
+#[cfg(test)]
+mod b7b_tests;
+mod edit;
+mod fold;
+mod gutter;
 mod known;
 mod layout;
+mod lint;
 mod marks;
 #[cfg(test)]
 mod tests;
 
+pub use api::Script;
 pub use known::{Found, Known, Scope};
 pub use layout::Mode;
 
@@ -92,7 +103,7 @@ fn take_exact(i: &mut InputState, modifiers: Modifiers, key: Key) -> bool {
 
 /// Take the keys the open completion list answers, before the text edit
 /// would act on them.
-fn take_keys(ui: &Ui, id: Id, assist: &mut Assist) -> Keys {
+fn take_keys(ui: &Ui, id: Id, assist: &mut Assist, api_open: bool) -> Keys {
     let mut keys = Keys::default();
     if !ui.memory(|m| m.has_focus(id)) {
         return keys;
@@ -106,7 +117,7 @@ fn take_keys(ui: &Ui, id: Id, assist: &mut Assist) -> Keys {
             i.events
                 .retain(|e| !matches!(e, Event::Text(t) if t == " " || t == "\u{a0}"));
         }
-        if assist.open {
+        if assist.open || api_open {
             keys.down = take_exact(i, Modifiers::NONE, Key::ArrowDown);
             keys.up = take_exact(i, Modifiers::NONE, Key::ArrowUp);
             keys.accept = take_exact(i, Modifiers::NONE, Key::Enter)
@@ -520,6 +531,7 @@ pub struct VarText<'t> {
     id: Option<Id>,
     hint: Option<WidgetText>,
     mode: Mode,
+    style: TextStyle,
 }
 
 impl<'t> VarText<'t> {
@@ -529,7 +541,13 @@ impl<'t> VarText<'t> {
             id: None,
             hint: None,
             mode: Mode::Plain,
+            style: TextStyle::Body,
         }
+    }
+    /// In the code font, as an editor field whose text is code.
+    pub fn monospace(mut self) -> Self {
+        self.style = TextStyle::Monospace;
+        self
     }
     pub fn id(mut self, id: Id) -> Self {
         self.id = Some(id);
@@ -552,13 +570,14 @@ impl Widget for VarText<'_> {
         let mut state: Assist = ui
             .data(|d| d.get_temp(id.with("assist")))
             .unwrap_or_default();
-        let keys = take_keys(ui, id, &mut state);
+        let keys = take_keys(ui, id, &mut state, false);
         let mode = self.mode;
-        let font = TextStyle::Body.resolve(ui.style());
+        let font = self.style.resolve(ui.style());
         let marks = Marks {
             known: known.as_deref(),
             search: &[],
             current: None,
+            hidden: &[],
         };
         let mut layouter = |ui: &Ui, buffer: &dyn TextBuffer, wrap: f32| {
             layout::galley(ui, id, buffer.as_str(), mode, &marks, font.clone(), wrap)
@@ -586,6 +605,21 @@ impl Widget for VarText<'_> {
         );
         output.response
     }
+}
+
+/// A [`VarText`] in a field frame `width` wide, for forms whose other
+/// fields are framed text edits.
+pub fn var_field(ui: &mut Ui, field: VarText<'_>, width: f32) -> Response {
+    let stroke = ui.visuals().widgets.inactive.bg_stroke;
+    Frame::new()
+        .stroke(stroke)
+        .corner_radius(4)
+        .inner_margin(Margin::symmetric(6, 3))
+        .show(ui, |ui| {
+            ui.set_width((width - 12.).max(24.));
+            ui.add(field)
+        })
+        .inner
 }
 
 /// The find and replace bar of one code editor.
@@ -852,11 +886,62 @@ impl Find {
     }
 }
 
+/// The selection of a text edit, as sorted byte offsets.
+fn selection(ctx: &Context, id: Id, text: &str) -> Option<Range<usize>> {
+    let range = TextEdit::load_state(ctx, id)?.cursor.char_range()?;
+    let chars = range.as_sorted_char_range();
+    Some(marks::byte_of_char(text, chars.start)..marks::byte_of_char(text, chars.end))
+}
+
+/// Tab, Shift+Tab and Ctrl/Cmd+/ in a focused code editor, taken before
+/// the text edit would put in a tab. Returns whether the text changed.
+fn editing_keys(ui: &Ui, id: Id, text: &mut String, mode: Mode) -> bool {
+    if !ui.memory(|m| m.has_focus(id)) {
+        return false;
+    }
+    let (tab, untab, comment) = ui.input_mut(|i| {
+        (
+            take_exact(i, Modifiers::NONE, Key::Tab),
+            take_exact(i, Modifiers::SHIFT, Key::Tab),
+            take_exact(i, Modifiers::COMMAND, Key::Slash),
+        )
+    });
+    if !(tab || untab || comment) {
+        return false;
+    }
+    let Some(select) = selection(ui.ctx(), id, text) else {
+        return false;
+    };
+    let before = text.len();
+    let fingerprint = marks::fingerprint(text.as_bytes());
+    let after = if tab {
+        Some(edit::tab(text, select))
+    } else if untab {
+        Some(edit::indent_less(text, select))
+    } else {
+        edit::toggle_comment(text, select, mode)
+    };
+    if let Some(range) = after {
+        set_cursor(ui.ctx(), id, text, range);
+    }
+    text.len() != before || marks::fingerprint(text.as_bytes()) != fingerprint
+}
+
 /// Bruno's code editor: line numbers, the language's colours, variables,
 /// hover card, `{{` completion and the find and replace bar (Ctrl/Cmd+F;
 /// Ctrl+H or Cmd+Alt+F opens it with replace). Returns whether the text
 /// changed.
 pub fn code(ui: &mut Ui, text: &mut String, hint: &str, mode: Mode) -> bool {
+    code_in(ui, text, hint, mode, None)
+}
+
+/// A script editor: the code editor in JavaScript, with hints for the
+/// `bru`, `req` and `res` members that `script` can use.
+pub fn script(ui: &mut Ui, text: &mut String, hint: &str, script: Script) -> bool {
+    code_in(ui, text, hint, Mode::JavaScript, Some(script))
+}
+
+fn code_in(ui: &mut Ui, text: &mut String, hint: &str, mode: Mode, script: Option<Script>) -> bool {
     let id = ui.id().with("code");
     let known = known(ui.ctx());
     let find_id = id.with("find");
@@ -912,49 +997,142 @@ pub fn code(ui: &mut Ui, text: &mut String, hint: &str, mode: Mode) -> bool {
     let mut state: Assist = ui
         .data(|d| d.get_temp(id.with("assist")))
         .unwrap_or_default();
-    let keys = take_keys(ui, id, &mut state);
+    let api_id = id.with("api");
+    let mut api_state: ApiAssist = ui.data(|d| d.get_temp(api_id)).unwrap_or_default();
+    let keys = take_keys(ui, id, &mut state, script.is_some() && api_state.open);
+    if let Some(script) = script {
+        if state.manual == Some(usize::MAX) {
+            // Ctrl+Space in a script: the API's globals where no word is
+            // being typed, the API hints for a word that starts one.
+            match api_word(ui.ctx(), id, text) {
+                None => {
+                    api_state.open = true;
+                    api_state.root = true;
+                    state.manual = None;
+                }
+                Some(word) if api::is_api_word(&word, script) => {
+                    api_state.open = true;
+                    api_state.root = false;
+                    state.manual = None;
+                }
+                Some(_) => {}
+            }
+            api_state.dismissed = false;
+        }
+    }
+    if !state.open && !api_state.open {
+        changed |= editing_keys(ui, id, text, mode);
+    }
+    let gutter_id = id.with("gutter");
+    let mut gutter: gutter::Gutter = ui.data(|d| d.get_temp(gutter_id)).unwrap_or_default();
+    let focused = ui.memory(|m| m.has_focus(id));
+    let mut blocks = gutter.blocks(text, mode);
+    gutter.folds.follow(text);
+    gutter.folds.keep(&blocks, text);
+    if focused {
+        let (all, none) = ui.input_mut(|i| {
+            (
+                take_exact(i, Modifiers::COMMAND, Key::Y),
+                take_exact(i, Modifiers::COMMAND, Key::I),
+            )
+        });
+        if all {
+            gutter.folds.fold_all(&blocks, text);
+        }
+        if none {
+            gutter.folds.unfold_all();
+        }
+    }
+    let mut hidden = gutter.folds.hidden(text, &blocks);
+    let mut lint = gutter.lint(text, mode);
+    // The text the hidden ranges belong to: a keystroke in this frame's
+    // text edit lays out other text, whose ranges are found again.
+    let hidden_for =
+        (!hidden.is_empty()).then(|| (text.len(), marks::fingerprint(text.as_bytes())));
+    let moved = ui.input(|i| {
+        if i.key_pressed(Key::ArrowDown) || i.key_pressed(Key::PageDown) {
+            Some(true)
+        } else if i.key_pressed(Key::ArrowUp) || i.key_pressed(Key::PageUp) {
+            Some(false)
+        } else {
+            None
+        }
+    });
     let height = ui.available_height().max(84.);
     let width = ui.available_width();
     let current = (find.open && !find.matches.is_empty()).then_some(find.current);
     let matches = find.matches.clone();
     let mut output = ui
         .horizontal_top(|ui| {
-            let lines = text.bytes().filter(|c| *c == b'\n').count() + 1;
-            let line_height = ui.text_style_height(&TextStyle::Monospace);
-            let origin = ui.cursor().min + vec2(35., 2.);
-            let visible = ui.clip_rect();
-            let first = ((visible.top() - origin.y) / line_height).max(0.) as usize;
-            let last = (((visible.bottom() - origin.y) / line_height).ceil() as usize).min(lines);
-            for i in first..last {
-                ui.painter().text(
-                    origin + vec2(0., line_height * i as f32),
-                    Align2::RIGHT_TOP,
-                    (i + 1).to_string(),
-                    TextStyle::Monospace.resolve(ui.style()),
-                    MUTED,
-                );
-            }
-            ui.add_space(42.);
-            let marks = Marks {
-                known: known.as_deref(),
-                search: matches.as_slice(),
-                current,
-            };
+            let left = ui.cursor().min.x;
+            ui.add_space(gutter::WIDTH);
             let font = TextStyle::Monospace.resolve(ui.style());
+            let folds = &gutter.folds;
+            let hidden_now = &hidden;
             let mut layouter = |ui: &Ui, buffer: &dyn TextBuffer, wrap: f32| {
-                layout::galley(ui, id, buffer.as_str(), mode, &marks, font.clone(), wrap)
+                let buffer = buffer.as_str();
+                let derived;
+                let hidden: &[Range<usize>] = match hidden_for {
+                    Some(key) if key != (buffer.len(), marks::fingerprint(buffer.as_bytes())) => {
+                        derived = folds.hidden_after(buffer, mode);
+                        &derived
+                    }
+                    _ => hidden_now,
+                };
+                let marks = Marks {
+                    known: known.as_deref(),
+                    search: matches.as_slice(),
+                    current,
+                    hidden,
+                };
+                layout::galley(ui, id, buffer, mode, &marks, font.clone(), wrap)
             };
-            TextEdit::multiline(text)
+            let output = TextEdit::multiline(text)
                 .id(id)
                 .code_editor()
                 .frame(false)
                 .hint_text(hint)
                 .desired_width(f32::INFINITY)
-                .min_size(vec2((width - 54.).max(100.), height))
+                .min_size(vec2((width - gutter::WIDTH - 12.).max(100.), height))
                 .layouter(&mut layouter)
-                .show(ui)
+                .show(ui);
+            if output.response.changed() {
+                // The blocks and folds found before the text edit belong
+                // to the text before its keystroke: carry them over.
+                blocks = gutter.blocks(text, mode);
+                gutter.folds.follow(text);
+                gutter.folds.keep(&blocks, text);
+                hidden = gutter.folds.hidden(text, &blocks);
+                lint = gutter.lint(text, mode);
+            }
+            gutter.draw(
+                ui,
+                gutter_id,
+                left,
+                text,
+                mode,
+                &output,
+                &blocks,
+                lint.as_ref(),
+            );
+            output
         })
         .inner;
+    // A cursor that lands in a folded block opens it, as CodeMirror's
+    // folds clear on enter; the arrow keys step over it instead.
+    if let Some((at, _)) = cursor_byte(text, &output) {
+        if let Some(range) = hidden.iter().find(|r| r.start < at && at < r.end) {
+            match moved {
+                Some(down) => {
+                    let to = if down { range.end } else { range.start };
+                    set_cursor(ui.ctx(), id, text, to..to);
+                }
+                None => gutter.folds.open_at(text, &blocks, at),
+            }
+            ui.ctx().request_repaint();
+        }
+    }
+    ui.data_mut(|d| d.insert_temp(gutter_id, gutter));
     if find.jump {
         find.jump = false;
         if let Some(range) = find.matches.get(find.current).cloned() {
@@ -967,6 +1145,14 @@ pub fn code(ui: &mut Ui, text: &mut String, hint: &str, mode: Mode) -> bool {
         }
     }
     ui.data_mut(|d| d.insert_temp(find_id, find));
+    let variables_open = state.open;
+    let keys = if let Some(script) = script.filter(|_| !variables_open) {
+        api_complete(ui, id, text, &mut output, script, &mut api_state, keys)
+    } else {
+        api_state.open = false;
+        keys
+    };
+    ui.data_mut(|d| d.insert_temp(api_id, api_state));
     assist(
         ui,
         id,
@@ -978,4 +1164,306 @@ pub fn code(ui: &mut Ui, text: &mut String, hint: &str, mode: Mode) -> bool {
         false,
     );
     changed || output.response.changed()
+}
+
+/// The script API list of one editor.
+#[derive(Clone, Default)]
+struct ApiAssist {
+    open: bool,
+    /// Listing the globals, as Ctrl+Space with no word does.
+    root: bool,
+    selected: usize,
+    /// Esc closed the list; typing opens it again.
+    dismissed: bool,
+    /// Where the list was drawn last frame: kept open while the pointer
+    /// is over it or its docs, so a click picks.
+    popup: Option<Rect>,
+    /// The entry of each listed hint, for the list and word it was found
+    /// for: looked up once per list, not every frame.
+    entries: Option<ApiEntries>,
+}
+
+#[derive(Clone)]
+struct ApiEntries {
+    script: Script,
+    typed: String,
+    items: Vec<String>,
+    entries: Vec<Option<&'static api::Entry>>,
+}
+
+impl ApiAssist {
+    /// The entries of `items`, looked up again only when the list changed.
+    fn entries(
+        &mut self,
+        script: Script,
+        typed: &str,
+        items: &[String],
+    ) -> Vec<Option<&'static api::Entry>> {
+        match &self.entries {
+            Some(c) if c.script == script && c.typed == typed && c.items == items => {
+                c.entries.clone()
+            }
+            _ => {
+                let entries: Vec<_> = items
+                    .iter()
+                    .map(|hint| api::entry_for(script, typed, hint))
+                    .collect();
+                self.entries = Some(ApiEntries {
+                    script,
+                    typed: typed.to_owned(),
+                    items: items.to_vec(),
+                    entries: entries.clone(),
+                });
+                entries
+            }
+        }
+    }
+}
+
+/// The word at the cursor of the editor `id`, if the cursor is a caret.
+fn api_word(ctx: &Context, id: Id, text: &str) -> Option<String> {
+    let select = selection(ctx, id, text).filter(|r| r.is_empty())?;
+    let at = select.start;
+    let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let line_end = text[at..].find('\n').map_or(text.len(), |i| at + i);
+    let word = api::word_at(&text[line_start..line_end], at - line_start)?;
+    Some(text[line_start + word.start..line_start + word.end].to_owned())
+}
+
+/// Bruno's script API hints: what is listed, keys and clicks, the docs of
+/// the highlighted member, and inserting the pick. Returns the keys the
+/// variable list may still use.
+fn api_complete(
+    ui: &Ui,
+    id: Id,
+    text: &mut String,
+    output: &mut text_edit::TextEditOutput,
+    script: Script,
+    api_state: &mut ApiAssist,
+    keys: Keys,
+) -> Keys {
+    let pointer = ui.input(|i| i.pointer.hover_pos());
+    let held = api_state
+        .popup
+        .zip(pointer)
+        .is_some_and(|(r, p)| api_state.open && r.contains(p));
+    let focused = output.response.has_focus();
+    let caret = TextEdit::load_state(ui.ctx(), id)
+        .and_then(|s| s.cursor.char_range())
+        .filter(|r| r.is_empty())
+        .map(|r| marks::byte_of_char(text, r.primary.index));
+    let Some(at) = caret.filter(|_| focused || held) else {
+        api_state.open = false;
+        api_state.popup = None;
+        return keys;
+    };
+    let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let line_end = text[at..].find('\n').map_or(text.len(), |i| at + i);
+    let word = api::word_at(&text[line_start..line_end], at - line_start)
+        .map(|r| line_start + r.start..line_start + r.end);
+    let word_text = word.clone().map(|r| text[r].to_owned());
+    let api_word = word_text
+        .as_deref()
+        .is_some_and(|w| api::is_api_word(w, script));
+    if output.response.changed() {
+        api_state.dismissed = false;
+        api_state.root = false;
+        api_state.open = api_word;
+    }
+    if word.is_some() {
+        api_state.root = false;
+    }
+    let (items, replace): (Vec<String>, Range<usize>) = match (&word, &word_text) {
+        (None, _) if api_state.root => (
+            ["bru", "req", "res"]
+                .iter()
+                .filter(|r| script.roots().contains(r))
+                .map(|r| r.to_string())
+                .collect(),
+            at..at,
+        ),
+        (Some(range), Some(w)) if api_word => {
+            (api::suggestions(script, w), api::replaced(w, range.clone()))
+        }
+        _ => (Vec::new(), at..at),
+    };
+    if !api_state.open || api_state.dismissed || items.is_empty() {
+        api_state.open = false;
+        api_state.popup = None;
+        return keys;
+    }
+    let typed = word_text.unwrap_or_default();
+    let count = items.len();
+    api_state.selected = api_state.selected.min(count - 1);
+    if keys.down {
+        api_state.selected = (api_state.selected + 1) % count;
+    }
+    if keys.up {
+        api_state.selected = (api_state.selected + count - 1) % count;
+    }
+    if keys.escape {
+        api_state.open = false;
+        api_state.dismissed = true;
+        api_state.popup = None;
+        return Keys::default();
+    }
+    if focused {
+        let filter = EventFilter {
+            tab: true,
+            horizontal_arrows: true,
+            vertical_arrows: true,
+            escape: true,
+        };
+        ui.memory_mut(|m| m.set_focus_lock_filter(id, filter));
+    }
+    let mut chosen = keys.accept.then_some(api_state.selected);
+    let caret = output
+        .galley
+        .pos_from_cursor(CCursor::new(marks::char_of_byte(text, replace.start)))
+        .translate(output.galley_pos.to_vec2());
+    let scroll_to = keys.up || keys.down;
+    let pressed = ui.input(|i| i.pointer.primary_pressed());
+    let entries = api_state.entries(script, &typed, &items);
+    let area = Area::new(id.with("api-complete"))
+        .order(Order::Foreground)
+        .fixed_pos(caret.left_bottom() + vec2(-4., 2.))
+        .show(ui.ctx(), |ui| {
+            Frame::popup(ui.style()).inner_margin(4).show(ui, |ui| {
+                ui.set_width(380.);
+                ScrollArea::vertical()
+                    .max_height(220.)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        for (i, hint) in items.iter().enumerate() {
+                            let selected = i == api_state.selected;
+                            let row = ui
+                                .horizontal(|ui| {
+                                    ui.set_min_height(22.);
+                                    ui.add(
+                                        Label::new(
+                                            RichText::new(hint)
+                                                .monospace()
+                                                .size(12.)
+                                                .color(if selected { ACCENT } else { INK }),
+                                        )
+                                        .selectable(false),
+                                    );
+                                    if let Some(entry) =
+                                        entries[i].filter(|e| !e.summary.is_empty())
+                                    {
+                                        ui.add(
+                                            Label::new(
+                                                RichText::new(entry.summary).size(11.).color(MUTED),
+                                            )
+                                            .truncate()
+                                            .selectable(false),
+                                        );
+                                    }
+                                })
+                                .response;
+                            let row =
+                                ui.interact(row.rect, id.with(("api-hint", i)), Sense::click());
+                            if selected {
+                                ui.painter()
+                                    .rect_filled(row.rect, 3, ACCENT.gamma_multiply(0.08));
+                                if scroll_to {
+                                    row.scroll_to_me(None);
+                                }
+                            }
+                            if pressed && row.contains_pointer() {
+                                chosen = Some(i);
+                            }
+                        }
+                    });
+            });
+        });
+    let mut rect = area.response.rect;
+    if let Some(entry) = entries[api_state.selected] {
+        let details = Area::new(id.with("api-details"))
+            .order(Order::Foreground)
+            .fixed_pos(rect.right_top() + vec2(4., 0.))
+            .show(ui.ctx(), |ui| {
+                Frame::popup(ui.style())
+                    .inner_margin(10)
+                    .show(ui, |ui| api_doc(ui, id, entry));
+            });
+        rect = rect.union(details.response.rect);
+    }
+    api_state.popup = Some(rect);
+    if let Some(i) = chosen {
+        let hint = &items[i];
+        let replace = replace.start.min(text.len())..replace.end.min(text.len());
+        if text.is_char_boundary(replace.start) && text.is_char_boundary(replace.end) {
+            text.replace_range(replace.clone(), hint);
+            let cursor = replace.start + hint.len();
+            set_cursor(ui.ctx(), id, text, cursor..cursor);
+            output.response.mark_changed();
+        }
+        ui.memory_mut(|m| m.request_focus(id));
+        api_state.open = false;
+        api_state.root = false;
+        api_state.popup = None;
+        return Keys::default();
+    }
+    // The list answered the keys; the variable list gets none of them.
+    Keys::default()
+}
+
+/// The docs of one API member: signature, summary, description, the
+/// first example with a copy button, and a link to the reference.
+fn api_doc(ui: &mut Ui, id: Id, entry: &api::Entry) {
+    ui.set_max_width(360.);
+    let parent = entry.path.rfind('.').map_or("", |dot| &entry.path[..=dot]);
+    ui.label(
+        RichText::new(format!("{parent}{}", entry.signature))
+            .monospace()
+            .size(12.)
+            .color(INK),
+    );
+    if !entry.summary.is_empty() {
+        ui.add_space(4.);
+        ui.label(RichText::new(entry.summary).size(12.).color(INK));
+    }
+    for paragraph in entry
+        .description
+        .split("\n\n")
+        .filter(|p| !p.trim().is_empty())
+    {
+        ui.add_space(4.);
+        let flat: Vec<&str> = paragraph.split_whitespace().collect();
+        ui.label(RichText::new(flat.join(" ")).size(12.).color(MUTED));
+    }
+    if !entry.example.is_empty() {
+        ui.add_space(6.);
+        Frame::new()
+            .fill(LIFT)
+            .corner_radius(4)
+            .inner_margin(6)
+            .show(ui, |ui| {
+                ui.horizontal_top(|ui| {
+                    ui.label(
+                        RichText::new(entry.example)
+                            .monospace()
+                            .size(11.)
+                            .color(INK),
+                    );
+                    let copied = id.with("api-copied");
+                    let recently = ui
+                        .data(|d| d.get_temp::<f64>(copied))
+                        .is_some_and(|at| ui.input(|i| i.time) - at < 1.);
+                    let (glyph, tip) = if recently {
+                        (Glyph::CircleCheck, "Copied")
+                    } else {
+                        (Glyph::Copy, "Copy")
+                    };
+                    if glyph_button(ui, glyph, tip).clicked() {
+                        ui.ctx().copy_text(entry.example.to_owned());
+                        let now = ui.input(|i| i.time);
+                        ui.data_mut(|d| d.insert_temp(copied, now));
+                    }
+                });
+            });
+    }
+    ui.add_space(6.);
+    ui.hyperlink_to(RichText::new("Docs").size(12.), api::reference_url(entry));
 }

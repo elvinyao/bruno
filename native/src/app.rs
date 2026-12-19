@@ -1076,6 +1076,9 @@ impl App {
             return;
         }
         if self.page == Page::WebSocket {
+            let path = self.ws.doc.path.clone();
+            let vars = self.ws.doc.variables();
+            self.protocol_known(ui.ctx(), path, &vars);
             self.ws
                 .show(ui, &self.runtime, self.root.as_deref(), &self.selection);
             if let Some(action) = self.ws.file_action.take() {
@@ -1084,6 +1087,9 @@ impl App {
             return;
         }
         if self.page == Page::Grpc {
+            let path = self.grpc.doc.path.clone();
+            let vars = self.grpc.doc.variables();
+            self.protocol_known(ui.ctx(), path, &vars);
             self.grpc
                 .show(ui, &self.runtime, self.root.as_deref(), &self.selection);
             if let Some(action) = self.grpc.file_action.take() {
@@ -1296,6 +1302,20 @@ impl App {
             .map(|s| s.known)
             .unwrap_or_default();
         self.hand_known_at(ctx, base, crate::codeedit::Scope::Folder, own);
+    }
+    /// Hand the WebSocket or gRPC page's editors the variables in scope:
+    /// those around its file, then its own, then the runtime ones.
+    fn protocol_known(
+        &mut self,
+        ctx: &egui::Context,
+        path: Option<PathBuf>,
+        own: &[bruno_files::Field],
+    ) {
+        let base = self
+            .surroundings_of(ctx, path)
+            .map(|s| s.known)
+            .unwrap_or_default();
+        self.hand_known(ctx, base, own);
     }
     /// Hand the editors of this pass the variables in scope: those around
     /// the request, then its own, then the runtime ones scripts set.

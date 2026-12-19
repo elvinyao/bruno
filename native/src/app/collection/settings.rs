@@ -197,23 +197,28 @@ impl Editor {
                         editor::variables(ui, &mut scope.vars, &mut scope.post_vars);
                     }
                     Section::Script if self.post => {
-                        editor::code(
+                        crate::codeedit::script(
                             ui,
                             &mut scope.post_script,
                             "",
-                            crate::codeedit::Mode::JavaScript,
+                            crate::codeedit::Script::PostResponse,
                         );
                     }
                     Section::Script => {
-                        editor::code(
+                        crate::codeedit::script(
                             ui,
                             &mut scope.pre_script,
                             "",
-                            crate::codeedit::Mode::JavaScript,
+                            crate::codeedit::Script::PreRequest,
                         );
                     }
                     Section::Tests => {
-                        editor::code(ui, &mut scope.tests, "", crate::codeedit::Mode::JavaScript);
+                        crate::codeedit::script(
+                            ui,
+                            &mut scope.tests,
+                            "",
+                            crate::codeedit::Script::Tests,
+                        );
                     }
                     _ => {}
                 });

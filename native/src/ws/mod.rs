@@ -171,15 +171,10 @@ impl Workspace {
             };
             ui.colored_label(color, label);
             let width = (ui.available_width() - 121.).max(80.);
-            ui.add_enabled(
-                idle,
-                TextEdit::singleline(&mut self.doc.request.url)
-                    .desired_width(width)
-                    .font(TextStyle::Monospace)
-                    .hint_text("ws:// or wss://{{host}}"),
-            );
+            let url = url_field(ui, &mut self.doc.request.url, width, idle);
+            let enter = url.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             if idle {
-                if primary(ui, button).clicked() || execute {
+                if primary(ui, button).clicked() || execute || enter {
                     self.reset_session();
                     self.session = Some(Session::start(
                         rt,
@@ -274,12 +269,11 @@ impl Workspace {
                                 Tab::Headers => headers(ui, &mut req.headers),
                                 Tab::Auth => auth_panel(ui, req),
                                 Tab::PreRequest => {
-                                    ui.add(
-                                        TextEdit::multiline(&mut req.pre_script)
-                                            .code_editor()
-                                            .desired_width(f32::INFINITY)
-                                            .desired_rows(8)
-                                            .hint_text("req.setHeader('X-Client', 'Ruff');"),
+                                    crate::codeedit::script(
+                                        ui,
+                                        &mut req.pre_script,
+                                        "req.setHeader('X-Client', 'Ruff');",
+                                        crate::codeedit::Script::PreRequest,
                                     );
                                 }
                                 Tab::Message => unreachable!(),
@@ -457,10 +451,12 @@ fn auth_panel(ui: &mut Ui, req: &mut Request) {
                         350.,
                     );
                 } else {
-                    ui.add(
-                        TextEdit::singleline(&mut field.value)
-                            .hint_text("Value or {{variable}}")
-                            .desired_width(350.),
+                    crate::codeedit::var_field(
+                        ui,
+                        crate::codeedit::VarText::new(&mut field.value)
+                            .id(ui.id().with(("ws-auth", name)))
+                            .hint("Value or {{variable}}"),
+                        350.,
                     );
                 }
             }
@@ -479,15 +475,19 @@ fn headers(ui: &mut Ui, headers: &mut Vec<Field>) {
             ui.horizontal(|ui| {
                 let width = (ui.available_width() - 84.).max(150.);
                 ui.checkbox(&mut h.enabled, "");
-                ui.add(
-                    TextEdit::singleline(&mut h.name)
-                        .desired_width(width * 0.36)
-                        .hint_text("Header"),
+                crate::codeedit::var_field(
+                    ui,
+                    crate::codeedit::VarText::new(&mut h.name)
+                        .id(ui.id().with("ws-header-name"))
+                        .hint("Header"),
+                    width * 0.36,
                 );
-                ui.add(
-                    TextEdit::singleline(&mut h.value)
-                        .desired_width(width * 0.64)
-                        .hint_text("Value or {{variable}}"),
+                crate::codeedit::var_field(
+                    ui,
+                    crate::codeedit::VarText::new(&mut h.value)
+                        .id(ui.id().with("ws-header-value"))
+                        .hint("Value or {{variable}}"),
+                    width * 0.64,
                 );
                 if ui
                     .small_button("×")
@@ -556,16 +556,31 @@ fn composer(ui: &mut Ui, req: &mut Request) {
     } else {
         "Message or {{variable}}"
     };
-    let size = ui.available_size();
+    let mode = match msg.kind.as_str() {
+        "json" => crate::codeedit::Mode::Json,
+        "xml" => crate::codeedit::Mode::Xml,
+        _ => crate::codeedit::Mode::Plain,
+    };
     ScrollArea::vertical()
         .id_salt(("ws-body", req.selected))
         .show(ui, |ui| {
-            ui.add(
-                TextEdit::multiline(&mut msg.data)
-                    .code_editor()
-                    .desired_width(f32::INFINITY)
-                    .min_size(vec2(0., (size.y - 10.).max(56.)))
-                    .hint_text(hint),
-            );
+            crate::codeedit::code(ui, &mut msg.data, hint, mode);
         });
+}
+
+/// The connection URL: Bruno's single-line editor (variables coloured,
+/// hover card, `{{` completion) in a field frame.
+fn url_field(ui: &mut Ui, url: &mut String, width: f32, enabled: bool) -> Response {
+    let id = ui.id().with("ws-url");
+    ui.add_enabled_ui(enabled, |ui| {
+        crate::codeedit::var_field(
+            ui,
+            crate::codeedit::VarText::new(url)
+                .id(id)
+                .hint("ws://localhost:8080 or wss://example.com")
+                .monospace(),
+            width,
+        )
+    })
+    .inner
 }

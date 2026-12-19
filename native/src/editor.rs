@@ -1022,23 +1022,23 @@ pub fn editor(
                         };
                         code(ui, &mut req.body, "Request body", mode)
                     }
-                    Pre => code(
+                    Pre => crate::codeedit::script(
                         ui,
                         &mut req.pre_script,
                         "// Runs before sending the request",
-                        Mode::JavaScript,
+                        crate::codeedit::Script::PreRequest,
                     ),
-                    Post => code(
+                    Post => crate::codeedit::script(
                         ui,
                         &mut req.post_script,
                         "// Runs after receiving the response",
-                        Mode::JavaScript,
+                        crate::codeedit::Script::PostResponse,
                     ),
-                    Tests => code(
+                    Tests => crate::codeedit::script(
                         ui,
                         &mut req.tests,
                         "// test(\"Status\", () => expect(res.getStatus()).to.equal(200))",
-                        Mode::JavaScript,
+                        crate::codeedit::Script::Tests,
                     ),
                 };
             });
