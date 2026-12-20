@@ -1175,15 +1175,40 @@ pub const METHODS: [&str; 9] = [
     "GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD", "TRACE", "CONNECT",
 ];
 
-pub fn request_bar(
-    ui: &mut Ui,
-    req: &mut Request,
-    running: bool,
-    dirty: bool,
-) -> (bool, bool, bool) {
+/// What the request bar asks for this frame.
+#[derive(Default)]
+pub struct BarResult {
+    pub edited: bool,
+    pub send: bool,
+    pub save: bool,
+    /// The Generate Code button.
+    pub generate: bool,
+}
+
+/// Bruno's code icon (`IconCode`): `</>` drawn in the icon colour.
+pub fn code_button(ui: &mut Ui, tip: &str) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(22., 22.), Sense::click());
+    if response.hovered() {
+        ui.painter().rect_filled(rect, 4, edge());
+    }
+    let color = if response.hovered() { ink() } else { muted() };
+    let stroke = Stroke::new(1.5_f32, color);
+    let c = rect.center();
+    let painter = ui.painter();
+    painter.line_segment([c + vec2(-3.5, -4.), c + vec2(-7.5, 0.)], stroke);
+    painter.line_segment([c + vec2(-7.5, 0.), c + vec2(-3.5, 4.)], stroke);
+    painter.line_segment([c + vec2(3.5, -4.), c + vec2(7.5, 0.)], stroke);
+    painter.line_segment([c + vec2(7.5, 0.), c + vec2(3.5, 4.)], stroke);
+    painter.line_segment([c + vec2(1.5, -6.), c + vec2(-1.5, 6.)], stroke);
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), tip));
+    response.on_hover_text(tip)
+}
+
+pub fn request_bar(ui: &mut Ui, req: &mut Request, running: bool, dirty: bool) -> BarResult {
     let mut edited = false;
     let mut save = false;
     let mut send = false;
+    let mut generate = false;
     ui.horizontal(|ui| {
         ui.set_height(34.);
         ui.spacing_mut().item_spacing.x = 8.;
@@ -1218,7 +1243,7 @@ pub fn request_bar(
                 edited |= graphql_choice(ui, req);
             }
         });
-        let width = ui.available_width() - 104.;
+        let width = ui.available_width() - 134.;
         let url = ui.add_sized(
             [width, 31.],
             VarText::new(&mut req.url)
@@ -1230,6 +1255,7 @@ pub fn request_bar(
         if url.changed() {
             crate::query::from_url(req);
         }
+        generate = code_button(ui, "Generate Code").clicked();
         let button = Icon::DeviceFloppy.button(ui, "Save request");
         save = button.clicked() && (dirty || edited);
         send = primary(ui, if running { "Cancel" } else { "Send" })
@@ -1237,5 +1263,10 @@ pub fn request_bar(
             .clicked()
             || (url.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
     });
-    (edited, send, save)
+    BarResult {
+        edited,
+        send,
+        save,
+        generate,
+    }
 }

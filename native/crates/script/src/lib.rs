@@ -26,11 +26,13 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::io::{self, Write};
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const TIMEOUT: Duration = Duration::from_secs(1);
+/// How long reading back a failed script's console may take.
+const CONSOLE_GRACE: Duration = Duration::from_millis(250);
 const HEAP_BYTES: usize = 64 * 1024 * 1024;
 const STACK_BYTES: usize = 512 * 1024;
 const SCRIPT_BYTES: usize = 256 * 1024;
@@ -75,6 +77,11 @@ pub struct Scopes {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct Report {
     pub logs: Vec<String>,
+    /// Each line of `logs`: its console method (`log`, `info`, `warn`,
+    /// `error`, `debug`) and when it was written, in milliseconds since
+    /// the Unix epoch.
+    #[serde(default)]
+    pub levels: Vec<(String, u64)>,
     pub tests: Vec<TestResult>,
     /// Explicit writes only, so callers can share runtime values across
     /// requests without retaining variables read from a particular file.
@@ -144,6 +151,40 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// A failed run: what went wrong, and the console lines the script wrote
+/// before it did (each with its level and time, as in [`Report`]).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Failure {
+    pub error: Error,
+    pub logs: Vec<String>,
+    pub levels: Vec<(String, u64)>,
+}
+
+impl From<Error> for Failure {
+    fn from(error: Error) -> Self {
+        Self {
+            error,
+            logs: Vec::new(),
+            levels: Vec::new(),
+        }
+    }
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.error.fmt(f)
+    }
+}
+
+impl std::error::Error for Failure {}
+
+/// The console lines a failed script left, read back from the engine.
+#[derive(Default, Deserialize)]
+struct Console {
+    logs: Vec<String>,
+    levels: Vec<(String, u64)>,
+}
+
 impl From<rquickjs::Error> for Error {
     fn from(error: rquickjs::Error) -> Self {
         Self::Engine(error.to_string())
@@ -201,8 +242,18 @@ pub fn run_with_modules(
     script: &str,
     root: Option<&std::path::Path>,
 ) -> Result<Report, Error> {
+    run_logged(state, script, root).map_err(|failure| failure.error)
+}
+
+/// As [`run_with_modules`], keeping on failure the console lines written
+/// before it, so they can still be shown as Bruno's live console shows them.
+pub fn run_logged(
+    state: &mut State,
+    script: &str,
+    root: Option<&std::path::Path>,
+) -> Result<Report, Failure> {
     if script.len() > SCRIPT_BYTES {
-        return Err(Error::Limit("script exceeds 256 KiB"));
+        return Err(Error::Limit("script exceeds 256 KiB").into());
     }
     if script.trim().is_empty() {
         return Ok(Report::default());
@@ -210,11 +261,22 @@ pub fn run_with_modules(
     let mut input = Input::default();
     serde_json::to_writer(&mut input, state).map_err(|_| Error::Limit("state exceeds 8 MiB"))?;
 
-    let runtime = Runtime::new()?;
+    let runtime = Runtime::new().map_err(Error::from)?;
     runtime.set_memory_limit(HEAP_BYTES);
     runtime.set_max_stack_size(STACK_BYTES);
     let deadline = Instant::now() + TIMEOUT;
-    runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline)));
+    // Reading back the console of a script that ran out of time gets a
+    // short time of its own, still bounded if the script hooked `toJSON`.
+    let draining = Arc::new(AtomicBool::new(false));
+    let drained = draining.clone();
+    runtime.set_interrupt_handler(Some(Box::new(move || {
+        let end = if drained.load(Ordering::Relaxed) {
+            deadline + CONSOLE_GRACE
+        } else {
+            deadline
+        };
+        Instant::now() >= end
+    })));
 
     // A rejected promise may gain a handler later in the same turn.
     let unhandled = Arc::new(AtomicIsize::new(0));
@@ -223,9 +285,11 @@ pub fn run_with_modules(
         count.fetch_add(if handled { -1 } else { 1 }, Ordering::Relaxed);
     })));
 
-    let context = Context::full(&runtime)?;
+    let context = Context::full(&runtime).map_err(Error::from)?;
+    let mut console = Console::default();
     let result = context.with(|ctx| {
-        execute(&ctx, input.0, script, deadline, root)
+        let mut read_console = None;
+        let result = execute(&ctx, input.0, script, deadline, root, &mut read_console)
             .catch(&ctx)
             .map_err(|err| match err {
                 CaughtError::Error(rquickjs::Error::WouldBlock) => {
@@ -244,17 +308,37 @@ pub fn run_with_modules(
                     report: exception.to_string(),
                 },
                 _ => Error::Script(err.to_string()),
-            })
+            });
+        let timed_out = Instant::now() >= deadline;
+        let failed = result.is_err() || timed_out || unhandled.load(Ordering::Relaxed) > 0;
+        if let (true, Some(read)) = (failed, read_console) {
+            draining.store(true, Ordering::Relaxed);
+            console = read
+                .call::<_, String>(())
+                .ok()
+                .and_then(|json| serde_json::from_str(&json).ok())
+                .unwrap_or_default();
+        }
+        (result, timed_out)
     });
-    if Instant::now() >= deadline {
-        return Err(Error::Timeout);
+    let (result, timed_out) = result;
+    let fail = move |error: Error| Failure {
+        error,
+        logs: console.logs,
+        levels: console.levels,
+    };
+    if timed_out {
+        return Err(fail(Error::Timeout));
     }
-    let json = result?;
+    let json = match result {
+        Ok(json) => json,
+        Err(error) => return Err(fail(error)),
+    };
     if unhandled.load(Ordering::Relaxed) > 0 {
-        return Err(Error::Script("unhandled promise rejection".into()));
+        return Err(fail(Error::Script("unhandled promise rejection".into())));
     }
     if json.len() > STATE_BYTES * 2 {
-        return Err(Error::Limit("script output exceeds 16 MiB"));
+        return Err(Error::Limit("script output exceeds 16 MiB").into());
     }
     let output: Output = serde_json::from_str(&json)
         .map_err(|e| Error::Engine(format!("invalid script output: {e}")))?;
@@ -270,19 +354,23 @@ pub fn run_with_modules(
     Ok(output.report)
 }
 
-fn execute(
-    ctx: &Ctx<'_>,
+fn execute<'js>(
+    ctx: &Ctx<'js>,
     input: Vec<u8>,
     script: &str,
     deadline: Instant,
     root: Option<&std::path::Path>,
+    read_console: &mut Option<Function<'js>>,
 ) -> rquickjs::Result<String> {
     builtins::install(ctx)?;
     let install: Function = ctx.eval(include_str!("runtime.js"))?;
     let expect: Function = ctx.eval(include_str!("expect.js"))?;
     // State is data, never interpolated into executable source. Only the host
-    // retains the closure which serializes the updated state and test report.
-    let finish: Function = install.call((ctx.json_parse(input)?, expect))?;
+    // retains the closures which serialize the updated state and test report,
+    // or the console lines alone when the script fails.
+    let closures: rquickjs::Array = install.call((ctx.json_parse(input)?, expect))?;
+    let finish: Function = closures.get(0)?;
+    *read_console = Some(closures.get(1)?);
     modules::install(ctx, root)?;
     let main = ctx.eval_promise(script)?;
     // A script may leave async tests outstanding after its own promise resolves.

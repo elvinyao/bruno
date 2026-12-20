@@ -1,9 +1,10 @@
 mod socket;
 use super::{Client, Error};
+use crate::cookies::Jar;
 use hyper_util::client::proxy::matcher::Matcher;
 use p12_keystore::{KeyStore, Pkcs12ImportPolicy};
 use pem_rfc7468::{encode_string, LineEnding};
-use reqwest::{cookie::Jar, ClientBuilder, Identity, Url};
+use reqwest::{ClientBuilder, Identity, Url};
 pub use socket::{Protocol, Socket};
 use std::{fs, path::PathBuf, sync::Arc};
 use zeroize::Zeroizing;

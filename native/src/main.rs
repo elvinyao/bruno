@@ -2,7 +2,10 @@
 
 mod app;
 mod codeedit;
+mod codegen;
 mod collconfig;
+mod cookies;
+mod devtools;
 mod dotenv;
 mod dotenvrows;
 mod editor;

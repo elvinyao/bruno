@@ -17,6 +17,7 @@ mod items;
 mod preferences;
 mod snapshot;
 mod tab_close;
+mod tools;
 use crate::{
     editor::{self, Section},
     engine::{self, Engine},
@@ -340,6 +341,15 @@ pub struct App {
     /// Whether the Preferences tab is open.
     prefs_tab: bool,
     applied: preferences::Applied,
+    /// The Generate Code modal, while open.
+    generate: Option<crate::codegen::Dialog>,
+    /// Generate Code's language and interpolation choice.
+    codegen_prefs: crate::codegen::Prefs,
+    /// The Cookies manager, while open.
+    /// The open Cookies manager and the session client it edits, taken
+    /// once when it opens rather than locked out of the engine every frame.
+    cookies: Option<(crate::cookies::Manager, bruno_http::Client)>,
+    devtools: crate::devtools::Panel,
 }
 
 /// Bruno's "Switch to tab N" actions, by position.
@@ -356,6 +366,8 @@ const SWITCH_TO_TAB: [&str; 8] = [
 
 impl App {
     pub fn new(ctx: &egui::Context) -> Result<Self> {
+        crate::devtools::mark_start();
+        crate::response::timeline::set_sink(crate::devtools::requests);
         let (tx, rx) = mpsc::channel();
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -428,6 +440,10 @@ impl App {
             preferences: Default::default(),
             prefs_tab: false,
             applied: Default::default(),
+            generate: None,
+            codegen_prefs: Default::default(),
+            cookies: None,
+            devtools: Default::default(),
         };
         if let Some(path) = std::env::args_os()
             .nth(1)
@@ -732,6 +748,10 @@ impl App {
     // A different dotenv may identify another account on the same host.
     fn reset_session(&mut self) -> Result<()> {
         self.engine = Engine::new()?;
+        // An open Cookies manager moves to the new session's jar.
+        if let Some((_, client)) = &mut self.cookies {
+            *client = self.engine.cookie_client();
+        }
         self.collection_auth.reset_session();
         // A run keeps going with the engine it started with, as Bruno's
         // runner does; only switching collections cancels it.
@@ -1161,14 +1181,17 @@ impl App {
         let context = self.editor_context(ui.ctx());
         let tab = &mut self.tabs[self.active];
         let mut save = false;
+        let mut generate = false;
         let mut reply_action = None;
         let stacked = self.stacked;
         let send = ui
             .push_id(tab.id, |ui| {
                 let was_graphql = tab.request.body_type == "graphql";
-                let (edited, send, clicked_save) =
+                let bar =
                     editor::request_bar(ui, &mut tab.request, tab.running.is_some(), tab.dirty);
-                save = clicked_save;
+                let (edited, send) = (bar.edited, bar.send);
+                save = bar.save;
+                generate = bar.generate;
                 if !was_graphql && tab.request.body_type == "graphql" {
                     tab.section = Section::Body;
                 }
@@ -1245,6 +1268,9 @@ impl App {
             }
         } else if send || introspect {
             self.send(ui.ctx(), false, introspect);
+        }
+        if generate {
+            self.generate_code_active(ui.ctx());
         }
     }
     /// The collection facts the active request editor shows: tag
@@ -1565,6 +1591,7 @@ impl eframe::App for App {
             && self.env_io.is_none()
             && !self.file_pending
             && self.scan.is_none()
+            && !self.tool_open()
             && !(self.page == Page::Preferences && self.preferences.recording())
         {
             self.shortcuts(ctx);
@@ -1584,6 +1611,7 @@ impl eframe::App for App {
             .show(ctx, |ui| {
                 ui.add_enabled_ui(!switching, |ui| self.footer(ui));
             });
+        self.devtools.show(ctx);
         TopBottomPanel::top("toolbar")
             .frame(Frame::new().fill(rail()))
             .show(ctx, |ui| {
@@ -1662,6 +1690,7 @@ impl eframe::App for App {
             self.dialogs(ctx);
             self.env_dialogs(ctx);
             self.env_io(ctx);
+            self.tool_dialogs(ctx);
         }
         if matches!(self.confirm, Some(Confirm::CloseTabs(_))) {
             self.unsaved_dialog(ctx);

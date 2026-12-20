@@ -429,12 +429,17 @@ impl Setup {
                 continue;
             }
             ensure!(!cancel.is_cancelled(), "Connection cancelled");
-            let report = bruno_script::run_with_modules(&mut state, &scope.pre_script, modules)
-                .map_err(|_| {
-                    // Thrown values and console output may contain credentials.
+            let report = bruno_script::run_logged(&mut state, &scope.pre_script, modules).map_err(
+                |failure| {
+                    // Bruno's console is live, so lines before the throw
+                    // still reach Devtools. The thrown value stays out of the
+                    // connection error, which only names the phase.
+                    crate::devtools::script_logs(&failure.logs, &failure.levels);
                     anyhow::anyhow!("{phase} pre-request script failed. Connection cancelled.")
-                })?;
+                },
+            )?;
             ensure!(!cancel.is_cancelled(), "Connection cancelled");
+            crate::devtools::script_logs(&report.logs, &report.levels);
             log.info(&format!(
                 "{phase} pre-request script · {} passed · {} failed",
                 report.passed(),

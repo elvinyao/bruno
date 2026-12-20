@@ -34,6 +34,11 @@ pub struct Session {
 }
 
 impl Session {
+    /// The session's client, for its cookie jar (shared by every version).
+    pub fn cookie_client(&self) -> Client {
+        self.base.clone()
+    }
+
     pub fn new() -> Result<Self> {
         Ok(Self {
             base: Client::try_new()?,

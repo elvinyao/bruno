@@ -586,6 +586,8 @@ name = "bruno-http"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "cookie",
+ "cookie_store",
  "des",
  "form_urlencoded",
  "futures-util",

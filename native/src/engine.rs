@@ -162,8 +162,16 @@ impl Log {
         if script.trim().is_empty() {
             return Ok(());
         }
-        let mut report = bruno_script::run_with_modules(state, script, self.modules.as_deref())
-            .map_err(|error| anyhow::Error::new(error).context(ScriptFailed(phase.to_owned())))?;
+        let mut report = match bruno_script::run_logged(state, script, self.modules.as_deref()) {
+            Ok(report) => report,
+            Err(failure) => {
+                // Bruno's console is live, so lines before the throw show.
+                crate::devtools::script_logs(&failure.logs, &failure.levels);
+                return Err(
+                    anyhow::Error::new(failure.error).context(ScriptFailed(phase.to_owned()))
+                );
+            }
+        };
         for name in std::mem::take(&mut report.unresolved) {
             if !self.unresolved.contains(&name) {
                 self.unresolved.push(name);
@@ -180,6 +188,7 @@ impl Log {
         self.changed_env.extend(report.changed_env);
         self.changed_global.extend(report.changed_global_env);
         self.changed_collection.extend(report.changed_collection);
+        crate::devtools::script_logs(&report.logs, &report.levels);
         for line in report.logs {
             writeln!(self.text, "{line}")?;
             self.logs.push(line);
@@ -310,6 +319,14 @@ impl Engine {
             seed,
         };
         (engine, vars)
+    }
+
+    /// A client of this session, for reading and editing its cookies.
+    pub fn cookie_client(&self) -> bruno_http::Client {
+        self.client
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .cookie_client()
     }
 
     /// The runtime variables scripts have set in this session.
@@ -776,12 +793,25 @@ fn effective_auth<'a>(
     req: &'a Request,
     scopes: &'a [bruno_files::Scope],
 ) -> (&'a str, &'a [Field]) {
+    inherited_auth(req, scopes, false)
+}
+
+/// The auth a request set to inherit takes from the deepest scope that sets
+/// one; still `inherit` when none does. Sending stops at a folder set to
+/// `none` (Bruno's mergeAuth); `skip_none` passes over it as the app's
+/// `resolveInheritedAuth` does for Generate Code, where a collection set to
+/// `none` then gives `none` all the same.
+pub(crate) fn inherited_auth<'a>(
+    req: &'a Request,
+    scopes: &'a [bruno_files::Scope],
+    skip_none: bool,
+) -> (&'a str, &'a [Field]) {
     if req.auth_type == "inherit" {
-        if let Some(scope) = scopes
-            .iter()
-            .rev()
-            .find(|s| !matches!(s.auth_type.as_str(), "" | "inherit"))
-        {
+        if let Some(scope) = scopes.iter().rev().find(|s| match s.auth_type.as_str() {
+            "" | "inherit" => false,
+            "none" => !skip_none,
+            _ => true,
+        }) {
             return (&scope.auth_type, &scope.auth);
         }
     }
@@ -1567,6 +1597,25 @@ info:
         assert_eq!(next.vars["value"], "pong");
         assert!(!next.vars.contains_key("process.env.USER"));
         Ok(())
+    }
+
+    #[test]
+    fn console_lines_before_a_throw_reach_devtools() {
+        let marker = format!(
+            "before-throw-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let mut state = State::default();
+        let mut log = Log::default();
+        let script = format!("console.warn('{marker}'); throw new Error('boom');");
+        let error = log.run(&mut state, &script, "Pre-request").unwrap_err();
+        assert_eq!(script_message(&error), "boom");
+        let store = crate::devtools::store();
+        let line = store.logs.iter().find(|e| e.text == marker).unwrap();
+        assert_eq!(line.level, crate::devtools::Level::Warn);
     }
 }
 

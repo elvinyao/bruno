@@ -150,46 +150,46 @@ Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `comp
 | RS-143 | 文件夹运行 · 延迟与标签 | RunCollectionItem/index.js | "Delay between requests (ms)" 输入 + RunnerTags | 已有 | B6：弹窗自己的延迟输入（初始为空）+ Include/Exclude Tags（共享集合标签） |
 | RS-144 | 文件夹运行 · 按钮 | RunCollectionItem/index.js | "Cancel"、"Recursive Run"、"Run"；已有运行时改为 "View Run" | 已有 | B6："Cancel"、"Recursive Run"、"Run"（计数为 0 时禁用）；运行中改为 "View Run"；开始后打开 Runner tab |
 | RS-145 | 文件夹运行 · 警告 | RunCollectionItem/index.js | "Requests in this folder are still loading."、"A Collection Run is already in progress." | 已有 | B6：两条警告（加载警告仅在集合扫描中出现） |
-| RS-146 | Devtools · 显示/隐藏 | AppTitleBar/index.js | 标题栏按钮 "Show devtools" / "Hide devtools" | 缺失 | |
-| RS-147 | Devtools · 高度拖拽 | Devtools/index.js | 顶部 2px 拖拽条，高度 150px 到窗口 70% | 缺失 | |
-| RS-148 | Devtools · Tab "Console" | Devtools/Console/index.js | 全局脚本控制台日志 | 部分 | 只有单个请求的 console 输出，显示在 "Tests & log" 中 |
-| RS-149 | Devtools · Tab "Network" | Devtools/Console/index.js | 工作区内所有请求的网络列表 | 缺失 | |
-| RS-150 | Devtools · Tab "Performance" | Devtools/Performance/index.js | 进程资源监控 | 缺失 | |
+| RS-146 | Devtools · 显示/隐藏 | AppTitleBar/index.js | 标题栏按钮 "Show devtools" / "Hide devtools" | 已有 | B11：标题栏按钮 "Show devtools" / "Hide devtools" |
+| RS-147 | Devtools · 高度拖拽 | Devtools/index.js | 顶部 2px 拖拽条，高度 150px 到窗口 70% | 已有 | B11：面板顶边可拖，默认 300px，150px 到窗口 70% |
+| RS-148 | Devtools · Tab "Console" | Devtools/Console/index.js | 全局脚本控制台日志 | 已有 | B11：全局 Console：请求、Runner、gRPC、WebSocket 脚本的 console.log/info/warn/error/debug 都进来（runtime.js 记录级别与时间），最多 1000 行；脚本抛错、超时前写的行也照样进来（同 JS 的实时控制台） |
+| RS-149 | Devtools · Tab "Network" | Devtools/Console/index.js | 工作区内所有请求的网络列表 | 部分 | B11：列出本次运行发出的全部 HTTP 请求（含 Runner 与 OAuth2 取 token），最多 500 条、正文合计 64 MiB；JS 另从工作区存储读历史，Rust 不持久化 |
+| RS-150 | Devtools · Tab "Performance" | Devtools/Performance/index.js | 进程资源监控 | 部分 | B11：见 RS-168 |
 | RS-151 | Devtools · Tab "Terminal" | Devtools/Console/TerminalTab | 内置终端 | 缺失 | |
-| RS-152 | Devtools · 关闭 "Close console" | Devtools/Console/index.js | X 按钮关闭 devtools | 缺失 | |
-| RS-153 | Console · 日志条目 | Devtools/Console/index.js | 时间戳 HH:MM:SS.mmm、类型图标（log/info/warn/error）；对象参数用 JSON 树显示（Map/Set 特殊展示） | 部分 | 日志行为纯文本，无时间戳和类型 |
-| RS-154 | Console · 空状态 | Devtools/Console/index.js | "No logs to display" / "Logs will appear here as your application runs" | 缺失 | |
-| RS-155 | Console · 自动滚动 | Devtools/Console/index.js | 有新日志时滚到底部 | 缺失 | |
-| RS-156 | Console · "Filter by Type" 下拉 | Devtools/Console/FilterDropdown | 触发器提示 "Filter logs by type"，显示 "All" 或 "x/y"；每种类型一个勾选框（带计数）；"Hide All"/"Show All" | 缺失 | |
-| RS-157 | Console · 清空 "Clear all logs" | Devtools/Console/index.js | 垃圾桶按钮，清空日志 | 缺失 | |
-| RS-158 | Network · 请求表格列 | Devtools/Console/NetworkTab | "Method"/"Status"/"Domain"/"Path"/"Time"/"Duration"/"Size" | 缺失 | |
-| RS-159 | Network · 点击表头排序 | Devtools/Console/NetworkTab | 升序 → 降序 → 取消，带箭头，状态记忆 | 缺失 | |
-| RS-160 | Network · 列宽拖拽 | Devtools/Console/NetworkTab | 调整列宽，最小 60px，记忆 | 缺失 | |
-| RS-161 | Network · "Filter by Method" 下拉 | Devtools/Console/index.js | 提示 "Filter requests by method"，按方法勾选，"Hide All"/"Show All" | 缺失 | |
-| RS-162 | Network · "Clear all network requests" | Devtools/Console/index.js | 垃圾桶，清空网络请求和已存条目 | 缺失 | |
-| RS-163 | Network · 空状态 | Devtools/Console/NetworkTab | "No network requests" / "Requests will appear here as you make API calls" | 缺失 | |
-| RS-164 | Network · 请求详情面板 | Devtools/Console/RequestDetailsPanel | 点击行打开右侧 "Request Details (时间)"；可拖拽宽度并记忆；关闭 "Close details panel" | 缺失 | |
-| RS-165 | 请求详情 · tab "Request" | RequestDetailsPanel/index.js | "General"（"Request URL:"、"Request Method:"）、"Request Headers"（Name/Value 或 "No headers"）、"Request Body" | 缺失 | |
-| RS-166 | 请求详情 · tab "Response" | RequestDetailsPanel/index.js | "Response Headers"、"Response Body"（QueryResponse）或 "No response data" | 缺失 | |
-| RS-167 | 请求详情 · tab "Network" | RequestDetailsPanel/index.js | "Network Logs" 或 "No network logs available" | 缺失 | |
-| RS-168 | Performance · "System Resources" 卡片 | Devtools/Performance/index.js | "CPU Usage"、"Memory Usage"、"Uptime"、"Process ID"，按阈值着色 | 缺失 | |
-| RS-169 | Performance · 进程选择器 | Devtools/Performance/index.js | "Cumulative (All Processes)" 或 "PID {n} - {title} ({type})" | 缺失 | |
+| RS-152 | Devtools · 关闭 "Close console" | Devtools/Console/index.js | X 按钮关闭 devtools | 已有 | B11：X 按钮（提示 "Close console"） |
+| RS-153 | Console · 日志条目 | Devtools/Console/index.js | 时间戳 HH:MM:SS.mmm、类型图标（log/info/warn/error）；对象参数用 JSON 树显示（Map/Set 特殊展示） | 部分 | B11：时间戳 HH:MM:SS.mmm（本地时区）与 log/info/warn/error/debug 图标；对象参数仍是脚本引擎序列化的文本，没有可折叠 JSON 树；多行或超长内容悬停查看全文；Windows 上时间按 UTC 显示（现有依赖里没有可用的 Windows 本地时区接口） |
+| RS-154 | Console · 空状态 | Devtools/Console/index.js | "No logs to display" / "Logs will appear here as your application runs" | 已有 | B11："No logs to display" / "Logs will appear here as your application runs" |
+| RS-155 | Console · 自动滚动 | Devtools/Console/index.js | 有新日志时滚到底部 | 已有 | B11：有新日志时滚到底部（按最新一行判断，满 1000 行后仍会滚动） |
+| RS-156 | Console · "Filter by Type" 下拉 | Devtools/Console/FilterDropdown | 触发器提示 "Filter logs by type"，显示 "All" 或 "x/y"；每种类型一个勾选框（带计数）；"Hide All"/"Show All" | 已有 | B11：提示 "Filter logs by type"，显示 "All" 或 "x/y"，每种类型带计数，"Hide All"/"Show All" |
+| RS-157 | Console · 清空 "Clear all logs" | Devtools/Console/index.js | 垃圾桶按钮，清空日志 | 已有 | B11：垃圾桶 "Clear all logs" |
+| RS-158 | Network · 请求表格列 | Devtools/Console/NetworkTab | "Method"/"Status"/"Domain"/"Path"/"Time"/"Duration"/"Size" | 已有 | B11：Method/Status/Domain/Path/Time/Duration/Size，格式同 formatDuration / formatSize |
+| RS-159 | Network · 点击表头排序 | Devtools/Console/NetworkTab | 升序 → 降序 → 取消，带箭头，状态记忆 | 部分 | B11：升序 → 降序 → 取消，带箭头；排序只在本次运行内记住（JS 存 localStorage） |
+| RS-160 | Network · 列宽拖拽 | Devtools/Console/NetworkTab | 调整列宽，最小 60px，记忆 | 部分 | B11：表头分隔线可拖，最小 60px；列宽不跨重启记住 |
+| RS-161 | Network · "Filter by Method" 下拉 | Devtools/Console/index.js | 提示 "Filter requests by method"，按方法勾选，"Hide All"/"Show All" | 已有 | B11：提示 "Filter requests by method"，7 种方法与计数；同 JS，不在这 7 种里的方法（如 TRACE）不显示 |
+| RS-162 | Network · "Clear all network requests" | Devtools/Console/index.js | 垃圾桶，清空网络请求和已存条目 | 已有 | B11：垃圾桶 "Clear all network requests"，同时关闭详情 |
+| RS-163 | Network · 空状态 | Devtools/Console/NetworkTab | "No network requests" / "Requests will appear here as you make API calls" | 已有 | B11："No network requests" / "Requests will appear here as you make API calls" |
+| RS-164 | Network · 请求详情面板 | Devtools/Console/RequestDetailsPanel | 点击行打开右侧 "Request Details (时间)"；可拖拽宽度并记忆；关闭 "Close details panel" | 部分 | B11：点击行打开右侧 "Request Details (本地时间)"，可拖宽 280px 到 70%，默认 400，宽度不跨重启记住；"Close details panel" |
+| RS-165 | 请求详情 · tab "Request" | RequestDetailsPanel/index.js | "General"（"Request URL:"、"Request Method:"）、"Request Headers"（Name/Value 或 "No headers"）、"Request Body" | 已有 | B11：General（Request URL / Request Method）、Request Headers（实际发送的头）、Request Body |
+| RS-166 | 请求详情 · tab "Response" | RequestDetailsPanel/index.js | "Response Headers"、"Response Body"（QueryResponse）或 "No response data" | 部分 | B11：Response Headers 表与 Response Body（按文本显示，截到 64 KiB）；JS 用响应查看器格式化 |
+| RS-167 | 请求详情 · tab "Network" | RequestDetailsPanel/index.js | "Network Logs" 或 "No network logs available" | 已有 | B11：Network Logs 复用 Timeline 的网络日志视图；无日志时 "No network logs available" |
+| RS-168 | Performance · "System Resources" 卡片 | Devtools/Performance/index.js | "CPU Usage"、"Memory Usage"、"Uptime"、"Process ID"，按阈值着色 | 部分 | B11："System Resources" 四张卡片（CPU Usage / Memory Usage / Uptime / Process ID，按阈值着色，每 2 秒刷新），只统计本进程：Linux 读 /proc，其它系统 CPU 与内存显示 0 |
+| RS-169 | Performance · 进程选择器 | Devtools/Performance/index.js | "Cumulative (All Processes)" 或 "PID {n} - {title} ({type})" | 缺失 | B11：Rust 只有一个进程，不做进程选择器 |
 | RS-170 | Terminal · 会话列表 | TerminalTab/index.js、SessionList.js | "Sessions" 列表，"Loading sessions..." / "No active sessions"，点击切换，可关闭会话 | 缺失 | |
 | RS-171 | Terminal · "New Terminal Session" | TerminalTab/index.js | + 按钮新建 shell 会话 | 缺失 | |
 | RS-172 | Terminal · 终端视图 | TerminalTab/index.js | xterm 交互终端；未选中时显示 "No terminal session selected" | 缺失 | |
-| RS-173 | Cookies · 状态栏 "Cookies" 按钮 | StatusBar/index.js | 饼干图标 + "Cookies"（aria "Open Cookies"），打开 Cookie 管理弹窗 | 缺失 | Rust 只有会话级 cookie jar；network/editor.rs:106 写着 "Saving resets cookies and session variables." |
-| RS-174 | Cookies · 弹窗与 "Search by domain" | Cookies/index.js | 标题 "Cookies"，按域名搜索 | 缺失 | |
-| RS-175 | Cookies · 头部 "Add Cookie" | Cookies/index.js | 打开 "Add Cookie" 弹窗 | 缺失 | |
-| RS-176 | Cookies · 空状态 | Cookies/index.js | "No cookies found" / "Add cookies to get started" + "Add Cookie"；搜索无结果时 "No search results" / "Try a different search term" | 缺失 | |
-| RS-177 | Cookies · 域名分组头 | Cookies/index.js | 域名 + "({n} cookie(s))"，右侧 + 添加 / 垃圾桶清空 | 缺失 | |
-| RS-178 | Cookies · Cookie 表格 | Cookies/index.js | 列 "Name"/"Value"/"Path"/"Expires"（无则 "Session"）/"Secure" ✓/"HTTP Only" ✓/"Actions"，单元格悬停显示全文 | 缺失 | |
-| RS-179 | Cookies · 行编辑 | Cookies/index.js | 铅笔图标，打开 "Modify Cookie" | 缺失 | |
-| RS-180 | Cookies · 行删除确认 | Cookies/index.js `DeleteCookieModal` | "Delete Cookie"、"Hold on.."、"Are you sure you want to delete the cookie {name}?"，"Close"/"Delete"；toast "Cookie deleted successfully" | 缺失 | |
-| RS-181 | Cookies · 清空域名确认 | Cookies/index.js `ClearDomainCookiesModal` | "Clear Domain Cookies"、"Are you sure you want to clear all cookies for the domain {domain}?"，"Close"/"Clear All"；toast "Domain cookies cleared successfully" | 缺失 | |
-| RS-182 | Cookie 编辑弹窗 · 标题与按钮 | Cookies/ModifyCookieModal | "Add Cookie" / "Modify Cookie"，"Cancel"/"Save"；toast "Cookie added successfully" / "Cookie modified successfully" | 缺失 | |
-| RS-183 | Cookie 编辑弹窗 · "Edit Raw" 开关 | Cookies/ModifyCookieModal | 切到 "Set-Cookie String" 文本框（占位符 "key=value; key2=value2"），与表单双向解析；无效时 "Please enter a valid cookie string" | 缺失 | |
-| RS-184 | Cookie 编辑弹窗 · 表单字段 | Cookies/ModifyCookieModal | "Domain*"、"Path"、"Key*"、"Value*"、"Expiration ({时区})"（datetime-local）、"Secure"、"HTTP Only"；字段校验错误 | 缺失 | |
-| RS-185 | Cookie 编辑弹窗 · 不可改字段提示 | Cookies/ModifyCookieModal | 编辑已有 cookie 时锁定 Key/Path/Domain，提示 "Key, Path, and Domain are immutable properties and cannot be modified for existing cookies" | 缺失 | |
+| RS-173 | Cookies · 状态栏 "Cookies" 按钮 | StatusBar/index.js | 饼干图标 + "Cookies"（aria "Open Cookies"），打开 Cookie 管理弹窗 | 已有 | B11：状态栏 "Cookies"（提示 "Open Cookies"）打开管理弹窗；列出的是会话 cookie jar（与发送请求、Runner 共用）；保存 Network 设置仍会重置会话 |
+| RS-174 | Cookies · 弹窗与 "Search by domain" | Cookies/index.js | 标题 "Cookies"，按域名搜索 | 已有 | B11：标题 "Cookies"，"Search by domain" 不区分大小写 |
+| RS-175 | Cookies · 头部 "Add Cookie" | Cookies/index.js | 打开 "Add Cookie" 弹窗 | 已有 | B11：头部 "Add Cookie" 打开空表单 |
+| RS-176 | Cookies · 空状态 | Cookies/index.js | "No cookies found" / "Add cookies to get started" + "Add Cookie"；搜索无结果时 "No search results" / "Try a different search term" | 已有 | B11：两种空状态文案同 JS |
+| RS-177 | Cookies · 域名分组头 | Cookies/index.js | 域名 + "({n} cookie(s))"，右侧 + 添加 / 垃圾桶清空 | 已有 | B11：域名 + "(n cookie(s))"，右侧 + 预填域名添加、垃圾桶清空；第一个域名默认展开；域名按字母排序（JS 按存入顺序） |
+| RS-178 | Cookies · Cookie 表格 | Cookies/index.js | 列 "Name"/"Value"/"Path"/"Expires"（无则 "Session"）/"Secure" ✓/"HTTP Only" ✓/"Actions"，单元格悬停显示全文 | 部分 | B11：七列同 JS，Expires 为本地时间（en-US toLocaleString 格式）或 "Session"，单元格截断并悬停显示全文；Windows 上 Expires 按 UTC 显示（现有依赖里没有可用的 Windows 本地时区接口） |
+| RS-179 | Cookies · 行编辑 | Cookies/index.js | 铅笔图标，打开 "Modify Cookie" | 已有 | B11：铅笔按钮打开 "Modify Cookie" |
+| RS-180 | Cookies · 行删除确认 | Cookies/index.js `DeleteCookieModal` | "Delete Cookie"、"Hold on.."、"Are you sure you want to delete the cookie {name}?"，"Close"/"Delete"；toast "Cookie deleted successfully" | 已有 | B11：确认框文案同 JS；删除后 toast "Cookie deleted successfully" |
+| RS-181 | Cookies · 清空域名确认 | Cookies/index.js `ClearDomainCookiesModal` | "Clear Domain Cookies"、"Are you sure you want to clear all cookies for the domain {domain}?"，"Close"/"Clear All"；toast "Domain cookies cleared successfully" | 已有 | B11：确认框文案同 JS；toast "Domain cookies cleared successfully" |
+| RS-182 | Cookie 编辑弹窗 · 标题与按钮 | Cookies/ModifyCookieModal | "Add Cookie" / "Modify Cookie"，"Cancel"/"Save"；toast "Cookie added successfully" / "Cookie modified successfully" | 已有 | B11："Add Cookie" / "Modify Cookie"，"Cancel"/"Save"，成功与失败 toast 同 JS |
+| RS-183 | Cookie 编辑弹窗 · "Edit Raw" 开关 | Cookies/ModifyCookieModal | 切到 "Set-Cookie String" 文本框（占位符 "key=value; key2=value2"），与表单双向解析；无效时 "Please enter a valid cookie string" | 已有 | B11："Edit Raw" 切换到 "Set-Cookie String"（占位 "key=value; key2=value2"），按 tough-cookie 顺序生成字符串、切回时解析；无效时 toast "Please enter a valid cookie string" |
+| RS-184 | Cookie 编辑弹窗 · 表单字段 | Cookies/ModifyCookieModal | "Domain*"、"Path"、"Key*"、"Value*"、"Expiration ({时区})"（datetime-local）、"Secure"、"HTTP Only"；字段校验错误 | 部分 | B11：Domain*/Path/Key*/Value*/Secure/HTTP Only 与校验文案同 JS；"Expiration ({时区})" 是 YYYY-MM-DDTHH:MM 文本框（egui 无 datetime-local 选择器），时区名读 TZ 或 /etc/localtime，Windows 按 UTC |
+| RS-185 | Cookie 编辑弹窗 · 不可改字段提示 | Cookies/ModifyCookieModal | 编辑已有 cookie 时锁定 Key/Path/Domain，提示 "Key, Path, and Domain are immutable properties and cannot be modified for existing cookies" | 已有 | B11：编辑已有 cookie 时 Domain/Path/Key 不可改，Raw 模式旁 info 提示同 JS 文案 |
 | RS-186 | 错误弹窗 IpcErrorModal | Errors/IpcErrorModal/index.js | 标题 "Error"，`<pre>` 显示错误；只能点 X 关闭（Esc 和点外部无效） | 部分 | app.rs 底部红色错误条 + "Dismiss" |
 | RS-187 | 错误弹窗 SaveFileErrorModal | Errors/SaveFileErrorModal/index.js | 标题 "Save File Error"，其余同上 | 部分 | 错误条显示 "Save failed — {error}" |
 | RS-188 | ErrorCapture 错误捕获 | ErrorCapture/index.js | React ErrorBoundary + 劫持 console.error，写入 debug errors（展示用的 Debug tab 已注释，无可见 UI） | 缺失 | 无对应；Rust 侧 panic 无捕获展示 |
@@ -226,7 +226,7 @@ Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `comp
 - **JSONPath 过滤（RS-047）**：需要引入 JSONPath crate（比如 serde_json_path），而且要和 JS 用的 jsonpath-plus 语义对齐，否则同一个表达式结果不同。另外项目要求不联网安装，需确认依赖策略。
 - **Timeline、Devtools Network、网络日志（RS-087~094、RS-149~167）**：bruno_http 目前不记录请求时间线和 TLS/连接日志，要先改 http crate 埋点，再做 UI。
 - **Terminal tab（RS-170~172）**：需要 PTY 和终端仿真（如 portable-pty + vt100 渲染），工作量大。建议请用户决定是否纳入。Performance tab 需要进程采样（sysinfo crate）。
-- **Cookie 管理（RS-173~185）**：Rust 引擎有 cookie jar，但不持久化、也不暴露给 UI。需要决定：持久化格式是否与 JS（electron 侧 cookie 存储）兼容；session 与 runner 分离 jar 的现有行为是否保留。
+- **Cookie 管理（RS-173~185）**：Rust 引擎有 cookie jar，但不持久化、也不暴露给 UI。需要决定：持久化格式是否与 JS（electron 侧 cookie 存储）兼容；session 与 runner 分离 jar 的现有行为是否保留。 B11：管理弹窗读写会话 jar（bruno-http 改用 cookie_store 自己持有，行为同 reqwest 的 Jar）；cookie 不落盘：JS 用系统钥匙串加密后存本机，Rust 按 D10 的取舍没有写明文文件，是否持久化留待用户决定。
 - **运行器行为差异（RS-141）**：Rust 遇到失败就停，JS 默认继续跑完。需要用户确认以哪个为准；如果对齐 JS，还要实现 skipped 状态。
 - **运行器形态（RS-102）**：Rust 是模态框，JS 是集合 tab 页，带左右分栏和结果详情。要完全复刻，需要改为页面形态并复用响应面板组件。
 - **Toast（RS-189）**：egui 没有内置 toast，需要实现简单的通知队列（或用 egui-notify），很多行的反馈文字依赖它。

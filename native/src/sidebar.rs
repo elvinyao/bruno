@@ -39,6 +39,8 @@ pub enum Command {
     Info,
     Settings,
     Delete,
+    /// Bruno's "Generate Code" on an HTTP or GraphQL request.
+    GenerateCode,
 }
 
 pub enum Action {
@@ -88,7 +90,13 @@ fn root_menu(ui: &mut Ui, can_paste: bool) -> Option<Command> {
     chosen
 }
 
-fn item_menu(ui: &mut Ui, directory: bool, can_paste: bool) -> Option<Command> {
+/// Whether a row is an HTTP or GraphQL request, which Generate Code takes.
+pub fn generates_code(row: &Row) -> bool {
+    !row.directory && !matches!(row.method.as_str(), "WS" | "GRPC")
+}
+
+fn item_menu(ui: &mut Ui, row: &Row, can_paste: bool) -> Option<Command> {
+    let directory = row.directory;
     ui.set_min_width(190.);
     let mut chosen = None;
     let mut add = |ui: &mut Ui, label: &str, key, command| {
@@ -107,6 +115,9 @@ fn item_menu(ui: &mut Ui, directory: bool, can_paste: bool) -> Option<Command> {
         add(ui, "Paste", Some(Key::V), Command::Paste);
     }
     add(ui, "Rename", Some(Key::R), Command::Rename);
+    if generates_code(row) {
+        add(ui, "Generate Code", None, Command::GenerateCode);
+    }
     add(ui, crate::fsops::reveal_label(), None, Command::Reveal);
     ui.separator();
     if directory {
@@ -371,10 +382,8 @@ impl Sidebar {
                     );
                     let more = more_button(ui, r.rect, r.id, r.contains_pointer());
                     let mut command = None;
-                    Popup::menu(&more).show(|ui| command = item_menu(ui, row.directory, can_paste));
-                    r.context_menu(|ui| {
-                        command = command.or(item_menu(ui, row.directory, can_paste))
-                    });
+                    Popup::menu(&more).show(|ui| command = item_menu(ui, row, can_paste));
+                    r.context_menu(|ui| command = command.or(item_menu(ui, row, can_paste)));
                     if let Some(command) = command {
                         action = Some(Action::Item(command, row.path.clone(), row.directory));
                     }

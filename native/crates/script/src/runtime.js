@@ -264,9 +264,14 @@
     return text.slice(0, end >= 0xd800 && end <= 0xdbff ? limit - 1 : limit);
   }
 
-  function log(...args) {
-    if (logs.length >= 1000) throw new Error("console limit exceeded (1000 entries)");
-    logs.push(clip(args.map(display).join(" "), 4096));
+  // Each console line's level and time, for the Devtools console.
+  const levels = [];
+  function logAt(level) {
+    return (...args) => {
+      if (logs.length >= 1000) throw new Error("console limit exceeded (1000 entries)");
+      logs.push(clip(args.map(display).join(" "), 4096));
+      levels.push([level, Date.now()]);
+    };
   }
 
   async function test(name, callback) {
@@ -284,21 +289,27 @@
 
   Object.assign(globalThis, {
     bru, req: Object.freeze(req), res: Object.freeze(res),
-    console: { log, debug: log, info: log, warn: log, error: log },
+    console: {
+      log: logAt("log"), debug: logAt("debug"), info: logAt("info"),
+      warn: logAt("warn"), error: logAt("error")
+    },
     test, expect: makeExpect(lookup, display)
   });
 
-  return () => {
+  const finish = () => {
     if (tests.some(result => result.passed === null)) throw new Error("test promise did not settle");
     return stringify({
       method: state.method, url: state.url, headers: state.headers, body: state.body,
       vars: exportScope(vars), env: exportScope(env), response: state.response,
       global_env: exportScope(globalEnv), collection: exportScope(collection),
       report: {
-        logs, tests, changed_vars: [...changedVars], changed_env: [...changedEnv],
+        logs, levels, tests, changed_vars: [...changedVars], changed_env: [...changedEnv],
         changed_global_env: [...changedGlobal], changed_collection: [...changedCollection],
         unresolved: [...unresolved]
       }
     });
   };
+  // What the console held when a script failed, for the Devtools console.
+  const readConsole = () => stringify({ logs, levels });
+  return [finish, readConsole];
 })

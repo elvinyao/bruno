@@ -7,6 +7,10 @@ description = "Asynchronous HTTP request engine for a native Bruno desktop clien
 
 [dependencies]
 base64 = "0.22"
+# Already in the tree through reqwest's "cookies" feature: the session store
+# the Cookies manager reads and edits.
+cookie = "0.18.4"
+cookie_store = "0.22.1"
 form_urlencoded = "1.2"
 hmac = "0.12"
 md-5 = "0.10.6"

@@ -31,7 +31,7 @@
 | SH-023 | 工作区菜单："Manage workspaces" | AppTitleBar/index.js | 打开 ManageWorkspace 页面 | 缺失 |  |
 | SH-024 | 标题栏中部 Bruno logo + "Bruno" | AppTitleBar/index.js | 品牌展示 | 已有 | chrome.rs `toolbar()` logo 纹理 + 文本 |
 | SH-025 | 标题栏 Toggle sidebar 按钮（"Show sidebar"/"Hide sidebar"） | AppTitleBar/index.js | 折叠/展开侧栏并持久化 | 已有 | chrome.rs `LayoutSidebar`；未持久化 |
-| SH-026 | 标题栏 Toggle devtools 按钮（"Show devtools"/"Hide devtools"） | AppTitleBar/index.js | 打开/关闭底部 Devtools 控制台 | 缺失 | 无 Devtools/Console 面板 |
+| SH-026 | 标题栏 Toggle devtools 按钮（"Show devtools"/"Hide devtools"） | AppTitleBar/index.js | 打开/关闭底部 Devtools 控制台 | 已有 | B11：标题栏布局按钮旁的底栏图标，提示 "Show devtools" / "Hide devtools"，开合底部 Devtools 面板（app/tools.rs） |
 | SH-027 | 标题栏 ResponseLayoutToggle（响应面板左右/上下切换） | ResponsePane/ResponseLayoutToggle | 切换请求/响应布局方向 | 已有 | chrome.rs 两个按钮 "Side by side"/"Stack request and response"（JS 为单个切换按钮） |
 | SH-028 | macOS Rosetta 警告横幅（× 关闭） | pages/Bruno/index.js | x64 版在 Apple Silicon 运行时警告 | 缺失 | 原生构建基本不适用 |
 | SH-029 | 全局错误边界页 "Oops! Something went wrong"（返回应用按钮、Stack Trace、Inspect tab） | pages/ErrorBoundary；TabPanelErrorBoundary | 渲染异常兜底 | 缺失 | Rust 以底部错误条显示 Result 错误；panic 无兜底 UI |
@@ -42,8 +42,8 @@
 | SH-034 | 状态栏 Notifications 铃铛（未读数徽标，"Check all Notifications"） | Notifications/index.js | 打开通知弹窗 | 缺失 | cloud（通知来自远端服务） |
 | SH-035 | 状态栏 GitHub Repository 按钮 | StatusBar/index.js | 外部打开 GitHub 仓库 | 缺失 |  |
 | SH-036 | 状态栏 "Search" 按钮（Global Search） | StatusBar/index.js | 打开 GlobalSearchModal | 部分 | chrome.rs footer "Search" 只聚焦侧栏过滤框 |
-| SH-037 | 状态栏 "Cookies" 按钮 | StatusBar/index.js | 打开 Cookies 管理弹窗 | 缺失 | 无 Cookies UI |
-| SH-038 | 状态栏 "Dev Tools" 按钮（错误数徽标） | StatusBar/index.js | 打开控制台面板 | 缺失 |  |
+| SH-037 | 状态栏 "Cookies" 按钮 | StatusBar/index.js | 打开 Cookies 管理弹窗 | 已有 | B11：状态栏 "Cookies"（提示 "Open Cookies"）打开 Cookies 管理弹窗 |
+| SH-038 | 状态栏 "Dev Tools" 按钮（错误数徽标） | StatusBar/index.js | 打开控制台面板 | 已有 | B11：状态栏 "Dev Tools"；有 console.error 行时旁边显示错误数，提示 "Open Dev Tools (n errors)" |
 | SH-039 | 状态栏版本号 "v{version}" | StatusBar/index.js | 显示版本 | 已有 | chrome.rs footer `CARGO_PKG_VERSION` |
 | SH-040 | 侧栏宽度拖拽手柄 | Sidebar/index.js | 拖动调整宽度 | 已有 | app.rs `SidePanel::left("files").resizable` 208–380 |
 | SH-041 | 侧栏拖拽到阈值以下自动折叠/拖回展开；点击手柄展开 | Sidebar/index.js | COLLAPSE_THRESHOLD=150 | 缺失 |  |
@@ -108,7 +108,7 @@
 | SH-100 | 文件夹菜单 "Paste"（Cmd+V） | CollectionItemRow | 粘贴到文件夹 | 已有 | B1：粘贴到文件夹，重名加序号 |
 | SH-101 | 菜单 "Rename"（Cmd+R） | CollectionItemRow | 打开 RenameCollectionItem 弹窗 | 已有 | B1：Rename 弹窗，文件名可单独编辑 |
 | SH-102 | 请求菜单 "Run"（WS/gRPC 等非 HTTP 请求） | CollectionItemRow | 运行单个请求 | 缺失 |  |
-| SH-103 | 请求菜单 "Generate Code"（URL 为空时 toast "URL is required"） | CollectionItemRow | 打开 GenerateCode 弹窗 | 缺失 |  |
+| SH-103 | 请求菜单 "Generate Code"（URL 为空时 toast "URL is required"） | CollectionItemRow | 打开 GenerateCode 弹窗 | 已有 | B11：HTTP/GraphQL 请求行的右键与 "…" 菜单 "Generate Code"（Rename 之后，WS/gRPC 不显示）；URL 为空时 toast "URL is required"；已打开的请求用标签里的草稿，否则读文件 |
 | SH-104 | 请求菜单 "Create Example" | CollectionItemRow | 打开 "Create Response Example" 弹窗 | 缺失 |  |
 | SH-105 | 菜单 "Reveal in Finder/File Explorer/File Manager" | CollectionItemRow | 系统中显示文件 | 已有 | B1：fsops::reveal |
 | SH-106 | 文件夹菜单 "Ignore" | CollectionItemRow | 打开 "Ignore Folder" 确认 | 缺失 |  |
@@ -138,7 +138,7 @@
 | SH-130 | RunCollectionItem 弹窗 "Collection Runner"："Run" / "Recursive Run"、Delay between requests (ms) | CollectionItem/RunCollectionItem | 运行文件夹 | 缺失 | runner.rs 有 "Run selected (N)" 勾选运行 |
 | SH-131 | IgnoreCollectionItem "Ignore Folder" 确认（Ignore） | CollectionItem/IgnoreCollectionItem | 将文件夹加入忽略 | 缺失 |  |
 | SH-132 | CollectionItemInfo "Info" 弹窗（名称、文件系统名、路径等表格） | CollectionItem/CollectionItemInfo | 查看信息 | 缺失 |  |
-| SH-133 | GenerateCode 弹窗：语言下拉、库按钮组、"Interpolate Variables" 勾选、代码视图、"Copy to clipboard" | CollectionItem/GenerateCodeItem | 生成代码片段 | 缺失 |  |
+| SH-133 | GenerateCode 弹窗：语言下拉、库按钮组、"Interpolate Variables" 勾选、代码视图、"Copy to clipboard" | CollectionItem/GenerateCodeItem | 生成代码片段 | 部分 | B11：src/codegen/dialog.rs。语言下拉与库按钮按 JS 分组（"Objective-C" 也拆成 "Objective" + "C"），"Interpolate Variables"、复制按钮（toast "Copied to clipboard!"）、"Invalid URL: …" 页；37 个 httpsnippet 3.0.10 client 全部用 Rust 重写，输出按 httpsnippet 源码推导，容器里没有 httpsnippet，未逐字比对；选择只在本次运行内记住；代码视图只读，着色为近似（JS 的 mode 未设） |
 | SH-134 | "Create Response Example" 弹窗（名称、描述） | CollectionItemRow | 新建示例并打开编辑 | 缺失 |  |
 | SH-135 | RenameCollection 弹窗 "Rename Collection" | Collection/RenameCollection | 重命名 collection | 已有 | B1：Rename Collection 弹窗 |
 | SH-136 | CloneCollection 弹窗 "Clone Collection"：名称、位置、文件夹名、Create | Collection/CloneCollection | 复制 collection | 缺失 |  |

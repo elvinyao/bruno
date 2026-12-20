@@ -29,6 +29,8 @@
 //! # }
 //! ```
 
+pub mod clock;
+mod cookies;
 pub mod dynamic;
 mod interpolate;
 mod network;
@@ -42,6 +44,9 @@ mod sign;
 pub mod trace;
 mod upload;
 
+pub use cookies::{
+    parse_set_cookie, set_cookie_string, CookieError, CookieInput, ParsedCookie, StoredCookie,
+};
 pub use interpolate::{interpolate, interpolate_json, unresolved};
 pub use network::{
     ClientCertificate, CookiePolicy, HttpVersion, IdentityFiles, Network, Proxy, TlsPolicy,
@@ -149,6 +154,31 @@ impl Client {
 
     pub fn try_new() -> Result<Self, Error> {
         Self::with_network(Network::default())
+    }
+
+    /// The session's unexpired cookies, by domain, path and name.
+    pub fn cookies(&self) -> Vec<StoredCookie> {
+        self.jar.jar.list()
+    }
+
+    /// Add a cookie, or replace the one with its domain, path and name.
+    pub fn put_cookie(&self, cookie: &CookieInput) -> Result<(), CookieError> {
+        self.jar.jar.put(cookie)
+    }
+
+    /// Delete one cookie; false when there was no such cookie.
+    pub fn remove_cookie(&self, domain: &str, path: &str, name: &str) -> bool {
+        self.jar.jar.remove(domain, path, name)
+    }
+
+    /// Delete every cookie of `domain`, returning how many there were.
+    pub fn clear_domain_cookies(&self, domain: &str) -> usize {
+        self.jar.jar.clear_domain(domain)
+    }
+
+    /// Delete every cookie of the session.
+    pub fn clear_cookies(&self) {
+        self.jar.jar.clear()
     }
 
     /// Cancel using a clone of request.cancel, or drop the returned future.

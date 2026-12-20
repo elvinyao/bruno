@@ -313,7 +313,7 @@ fn unsupported_auth_and_script_failures_stop_before_connect() -> Result<()> {
             ),
             (
                 "none",
-                "script:pre-request {\n  throw Error('private-demo');\n}\n",
+                "script:pre-request {\n  console.info('ws-line-before-throw');\n  throw Error('private-demo');\n}\n",
                 "pre-request script failed",
             ),
             (
@@ -345,6 +345,11 @@ fn unsupported_auth_and_script_failures_stop_before_connect() -> Result<()> {
         assert!(timeout(Duration::from_millis(50), listener.accept())
             .await
             .is_err());
+        // The console line before the throw still reaches Devtools.
+        assert!(crate::devtools::store()
+            .logs
+            .iter()
+            .any(|e| e.text == "ws-line-before-throw" && e.level == crate::devtools::Level::Info));
         Ok(())
     })
 }

@@ -116,7 +116,12 @@ impl Known {
     /// `value` with its placeholders resolved against every variable, as
     /// the hover card shows it (Bruno's `interpolate(value, variables)`).
     pub fn interpolate(&self, value: &str) -> String {
-        let flat = self.flat.get_or_init(|| {
+        bruno_http::interpolate(value, self.values())
+    }
+
+    /// Every value by the name interpolation looks it up by.
+    pub fn values(&self) -> &BTreeMap<String, String> {
+        self.flat.get_or_init(|| {
             let mut flat: BTreeMap<String, String> = self
                 .process_env
                 .iter()
@@ -126,8 +131,7 @@ impl Known {
                 flat.insert(name.clone(), var.value.clone());
             }
             flat
-        });
-        bruno_http::interpolate(value, flat)
+        })
     }
 
     /// Add the enabled, named fields at `scope`.

@@ -195,6 +195,14 @@ impl PaneError {
     }
 }
 
+/// Where finished sends also go (the Devtools' Network list).
+static SINK: std::sync::OnceLock<fn(&[Arc<Exchange>])> = std::sync::OnceLock::new();
+
+/// Send every finished send's entries to `sink` as well.
+pub fn set_sink(sink: fn(&[Arc<Exchange>])) {
+    let _ = SINK.set(sink);
+}
+
 /// What one send left for the response pane besides the reply.
 #[derive(Clone, Debug, Default)]
 pub struct Outcome {
@@ -288,6 +296,9 @@ impl Recorder {
                 error: reply.err().map(str::to_owned),
                 network: data.log,
             }));
+        }
+        if let Some(sink) = SINK.get() {
+            sink(&exchanges);
         }
         let mut errors = Vec::new();
         if let Some(message) = pre_request {
@@ -960,7 +971,7 @@ fn log_color(kind: LogKind) -> Color32 {
 
 /// Bruno's Network tab: the log in its colours, a rule for each hop after
 /// the first and a gap where the kind of line changes.
-fn network(ui: &mut Ui, log: &[LogLine]) {
+pub(crate) fn network(ui: &mut Ui, log: &[LogLine]) {
     Frame::new().inner_margin(Margin::same(4)).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 1.;
         for (i, line) in log.iter().enumerate() {

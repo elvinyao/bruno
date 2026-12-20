@@ -260,6 +260,7 @@ impl Hooks {
         if let Ok(report) = &result {
             passed = report.passed();
             failed = report.failed();
+            crate::devtools::script_logs(&report.logs, &report.levels);
             for log in &report.logs {
                 text.push_str(&format!("  {log}\n"));
             }
@@ -364,14 +365,18 @@ try {{
         );
         let modules = self.modules.clone();
         let (state, report) = tokio::task::spawn_blocking(move || {
-            let report = bruno_script::run_with_modules(&mut state, &script, modules.as_deref());
+            let report = bruno_script::run_logged(&mut state, &script, modules.as_deref());
             (state, report)
         })
         .await
         .context("QuickJS worker")?;
         self.state = state;
         self.state.body = String::new();
-        let report = report?;
+        let report = report.map_err(|failure| {
+            // Bruno's console is live, so lines before the failure show.
+            crate::devtools::script_logs(&failure.logs, &failure.levels);
+            failure.error
+        })?;
         self.session.0.lock().unwrap().commit(&self.state, &report);
         Ok(report)
     }

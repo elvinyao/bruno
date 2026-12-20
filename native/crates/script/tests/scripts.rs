@@ -362,3 +362,41 @@ fn thrown_errors_keep_their_message_apart_from_the_stack() {
     assert_eq!(error.message(), "bad");
     assert!(error.to_string().contains("bad\n"), "{error}");
 }
+
+#[test]
+fn console_lines_before_a_failure_are_kept() {
+    let mut state = State::default();
+    let failure = bruno_script::run_logged(
+        &mut state,
+        "console.log('one'); console.warn('two', 2); throw new Error('boom');",
+        None,
+    )
+    .unwrap_err();
+    assert_eq!(failure.error.message(), "boom");
+    assert_eq!(failure.logs, ["one", "two 2"]);
+    let levels: Vec<&str> = failure.levels.iter().map(|(l, _)| l.as_str()).collect();
+    assert_eq!(levels, ["log", "warn"]);
+    assert!(failure.levels.iter().all(|(_, at)| *at > 0));
+
+    // A script that runs out of time keeps its lines too.
+    let failure =
+        bruno_script::run_logged(&mut state, "console.error('before'); for (;;) {}", None)
+            .unwrap_err();
+    assert_eq!(failure.error, bruno_script::Error::Timeout);
+    assert_eq!(failure.logs, ["before"]);
+
+    // And one that hooks toJSON cannot hold the read-back open.
+    let failure = bruno_script::run_logged(
+        &mut state,
+        "console.info('x'); Array.prototype.toJSON = function () { for (;;) {} }; throw 1;",
+        None,
+    )
+    .unwrap_err();
+    assert!(failure.logs.is_empty());
+    assert!(matches!(failure.error, bruno_script::Error::Script(_)));
+
+    // The plain entry point still gives the bare error.
+    let error =
+        bruno_script::run(&mut state, "console.log('a'); throw new Error('b')").unwrap_err();
+    assert_eq!(error.message(), "b");
+}

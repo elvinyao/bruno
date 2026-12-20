@@ -251,6 +251,7 @@ impl App {
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(7.);
+                self.devtools_toggle(ui);
                 if Icon::LayoutColumns.button(ui, "Side by side").clicked() {
                     self.stacked = false;
                 }
@@ -291,6 +292,7 @@ impl App {
                         .color(muted()),
                 );
                 ui.add_space(12.);
+                self.status_tools(ui);
                 if flat(ui, "Network").clicked() {
                     self.network_settings();
                 }

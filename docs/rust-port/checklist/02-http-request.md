@@ -58,7 +58,7 @@ JS 来源路径相对于 `packages/bruno-app/src/components/`（`ui/`、`provide
 | RQ-052 | Ctrl/Cmd+点击 URL 外部打开 | SingleLineEditor `setupLinkAware` | 链接感知 | 缺失 | — |
 | RQ-053 | URL ↔ Query 参数双向同步 | RequestPane/QueryParams + slices | 编辑 URL 更新 Query 表，编辑表更新 URL，禁用行保留 | 已有 | src/query.rs `from_url`/`from_table`/`on_open` |
 | RQ-054 | Path 参数由 URL `:name` 自动生成 | collections slice `requestUrlChanged` | 输入 `/users/:id` 自动出现 path 行 | 缺失 | Rust path 表需手工添加 |
-| RQ-055 | `Generate Code` 按钮（代码图标，空 URL 时 toast "URL is required"） | RequestPane/QueryUrl/index.js | 打开生成代码弹窗 | 缺失 | — |
+| RQ-055 | `Generate Code` 按钮（代码图标，空 URL 时 toast "URL is required"） | RequestPane/QueryUrl/index.js | 打开生成代码弹窗 | 已有 | B11：URL 栏保存按钮左侧的 `</>` 按钮（提示 "Generate Code"）；空 URL 时 toast "URL is required" |
 | RQ-056 | 保存按钮（软盘图标，tooltip "Save (Ctrl + S)"，有改动时变色） | RequestPane/QueryUrl/index.js | 有改动才可保存 | 部分 | editor.rs `Icon::DeviceFloppy` "Save request"；无变色、tooltip 无快捷键 |
 | RQ-057 | `Send` / `Cancel` 按钮 | RequestPane/SendButton | 运行中显示 Cancel（本 fork 中 HTTP 的 cancel 处理为空函数） | 已有 | editor.rs `primary(... "Send"/"Cancel")`，Rust Cancel 会真正中止任务 |
 | RQ-058 | 请求子标签：`Params` `Body` `Headers` `Auth` `Vars` `Script` `Assert` `Tests` `Docs` `App` `Settings` | RequestPane/HttpRequestPane/index.js `TAB_CONFIG` | 切换请求编辑面板，按请求标签记忆 | 部分 | B2：editor.rs `editor()` 新增 Docs；App 标签（RQ-134）不在范围；GraphQL 时 Body 改名 "GraphQL" |
@@ -158,10 +158,10 @@ JS 来源路径相对于 `packages/bruno-app/src/components/`（`ui/`、`provide
 | RQ-152 | 编辑器视图状态持久化（折叠、光标、滚动按标签保存） | CodeEditor/state-persistence.js | 切换标签后恢复 | 部分 | egui 会话内按 id 保留 TextEdit 状态与折叠（B7b），不持久化到磁盘、切换后不恢复滚动 |
 | RQ-153 | 右键菜单 `Set as variable`（编辑器选中文本时） | SetAsVariableMenu | 将选中值提取为变量 | 缺失 | — |
 | RQ-154 | Set as variable 浮层：值摘要、作用域徽标、"Variable name" 输入、`Copy name`、名称错误、覆盖警告 "Replaces the existing …"、`Add to` 作用域列表（含新建环境）、`Secret` 勾选、`Cancel`、`Set Variable`/`Overwrite` | SetAsVariablePopover, VariableScopeList | 创建/覆盖变量并替换选区为 `{{name}}` | 缺失 | — |
-| RQ-155 | Generate Code 弹窗（标题 "Generate Code"） | Sidebar/.../GenerateCodeItem/index.js | 生成请求代码片段 | 缺失 | — |
-| RQ-156 | Generate Code 语言下拉（httpsnippet 全部 target，`Shell-curl` 置顶）+ 库选项按钮（同语言多 client） | GenerateCodeItem/CodeViewToolbar, utils/codegenerator/targets.js | 选择语言/库，记住偏好 | 缺失 | — |
-| RQ-157 | Generate Code `Interpolate Variables` 勾选 | GenerateCodeItem/CodeViewToolbar | 代码中展开变量值 | 缺失 | — |
-| RQ-158 | Generate Code 代码视图 + `Copy to clipboard`；无效 URL 时 "Invalid URL: …" | GenerateCodeItem/CodeView | 查看/复制代码 | 缺失 | — |
+| RQ-155 | Generate Code 弹窗（标题 "Generate Code"） | Sidebar/.../GenerateCodeItem/index.js | 生成请求代码片段 | 已有 | B11：标题 "Generate Code"，见 SH-133 |
+| RQ-156 | Generate Code 语言下拉（httpsnippet 全部 target，`Shell-curl` 置顶）+ 库选项按钮（同语言多 client） | GenerateCodeItem/CodeViewToolbar, utils/codegenerator/targets.js | 选择语言/库，记住偏好 | 部分 | B11：语言与库列表同 getLanguages()（Shell-curl 置顶，共 37 项），全部 client 已实现；与 JS 的差异：apikey 放查询参数时 Rust 把它留在 URL 里（JS 的原文替换会把它丢掉），Ruby 只有 native（httpsnippet 3.0.10 是否有 faraday 无法核实），OAuth2 头固定写 `<access_token>`（不读已存 token），EdgeGrid 不在代码里签名 |
+| RQ-157 | Generate Code `Interpolate Variables` 勾选 | GenerateCodeItem/CodeViewToolbar | 代码中展开变量值 | 已有 | B11：开启时用变量解析 URL、路径参数、请求头、查询参数、body 与认证字段（路径参数只替换启用且非空的，含 OData 形式 `Users(:id)`；URL 不以 http:// 或 https:// 开头时同 JS 补 http://）；关闭时 {{var}} 原样保留（URL 以变量开头且变量带 scheme 时不补 http://）；正文里的变量值按 JSON 转义（D12） |
+| RQ-158 | Generate Code 代码视图 + `Copy to clipboard`；无效 URL 时 "Invalid URL: …" | GenerateCodeItem/CodeView | 查看/复制代码 | 已有 | B11：代码视图 + "Copy to clipboard"；开启插值时 URL 解析失败或仍含 {{…}} 显示 "Invalid URL: …" 与 "Please check the URL and try again"；URL 不成形时显示 "Error generating code snippet" |
 | RQ-159 | Response Example 顶栏：名称/描述（"Enter example name"/"Enter example description"）、`Save`/`Cancel`、`Generate Code`、`Edit`、Try（"Open this example as a new request and send it"） | ResponseExample/ResponseExampleTopBar | 管理示例 | 缺失 | — |
 | RQ-160 | Response Example 请求侧：URL 栏、"Query parameters"/"Path parameters"、Headers、Body（各模式）、描述 "Enter example description..."（编辑模式可改） | ResponseExample/ResponseExampleRequestPane/* | 示例请求内容 | 缺失 | — |
 | RQ-161 | Response Example 响应侧：状态码选择 "Select status"、`Headers`、内容、`Try Result` | ResponseExample/ResponseExampleResponsePane/* | 示例响应内容 | 缺失 | — |
