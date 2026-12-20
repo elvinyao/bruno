@@ -6,7 +6,10 @@ license = "MIT"
 description = "Collection-scoped Git panel for Bruno"
 
 [dependencies]
+bruno-files = { path = "../files" }
 egui = { version = "0.32.3", default-features = false }
+serde_json = "1"
+serde_yaml_ng = "0.10"
 
 tempfile = "3.20"
 

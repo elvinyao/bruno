@@ -326,6 +326,12 @@ fn parse(path: &Path, source: &str) -> Result<Request> {
     }
 }
 
+/// Parse request file text as `path`'s format (.bru, .yml or .yaml) without
+/// touching the disk, as for a version read from Git.
+pub fn parse_request(path: &Path, source: &str) -> Result<Request> {
+    parse(path, source)
+}
+
 impl Document {
     pub fn open(path: &Path) -> Result<Self> {
         let path = std::path::absolute(path)?;

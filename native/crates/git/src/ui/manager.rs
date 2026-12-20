@@ -72,7 +72,7 @@ pub(super) fn initialize(ui: &mut Ui, content: Rect, path: &Path, ready: bool) -
             .clicked();
         caption(
             ui,
-            "Creates a repository on main. Add a remote from the ••• menu.",
+            "Creates a repository on branch main. Add a remote afterwards from the ••• menu.",
         );
         init
     })
@@ -239,9 +239,13 @@ fn branch_list(
                             allow_delete,
                             Button::new(RichText::new("Delete").color(RED())).frame(false),
                         )
+                        .on_hover_text("Delete branch")
                         .clicked()
                     {
-                        action = Some(Action::DeleteBranch(branch.name.clone()));
+                        action = Some(Action::DeleteBranch {
+                            name: branch.name.clone(),
+                            force: false,
+                        });
                     }
                     if ui
                         .add_enabled(guard.is_none(), Button::new("Switch").frame(false))
@@ -431,7 +435,13 @@ fn remote_list(
                     .desired_width(85.)
                     .hint_text("Name"),
             );
-            url_field(ui, url, "https://github.com/team/collection.git", 90., true);
+            url_field(
+                ui,
+                url,
+                "https://github.com/team/collection.git or git@github.com:team/collection.git",
+                90.,
+                true,
+            );
             let enabled = valid_remote(name)
                 && clean_url(url)
                 && !status.remotes.iter().any(|r| &r.name == name);

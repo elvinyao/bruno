@@ -3,7 +3,10 @@ use std::sync::Arc;
 use egui::{Button, Modal, ScrollArea, TextEdit, Ui};
 
 use super::{caption, GitPanel, Status, RED};
-use crate::git::{Action, Choice, Conflict, RemoteEdit, StashOp};
+use crate::{
+    git::{Action, Choice, Conflict, RemoteEdit, ReviewedFile, StashOp},
+    Confirm,
+};
 
 impl GitPanel {
     pub(super) fn actions(&mut self, ui: &mut Ui, status: &Status) -> Option<Action> {
@@ -35,9 +38,7 @@ impl GitPanel {
                     } else if status.upstream.is_none() {
                         ui.label("Push or set an upstream first.");
                     } else {
-                        for (rebase, label) in
-                            [(false, "Pull with merge"), (true, "Pull with rebase")]
-                        {
+                        for (rebase, label) in [(false, "Pull (merge)"), (true, "Pull (rebase)")] {
                             if ui.button(label).clicked() {
                                 action = Some(Action::Pull { rebase });
                                 ui.close();
@@ -57,7 +58,7 @@ impl GitPanel {
                     ui.add(
                         TextEdit::singleline(&mut self.stash_message)
                             .desired_width(f32::INFINITY)
-                            .hint_text("Optional stash message")
+                            .hint_text("Stash message (optional)")
                             .char_limit(256),
                     );
                     if ui
@@ -76,12 +77,12 @@ impl GitPanel {
                             for entry in &status.stashes {
                                 caption(ui, &format!("#{}  {}", entry.index, entry.subject));
                                 ui.horizontal(|ui| {
-                                    for (label, op) in [
-                                        ("Apply", StashOp::Apply),
-                                        ("Pop…", StashOp::Pop),
-                                        ("Drop…", StashOp::Drop),
+                                    for (label, tip, op) in [
+                                        ("Apply", "Apply (keep stash)", StashOp::Apply),
+                                        ("Pop…", "Pop (apply and remove)", StashOp::Pop),
+                                        ("Drop…", "Drop", StashOp::Drop),
                                     ] {
-                                        if ui.button(label).clicked() {
+                                        if ui.button(label).on_hover_text(tip).clicked() {
                                             action = Some(Action::Saved(entry.clone(), op));
                                             ui.close();
                                         }
@@ -208,31 +209,39 @@ impl GitPanel {
             }
             return save;
         }
-        if let Some((message, command, previous)) = &self.confirm {
-            let label = if matches!(command, Action::StashAndSwitch(_)) {
-                "Stash and switch"
-            } else {
-                "Confirm"
-            };
+        if let Some(confirm) = &self.confirm {
             let mut accept = false;
             let mut cancel = false;
             let result = Modal::new(id).show(ui.ctx(), |ui| {
-                ui.set_max_width(340.);
-                ui.label(message);
+                ui.set_max_width(360.);
+                if let Some(title) = &confirm.title {
+                    ui.label(egui::RichText::new(title).size(16.).strong());
+                    ui.add_space(4.);
+                }
+                ui.label(&confirm.message);
+                ui.add_space(6.);
                 ui.horizontal(|ui| {
                     cancel = ui.button("Cancel").clicked();
-                    accept = ui
-                        .add_enabled(self.job.is_none(), Button::new(label))
-                        .clicked();
+                    let mut button = Button::new(if confirm.danger {
+                        egui::RichText::new(confirm.label)
+                            .color(super::ON_ACCENT())
+                            .strong()
+                    } else {
+                        egui::RichText::new(confirm.label)
+                    });
+                    if confirm.danger {
+                        button = button.fill(RED());
+                    }
+                    accept = ui.add_enabled(self.job.is_none(), button).clicked();
                 });
             });
             if accept {
                 if self
                     .status
                     .as_ref()
-                    .is_some_and(|s| Arc::ptr_eq(previous, s))
+                    .is_some_and(|s| Arc::ptr_eq(&confirm.status, s))
                 {
-                    return self.confirm.take().map(|(_, cmd, _)| cmd);
+                    return self.confirm.take().map(|c| c.action);
                 }
                 self.notice = Some(Err("Status changed. Review the operation again."));
                 cancel = true;
@@ -248,6 +257,58 @@ impl GitPanel {
             action?
         };
         let status = self.status.as_ref();
+        // Bruno's titled confirmations, with its danger button labels.
+        let titled = match &action {
+            Action::DeleteBranch { name, force: false } => Some((
+                format!("Delete {name}?"),
+                "The local branch is deleted. The remote branch, if any, stays.".to_owned(),
+                "Delete",
+            )),
+            Action::Finish { abort: true } => {
+                let operation = match status.and_then(|s| s.progress.as_ref()) {
+                    Some(op) if op.rebase => "rebase",
+                    _ => "merge",
+                };
+                Some((
+                    format!("Abort the {operation}?"),
+                    format!("The repository goes back to how it was before the {operation} started. Conflict resolutions made so far are lost."),
+                    "Abort",
+                ))
+            }
+            Action::Saved(entry, StashOp::Drop) => Some((
+                "Drop stash?".to_owned(),
+                format!("“{}” is deleted for good.", entry.subject),
+                "Drop",
+            )),
+            _ => None,
+        };
+        let status_arc = status?.clone();
+        let special = match action {
+            Action::Discard(files) => Some(discard_confirm(files, status_arc.clone())),
+            Action::DeleteBranch { name, force: true } => {
+                Some(force_delete_confirm(name, status_arc.clone()))
+            }
+            action => match titled {
+                Some((title, message, label)) => Some(Confirm {
+                    title: Some(title),
+                    message,
+                    label,
+                    danger: true,
+                    action,
+                    status: status_arc.clone(),
+                }),
+                None => {
+                    return self.plain_confirm(ui, action);
+                }
+            },
+        };
+        self.confirm = special;
+        ui.ctx().request_repaint();
+        None
+    }
+
+    fn plain_confirm(&mut self, ui: &mut Ui, action: Action) -> Option<Action> {
+        let status = self.status.as_ref();
         let message = match &action {
             Action::Switch { name, create: true } => {
                 format!("Create {name} from HEAD and switch to it?")
@@ -256,7 +317,6 @@ impl GitPanel {
                 name,
                 create: false,
             } => format!("Switch to local branch {name}?"),
-            Action::DeleteBranch(name) => format!("Delete the merged local branch {name}?"),
             Action::Track { remote, local } => {
                 format!("Check out {remote} using local branch {local}?")
             }
@@ -267,16 +327,6 @@ impl GitPanel {
                 format!("Replace the URL for {name} with {url}?")
             }
             Action::Remote(RemoteEdit::Add(name, url)) => format!("Add remote {name} at {url}?"),
-            Action::Discard(reviewed) => {
-                let path = &reviewed.file.path;
-                if reviewed.file.kind == '?' {
-                    format!("Permanently delete the untracked file {path}?")
-                } else {
-                    format!(
-                        "Discard unstaged changes to {path}? Git will restore the staged version."
-                    )
-                }
-            }
             Action::Push => {
                 let s = status?;
                 format!(
@@ -288,14 +338,8 @@ impl GitPanel {
                 )
             }
             Action::Pull { rebase: true } => "Rebase local commits onto upstream?".into(),
-            Action::Finish { abort: true } => {
-                "Abort this operation and discard its resolutions?".into()
-            }
             Action::Finish { abort: false } => {
                 "Continue with all staged repository changes?".into()
-            }
-            Action::Saved(entry, StashOp::Drop) => {
-                format!("Drop stash #{} permanently? {}", entry.index, entry.subject)
             }
             Action::Saved(entry, StashOp::Pop) => {
                 format!("Apply stash #{} and drop it on success?", entry.index)
@@ -318,8 +362,49 @@ impl GitPanel {
         } else {
             (message, action)
         };
-        self.confirm = Some((message, action, status.clone()));
+        let label = if matches!(action, Action::StashAndSwitch(_)) {
+            "Stash and switch"
+        } else {
+            "Confirm"
+        };
+        self.confirm = Some(Confirm {
+            title: None,
+            message,
+            label,
+            danger: false,
+            action,
+            status: status.clone(),
+        });
         ui.ctx().request_repaint();
         None
+    }
+}
+
+/// Bruno's "Discard changes?" confirmation.
+pub(crate) fn discard_confirm(files: Vec<ReviewedFile>, status: Arc<Status>) -> Confirm {
+    // Submodules are listed but left alone, so they are not counted.
+    let n = files.iter().filter(|f| !f.is_submodule()).count();
+    Confirm {
+        title: Some("Discard changes?".into()),
+        message: format!(
+            "Discard changes to {n} file{}? Untracked files are deleted. This cannot be undone.",
+            if n == 1 { "" } else { "s" }
+        ),
+        label: "Discard",
+        danger: true,
+        action: Action::Discard(files),
+        status,
+    }
+}
+
+/// Bruno's second prompt after `git branch -d` refuses an unmerged branch.
+pub(crate) fn force_delete_confirm(name: String, status: Arc<Status>) -> Confirm {
+    Confirm {
+        title: Some(format!("{name} is not merged")),
+        message: "Its commits are not on any other branch. Deleting it may lose them.".into(),
+        label: "Delete anyway",
+        danger: true,
+        action: Action::DeleteBranch { name, force: true },
+        status,
     }
 }

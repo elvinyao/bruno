@@ -1,5 +1,9 @@
 use super::{Repo, Result, Status, INVALID, STALE};
 
+/// A normal delete refused because the branch has commits no other branch
+/// holds. The panel then offers Bruno's "Delete anyway".
+pub const UNMERGED: &str = "Branch is not fully merged.";
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Branches {
     pub local: Vec<Branch>,
@@ -186,7 +190,12 @@ impl Repo {
         Ok("Branch switched")
     }
 
-    pub(super) fn delete_branch(&self, s: &Status, name: &str) -> Result<&'static str> {
+    pub(super) fn delete_branch(
+        &self,
+        s: &Status,
+        name: &str,
+        force: bool,
+    ) -> Result<&'static str> {
         if !s.prefix.is_empty()
             || s.operation
             || s.conflicts > 0
@@ -203,11 +212,37 @@ impl Repo {
             .iter()
             .find(|b| b.name == name)
             .ok_or(STALE)?;
+        if force {
+            // Bruno's "Delete anyway": -D, after the user saw the unmerged warning.
+            return self
+                .run_with_error(&["branch", "-D", "--", name])
+                .map(|()| "Deleted local branch")
+                .map_err(|error| delete_error(&error));
+        }
         // Git -d alone checks upstream when present, which can be ahead of HEAD.
         self.run(&["merge-base", "--is-ancestor", &branch.oid, &s.oid])
-            .map_err(|_| "Branch is not fully merged into the current branch.")?;
-        self.run(&["branch", "-d", "--", name])
-            .map_err(|_| "Branch is in use or not merged into its upstream.")?;
-        Ok("Deleted local branch")
+            .map_err(|_| UNMERGED)?;
+        match self.run_with_error(&["branch", "-d", "--", name]) {
+            Ok(()) => Ok("Deleted local branch"),
+            Err(error) if error.contains("not fully merged") => Err(UNMERGED),
+            Err(error) => Err(delete_error(&error)),
+        }
+    }
+}
+
+/// Git's own reason a branch could not be deleted, such as "error: cannot
+/// delete branch 'x' used by worktree at '/path'". Branch names and local
+/// paths only, so it is shown as Git wrote it.
+fn delete_error(error: &str) -> &'static str {
+    let line = error
+        .lines()
+        .map(str::trim)
+        .find(|l| l.starts_with("error:") || l.starts_with("fatal:"))
+        .or_else(|| error.lines().map(str::trim).find(|l| !l.is_empty()));
+    match line {
+        None => "Could not delete the branch.",
+        // The panel's notices are static text; a failed delete is rare and
+        // user-initiated, so keeping its message for the session is cheap.
+        Some(line) => Box::leak(line.chars().take(300).collect::<String>().into_boxed_str()),
     }
 }

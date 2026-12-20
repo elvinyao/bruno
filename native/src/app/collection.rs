@@ -49,6 +49,9 @@ impl App {
             if ui.button("Open collection…").clicked() {
                 self.choose(ui.ctx());
             }
+            if ui.button("Clone a collection from Git").clicked() {
+                self.clone_from_git();
+            }
             if ui.link("New request").clicked() {
                 self.new_tab();
             }

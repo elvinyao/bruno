@@ -574,7 +574,10 @@ dependencies = [
 name = "bruno-git"
 version = "0.1.0"
 dependencies = [
+ "bruno-files",
  "egui",
+ "serde_json",
+ "serde_yaml_ng",
  "tempfile",
 ]
 

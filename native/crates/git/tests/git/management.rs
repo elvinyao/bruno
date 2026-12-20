@@ -131,12 +131,21 @@ fn deletion_requires_merged_local_tip_and_fresh_branches() {
             local: "main".into(),
         },
     );
-    let delete = Action::DeleteBranch("review".into());
+    let delete = Action::DeleteBranch {
+        name: "review".into(),
+        force: false,
+    };
     let s = repo.status().unwrap();
     // Upstream contains review, but main does not.
     assert!(repo.change(&s, &delete).is_err());
     assert!(repo
-        .change(&s, &Action::DeleteBranch("main".into()))
+        .change(
+            &s,
+            &Action::DeleteBranch {
+                name: "main".into(),
+                force: true,
+            }
+        )
         .is_err());
     git(dir.path(), &["merge", "--ff-only", "review"]);
     let merged = repo.status().unwrap();
@@ -168,7 +177,10 @@ fn subcollection_and_active_operation_refuse_branch_and_remote_writes() {
         let snapshot = r.status().unwrap();
         for op in [
             track("review"),
-            Action::DeleteBranch("merged".into()),
+            Action::DeleteBranch {
+                name: "merged".into(),
+                force: true,
+            },
             Action::Remote(RemoteEdit::Remove("origin".into())),
         ] {
             assert!(r.change(&snapshot, &op).is_err());

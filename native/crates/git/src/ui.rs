@@ -4,13 +4,20 @@ use egui::{
 };
 
 use crate::{
-    git::Action,
+    git::{
+        diff::{Row, RowKind},
+        Action,
+    },
     status::{Area, File, Status},
-    GitPanel,
+    DiffView, GitPanel,
 };
 
+mod clone;
 mod controls;
 mod manager;
+pub(crate) mod visual;
+pub use clone::{CloneDialog, CloneEvent};
+pub(super) use controls::{discard_confirm, force_delete_confirm};
 pub(super) use manager::Manager;
 
 /// The colours the Git panel paints with: the host app's theme.
@@ -153,7 +160,13 @@ impl GitPanel {
                             .replace('+', "↑ ")
                             .replace('-', "↓ ");
                         let remote = status.upstream.as_deref().unwrap_or("no upstream");
-                        caption(ui, &format!("{counts}    {remote}"));
+                        let tip = match &status.upstream {
+                            Some(upstream) => format!("Tracking {upstream}"),
+                            None => "No upstream branch".to_owned(),
+                        };
+                        let text = format!("{counts}    {remote}");
+                        ui.add(Label::new(RichText::new(text).size(12.).color(MUTED())).truncate())
+                            .on_hover_text(tip);
                     }
                 }
             });
@@ -170,6 +183,14 @@ impl GitPanel {
                     Ok(text) => (GREEN(), text),
                     Err(text) => (RED(), text),
                 };
+                if notice.is_err()
+                    && ui
+                        .add(Button::new(RichText::new("×").color(RED())).frame(false))
+                        .on_hover_text("Close")
+                        .clicked()
+                {
+                    self.notice = None;
+                }
                 ui.add(Label::new(RichText::new(text).color(color)).truncate())
                     .on_hover_text(text);
             } else {
@@ -205,18 +226,27 @@ impl GitPanel {
                 });
                 return action;
             }
-            let text = if busy {
-                "Reading repository…"
+            if busy {
+                body.painter().text(
+                    content.center(),
+                    Align2::CENTER_CENTER,
+                    "Reading the repository…",
+                    FontId::proportional(15.),
+                    MUTED(),
+                );
             } else {
-                "Git unavailable"
-            };
-            body.painter().text(
-                content.center(),
-                Align2::CENTER_CENTER,
-                text,
-                FontId::proportional(15.),
-                MUTED(),
-            );
+                // Bruno's error banner keeps a "Retry" below it.
+                let mut area = pane(&mut body, content.shrink(16.), "retry");
+                if let Some(Err(reason)) = self.notice {
+                    area.colored_label(RED(), reason);
+                } else {
+                    area.label(RichText::new("Git unavailable").color(MUTED()));
+                }
+                if area.add(Button::new("Retry").frame(false)).clicked() {
+                    self.notice = None;
+                    action = Some(Action::Refresh);
+                }
+            }
             return action;
         };
         let compact = content.width() < 620.;
@@ -287,25 +317,56 @@ impl GitPanel {
         ui.add(Label::new(RichText::new(title).strong()).truncate());
         let mut action = self.actions(ui, status);
         ui.add_space(4.);
+        let guard = status.commit_guard();
+        let staged = status
+            .files
+            .iter()
+            .filter(|f| f.area == Area::Staged)
+            .count();
+        // Bruno disables the box while an operation or a conflict blocks
+        // committing, and shows why in place of the hint.
+        let blocked = if status.operation {
+            Some(match &status.progress {
+                Some(op) if op.rebase => "Finish the rebase with the button above",
+                Some(_) => "Finish the merge with the button above",
+                None => "Finish the active Git operation first.",
+            })
+        } else if status.conflicts > 0 {
+            Some("Resolve all conflicts before committing")
+        } else {
+            None
+        };
+        let can_commit = ready && guard.is_none() && !self.message.trim().is_empty();
+        let message_id = ui.make_persistent_id(("commit-message", &self.root));
+        let shortcut = can_commit
+            && ui.memory(|m| m.has_focus(message_id))
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter));
         ScrollArea::vertical()
             .id_salt("commit-message")
             .max_height(80.)
             .show(ui, |ui| {
                 ui.add_enabled(
-                    ready,
+                    ready && blocked.is_none(),
                     TextEdit::multiline(&mut self.message)
+                        .id(message_id)
                         .desired_width(f32::INFINITY)
-                        .desired_rows(2)
-                        .hint_text("Commit message")
+                        .desired_rows(3)
+                        .hint_text(blocked.unwrap_or("Commit message (Ctrl/Cmd+Enter to commit)"))
                         .char_limit(8192),
                 );
             });
-        let guard = status.commit_guard();
-        let can_commit = ready && guard.is_none() && !self.message.trim().is_empty();
-        let button = Button::new(RichText::new("Commit staged").strong().color(BG()))
+        let label = if staged > 0 {
+            format!(
+                "Commit {staged} staged file{}",
+                if staged == 1 { "" } else { "s" }
+            )
+        } else {
+            "Commit".to_owned()
+        };
+        let button = Button::new(RichText::new(label).strong().color(BG()))
             .fill(if can_commit { ACCENT() } else { MUTED() })
             .min_size(vec2(ui.available_width(), 27.));
-        if ui.add_enabled(can_commit, button).clicked() {
+        if ui.add_enabled(can_commit, button).clicked() || shortcut {
             action = Some(Action::Commit(self.message.clone()));
         }
         if status.outside > 0 {
@@ -314,16 +375,21 @@ impl GitPanel {
                 format!("{} staged outside this collection", status.outside),
             );
         }
-        if status.operation || status.conflicts > 0 {
-            ui.colored_label(RED(), guard.unwrap_or_default());
-        }
         ui.add_space(4.);
         ui.separator();
         if status.files.is_empty() {
             ui.add_space(10.);
-            caption(ui, "No collection changes");
+            caption(
+                ui,
+                if status.prefix.is_empty() {
+                    "No changes"
+                } else {
+                    "No changes in this folder"
+                },
+            );
             return action;
         }
+        let discardable = ready && !self.has_drafts;
         let selected = self.selection.as_ref();
         let mut start = 0;
         let groups = [Area::Conflict, Area::Staged, Area::Working].map(|area| {
@@ -344,21 +410,17 @@ impl GitPanel {
                         continue;
                     }
                     if visible.contains(&offset) {
-                        let (rect, _) =
-                            ui.allocate_exact_size(vec2(ui.available_width(), 26.), Sense::hover());
-                        ui.painter().text(
-                            rect.left_center(),
-                            Align2::LEFT_CENTER,
-                            format!("{}   {}", area.label(), files.len()),
-                            FontId::proportional(12.),
-                            MUTED(),
-                        );
+                        if let Some(cmd) = section_header(ui, area, files, ready, discardable) {
+                            action = Some(cmd);
+                        }
                     }
                     offset += 1;
                     let from = visible.start.saturating_sub(offset).min(files.len());
                     let to = visible.end.saturating_sub(offset).min(files.len());
                     for file in &files[from..to] {
-                        if let Some(cmd) = file_row(ui, file, selected == Some(file), ready) {
+                        if let Some(cmd) =
+                            file_row(ui, file, selected == Some(file), ready, discardable)
+                        {
                             action = Some(cmd);
                         }
                     }
@@ -374,13 +436,14 @@ impl GitPanel {
             ui.painter().text(
                 ui.max_rect().center(),
                 Align2::CENTER_CENTER,
-                "Select a file to inspect changes",
+                "Select a file to see its changes.",
                 FontId::proportional(14.),
                 MUTED(),
             );
             return None;
         };
         let mut back = false;
+        let visual = self.visual.is_some() && self.conflict.is_none();
         ui.horizontal(|ui| {
             if compact && ui.add_enabled(ready, Button::new("Back")).clicked() {
                 back = true;
@@ -390,18 +453,20 @@ impl GitPanel {
                     action = Some(Action::Toggle(file.clone()));
                 }
             }
-            if let Some(reviewed) = &self.reviewed {
-                if ui
-                    .add_enabled(ready && !self.has_drafts, Button::new("Discard…"))
-                    .on_disabled_hover_text("Save or discard editor drafts first.")
-                    .clicked()
-                {
-                    action = Some(Action::Discard(reviewed.clone()));
-                }
+            if visual {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    for (view, label) in [(DiffView::Text, "Text"), (DiffView::Visual, "Visual")] {
+                        if ui.selectable_label(self.diff_view == view, label).clicked() {
+                            self.diff_view = view;
+                        }
+                    }
+                    ui.add(Label::new(RichText::new(&file.path).strong()).truncate())
+                        .on_hover_text(&file.path);
+                });
+            } else {
+                ui.add(Label::new(RichText::new(&file.path).strong()).truncate())
+                    .on_hover_text(&file.path);
             }
-            caption(ui, file.area.label());
-            ui.add(Label::new(RichText::new(&file.path).strong()).truncate())
-                .on_hover_text(&file.path);
         });
         ui.add_space(6.);
         ui.separator();
@@ -409,57 +474,197 @@ impl GitPanel {
             self.selection = None;
             self.conflict = None;
             self.preview = Ok(Vec::new());
+            self.visual = None;
             return None;
         }
         if let Some(conflict) = self.conflict.clone() {
             return self.resolution(ui, conflict);
         }
+        if visual && self.diff_view == DiffView::Visual {
+            let labels = if file.area == Area::Staged {
+                ("HEAD", "Staged")
+            } else {
+                ("Staged or HEAD", "Working tree")
+            };
+            let id = (&file.path, file.area.label(), "visual");
+            ScrollArea::vertical()
+                .id_salt(id)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if let Some(diff) = &self.visual {
+                        visual::show(ui, diff, labels, &mut self.folded);
+                    }
+                    ui.add_space(6.);
+                    caption(
+                        ui,
+                        "Scripts, tests, variables and docs are compared in the Text view.",
+                    );
+                });
+            return action;
+        }
         match &self.preview {
             Err(reason) => {
                 ui.colored_label(RED(), *reason);
             }
-            Ok(lines) if lines.is_empty() => caption(ui, "No text changes"),
-            Ok(lines) => {
-                ui.spacing_mut().item_spacing.y = 0.;
-                ScrollArea::both()
-                    .id_salt((&file.path, file.area.label()))
-                    .auto_shrink([false, false])
-                    .show_rows(ui, 20., lines.len(), |ui, range| {
-                        for line in &lines[range] {
-                            let (fg, bg) = if line.starts_with("+++")
-                                || line.starts_with("---")
-                                || line.starts_with("diff ")
-                                || line.starts_with("index ")
-                            {
-                                (MUTED(), BG())
-                            } else if line.starts_with('+') {
-                                (GREEN(), tint(GREEN(), 0.12))
-                            } else if line.starts_with('-') {
-                                (RED(), tint(RED(), 0.1))
-                            } else if line.starts_with("@@") {
-                                (colors().blue, tint(colors().blue, 0.1))
-                            } else {
-                                (INK(), BG())
-                            };
-                            let galley = ui.painter().layout_no_wrap(
-                                line.clone(),
-                                FontId::monospace(12.5),
-                                fg,
-                            );
-                            let width = ui.available_width().max(galley.size().x + 18.);
-                            let (rect, _) =
-                                ui.allocate_exact_size(vec2(width, 20.), Sense::hover());
-                            ui.painter().rect_filled(rect, 0, bg);
-                            ui.painter().galley(
-                                rect.left_center() + vec2(8., -galley.size().y / 2.),
-                                galley,
-                                fg,
-                            );
-                        }
-                    });
-            }
+            Ok(rows) if rows.is_empty() => caption(ui, "No text changes"),
+            Ok(rows) => text_diff(ui, rows, (&file.path, file.area.label())),
         }
         action
+    }
+}
+
+/// Bruno's TextDiff: every line of the file, with a +/- gutter and the
+/// added and removed lines tinted.
+fn text_diff(ui: &mut Ui, rows: &[Row], id: impl std::hash::Hash) {
+    ui.spacing_mut().item_spacing.y = 0.;
+    ScrollArea::both()
+        .id_salt(id)
+        .auto_shrink([false, false])
+        .show_rows(ui, 20., rows.len(), |ui, range| {
+            for row in &rows[range] {
+                let (gutter, fg, bg) = match row.kind {
+                    RowKind::Added => ("+", GREEN(), tint(GREEN(), 0.15)),
+                    RowKind::Removed => ("-", RED(), tint(RED(), 0.15)),
+                    RowKind::Same => (" ", INK(), BG()),
+                    RowKind::Note => (" ", MUTED(), BG()),
+                };
+                let galley =
+                    ui.painter()
+                        .layout_no_wrap(row.text.clone(), FontId::monospace(12.5), fg);
+                let width = ui.available_width().max(galley.size().x + 34.);
+                let (rect, _) = ui.allocate_exact_size(vec2(width, 20.), Sense::hover());
+                ui.painter().rect_filled(rect, 0, bg);
+                ui.painter().text(
+                    rect.left_center() + vec2(8., 0.),
+                    Align2::LEFT_CENTER,
+                    gutter,
+                    FontId::monospace(12.5),
+                    MUTED(),
+                );
+                ui.painter().galley(
+                    rect.left_center() + vec2(26., -galley.size().y / 2.),
+                    galley,
+                    fg,
+                );
+            }
+        });
+}
+
+#[derive(Clone, Copy)]
+enum Glyph {
+    Plus,
+    Minus,
+    Undo,
+}
+
+/// A small icon button at `rect`, as Bruno's ActionIcon with a tooltip.
+fn icon(ui: &mut Ui, rect: Rect, id: egui::Id, glyph: Glyph, label: &str, enabled: bool) -> bool {
+    let response = ui
+        .interact(
+            rect,
+            id,
+            if enabled {
+                Sense::click()
+            } else {
+                Sense::hover()
+            },
+        )
+        .on_hover_text(label);
+    let color = if !enabled {
+        LINE()
+    } else if response.hovered() {
+        ACCENT()
+    } else {
+        MUTED()
+    };
+    let stroke = Stroke::new(1.5_f32, color);
+    let c = rect.center();
+    match glyph {
+        Glyph::Plus | Glyph::Minus => {
+            ui.painter().hline(c.x - 5. ..=c.x + 5., c.y, stroke);
+            if matches!(glyph, Glyph::Plus) {
+                ui.painter().vline(c.x, c.y - 5. ..=c.y + 5., stroke);
+            }
+        }
+        Glyph::Undo => {
+            // An arc turning back to the left, with its arrow head.
+            let points: Vec<_> = (0..=10)
+                .map(|i| {
+                    let a = std::f32::consts::PI * (1. - i as f32 / 10.);
+                    c + vec2(1. + 4.5 * a.cos(), 2. - 4.5 * a.sin())
+                })
+                .collect();
+            let start = points[0];
+            ui.painter().add(egui::Shape::line(points, stroke));
+            ui.painter()
+                .line_segment([start, start + vec2(-2.5, -2.5)], stroke);
+            ui.painter()
+                .line_segment([start, start + vec2(2.5, -2.5)], stroke);
+        }
+    }
+    enabled && response.clicked()
+}
+
+/// The section title and count with Bruno's header actions: "Unstage all"
+/// on staged changes, "Discard all changes" and "Stage all" on changes.
+fn section_header(
+    ui: &mut Ui,
+    area: Area,
+    files: &[File],
+    ready: bool,
+    discardable: bool,
+) -> Option<Action> {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 26.), Sense::hover());
+    ui.painter().text(
+        rect.left_center(),
+        Align2::LEFT_CENTER,
+        format!("{}   {}", area.label(), files.len()),
+        FontId::proportional(12.),
+        MUTED(),
+    );
+    let slot = |n: f32| {
+        Rect::from_center_size(
+            rect.right_center() - vec2(13. + 26. * n, 0.),
+            vec2(23., 22.),
+        )
+    };
+    let id = response.id;
+    match area {
+        Area::Staged => icon(
+            ui,
+            slot(0.),
+            id.with("unstage-all"),
+            Glyph::Minus,
+            "Unstage all",
+            ready,
+        )
+        .then(|| Action::Bulk(files.to_vec(), false)),
+        Area::Working => {
+            let stage = icon(
+                ui,
+                slot(0.),
+                id.with("stage-all"),
+                Glyph::Plus,
+                "Stage all",
+                ready,
+            );
+            let discard = icon(
+                ui,
+                slot(1.),
+                id.with("discard-all"),
+                Glyph::Undo,
+                "Discard all changes",
+                discardable,
+            );
+            if stage {
+                Some(Action::Bulk(files.to_vec(), true))
+            } else if discard {
+                Some(Action::Review(files.to_vec()))
+            } else {
+                None
+            }
+        }
+        Area::Conflict => None,
     }
 }
 
@@ -471,7 +676,25 @@ fn toggle_label(file: &File) -> Option<&'static str> {
     }
 }
 
-fn file_row(ui: &mut Ui, file: &File, selected: bool, ready: bool) -> Option<Action> {
+/// Bruno's STATUS_LABELS, for the status letter's tooltip.
+fn status_label(file: &File) -> &'static str {
+    match (file.area, file.kind) {
+        (Area::Conflict, _) => "Conflict",
+        (_, 'A') => "Added",
+        (_, 'D') => "Deleted",
+        (_, 'R') => "Renamed",
+        (_, '?') => "Untracked",
+        _ => "Modified",
+    }
+}
+
+fn file_row(
+    ui: &mut Ui,
+    file: &File,
+    selected: bool,
+    ready: bool,
+    discardable: bool,
+) -> Option<Action> {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 26.), Sense::click());
     let color = match file.kind {
         '?' | 'A' => GREEN(),
@@ -486,14 +709,38 @@ fn file_row(ui: &mut Ui, file: &File, selected: bool, ready: bool) -> Option<Act
         };
         ui.painter().rect_filled(rect, 4, fill);
     }
-    ui.painter().text(
-        rect.left_center() + vec2(7., 0.),
-        Align2::LEFT_CENTER,
-        file.kind,
-        FontId::monospace(13.),
-        color,
-    );
-    let clip = rect.shrink2(vec2(26., 0.)).intersect(ui.clip_rect());
+    let code = Rect::from_center_size(rect.left_center() + vec2(11., 0.), vec2(16., 18.));
+    if file.area == Area::Conflict {
+        // Bruno marks conflicts with a warning triangle.
+        let c = code.center();
+        ui.painter().add(egui::Shape::convex_polygon(
+            vec![c + vec2(0., -6.), c + vec2(6., 5.), c + vec2(-6., 5.)],
+            Color32::TRANSPARENT,
+            Stroke::new(1.5_f32, color),
+        ));
+        ui.painter()
+            .vline(c.x, c.y - 2. ..=c.y + 1.5, Stroke::new(1.5_f32, color));
+    } else {
+        ui.painter().text(
+            code.center(),
+            Align2::CENTER_CENTER,
+            if file.kind == '?' { 'U' } else { file.kind },
+            FontId::monospace(13.),
+            color,
+        );
+    }
+    ui.interact(code, response.id.with("code"), Sense::hover())
+        .on_hover_text(status_label(file));
+    let buttons = match file.area {
+        Area::Working => 2.,
+        Area::Staged => 1.,
+        Area::Conflict => 0.,
+    };
+    let clip = Rect::from_min_max(
+        rect.min + vec2(26., 0.),
+        rect.max - vec2(26. * buttons + 2., 0.),
+    )
+    .intersect(ui.clip_rect());
     let display = file.path.replace(['\n', '\r', '\t'], " ");
     ui.painter().with_clip_rect(clip).text(
         clip.left_center(),
@@ -502,22 +749,48 @@ fn file_row(ui: &mut Ui, file: &File, selected: bool, ready: bool) -> Option<Act
         FontId::proportional(13.),
         INK(),
     );
-    if let Some(label) = toggle_label(file) {
-        let button = Rect::from_center_size(rect.right_center() - vec2(13., 0.), vec2(23., 22.));
-        let toggle = ui
-            .interact(button, response.id.with("toggle"), Sense::click())
-            .on_hover_text(label);
-        let center = button.center();
-        let stroke = Stroke::new(1.5_f32, if toggle.hovered() { ACCENT() } else { MUTED() });
-        ui.painter()
-            .hline(center.x - 5. ..=center.x + 5., center.y, stroke);
-        if file.area == Area::Working {
-            ui.painter()
-                .vline(center.x, center.y - 5. ..=center.y + 5., stroke);
+    let slot = |n: f32| {
+        Rect::from_center_size(
+            rect.right_center() - vec2(13. + 26. * n, 0.),
+            vec2(23., 22.),
+        )
+    };
+    match file.area {
+        Area::Working => {
+            if icon(
+                ui,
+                slot(0.),
+                response.id.with("toggle"),
+                Glyph::Plus,
+                "Stage",
+                ready,
+            ) {
+                return Some(Action::Toggle(file.clone()));
+            }
+            if icon(
+                ui,
+                slot(1.),
+                response.id.with("discard"),
+                Glyph::Undo,
+                "Discard changes",
+                discardable,
+            ) {
+                return Some(Action::Review(vec![file.clone()]));
+            }
         }
-        if ready && toggle.clicked() {
-            return Some(Action::Toggle(file.clone()));
+        Area::Staged => {
+            if icon(
+                ui,
+                slot(0.),
+                response.id.with("toggle"),
+                Glyph::Minus,
+                "Unstage",
+                ready,
+            ) {
+                return Some(Action::Toggle(file.clone()));
+            }
         }
+        Area::Conflict => {}
     }
     if ready && response.on_hover_text(&file.path).clicked() {
         return Some(Action::Preview(file.clone()));

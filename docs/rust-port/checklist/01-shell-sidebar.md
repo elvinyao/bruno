@@ -152,7 +152,7 @@
 | SH-144 | CreateCollection 弹窗 "Create Collection"：Name、Location + "Browse"、Folder Name（可编辑）、格式 OpenCollection (YAML) / BRU Format (.bru) | Sidebar/CreateCollection | 新建 collection | 缺失 | engine.rs 仅测试中创建目录 |
 | SH-145 | ImportCollectionLocation 弹窗 "Import Collection"：位置、文件格式、"Preserve scripts"、导入设置（目录结构、Auth 放置、请求名来源、检查规格更新） | Sidebar/ImportCollectionLocation；ImportSettings/* | 导入后选位置 | 缺失 |  |
 | SH-146 | BulkImportCollectionLocation 弹窗 "Bulk Import"（Collections/Environments 列表、Location、格式、OpenAPI 配置、Error Details） | Sidebar/BulkImportCollectionLocation | 批量导入 | 缺失 |  |
-| SH-147 | CloneGitRepository 弹窗（仓库 URL、Branch 下拉、SSH 回退面板、仓库内 collection 列表） | Sidebar/CloneGitRespository | 从 Git 克隆 | 缺失 | crates/git 无 clone |
+| SH-147 | CloneGitRepository 弹窗（仓库 URL、Branch 下拉、SSH 回退面板、仓库内 collection 列表） | Sidebar/CloneGitRespository | 从 Git 克隆 | 部分 | B10：crates/git/src/ui/clone.rs（仓库 URL、位置、Branch 下拉、进度、集合列表）；无 SSH 回退面板，按 D1 只能选一个集合打开，见 07-git GT-119~139 |
 | SH-148 | PostmanPackageReport "Install packages"（依赖包列表、复制安装命令、Developer Mode / Safe Mode） | Sidebar/PostmanPackageReport | 导入后依赖提示 | 缺失 |  |
 | SH-149 | API Specs 分区："Add new API Spec" 菜单（"Create API Spec" / "Open API Spec"） | Sidebar/Sections/ApiSpecsSection | 管理 API 规格 | 缺失 | 与 API Spec 清单重叠 |
 | SH-150 | API Spec 项菜单："Generate Collection" / "Create Mock Server" / "Clone" / "Rename" / Reveal / "Remove" / "Delete" | Sidebar/ApiSpecs/ApiSpecItem | 规格操作 | 缺失 | 与 API Spec 清单重叠 |
@@ -171,7 +171,7 @@
 | SH-163 | StartPage Start › "New request" ▾（New HTTP / GraphQL / gRPC / WebSocket request） | StartPage/index.js | 新建临时请求 | 部分 | Rust "New request" 链接只建 HTTP |
 | SH-164 | StartPage Start › "Workspace overview" | StartPage/index.js | 打开工作区概览 | 缺失 |  |
 | SH-165 | StartPage Start › "Open or Import collection" ▾（"Open collection folder" / "Import collection"） | StartPage/index.js | 打开 OpenCollectionModal 对应页 | 部分 | Rust "Open collection…" 按钮 |
-| SH-166 | StartPage Start › "Clone a collection from Git" | StartPage/index.js | 打开克隆弹窗 | 缺失 |  |
+| SH-166 | StartPage Start › "Clone a collection from Git" | StartPage/index.js | 打开克隆弹窗 | 已有 | B10：无集合的概览页和主菜单 "Clone a collection from Git" 打开 Clone Git Repository 弹窗 |
 | SH-167 | StartPage "Or create new"：New workspace / New collection / New global environment / New API spec / New mock server | StartPage/index.js | 快捷创建 | 缺失 |  |
 | SH-168 | StartPage Help：Documentation / "Ask the community on Discord" / "Suggest a feature or report an issue" | StartPage/index.js | 外部链接 | 缺失 |  |
 | SH-169 | WelcomeModal 首启向导（标题 "Welcome to Bruno"/"Set up Bruno"/"Ready to go!"、步骤圆点可点击） | WelcomeModal/index.js | 新用户引导 | 缺失 |  |

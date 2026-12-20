@@ -316,6 +316,8 @@ pub struct App {
     /// Whether the Runner tab is open.
     runner_tab: bool,
     network: Option<crate::network::Editor>,
+    /// Bruno's "Clone Git Repository" dialog, while open.
+    git_clone: Option<bruno_git::CloneDialog>,
     scan: Option<u64>,
     file_pending: bool,
     error: Option<String>,
@@ -410,6 +412,7 @@ impl App {
             runners: Vec::new(),
             runner_tab: false,
             network: None,
+            git_clone: None,
             scan: None,
             file_pending: false,
             error: None,
@@ -1555,6 +1558,7 @@ impl eframe::App for App {
             && self.manager.is_none()
             && !self.runner.as_ref().is_some_and(Runner::dialog_open)
             && self.network.is_none()
+            && self.git_clone.is_none()
             && self.confirm.is_none()
             && self.dialog.is_none()
             && self.env_dialog.is_none()
@@ -1645,6 +1649,7 @@ impl eframe::App for App {
                 }
             }
         }
+        self.git_clone_dialog(ctx);
         if let Some(saved) = self.network.as_mut().and_then(|editor| editor.show(ctx)) {
             self.network = None;
             if saved {

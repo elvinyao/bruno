@@ -12,8 +12,8 @@ pub enum Area {
 impl Area {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Conflict => "Conflicts",
-            Self::Staged => "Staged",
+            Self::Conflict => "Merge conflicts",
+            Self::Staged => "Staged changes",
             Self::Working => "Changes",
         }
     }

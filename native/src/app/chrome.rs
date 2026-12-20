@@ -22,6 +22,39 @@ impl App {
         }
     }
 
+    /// Bruno's "Clone a collection from Git": the Clone Git Repository
+    /// dialog, cloning into the default location from Preferences.
+    pub(super) fn clone_from_git(&mut self) {
+        let location = self.prefs.app.general.default_location.clone();
+        self.git_clone = Some(bruno_git::CloneDialog::new(location));
+    }
+
+    pub(super) fn git_clone_dialog(&mut self, ctx: &egui::Context) {
+        let Some(dialog) = &mut self.git_clone else {
+            return;
+        };
+        let event = dialog.show(ctx);
+        for text in dialog.take_toasts() {
+            self.toasts.success(text);
+        }
+        match event {
+            Some(bruno_git::CloneEvent::Browse) => {
+                if let Some(dir) = rfd::FileDialog::new()
+                    .set_title("Clone to location")
+                    .pick_folder()
+                {
+                    dialog.set_location(&dir);
+                }
+            }
+            Some(bruno_git::CloneEvent::Close) => self.git_clone = None,
+            Some(bruno_git::CloneEvent::Open(path)) => {
+                self.git_clone = None;
+                self.confirm(ctx, Confirm::Switch(path));
+            }
+            None => {}
+        }
+    }
+
     // Preserve each scope's commit message and selection. A workspace stays
     // reachable while resolving a conflict in its own workspace.yml.
     pub(super) fn git_scope(&mut self, ui: &mut Ui) {
@@ -138,6 +171,9 @@ impl App {
     fn menu(&mut self, ui: &mut Ui) {
         if ui.button("Open collection…").clicked() {
             self.choose(ui.ctx());
+        }
+        if ui.button("Clone a collection from Git").clicked() {
+            self.clone_from_git();
         }
         if ui.button("New request").clicked() {
             self.new_tab();

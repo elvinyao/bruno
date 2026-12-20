@@ -6,6 +6,8 @@ use std::{
 };
 use tempfile::TempDir;
 
+mod b10;
+mod b10_qa;
 mod management;
 mod operations;
 
@@ -367,12 +369,12 @@ fn refresh_coalesces_and_headless_layout_renders() {
         };
         assert!(visible("Refresh"));
         if panel.selection.is_some() {
-            assert!(visible("+hello"));
+            assert!(visible("hello"));
             assert!(visible("Stage"));
         }
         if width > 620. || panel.selection.is_none() {
             assert!(visible("api/file"));
-            assert!(visible("Commit staged"));
+            assert!(visible("Commit"));
         }
     };
     let drain = |panel: &mut GitPanel| {
@@ -393,7 +395,7 @@ fn refresh_coalesces_and_headless_layout_renders() {
         .as_ref()
         .unwrap()
         .iter()
-        .any(|line| line == "+hello"));
+        .any(|row| row.text == "hello" && row.kind == crate::git::diff::RowKind::Added));
     render(&mut panel, 360.);
     render(&mut panel, 1040.);
 }
@@ -410,10 +412,9 @@ fn discard_matches_the_reviewed_version_and_preserves_staging() {
     git(&collection, &["add", "."]);
     fs::write(&path, "draft1").unwrap();
     let review = |s: &Status| {
-        Action::Discard(
-            repo.reviewed_file(file(s, "[a].bru", Area::Working))
-                .unwrap(),
-        )
+        Action::Discard(vec![repo
+            .reviewed_file(file(s, "[a].bru", Area::Working))
+            .unwrap()])
     };
     let before = repo.status().unwrap();
     let action = review(&before);
@@ -442,15 +443,15 @@ fn discard_untracked_is_literal_and_rejects_stale_preview() {
     let entry = file(&current, "[a].bru", Area::Working);
     let report = super::Report::work(
         &collection,
-        Action::Preview(entry.clone()),
+        Action::Review(vec![entry.clone()]),
         Some(current.clone()),
         None,
     );
-    let action = Action::Discard(report.reviewed.unwrap());
+    let action = Action::Discard(report.review.unwrap().unwrap());
     fs::write(&path, "two").unwrap();
     assert!(repo.change(&current, &action).is_err());
     assert!(path.is_file());
-    let action = Action::Discard(repo.reviewed_file(entry).unwrap());
+    let action = Action::Discard(vec![repo.reviewed_file(entry).unwrap()]);
     repo.change(&current, &action).unwrap();
     assert!(!path.exists());
     assert_eq!(fs::read_to_string(sibling).unwrap(), "other");

@@ -7,7 +7,8 @@
 mod git;
 mod status;
 mod ui;
-pub use ui::{set_colors, Colors};
+pub use git::clone::Found;
+pub use ui::{set_colors, CloneDialog, CloneEvent, Colors};
 
 #[cfg(test)]
 #[path = "../tests/git/mod.rs"]
@@ -20,8 +21,9 @@ use std::{
     time::Duration,
 };
 
-use git::{Action, Conflict, Repo, Result};
+use git::{diff::Row, Action, Conflict, Repo, Result};
 use status::{File, Status};
+use ui::visual::Visual;
 
 struct Job {
     switching: bool,
@@ -31,11 +33,13 @@ struct Job {
 
 struct Report {
     init_root: Option<PathBuf>,
-    reviewed: Option<git::ReviewedFile>,
+    review: Option<Result<Vec<git::ReviewedFile>>>,
+    unmerged: Option<String>,
     status: Result<Arc<Status>>,
     notice: Option<Result<&'static str>>,
     selection: Option<File>,
-    preview: Result<Vec<String>>,
+    preview: Result<Vec<Row>>,
+    visual: Option<Visual>,
     committed: bool,
     switched: bool,
     conflict: Option<Arc<Conflict>>,
@@ -56,6 +60,8 @@ impl Report {
         let mut switched = false;
         let mut resolved = false;
         let mut stashed = false;
+        let mut review = None;
+        let mut unmerged = None;
         let mut selection = selected;
         let status = repo.as_ref().map_err(|e| *e).and_then(|repo| {
             match &action {
@@ -67,6 +73,16 @@ impl Report {
                     selection = Some(file.clone());
                     return previous.clone().ok_or("Refresh to load changes.");
                 }
+                Action::Review(files) => {
+                    let previous = previous.clone().ok_or("Refresh to load changes.")?;
+                    review = Some(repo.status().and_then(|current| {
+                        if !current.same_head(&previous) || current.files != previous.files {
+                            return Err(git::STALE);
+                        }
+                        repo.review(&previous, files)
+                    }));
+                    return Ok(previous);
+                }
                 _ => {
                     let result = repo.change(previous.as_deref().ok_or("Refresh first.")?, &action);
                     committed = result.is_ok() && matches!(action, Action::Commit(_));
@@ -75,6 +91,11 @@ impl Report {
                     stashed = result.is_ok() && matches!(action, Action::Stash(_));
                     if let Action::Toggle(file) = &action {
                         selection = Some(file.clone());
+                    }
+                    if let Action::DeleteBranch { name, force: false } = &action {
+                        if result == Err(git::UNMERGED) {
+                            unmerged = Some(name.clone());
+                        }
                     }
                     notice = Some(result);
                 }
@@ -104,10 +125,9 @@ impl Report {
                 .cloned()
         });
         let mut conflict = None;
-        let reviewed = match (&repo, &selection) {
-            (Ok(repo), Some(file)) if file.area == status::Area::Working => {
-                repo.reviewed_file(file).ok()
-            }
+        let visual = match (&repo, &selection) {
+            // Diff the sections here, once, rather than on every frame.
+            (Ok(repo), Some(file)) => repo.visual(file).map(Visual::new),
             _ => None,
         };
         let preview = match (&repo, &selection) {
@@ -119,19 +139,7 @@ impl Report {
                     conflict = Some(Arc::new(snapshot));
                     Vec::new()
                 }),
-            (Ok(repo), Some(file)) => repo.diff(file).map(|diff| {
-                diff.lines()
-                    .map(|line| {
-                        if line.len() > 4096 {
-                            let mut short: String = line.chars().take(1024).collect();
-                            short.push_str(" …");
-                            short
-                        } else {
-                            line.to_owned()
-                        }
-                    })
-                    .collect()
-            }),
+            (Ok(repo), Some(file)) => repo.diff(file).map(|diff| git::diff::rows(&diff)),
             _ => Ok(Vec::new()),
         };
         let init_root = match (&repo, &status) {
@@ -142,10 +150,12 @@ impl Report {
         };
         Self {
             init_root,
-            reviewed: reviewed.filter(|_| preview.is_ok()),
+            review,
+            unmerged,
             status,
             notice,
             selection,
+            visual: visual.filter(|_| preview.is_ok()),
             preview,
             committed,
             switched,
@@ -157,15 +167,42 @@ impl Report {
 }
 
 /// An asynchronous Git view scoped to a single collection directory.
+/// A pending confirmation, Bruno's ConfirmModal: title, body, the confirm
+/// button's label and colour. It lapses when the status it was asked
+/// against changes.
+struct Confirm {
+    title: Option<String>,
+    message: String,
+    label: &'static str,
+    danger: bool,
+    action: Action,
+    status: Arc<Status>,
+}
+
+/// The detail pane's "Visual" / "Text" switch for request files.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum DiffView {
+    #[default]
+    Visual,
+    Text,
+}
+
 pub struct GitPanel {
     init_root: Option<PathBuf>,
     manager: Option<ui::Manager>,
-    reviewed: Option<git::ReviewedFile>,
     root: PathBuf,
     status: Option<Arc<Status>>,
     selection: Option<File>,
-    preview: Result<Vec<String>>,
+    preview: Result<Vec<Row>>,
+    visual: Option<Visual>,
+    diff_view: DiffView,
+    /// Visual diff sections the user folded or opened, by title.
+    folded: std::collections::HashMap<&'static str, bool>,
     notice: Option<Result<&'static str>>,
+    /// The window's focus last frame, to refresh when it comes back.
+    focused: Option<bool>,
+    /// Focus came back while a dialog was open; refresh once it closes.
+    focus_refresh: bool,
     job: Option<Job>,
     refresh_pending: bool,
     message: String,
@@ -173,7 +210,7 @@ pub struct GitPanel {
     stash_message: String,
     conflict: Option<Arc<Conflict>>,
     editing: Option<(Arc<Conflict>, String)>,
-    confirm: Option<(String, Action, Arc<Status>)>,
+    confirm: Option<Confirm>,
     pub has_drafts: bool,
     switched: bool,
 }
@@ -182,14 +219,18 @@ impl GitPanel {
     /// Start discovering the collection's repository in the background.
     pub fn new(root: PathBuf) -> Self {
         let mut panel = Self {
-            reviewed: None,
             init_root: None,
             manager: None,
             root,
             status: None,
             selection: None,
             preview: Ok(Vec::new()),
+            visual: None,
+            diff_view: DiffView::default(),
+            folded: Default::default(),
             notice: None,
+            focused: None,
+            focus_refresh: false,
             job: None,
             refresh_pending: false,
             message: String::new(),
@@ -237,6 +278,19 @@ impl GitPanel {
 
     /// Returns true once after a possible worktree write, including a stopped pull/pop.
     pub fn show(&mut self, ui: &mut egui::Ui) -> bool {
+        // Bruno re-reads the repository when the window regains focus, as
+        // files change in terminals and editors too.
+        // A refresh under an open confirmation would make it lapse, so one
+        // that comes while a dialog is open waits until it closes.
+        let focused = ui.input(|i| i.focused);
+        if self.focused == Some(false) && focused {
+            self.focus_refresh = true;
+        }
+        if self.focus_refresh && !self.dialog_open() {
+            self.focus_refresh = false;
+            self.refresh();
+        }
+        self.focused = Some(focused);
         self.poll();
         let action = self.render(ui);
         if let Some(action) = self.dialogs(ui, action) {
@@ -307,9 +361,12 @@ impl GitPanel {
                     self.stash_message.clear();
                 }
                 self.conflict = report.conflict;
-                self.reviewed = report.reviewed;
+                if self.selection != report.selection || report.visual != self.visual {
+                    self.folded.clear();
+                }
                 self.selection = report.selection;
                 self.preview = report.preview;
+                self.visual = report.visual;
                 self.notice = report.notice;
                 self.status = match report.status {
                     Ok(status) => {
@@ -341,6 +398,19 @@ impl GitPanel {
                         None
                     }
                 };
+                if let Some(status) = self.status.clone() {
+                    match report.review {
+                        Some(Ok(files)) => {
+                            self.confirm = Some(ui::discard_confirm(files, status.clone()))
+                        }
+                        Some(Err(e)) => self.notice = Some(Err(e)),
+                        None => {}
+                    }
+                    if let Some(name) = report.unmerged {
+                        self.notice = None;
+                        self.confirm = Some(ui::force_delete_confirm(name, status));
+                    }
+                }
             }
             Err(mpsc::TryRecvError::Empty) => return,
             Err(mpsc::TryRecvError::Disconnected) => {

@@ -12,12 +12,16 @@ use std::{
 use crate::status::{Area, File, Status, INVALID};
 
 mod branches;
+pub mod clone;
+pub mod diff;
 mod discard;
 mod operations;
 mod remotes;
 mod resolve;
-pub use branches::Branches;
+pub use branches::{Branches, UNMERGED};
 pub use discard::ReviewedFile;
+#[cfg(test)]
+pub(crate) use discard::SUBMODULE;
 pub use operations::{Stash, StashOp};
 pub use remotes::{clean_url, valid_remote, Remote, RemoteEdit};
 pub use resolve::{Choice, Conflict, Operation};
@@ -25,10 +29,12 @@ pub use resolve::{Choice, Conflict, Operation};
 pub type Result<T> = std::result::Result<T, &'static str>;
 
 const FAILED: &str = "Git failed. Check the repository and its permissions.";
-const STALE: &str = "The repository changed. Review the updated files and retry.";
+pub(crate) const STALE: &str = "The repository changed. Review the updated files and retry.";
 pub(crate) const MISSING: &str = "Install Git and make sure it is on PATH.";
 pub(crate) const NO_REPO: &str = "Open a collection inside a Git working tree.";
 const MAX_DIFF: u64 = 512 * 1024;
+/// Git's ssh for network commands when the user has not chosen one.
+const SSH: &str = "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=30";
 
 // Coordinate writes from different open collections. Git's own locks still
 // arbitrate with other processes. Never take this lock on the rendering thread.
@@ -51,21 +57,38 @@ pub enum Action {
     Refresh,
     Preview(File),
     Toggle(File),
-    Discard(ReviewedFile),
+    /// Stage (true) or unstage (false) every listed file at once.
+    Bulk(Vec<File>, bool),
+    /// Read the working versions of files before asking to discard them.
+    Review(Vec<File>),
+    Discard(Vec<ReviewedFile>),
     Commit(String),
-    Switch { name: String, create: bool },
-    Track { remote: String, local: String },
+    Switch {
+        name: String,
+        create: bool,
+    },
+    Track {
+        remote: String,
+        local: String,
+    },
     StashAndSwitch(Box<Action>),
-    DeleteBranch(String),
+    DeleteBranch {
+        name: String,
+        force: bool,
+    },
     Remote(RemoteEdit),
     Init(PathBuf),
     Fetch,
-    Pull { rebase: bool },
+    Pull {
+        rebase: bool,
+    },
     Push,
     Stash(String),
     Saved(Stash, StashOp),
     Resolve(std::sync::Arc<Conflict>, Choice),
-    Finish { abort: bool },
+    Finish {
+        abort: bool,
+    },
 }
 
 impl Action {
@@ -89,12 +112,14 @@ impl Action {
             Self::Refresh => "Refreshing",
             Self::Preview(_) => "Reading diff",
             Self::Toggle(file) if file.area == Area::Staged => "Unstaging",
-            Self::Toggle(_) => "Staging",
+            Self::Toggle(_) | Self::Bulk(_, true) => "Staging",
+            Self::Bulk(_, false) => "Unstaging",
+            Self::Review(_) => "Reading changes",
             Self::Discard(_) => "Discarding changes",
             Self::Commit(_) => "Committing",
             Self::Switch { .. } | Self::Track { .. } => "Switching branch",
             Self::StashAndSwitch(_) => "Stashing and switching",
-            Self::DeleteBranch(_) => "Deleting branch",
+            Self::DeleteBranch { .. } => "Deleting branch",
             Self::Remote(_) => "Updating remotes",
             Self::Init(_) => "Initializing repository",
             Self::Fetch => "Fetching",
@@ -182,6 +207,22 @@ impl Repo {
         Ok(text)
     }
 
+    /// Like [Repo::run], keeping Git's error text (LC_ALL=C, so English)
+    /// for callers that tell failures apart. Shown only where the caller
+    /// knows it holds no secret (branch names and local paths).
+    fn run_with_error(&self, args: &[&str]) -> std::result::Result<(), String> {
+        let output = self
+            .command(args)
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|_| MISSING.to_owned())?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(String::from_utf8_lossy(&output.stderr).into_owned())
+        }
+    }
+
     fn run(&self, args: &[&str]) -> Result<()> {
         if self.command(args).status().map_err(|_| MISSING)?.success() {
             Ok(())
@@ -258,7 +299,7 @@ impl Repo {
             Action::Switch { .. }
                 | Action::Track { .. }
                 | Action::StashAndSwitch(_)
-                | Action::DeleteBranch(_)
+                | Action::DeleteBranch { .. }
                 | Action::Remote(_)
                 | Action::Fetch
                 | Action::Push
@@ -277,6 +318,7 @@ impl Repo {
             Action::Resolve(conflict, choice) => self.resolve(&current, conflict, choice),
             Action::Finish { abort } => self.finish(previous, &current, *abort),
             Action::Discard(reviewed) => self.discard(&current, reviewed),
+            Action::Bulk(files, stage) => self.bulk(&current, files, *stage),
             Action::Toggle(file) => {
                 if file.area == Area::Conflict || !current.files.contains(file) {
                     return Err(STALE);
@@ -294,7 +336,7 @@ impl Repo {
             Action::Commit(message) => self.commit(previous, &current, message),
             Action::Switch { .. } | Action::Track { .. } => self.switch(&current, action, None),
             Action::StashAndSwitch(target) => self.switch(&current, target, Some(previous)),
-            Action::DeleteBranch(name) => self.delete_branch(&current, name),
+            Action::DeleteBranch { name, force } => self.delete_branch(&current, name, *force),
             Action::Remote(edit) => self.edit_remote(&current, edit),
             Action::Fetch => self.fetch_branches(&current),
             _ => Err(FAILED),
@@ -386,12 +428,43 @@ impl Repo {
         Ok((remote.to_string(), source.to_string(), target.to_string()))
     }
 
+    /// Bruno's ssh options for a network command (no prompts, known hosts
+    /// only, a connect timeout), unless the user chose their own ssh with
+    /// GIT_SSH_COMMAND, GIT_SSH or core.sshCommand, which are kept.
+    fn ssh(&self, cmd: &mut Command) {
+        if let Some(own) = self.own_ssh() {
+            for (key, value) in own {
+                cmd.env(key, value);
+            }
+        } else {
+            cmd.env("GIT_SSH_COMMAND", SSH);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_ssh(&self, cmd: &mut Command) {
+        self.ssh(cmd)
+    }
+
+    /// The user's own ssh settings: their environment variables, or none
+    /// needed when core.sshCommand is configured. None means use [SSH].
+    fn own_ssh(&self) -> Option<Vec<(&'static str, std::ffi::OsString)>> {
+        let vars: Vec<_> = ["GIT_SSH_COMMAND", "GIT_SSH", "GIT_SSH_VARIANT"]
+            .into_iter()
+            .filter_map(|key| Some((key, std::env::var_os(key).filter(|v| !v.is_empty())?)))
+            .collect();
+        if vars.iter().any(|(key, _)| *key != "GIT_SSH_VARIANT") {
+            return Some(vars);
+        }
+        self.line(&["config", "--get", "core.sshCommand"])
+            .ok()
+            .filter(|command| !command.trim().is_empty())
+            .map(|_| vars)
+    }
+
     fn network(&self, args: &[&str]) -> Result<()> {
         let mut cmd = self.command(args);
-        cmd.env(
-            "GIT_SSH_COMMAND",
-            "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes",
-        );
+        self.ssh(&mut cmd);
         let mut child = cmd.spawn().map_err(|_| MISSING)?;
         let start = Instant::now();
         loop {
@@ -436,7 +509,8 @@ impl Repo {
             "--no-textconv",
             "--no-renames",
             "--relative",
-            "--unified=3",
+            // Whole files, as Bruno's text view compares the full old and new text.
+            "--unified=1000000",
         ];
         if new {
             args.extend(["--no-index", "--", "/dev/null"]);
