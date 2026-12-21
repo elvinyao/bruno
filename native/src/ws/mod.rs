@@ -24,7 +24,15 @@ enum Tab {
     Message,
     Headers,
     Auth,
+    Settings,
     PreRequest,
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum ResponseTab {
+    #[default]
+    Messages,
+    Headers,
 }
 
 #[derive(Default)]
@@ -37,6 +45,7 @@ pub struct Workspace {
     error: Option<String>,
     detail: Option<Arc<SocketEvent>>,
     revision: u64,
+    response_tab: ResponseTab,
 }
 
 impl Workspace {
@@ -169,6 +178,7 @@ impl Workspace {
                 State::Connected => ("Connected", green(), "Disconnect"),
                 State::Closing => ("Closing", muted(), "Closing"),
             };
+            ui.label(RichText::new("WS").strong().color(accent()));
             ui.colored_label(color, label);
             let width = (ui.available_width() - 121.).max(80.);
             let url = url_field(ui, &mut self.doc.request.url, width, idle);
@@ -224,6 +234,7 @@ impl Workspace {
                         (Tab::Message, "Message"),
                         (Tab::Headers, &format!("Headers · {}", req.headers.len())),
                         (Tab::Auth, &format!("Auth · {}", req.auth_type)),
+                        (Tab::Settings, "Settings"),
                         (
                             Tab::PreRequest,
                             if req.pre_script.is_empty() {
@@ -244,6 +255,17 @@ impl Workspace {
                     }
                     if self.tab == Tab::Message {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let prettify =
+                                ui.input_mut(|i| crate::prefs::keymap::consume(i, "prettify"));
+                            if (ui.small_button("Prettify All").clicked() || prettify)
+                                && !prettify_all(&mut req.messages)
+                            {
+                                crate::toast::post(
+                                    ui.ctx(),
+                                    crate::toast::Kind::Error,
+                                    "Nothing to prettify",
+                                );
+                            }
                             let send = ui.add_enabled_ui(connected, |ui| primary(ui, "Send")).inner;
                             if connected && (send.clicked() || execute) {
                                 if let Some(session) = &self.session {
@@ -268,6 +290,7 @@ impl Workspace {
                             .show(ui, |ui| match self.tab {
                                 Tab::Headers => headers(ui, &mut req.headers),
                                 Tab::Auth => auth_panel(ui, req),
+                                Tab::Settings => settings(ui, req),
                                 Tab::PreRequest => {
                                     crate::codeedit::script(
                                         ui,
@@ -306,6 +329,19 @@ impl Workspace {
     fn events(&mut self, ui: &mut Ui, history: Option<&History>) {
         ui.horizontal(|ui| {
             section(ui, "EVENTS");
+            for (id, label) in [
+                (ResponseTab::Messages, "Messages"),
+                (ResponseTab::Headers, "Headers"),
+            ] {
+                if tab(ui, label, self.response_tab == id).clicked() {
+                    self.response_tab = id;
+                }
+            }
+            if let Some(code) = history.and_then(|h| h.close_code) {
+                let color = if code == 1000 { green() } else { red() };
+                let phrase = transport::close_phrase(code).unwrap_or_default();
+                ui.colored_label(color, format!("{code} {phrase}").trim_end());
+            }
             let count = history.map_or(0, |h| h.events.len());
             ui.colored_label(muted(), format!("{count} / {HISTORY_SIZE}"));
             if let Some(history) = history {
@@ -320,7 +356,15 @@ impl Workspace {
                 }
             }
         });
+        if self.response_tab == ResponseTab::Headers {
+            response_headers(ui, history.map_or(&[][..], |h| &h.headers));
+            return;
+        }
         let Some(history) = history else { return };
+        if history.events.is_empty() {
+            ui.colored_label(muted(), "No messages yet.");
+            return;
+        }
         ScrollArea::vertical().stick_to_bottom(true).show_rows(
             ui,
             26.,
@@ -365,6 +409,100 @@ impl Workspace {
             },
         );
     }
+}
+
+/// Bruno's `WSResponseHeaders`: the handshake response's headers.
+fn response_headers(ui: &mut Ui, headers: &[(String, String)]) {
+    ScrollArea::vertical()
+        .id_salt("ws-response-headers")
+        .show(ui, |ui| {
+            Grid::new("ws-response-headers-grid")
+                .striped(true)
+                .num_columns(2)
+                .show(ui, |ui| {
+                    ui.label(RichText::new("Name").strong());
+                    ui.label(RichText::new("Value").strong());
+                    ui.end_row();
+                    for (name, value) in headers {
+                        ui.add(Label::new(RichText::new(name).monospace()).selectable(true));
+                        ui.add(
+                            Label::new(RichText::new(value).monospace())
+                                .selectable(true)
+                                .wrap(),
+                        );
+                        ui.end_row();
+                    }
+                });
+            if headers.is_empty() {
+                ui.colored_label(muted(), "No headers received");
+            }
+        });
+}
+
+/// Bruno's Prettify All: JSON (comments kept, as jsonc-parser does) and
+/// XML messages; false when none changed.
+fn prettify_all(messages: &mut [Payload]) -> bool {
+    let mut changed = false;
+    for message in messages {
+        let pretty = match message.kind.as_str() {
+            "json" => crate::prettify::jsonc(&message.data),
+            "xml" => crate::prettify::xml(&message.data),
+            _ => None,
+        };
+        if let Some(pretty) = pretty.filter(|p| *p != message.data) {
+            message.data = pretty;
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Bruno's `WSSettingsPane`.
+fn settings(ui: &mut Ui, req: &mut Request) {
+    const INVALID: &str = "Timeout needs to be a valid number";
+    Grid::new("ws-settings")
+        .num_columns(2)
+        .spacing([24., 12.])
+        .show(ui, |ui| {
+            let rows: [(&str, &str, &mut Option<String>, String); 2] = [
+                (
+                    "Timeout",
+                    "Timeout in milliseconds",
+                    &mut req.timeout,
+                    crate::network::inherited_timeout_ms().to_string(),
+                ),
+                (
+                    "Keep Alive Interval",
+                    "Keep the websocket alive by sending ping requests to the server at every interval (in millseconds)\n\n0 (zero) = off",
+                    &mut req.keep_alive,
+                    "0".into(),
+                ),
+            ];
+            for (label, info, value, fallback) in rows {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(label).strong());
+                    info_tip(ui, info);
+                });
+                let mut text = value.clone().unwrap_or(fallback);
+                let invalid = transport::millis(&text).is_none();
+                let mut edit = TextEdit::singleline(&mut text)
+                    .desired_width(240.)
+                    .font(TextStyle::Monospace);
+                if invalid {
+                    edit = edit.text_color(red());
+                }
+                let response = ui.add(edit);
+                let response = if invalid {
+                    response.on_hover_text(INVALID)
+                } else {
+                    response
+                };
+                if response.changed() {
+                    *value = Some(text);
+                }
+                ui.end_row();
+            }
+        });
 }
 
 fn dialog(root: Option<&Path>) -> rfd::FileDialog {

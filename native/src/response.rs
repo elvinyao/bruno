@@ -4,7 +4,7 @@ pub(crate) mod highlight;
 mod jsonpath;
 pub mod timeline;
 mod tree;
-mod xml;
+pub(crate) mod xml;
 
 use crate::{theme::*, toast::Kind as ToastKind};
 use eframe::egui::*;

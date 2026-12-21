@@ -91,10 +91,10 @@ impl Collection {
             files.push(base.join(proto.trim()));
         }
         if let Some(root) = &self.root {
-            // The collection's Protobuf settings: enabled import paths, and
-            // its proto files when the request names none.
-            // Like Bruno, a listed file or directory that is gone is skipped
-            // rather than failing the whole load.
+            // The collection's enabled import paths. A request with no
+            // proto file uses server reflection, as in Bruno (decision
+            // D15), so the collection's own proto files are not compiled
+            // here. Like Bruno, a listed directory that is gone is skipped.
             let protobuf = crate::collconfig::read(root)?.protobuf;
             includes.extend(
                 protobuf
@@ -102,24 +102,8 @@ impl Collection {
                     .into_iter()
                     .filter(|d| d.is_dir()),
             );
-            if files.is_empty() {
-                let listed: Vec<PathBuf> = protobuf
-                    .proto_files
-                    .iter()
-                    .map(|path| root.join(path))
-                    .collect();
-                let missing = listed.iter().filter(|f| !f.is_file()).count();
-                files.extend(listed.into_iter().filter(|f| f.is_file()));
-                ensure!(
-                    !files.is_empty() || missing == 0,
-                    "None of the collection's proto files was found"
-                );
-            }
         }
-        ensure!(
-            !files.is_empty(),
-            "Choose a .proto file or configure collection protobuf.protoFiles"
-        );
+        ensure!(!files.is_empty(), "No proto file selected");
         for file in &mut files {
             *file = file
                 .canonicalize()
@@ -237,7 +221,11 @@ async fn reads_environment_and_imports_from_collection() -> Result<()> {
     hooks.begin(&mut req).await?;
     assert_eq!(req.url, "grpc://localhost:1234");
     assert_eq!(req.metadata[0].value, "42");
-    assert_eq!(collection.compile("", "")?[0].path, "/Api/Ping");
+    assert_eq!(collection.compile("abc.proto", "")?[0].path, "/Api/Ping");
+    // D15: no proto file means reflection; the collection's listed proto
+    // files are not compiled in its place.
+    let err = collection.compile("", "").err().unwrap();
+    assert_eq!(err.to_string(), "No proto file selected");
     Ok(())
 }
 

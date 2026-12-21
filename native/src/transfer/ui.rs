@@ -955,9 +955,7 @@ impl Transfer {
                         s.exporting = true;
                         let root = s.root.clone();
                         self.spawn(runtime, ctx, move || {
-                            let bytes = super::zip::archive_dir(&root, &|n| {
-                                matches!(n.to_lowercase().as_str(), "node_modules" | ".git")
-                            });
+                            let bytes = super::zip::archive_collection(&root);
                             Work::Exported(
                                 bytes
                                     .and_then(|b| Ok(std::fs::write(&file, b)?))

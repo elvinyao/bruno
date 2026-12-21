@@ -265,7 +265,36 @@ pub const MAX_ARCHIVE_DEPTH: usize = 1_000;
 /// with paths relative to `dir`'s parent so the archive opens to one folder.
 /// Every folder level is archived, as Bruno does; a tree deeper than
 /// [`MAX_ARCHIVE_DEPTH`] is an error rather than a partial archive.
+#[cfg(test)]
 pub fn archive_dir(dir: &Path, skip: &dyn Fn(&str) -> bool) -> Result<Vec<u8>> {
+    archive_dir_with(dir, &|name, _| skip(name))
+}
+
+/// Whether a collection ZIP export leaves an entry out: `node_modules` and
+/// `.git` (as Bruno does) and, unlike Bruno, every `.env` / `.env.*` file at
+/// any level, so secrets never travel with a shared archive (decision D14).
+pub fn export_skips(name: &str, is_dir: bool) -> bool {
+    let lower = name.to_lowercase();
+    if is_dir {
+        return matches!(lower.as_str(), "node_modules" | ".git");
+    }
+    matches!(lower.as_str(), "node_modules" | ".git") || is_dotenv_name(name)
+}
+
+/// `.env` or `.env.<anything>` (`.env.local`, `.env.production`, …).
+pub fn is_dotenv_name(name: &str) -> bool {
+    name == ".env" || name.starts_with(".env.")
+}
+
+/// The collection export Bruno's "Share → ZIP" makes, with the files
+/// [`export_skips`] names left out.
+pub fn archive_collection(dir: &Path) -> Result<Vec<u8>> {
+    archive_dir_with(dir, &export_skips)
+}
+
+/// [`archive_dir`] with a skip test that also sees whether the entry is a
+/// folder (`true`) or a file.
+pub fn archive_dir_with(dir: &Path, skip: &dyn Fn(&str, bool) -> bool) -> Result<Vec<u8>> {
     let mut writer = Writer::default();
     let base = dir
         .file_name()
@@ -285,10 +314,10 @@ pub fn archive_dir(dir: &Path, skip: &dyn Fn(&str) -> bool) -> Result<Vec<u8>> {
             continue;
         };
         let name = e.file_name().to_string_lossy().into_owned();
-        if skip(&name) {
+        let meta = fs::symlink_metadata(e.path())?;
+        if skip(&name, meta.is_dir()) {
             continue;
         }
-        let meta = fs::symlink_metadata(e.path())?;
         let path = format!("{rel}/{name}");
         if meta.is_dir() {
             if frames.len() > MAX_ARCHIVE_DEPTH {

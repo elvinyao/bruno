@@ -1,7 +1,8 @@
 use super::{
     document::{auth_keys, Request, PHASES},
-    edit_messages, edit_metadata, theme, Workspace,
+    edit_metadata, theme, Workspace,
 };
+use crate::theme::Mark;
 use eframe::egui::{ComboBox, ScrollArea, Ui};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -12,33 +13,51 @@ pub(super) enum Tab {
     Scripts,
 }
 
+/// Bruno's `GrpcRequestPane` tabs.
 pub(super) const TABS: [(Tab, &str); 4] = [
-    (Tab::Messages, "Messages"),
+    (Tab::Messages, "Message"),
     (Tab::Metadata, "Metadata"),
     (Tab::Auth, "Auth"),
-    (Tab::Scripts, "Scripts"),
+    (Tab::Scripts, "Script"),
 ];
 
 impl Workspace {
     pub(super) fn edit_request(&mut self, ui: &mut Ui) {
+        let streaming = self.client_streaming();
         ui.horizontal_wrapped(|ui| {
+            let request = &self.doc.request;
             for (tab, label) in TABS {
-                if theme::tab(ui, label, self.tab == tab).clicked() {
+                let mark = match tab {
+                    Tab::Messages if streaming => Mark::Count(request.messages.len()),
+                    Tab::Messages if !request.messages.is_empty() => Mark::Dot,
+                    Tab::Metadata => {
+                        match request.metadata.iter().filter(|r| !r.disabled).count() {
+                            0 => Mark::None,
+                            n => Mark::Count(n),
+                        }
+                    }
+                    Tab::Auth if !matches!(request.auth.as_str(), "" | "none") => Mark::Dot,
+                    Tab::Scripts if !request.scripts.is_empty() => Mark::Dot,
+                    _ => Mark::None,
+                };
+                if theme::tab_marked(ui, label, self.tab == tab, mark).clicked() {
                     self.tab = tab;
                 }
             }
         });
         ui.separator();
+        if self.tab == Tab::Messages {
+            self.edit_messages(ui);
+            return;
+        }
+        let calling = self.job_is(super::JobKind::Call);
         let request = &mut self.doc.request;
-        ui.add_enabled_ui(
-            self.job.is_none() || self.tab == Tab::Messages,
-            |ui| match self.tab {
-                Tab::Messages => edit_messages(ui, &mut request.messages, &mut self.selected),
-                Tab::Metadata => edit_metadata(ui, &mut request.metadata),
-                Tab::Auth => auth(ui, request),
-                Tab::Scripts => scripts(ui, request, &mut self.script_phase),
-            },
-        );
+        ui.add_enabled_ui(!calling, |ui| match self.tab {
+            Tab::Messages => {}
+            Tab::Metadata => edit_metadata(ui, &mut request.metadata),
+            Tab::Auth => auth(ui, request),
+            Tab::Scripts => scripts(ui, request, &mut self.script_phase),
+        });
     }
 }
 

@@ -69,6 +69,38 @@ fn auth(node: &Value) -> Result<(String, Vec<Field>)> {
     Ok((mode.into(), fields))
 }
 
+fn setting(value: &Value) -> Option<String> {
+    match value {
+        Value::Number(n) => Some(n.to_string()),
+        Value::String(s) => Some(s.clone()),
+        _ => None,
+    }
+}
+
+/// OpenCollection keeps settings as numbers, written as Bruno's
+/// `Number(text)` gives them: blank is 0, `1e3` is 1000, `-5.0` is -5.
+/// Text that is not a number (Bruno writes 0) stays text, so the file reads
+/// back as edited; the Settings tab marks it invalid.
+fn setting_value(text: &str) -> Value {
+    let text = text.trim();
+    if text.is_empty() {
+        return 0.into();
+    }
+    if let Ok(n) = text.parse::<i64>() {
+        return n.into();
+    }
+    match text.parse::<f64>().ok().filter(|n| n.is_finite()) {
+        Some(n) if n.fract() == 0. && n.abs() < 9_007_199_254_740_992. => (n as i64).into(),
+        Some(n) => n.into(),
+        None => text.into(),
+    }
+}
+
+/// A setting as typed, in the form the .yml file reads back.
+pub(super) fn canonical_setting(text: &str) -> String {
+    setting(&setting_value(text)).unwrap_or_default()
+}
+
 pub(super) fn parse(source: &str) -> Result<Request> {
     let root: Value = serde_yaml_ng::from_str(source)?;
     let ws = &root["websocket"];
@@ -99,6 +131,8 @@ pub(super) fn parse(source: &str) -> Result<Request> {
         pre_script,
         messages: Vec::new(),
         selected: 0,
+        timeout: setting(&root["settings"]["timeout"]),
+        keep_alive: setting(&root["settings"]["keepAliveInterval"]),
     };
     let message = &ws["message"];
     if let Some(variants) = message.as_sequence() {
@@ -462,6 +496,35 @@ pub(super) fn render(source: &str, old: &Request, request: &Request) -> Result<S
     if new || old.messages != request.messages || old.selected != request.selected {
         ws["message"] = messages(&ws["message"], request)?;
         updates.push(("websocket", "message"));
+    }
+    if old.timeout != request.timeout || old.keep_alive != request.keep_alive {
+        let existed = root["settings"].is_mapping();
+        if !existed {
+            root["settings"] = Value::Mapping(Default::default());
+        }
+        let settings = &mut root["settings"];
+        for (key, old, new) in [
+            ("timeout", &old.timeout, &request.timeout),
+            ("keepAliveInterval", &old.keep_alive, &request.keep_alive),
+        ] {
+            if old == new && existed {
+                continue;
+            }
+            match new {
+                Some(text) => settings[key] = setting_value(text),
+                None => {
+                    if let Some(map) = settings.as_mapping_mut() {
+                        map.remove(key);
+                    }
+                }
+            }
+            if existed {
+                updates.push(("settings", key));
+            }
+        }
+        if !existed {
+            updates.push(("", "settings"));
+        }
     }
     let script_index = if old.pre_script != request.pre_script {
         update_script(&mut root, &request.pre_script, &mut updates)?

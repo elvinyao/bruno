@@ -80,7 +80,7 @@
 | MS-074 | [导入集合] WelcomeModal 卡片 "Import Collection" | WelcomeModal/GetStartedStep | 首次启动入口 | 缺失 |  |
 | MS-075 | [导出 / 分享] "Share Collection" 模态框（入口：集合行菜单、集合 Overview、工作区集合列表） | ShareCollection | 选择导出格式 | 部分 | B12：transfer/ui.rs Share；入口仅集合行菜单 "Share"（无 Overview/工作区列表入口） |
 | MS-076 | [导出 / 分享] OpenCollection 外链说明 | ShareCollection | 打开 opencollection.com | 已有 | B12 |
-| MS-077 | [导出 / 分享] 格式卡片 "Bruno Collection (ZIP)" + "Recommended" 徽标 | ShareCollection | 导出为文件夹结构的 zip | 已有 | B12：zip 跳过 .git/node_modules |
+| MS-077 | [导出 / 分享] 格式卡片 "Bruno Collection (ZIP)" + "Recommended" 徽标 | ShareCollection | 导出为文件夹结构的 zip | 已有 | B12：zip 跳过 .git/node_modules；按 D14 不打包任何层级的 .env / .env.* 文件（JS 会打包） |
 | MS-078 | [导出 / 分享] 格式卡片 "Single File (YAML)" | ShareCollection | 导出为单个 OpenCollection yml | 已有 | B12：export::opencollection 单文件 YAML |
 | MS-079 | [导出 / 分享] 格式卡片 "Postman"（"Export for Postman"） | ShareCollection | 选择后进入 Export to Postman | 已有 | B12 |
 | MS-080 | [导出 / 分享] 不可导出提示 "Note: {types} requests in this collection will not be exported" | ShareCollection | Postman 不支持的请求类型（gRPC/WS 等）提示 | 已有 | B12：gRPC/WebSocket 列入提示 |

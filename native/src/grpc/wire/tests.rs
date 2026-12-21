@@ -230,7 +230,8 @@ async fn exchange(method: Method, fail: bool, scripted: bool) -> Result<()> {
         rx,
         hooks,
         bruno_http::Client::new(),
-        |text| {
+        |output_event| {
+            let text = output_event.text();
             if text.starts_with("Message 1") {
                 if let Some(tx) = pending.borrow_mut().take() {
                     tx.try_send(r#"{"text":"b"}"#.into()).unwrap();

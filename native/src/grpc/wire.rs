@@ -166,19 +166,53 @@ fn metadata(req: &Request) -> Result<MetadataMap> {
     Ok(metadata)
 }
 
-pub(super) fn display_metadata(label: &str, meta: &MetadataMap) -> String {
-    let mut output = String::new();
-    if !meta.is_empty() {
-        output.push_str(label);
-        output.push('\n');
-        for (key, value) in &meta.clone().into_headers() {
-            output.push_str(key.as_str());
-            output.push_str(": ");
-            output.push_str(value.to_str().unwrap_or("<binary>"));
-            output.push('\n');
+/// What a call delivers to the response pane.
+pub(super) enum Output {
+    Headers(Vec<(String, String)>),
+    /// The message number from 1, and the message as two-space JSON.
+    Message(#[cfg_attr(not(test), allow(dead_code))] usize, String),
+    Trailers(Vec<(String, String)>),
+}
+
+impl Output {
+    /// The plain-text form (tests).
+    #[cfg(test)]
+    pub fn text(&self) -> String {
+        let rows = |label: &str, rows: &[(String, String)]| {
+            let mut output = String::new();
+            if !rows.is_empty() {
+                output.push_str(label);
+                output.push('\n');
+                for (key, value) in rows {
+                    output.push_str(key);
+                    output.push_str(": ");
+                    output.push_str(value);
+                    output.push('\n');
+                }
+            }
+            output
+        };
+        match self {
+            Self::Headers(list) => rows("Headers", list),
+            Self::Message(n, json) => format!("Message {n}\n{json}\n"),
+            Self::Trailers(list) => rows("Trailers", list),
         }
     }
-    output
+}
+
+/// Metadata as name and value rows; a value that is not text reads
+/// `<binary>`.
+pub(super) fn metadata_rows(meta: &MetadataMap) -> Vec<(String, String)> {
+    meta.clone()
+        .into_headers()
+        .iter()
+        .map(|(key, value)| {
+            (
+                key.as_str().to_owned(),
+                value.to_str().unwrap_or("<binary>").to_owned(),
+            )
+        })
+        .collect()
 }
 
 async fn connect(uri: Uri, client: bruno_http::Client) -> Result<tonic::transport::Channel> {
@@ -210,7 +244,7 @@ pub(super) async fn execute(
     mut input: mpsc::Receiver<String>,
     mut hooks: Hooks,
     network: bruno_http::Client,
-    report: impl Fn(String),
+    report: impl Fn(Output),
 ) -> Result<()> {
     request.kind = method.kind().into();
     request.method.clone_from(&method.path);
@@ -253,7 +287,7 @@ pub(super) async fn execute(
         let codec = DynamicCodec(method.descriptor.output());
         let response = client.streaming(outgoing, route, codec).await?;
         hooks.lock().await.headers(response.metadata());
-        report(display_metadata("Headers", response.metadata()));
+        report(Output::Headers(metadata_rows(response.metadata())));
         let mut stream = response.into_inner();
         let mut count = 0;
         let mut bytes = 0;
@@ -269,7 +303,7 @@ pub(super) async fn execute(
                 bytes <= 8 * 1024 * 1024 && count <= 2000,
                 "Response display limit reached (8 MiB or 2000 messages)"
             );
-            report(format!("Message {count}\n{json}\n"));
+            report(Output::Message(count, json));
             if !request.scripts.is_empty() {
                 hooks
                     .lock()
@@ -280,7 +314,7 @@ pub(super) async fn execute(
         }
         if let Some(trailers) = stream.trailers().await? {
             hooks.lock().await.trailers(&trailers);
-            report(display_metadata("Trailers", &trailers));
+            report(Output::Trailers(metadata_rows(&trailers)));
         }
         ensure!(
             count == 1 || method.descriptor.is_server_streaming(),

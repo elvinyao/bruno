@@ -1,5 +1,12 @@
-use super::{operations, Schema};
-use crate::{editor::code, theme::*};
+use super::{
+    docs::{Explorer, Status},
+    format, operations, Schema,
+};
+use crate::{
+    editor::code,
+    theme::*,
+    toast::{self, Kind as Toast},
+};
 use bruno_files::{Graphql, Request};
 use eframe::egui::*;
 
@@ -8,18 +15,32 @@ enum Page {
     #[default]
     Query,
     Variables,
-    Schema,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Source {
+    Introspection,
+    File,
+}
+
+/// Schema files over this size are refused rather than parsed.
+const MAX_SCHEMA_FILE: u64 = 64 * 1024 * 1024;
 
 #[derive(Default)]
 pub struct Panel {
     page: Page,
     fetch: bool,
     endpoint: String,
-    schema: Option<anyhow::Result<Schema>>,
-    search: String,
-    matches: Vec<usize>,
-    selected: usize,
+    schema: Option<Schema>,
+    /// The last load failed.
+    failed: bool,
+    loading: bool,
+    source: Option<Source>,
+    docs: bool,
+    explorer: Explorer,
+    toasts: Vec<(Toast, String)>,
+    /// A schema file being read and parsed off the UI thread.
+    file_load: Option<std::sync::mpsc::Receiver<anyhow::Result<Schema>>>,
 }
 
 fn operation_picker(ui: &mut Ui, body: &mut Graphql) -> bool {
@@ -61,198 +82,269 @@ fn operation_picker(ui: &mut Ui, body: &mut Graphql) -> bool {
 
 impl Panel {
     pub fn take_fetch(&mut self) -> bool {
-        std::mem::take(&mut self.fetch)
+        let fetch = std::mem::take(&mut self.fetch);
+        if fetch {
+            self.loading = true;
+        }
+        fetch
     }
 
+    /// Bruno's `useGraphqlSchema` loadSchema outcome for introspection,
+    /// with its toasts.
     pub fn loaded(&mut self, result: anyhow::Result<Schema>) {
-        self.search.clear();
-        self.matches.clear();
-        self.selected = 0;
-        if let Ok(schema) = &result {
-            self.matches.extend(0..schema.types.len());
+        self.loading = false;
+        self.apply(result, Source::Introspection);
+    }
+
+    /// A load's outcome: the schema and where it came from are kept only
+    /// when it succeeded, so a failed load leaves the last schema's source.
+    fn apply(&mut self, result: anyhow::Result<Schema>, source: Source) {
+        match result {
+            Ok(schema) => {
+                if schema.warnings.is_empty() {
+                    self.toasts
+                        .push((Toast::Success, "GraphQL Schema loaded successfully".into()));
+                } else {
+                    self.toasts.push((
+                        Toast::Info,
+                        format!("Schema validation issues: {}", schema.warnings.join("; ")),
+                    ));
+                }
+                self.schema = Some(schema);
+                self.source = Some(source);
+                self.failed = false;
+                self.explorer.reset();
+            }
+            Err(error) => {
+                self.toasts.push((
+                    Toast::Error,
+                    format!("Error occurred while loading GraphQL Schema: {error:#}"),
+                ));
+                self.failed = self.schema.is_none();
+            }
         }
-        self.schema = Some(result);
+    }
+
+    fn load_file(&mut self, ctx: &Context) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("GraphQL schema", &["graphql", "graphqls", "gql", "json"])
+            .add_filter("All files", &["*"])
+            .pick_file()
+        else {
+            return;
+        };
+        self.load_path(ctx, path);
+    }
+
+    /// Read and parse a schema file on a worker thread; [`Self::poll_file`]
+    /// picks the outcome up.
+    fn load_path(&mut self, ctx: &Context, path: std::path::PathBuf) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let result = std::fs::metadata(&path)
+                .map_err(anyhow::Error::from)
+                .and_then(|meta| {
+                    anyhow::ensure!(
+                        meta.len() <= MAX_SCHEMA_FILE,
+                        "The schema file is over 64 MiB"
+                    );
+                    Ok(std::fs::read_to_string(&path)?)
+                })
+                .and_then(|text| Schema::from_file(&text));
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        });
+        self.file_load = Some(rx);
+    }
+
+    /// Take a finished file load; true while one is still running.
+    fn poll_file(&mut self) -> bool {
+        let Some(rx) = &self.file_load else {
+            return false;
+        };
+        let result = match rx.try_recv() {
+            Ok(result) => result,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return true,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                Err(anyhow::anyhow!("The schema file could not be read"))
+            }
+        };
+        self.file_load = None;
+        self.apply(result, Source::File);
+        false
+    }
+
+    /// Bruno's Prettify: the query, and the variables when they are JSON.
+    fn prettify(&mut self, body: &mut Graphql) -> bool {
+        if body.query.trim().is_empty() {
+            return false;
+        }
+        let pretty = format::bruno(&body.query);
+        let mut edited = false;
+        match pretty {
+            Some(pretty) => {
+                edited |= pretty != body.query;
+                body.query = pretty;
+                self.toasts
+                    .push((Toast::Success, "Query prettified".into()));
+            }
+            None => self.toasts.push((
+                Toast::Error,
+                "Error occurred while prettifying GraphQL query".into(),
+            )),
+        }
+        if let Some(variables) = crate::prettify::json(&body.variables) {
+            edited |= variables != body.variables;
+            body.variables = variables;
+        }
+        edited
     }
 
     pub fn toolbar(&mut self, ui: &mut Ui, req: &mut Request, running: bool) -> bool {
         if self.endpoint != req.url {
             self.endpoint.clone_from(&req.url);
-            self.schema = None;
+            if self.source == Some(Source::Introspection) {
+                self.schema = None;
+                self.source = None;
+                self.failed = false;
+            }
         }
-        for (page, label) in [
-            (Page::Query, "Query"),
-            (Page::Variables, "Variables"),
-            (Page::Schema, "Schema"),
-        ] {
+        if !running {
+            self.loading = false;
+        }
+        let reading = self.poll_file();
+        for (kind, text) in self.toasts.drain(..) {
+            toast::post(ui.ctx(), kind, text);
+        }
+        let mut edited = false;
+        for (page, label) in [(Page::Query, "Query"), (Page::Variables, "Variables")] {
             ui.selectable_value(&mut self.page, page, label);
         }
-        if self.page == Page::Schema {
-            let label = if self.schema.is_some() {
-                "Refresh"
-            } else {
-                "Fetch schema"
-            };
-            self.fetch = ui
-                .add_enabled(!running, Button::new(label))
-                .on_hover_text("Run introspection with current headers and auth, skipping scripts")
-                .clicked();
-            false
-        } else {
-            if req.graphql.query.contains("subscription") {
-                ui.weak("HTTP for SSE · ws:// or wss:// for WebSocket")
-                    .on_hover_text("Default graphql-transport-ws. For legacy servers, set Sec-WebSocket-Protocol to graphql-ws.");
-            }
-            operation_picker(ui, &mut req.graphql)
+        if ui
+            .selectable_label(self.docs, "Docs")
+            .on_hover_text("Documentation Explorer")
+            .clicked()
+        {
+            self.docs = !self.docs;
         }
+        let busy = self.loading || reading;
+        let label = if busy { "Schema…" } else { "Schema" };
+        let menu = ui.add_enabled(!running && !reading, Button::new(label));
+        Popup::menu(&menu).width(200.).show(|ui| {
+            let load = if self.schema.is_some() && self.source == Some(Source::Introspection) {
+                "Refresh from Introspection"
+            } else {
+                "Load from Introspection"
+            };
+            if ui
+                .button(load)
+                .on_hover_text("Run introspection with current headers and auth, skipping scripts")
+                .clicked()
+            {
+                self.fetch = true;
+                ui.close();
+            }
+            if ui.button("Load from File").clicked() {
+                ui.close();
+                self.load_file(ui.ctx());
+            }
+        });
+        if busy {
+            ui.spinner();
+        }
+        let prettify = ui.input_mut(|i| crate::prefs::keymap::consume(i, "prettify"));
+        if ui.button("Prettify").clicked() || prettify {
+            edited |= self.prettify(&mut req.graphql);
+        }
+        if req.graphql.query.contains("subscription") {
+            ui.weak("HTTP for SSE · ws:// or wss:// for WebSocket")
+                .on_hover_text("Default graphql-transport-ws. For legacy servers, set Sec-WebSocket-Protocol to graphql-ws.");
+        }
+        edited | operation_picker(ui, &mut req.graphql)
     }
 
     pub fn show(&mut self, ui: &mut Ui, req: &mut Request) -> bool {
-        ui.push_id(("graphql", self.page), |ui| {
-            if self.page == Page::Schema {
-                self.explorer(ui);
-                return false;
-            }
-            ScrollArea::both()
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    if self.page == Page::Variables {
-                        code(
-                            ui,
-                            &mut req.graphql.variables,
-                            r#"{"id": "{{id}}"}"#,
-                            crate::codeedit::Mode::Json,
-                        )
+        if self.docs {
+            let width = (ui.available_width() * 0.42).clamp(220., 520.);
+            SidePanel::right(ui.id().with("graphql-docs"))
+                .resizable(true)
+                .default_width(width)
+                .frame(Frame::new().inner_margin(Margin::symmetric(8, 4)))
+                .show_inside(ui, |ui| {
+                    let status = if self.loading || self.file_load.is_some() {
+                        Status::Loading
+                    } else if let Some(schema) = &self.schema {
+                        Status::Ready(schema)
+                    } else if self.failed {
+                        Status::Error
                     } else {
-                        code(
-                            ui,
-                            &mut req.graphql.query,
-                            "query Example {\n  __typename\n}",
-                            crate::codeedit::Mode::GraphQl,
-                        )
+                        Status::Missing
+                    };
+                    if self.explorer.show(ui, status) {
+                        self.docs = false;
                     }
+                });
+        }
+        CentralPanel::default()
+            .frame(Frame::new())
+            .show_inside(ui, |ui| {
+                ui.push_id(("graphql", self.page), |ui| {
+                    ScrollArea::both()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            if self.page == Page::Variables {
+                                code(
+                                    ui,
+                                    &mut req.graphql.variables,
+                                    r#"{"id": "{{id}}"}"#,
+                                    crate::codeedit::Mode::Json,
+                                )
+                            } else {
+                                code(
+                                    ui,
+                                    &mut req.graphql.query,
+                                    "query Example {\n  __typename\n}",
+                                    crate::codeedit::Mode::GraphQl,
+                                )
+                            }
+                        })
+                        .inner
                 })
                 .inner
-        })
-        .inner
+            })
+            .inner
+    }
+}
+
+#[cfg(test)]
+impl Panel {
+    pub fn schema(&self) -> Option<&Schema> {
+        self.schema.as_ref()
     }
 
-    fn explorer(&mut self, ui: &mut Ui) {
-        let schema = match &self.schema {
-            None => {
-                ui.weak("Fetch the schema to browse types and fields.");
-                return;
-            }
-            Some(Err(error)) => {
-                ui.colored_label(red(), format!("{error:#}"));
-                return;
-            }
-            Some(Ok(schema)) => schema,
-        };
-        let mut filter_changed = false;
-        ui.horizontal(|ui| {
-            filter_changed = ui
-                .add(
-                    TextEdit::singleline(&mut self.search)
-                        .hint_text("Find type or field")
-                        .desired_width(220.),
-                )
-                .changed();
-            if !self.search.is_empty() && ui.small_button("Clear").clicked() {
-                self.search.clear();
-                filter_changed = true;
-            }
-        });
-        if filter_changed {
-            let needle = self.search.to_ascii_lowercase();
-            self.matches = schema
-                .types
-                .iter()
-                .enumerate()
-                .filter_map(|(index, ty)| {
-                    let matched = ty.name.to_ascii_lowercase().contains(&needle)
-                        || ty
-                            .members
-                            .iter()
-                            .any(|field| field.signature.to_ascii_lowercase().contains(&needle));
-                    matched.then_some(index)
-                })
-                .collect();
-            if let Some(first) = self.matches.first() {
-                self.selected = *first;
-            }
-        }
-        if self.matches.is_empty() {
-            ui.weak("No matching types");
-            return;
-        }
-        let mut follow = None;
-        ui.horizontal_top(|ui| {
-            let row_height = ui.spacing().interact_size.y;
-            let width = (ui.available_width() * 0.32).min(240.);
-            ui.allocate_ui_with_layout(
-                vec2(width, ui.available_height()),
-                Layout::top_down(Align::Min),
-                |ui| {
-                    let mut list = ScrollArea::vertical().id_salt("type-list");
-                    if filter_changed {
-                        list = list.vertical_scroll_offset(0.);
-                    }
-                    list.show_rows(ui, row_height, self.matches.len(), |ui, range| {
-                        for &index in &self.matches[range] {
-                            let ty = &schema.types[index];
-                            let button =
-                                Button::selectable(self.selected == index, &ty.name).truncate();
-                            if ui
-                                .add_sized([width, row_height], button)
-                                .on_hover_text(&ty.name)
-                                .clicked()
-                            {
-                                self.selected = index;
-                            }
-                        }
-                    });
-                },
-            );
-            ui.separator();
-            ui.vertical(|ui| {
-                let ty = &schema.types[self.selected];
-                ScrollArea::vertical()
-                    .id_salt(("type", self.selected))
-                    .show(ui, |ui| {
-                        ui.label(
-                            RichText::new(format!("{} {}", ty.kind, ty.name))
-                                .strong()
-                                .color(accent()),
-                        );
-                        if !ty.description.is_empty() {
-                            ui.label(&ty.description);
-                        }
-                        for field in &ty.members {
-                            ui.separator();
-                            if let Some(name) = &field.target {
-                                if ui
-                                    .link(RichText::new(&field.signature).monospace())
-                                    .on_hover_text(format!("Go to {name}"))
-                                    .clicked()
-                                {
-                                    follow = Some(name);
-                                }
-                            } else {
-                                ui.monospace(&field.signature);
-                            }
-                            if !field.description.is_empty() {
-                                ui.weak(&field.description);
-                            }
-                        }
-                    });
-            });
-        });
-        if let Some(index) =
-            follow.and_then(|name| schema.types.iter().position(|ty| &ty.name == name))
-        {
-            self.search.clear();
-            self.matches = (0..schema.types.len()).collect();
-            self.selected = index;
-        }
+    pub fn take_toasts(&mut self) -> Vec<(Toast, String)> {
+        std::mem::take(&mut self.toasts)
+    }
+
+    pub fn prettify_for_test(&mut self, body: &mut Graphql) -> bool {
+        self.prettify(body)
+    }
+
+    pub fn load_path_for_test(&mut self, ctx: &Context, path: std::path::PathBuf) {
+        self.load_path(ctx, path);
+    }
+
+    pub fn poll_file_for_test(&mut self) -> bool {
+        self.poll_file()
+    }
+
+    pub fn source_is_file(&self) -> bool {
+        self.source == Some(Source::File)
+    }
+
+    pub fn open_docs(&mut self) -> &mut Explorer {
+        self.docs = true;
+        &mut self.explorer
     }
 }

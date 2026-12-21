@@ -140,7 +140,13 @@ pub(super) fn parse(source: &str) -> Result<Request> {
         pre_script,
         messages: Vec::new(),
         selected: 0,
+        timeout: None,
+        keep_alive: None,
     };
+    if let Some(settings) = one("settings")? {
+        request.timeout = optional_scalar(settings, "timeout")?.map(str::to_owned);
+        request.keep_alive = optional_scalar(settings, "keepAliveInterval")?.map(str::to_owned);
+    }
     for var in &mut request.vars {
         var.name = var.name.trim_start_matches('@').to_owned();
     }
@@ -179,6 +185,59 @@ fn replace_row(block: &str, key: &str, value: &str, nl: &str) -> String {
         }
     }
     output
+}
+
+fn remove_row(block: &str, key: &str) -> String {
+    block
+        .split_inclusive('\n')
+        .filter(|line| {
+            !line
+                .trim()
+                .split_once(':')
+                .is_some_and(|(k, _)| k.trim() == key)
+        })
+        .collect()
+}
+
+const SETTINGS: [&str; 2] = ["timeout", "keepAliveInterval"];
+
+fn setting_values(request: &Request) -> [&Option<String>; 2] {
+    [&request.timeout, &request.keep_alive]
+}
+
+fn edit_settings(raw: &str, old: &Request, request: &Request, nl: &str) -> Result<String> {
+    let mut block = raw.to_owned();
+    for ((key, old), new) in SETTINGS
+        .iter()
+        .zip(setting_values(old))
+        .zip(setting_values(request))
+    {
+        if old == new {
+            continue;
+        }
+        block = match new {
+            Some(value) => {
+                ensure!(
+                    !value.contains(['\r', '\n']) && value.trim() != "'''",
+                    "Expected a single-line setting"
+                );
+                replace_row(&block, key, value.trim(), nl)
+            }
+            None => remove_row(&block, key),
+        };
+    }
+    Ok(block)
+}
+
+fn new_settings(request: &Request, nl: &str) -> Result<String> {
+    let mut block = format!("settings {{{nl}}}{nl}");
+    let empty = Request {
+        timeout: None,
+        keep_alive: None,
+        ..request.clone()
+    };
+    block = edit_settings(&block, &empty, request, nl)?;
+    Ok(block)
 }
 
 fn auth_row(field: &Field, nl: &str) -> Result<String> {
@@ -328,6 +387,7 @@ pub(super) fn render(source: &str, old: &Request, request: &Request) -> Result<S
     let mut write_auth = switching || old.auth != request.auth;
     let mut write_script = old.pre_script != request.pre_script;
     let mut write_headers = source.is_empty() || old.headers != request.headers;
+    let mut write_settings = old.timeout != request.timeout || old.keep_alive != request.keep_alive;
     let replace_bodies =
         source.is_empty() || old.messages != request.messages || old.selected != request.selected;
     let mut wrote_bodies = false;
@@ -356,6 +416,10 @@ pub(super) fn render(source: &str, old: &Request, request: &Request) -> Result<S
             key if write_auth && key == old_block && !auth_keys(&old.auth_type).is_empty() => {
                 out.push_str(&edit_auth(block.inner, old, request, nl)?);
                 write_auth = switching;
+            }
+            "settings" if write_settings => {
+                out.push_str(&edit_settings(raw, old, request, nl)?);
+                write_settings = false;
             }
             "script:pre-request" if write_script => {
                 out.push_str(&script(&request.pre_script, nl));
@@ -396,6 +460,10 @@ pub(super) fn render(source: &str, old: &Request, request: &Request) -> Result<S
     if write_script && !request.pre_script.is_empty() {
         out.push_str(nl);
         out.push_str(&script(&request.pre_script, nl));
+    }
+    if write_settings && (request.timeout.is_some() || request.keep_alive.is_some()) {
+        out.push_str(nl);
+        out.push_str(&new_settings(request, nl)?);
     }
     Ok(out)
 }

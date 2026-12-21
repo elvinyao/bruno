@@ -38,6 +38,11 @@ pub(super) struct Request {
     pub pre_script: String,
     pub messages: Vec<Payload>,
     pub selected: usize,
+    /// `settings.timeout` in milliseconds as typed; `None` when the file
+    /// sets none (the preferences' request timeout applies).
+    pub timeout: Option<String>,
+    /// `settings.keepAliveInterval` in milliseconds as typed; 0 is off.
+    pub keep_alive: Option<String>,
 }
 
 impl Default for Request {
@@ -52,6 +57,8 @@ impl Default for Request {
             pre_script: String::new(),
             messages: vec![Payload::default()],
             selected: 0,
+            timeout: None,
+            keep_alive: None,
         }
     }
 }
@@ -151,14 +158,28 @@ impl Document {
         if !create && !self.dirty() {
             return Ok(());
         }
-        let req = &self.request;
+        // Settings are saved as the file will read them back: trimmed in
+        // .bru, as Bruno's `Number()` in .yml (`1e3` is 1000, blank is 0).
+        let yaml = is_yaml(path)?;
+        let mut normal = self.request.clone();
+        for value in [&mut normal.timeout, &mut normal.keep_alive]
+            .into_iter()
+            .flatten()
+        {
+            *value = if yaml {
+                yaml::canonical_setting(value)
+            } else {
+                value.trim().to_owned()
+            };
+        }
+        let req = &normal;
         ensure!(!req.name.trim().is_empty(), "Enter a request name");
         ensure!(
             req.headers.iter().all(|h| !h.name.trim().is_empty()),
             "Enter a name for each header"
         );
         let source = self.source.trim_start_matches('\u{feff}');
-        let mut output = if is_yaml(path)? {
+        let mut output = if yaml {
             yaml::render(source, &self.original, req)?
         } else {
             bru::render(source, &self.original, req)?
@@ -195,7 +216,8 @@ impl Document {
             tmp.as_file().set_permissions(meta.permissions())?;
             tmp.persist(path).map_err(|e| e.error)?;
         }
-        self.original = req.clone();
+        self.original = normal.clone();
+        self.request = normal;
         self.source = output;
         self.path = Some(path.to_owned());
         Ok(())

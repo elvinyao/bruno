@@ -22,6 +22,7 @@ mod network;
 mod oauth2;
 mod palettes;
 mod prefs;
+mod prettify;
 mod query;
 mod response;
 mod runner;

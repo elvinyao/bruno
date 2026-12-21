@@ -1,5 +1,8 @@
 //! GraphQL documents share HTTP transport, authentication and script state.
+mod docs;
+mod format;
 mod schema;
+mod sdl_extras;
 mod websocket;
 pub use websocket::subscribe;
 #[cfg(test)]
@@ -126,3 +129,7 @@ pub fn prepare(wire: &mut bruno_http::Request) -> Result<BodyKind> {
     wire.body = serde_json::to_string(&payload)?;
     Ok(BodyKind::Graphql(payload))
 }
+#[cfg(test)]
+mod b13_qa_tests;
+#[cfg(test)]
+mod b13_tests;

@@ -22,16 +22,16 @@ JS 来源路径均相对 `packages/bruno-app/src/components/`（Docs Explorer �
 | PR-014 | GraphQL › 请求页签 `Script` | GraphQLRequestPane | 前/后置脚本 | 已有 | editor.rs Pre/Post（`Pre Request`/`Post Response`） |
 | PR-015 | GraphQL › 请求页签 `Assert` | GraphQLRequestPane | 断言表 | 已有 | editor.rs Assertions |
 | PR-016 | GraphQL › 请求页签 `Tests` | GraphQLRequestPane | 测试脚本 | 已有 | editor.rs Tests |
-| PR-017 | GraphQL › 请求页签 `Docs` | GraphQLRequestPane | 请求文档（Markdown 编辑/预览） | 缺失 | native 请求编辑器无 Docs 页签 |
+| PR-017 | GraphQL › 请求页签 `Docs` | GraphQLRequestPane | 请求文档（Markdown 编辑/预览） | 已有 | B13：核对：B2 已加 Docs 页签（同 RQ-129），GraphQL 请求同样显示 |
 | PR-018 | GraphQL › 请求页签 `Settings` | GraphQLRequestPane | 请求级设置 | 已有 | editor.rs Settings（共用 HTTP） |
 | PR-019 | GraphQL › 页签栏宽度不足时折叠为更多菜单 | ui/ResponsiveTabs | 响应式隐藏溢出页签 | 已有 | editor.rs `More request tabs`（ChevronsRight 弹出菜单） |
-| PR-020 | GraphQL › Query 工具栏 `Prettify`（魔杖图标） | GraphQLRequestPane handlePrettify | prettier 格式化 query，同时格式化 Variables JSON；toast `Query prettified` | 缺失 | graphql/ui.rs 无格式化 |
+| PR-020 | GraphQL › Query 工具栏 `Prettify`（魔杖图标） | GraphQLRequestPane handlePrettify | prettier 格式化 query，同时格式化 Variables JSON；toast `Query prettified` | 已有 | B13：graphql/ui.rs 工具栏 `Prettify`：graphql/format.rs 按 prettier 3.8 布局（两空格、一行一字段、参数行内、保留注释与单个空行、参数间有注释或空行时逐行），先按 Bruno 填充空 `{}` 再还原，变量指令可解析，格式化前后记号一致才写回；Variables 为 JSON 时一并格式化（保留 {{变量}} 与数字原文）；toast `Query prettified` / `Error occurred while prettifying GraphQL query`。差异：不按 80 列折行长参数 |
 | PR-021 | GraphQL › Query 工具栏 `Show Query Builder` / `Hide Query Builder` | GraphQLRequestPane | 切换左侧可视化 Query Builder | 缺失 | — |
-| PR-022 | GraphQL › Query 工具栏 `More actions`（三点菜单） | GraphQLRequestPane queryMenuItems | 打开含 Docs / 加载 schema 的菜单 | 部分 | native 改为子页按钮 `Query`/`Variables`/`Schema`（graphql/ui.rs toolbar） |
-| PR-023 | GraphQL › 菜单项 `Docs` | GraphQLRequestPane | 切换右侧 Documentation Explorer 面板 | 部分 | 子页 `Schema` 内嵌浏览器，不是可并排的侧面板 |
-| PR-024 | GraphQL › 菜单项 `Load from Introspection` / `Refresh from Introspection` | GraphQLRequestPane + useGraphqlSchema | 执行内省请求加载 schema；加载中禁用 | 已有 | graphql/ui.rs Schema 子页 `Fetch schema` / `Refresh`，运行中禁用；悬停说明 |
-| PR-025 | GraphQL › 菜单项 `Load from File` | useGraphqlSchema loadSchemaFromFile | 从本地 .graphql/.json 文件加载 schema | 缺失 | — |
-| PR-026 | GraphQL › schema 加载提示 toast | useGraphqlSchema | `GraphQL Schema loaded successfully`、校验警告、`Error occurred while loading GraphQL Schema: …` | 部分 | 错误以红字显示在 Schema 子页（graphql/ui.rs explorer），无成功提示/校验警告 |
+| PR-022 | GraphQL › Query 工具栏 `More actions`（三点菜单） | GraphQLRequestPane queryMenuItems | 打开含 Docs / 加载 schema 的菜单 | 部分 | B13：工具栏 `Docs` 开关 + `Schema` 菜单（Load/Refresh from Introspection、Load from File）+ `Prettify`；Query/Variables 仍为子页（见 PR-039） |
+| PR-023 | GraphQL › 菜单项 `Docs` | GraphQLRequestPane | 切换右侧 Documentation Explorer 面板 | 已有 | B13：`Docs` 开关在编辑器右侧打开可调宽的 Documentation Explorer 面板，按标签页保留开关 |
+| PR-024 | GraphQL › 菜单项 `Load from Introspection` / `Refresh from Introspection` | GraphQLRequestPane + useGraphqlSchema | 执行内省请求加载 schema；加载中禁用 | 已有 | B13：`Schema` 菜单 `Load from Introspection`；已从内省加载后显示 `Refresh from Introspection`；加载中禁用并显示转圈 |
+| PR-025 | GraphQL › 菜单项 `Load from File` | useGraphqlSchema loadSchemaFromFile | 从本地 .graphql/.json 文件加载 schema | 已有 | B13：`Load from File`：.graphql/.graphqls/.gql/.json（内省 JSON 的 data.__schema、__schema 或 __schema 对象本身，否则按 SDL 解析，含 extend、extend schema、带描述的 schema 定义、@deprecated），最大 64 MiB，读取与解析在后台线程；加载失败时保留原 schema 与来源 |
+| PR-026 | GraphQL › schema 加载提示 toast | useGraphqlSchema | `GraphQL Schema loaded successfully`、校验警告、`Error occurred while loading GraphQL Schema: …` | 已有 | B13：toast `GraphQL Schema loaded successfully`、`Schema validation issues: …`（检查无字段的对象/接口/输入类型和缺少 Query 根类型，文案同 graphql-js）、`Error occurred while loading GraphQL Schema: …` |
 | PR-027 | GraphQL › schema 按 endpoint 缓存（localStorage） | useGraphqlSchema | 重启后同一 URL 自动恢复 schema | 缺失 | graphql/ui.rs toolbar：URL 变化即清空 schema，不持久化 |
 | PR-028 | GraphQL › Query 编辑器 行号 | RequestPane/QueryEditor | 显示行号 | 已有 | editor.rs `code()` 绘制行号 |
 | PR-029 | GraphQL › Query 编辑器 语法高亮/主题 | QueryEditor（mode graphql） | GraphQL 高亮，深色 monokai | 缺失 | `code()` 为纯 TextEdit |
@@ -41,7 +41,7 @@ JS 来源路径均相对 `packages/bruno-app/src/components/`（Docs Explorer �
 | PR-033 | GraphQL › Query 编辑器 代码折叠 | QueryEditor foldGutter | 折叠块 | 已有 | B7b：GraphQL Query 编辑器（codeedit Mode::GraphQl）括号折叠（跳过字符串、`"""` 块字符串与 `#` 注释）、Ctrl/Cmd+Y/I、`#` 注释切换；Query 仍无 GraphQL 语法着色 |
 | PR-034 | GraphQL › Query 编辑器 自动闭合括号/匹配括号 | QueryEditor | autoCloseBrackets、matchBrackets | 缺失 | — |
 | PR-035 | GraphQL › Query 编辑器 查找栏 | QueryEditor CodeMirrorSearch | Ctrl/Cmd+F 打开搜索替换栏 | 缺失 | — |
-| PR-036 | GraphQL › Query 编辑器 快捷键 `Shift-Ctrl-P` / `Shift-Ctrl-F` / 全局 Prettify `Alt+Shift+F` | QueryEditor extraKeys、useKeybinding('prettify') | 格式化 query | 缺失 | — |
+| PR-036 | GraphQL › Query 编辑器 快捷键 `Shift-Ctrl-P` / `Shift-Ctrl-F` / 全局 Prettify `Alt+Shift+F` | QueryEditor extraKeys、useKeybinding('prettify') | 格式化 query | 部分 | B13：Prettify 快捷键（Preferences 中的 prettify，默认 Alt+Shift+F）在 GraphQL 页可用；Shift-Ctrl-P / Shift-Ctrl-F 编辑器内快捷键未做 |
 | PR-037 | GraphQL › Query 编辑器 粘贴时规范化特殊空白 | QueryEditor _onBeforeChange | 将   等替换为空格 | 缺失 | — |
 | PR-038 | GraphQL › Query 编辑器 `Cmd/Ctrl+Enter` 发送、`Cmd/Ctrl+S` 保存 | RequestTabPanel useKeybinding | 发送/保存 | 已有 | app.rs 快捷键（Key::Enter / Key::S） |
 | PR-039 | GraphQL › `Variables` 折叠区（标题按钮+箭头） | GraphQLRequestPane variables-header | 点击展开/折叠查询下方变量区 | 部分 | graphql/ui.rs 独立子页 `Variables`，不与 Query 同屏 |
@@ -67,69 +67,69 @@ JS 来源路径均相对 `packages/bruno-app/src/components/`（Docs Explorer �
 | PR-059 | GraphQL Query Builder › 横幅 `Multiple operations detected` | QueryBuilder/index.js | 多操作时提示无法同步 | 缺失 | — |
 | PR-060 | GraphQL Query Builder › 空列表 `No matching fields.` / `No fields available.` | QueryBuilder/index.js | 过滤无结果提示 | 缺失 | — |
 | PR-061 | GraphQL Query Builder › 错误边界 `Something went wrong` + `Try Again` | QueryBuilder/ErrorBoundary.js | 渲染异常兜底 | 缺失 | — |
-| PR-062 | Docs Explorer › 右侧面板 + 关闭按钮 `✕`（Close Documentation Explorer） | RequestTabPanel/index.js | 浮层面板，按标签页记忆开关 | 部分 | graphql/ui.rs 以 `Schema` 子页替代，无独立面板与关闭按钮 |
-| PR-063 | Docs Explorer › 标题栏返回按钮（显示上一级名称） | graphql-docs DocExplorer.tsx | 导航栈返回 | 缺失 | native 只有“当前选中类型”，无历史栈 |
-| PR-064 | Docs Explorer › 标题（当前类型/字段名，根为 Documentation Explorer 标题） | DocExplorer.tsx | 显示当前位置 | 部分 | graphql/ui.rs 右侧显示 `kind name` 标题 |
-| PR-065 | Docs Explorer › 搜索框 `Search {name}...` + 清除按钮 | DocExplorer/SearchBox.tsx | 在根或当前类型内搜索 | 部分 | graphql/ui.rs `Find type or field` + `Clear`，仅过滤类型列表 |
-| PR-066 | Docs Explorer › 搜索结果（类型、字段、`other results`、`No results found.`） | DocExplorer/SearchResults.tsx | 点击类型/字段跳转 | 部分 | 过滤后左侧列表可点；无字段级结果，空时 `No matching types` |
-| PR-067 | Docs Explorer › 根页 `root types`（query/mutation/subscription 链接） | DocExplorer/SchemaDoc.tsx | 显示 schema 描述与根类型 | 部分 | native 左侧列出全部类型，不区分根类型 |
-| PR-068 | Docs Explorer › 类型页：描述、`fields`、参数、类型链接 | DocExplorer/TypeDoc.tsx | 字段列表，点击字段进入字段页，点击类型名进入类型页 | 部分 | graphql/ui.rs 显示描述与成员签名，点击跳到目标类型；无字段详情页 |
-| PR-069 | Docs Explorer › `implements` / `implementations` / `possible types` | TypeDoc.tsx | 接口/联合关系 | 部分 | graphql/schema.rs 把 possibleTypes 并入 members 显示；无 `implements`（interfaces）及分组标题 |
-| PR-070 | Docs Explorer › `values`（枚举值）与 `deprecated values` | TypeDoc.tsx | 枚举值列表 | 部分 | graphql/schema.rs 将 enumValues（含 deprecated）并入 members；无 `values`/`deprecated values` 分组 |
-| PR-071 | Docs Explorer › `Show deprecated fields...` 按钮 | TypeDoc.tsx | 展开废弃字段 | 缺失 | — |
-| PR-072 | Docs Explorer › 字段页（`arguments`、`deprecated arguments`、`directives`、`type`、默认值） | DocExplorer/FieldDoc.tsx | 字段详情 | 缺失 | — |
-| PR-073 | Docs Explorer › Markdown 描述渲染 | DocExplorer/MarkdownContent.tsx | 渲染描述 markdown | 部分 | 纯文本显示 |
-| PR-074 | Docs Explorer › 状态 `Error fetching schema` / `No Schema Available` / 加载 spinner | DocExplorer.tsx | 状态提示 | 部分 | `Fetch the schema to browse types and fields.` / 红字错误；无 spinner |
+| PR-062 | Docs Explorer › 右侧面板 + 关闭按钮 `✕`（Close Documentation Explorer） | RequestTabPanel/index.js | 浮层面板，按标签页记忆开关 | 已有 | B13：graphql/docs.rs 右侧面板，标题栏 ✕ 悬停 `Close Documentation Explorer` |
+| PR-063 | Docs Explorer › 标题栏返回按钮（显示上一级名称） | graphql-docs DocExplorer.tsx | 导航栈返回 | 已有 | B13：导航栈，返回链接显示上一级名称（根为 `Schema`），悬停 `Go back to …` |
+| PR-064 | Docs Explorer › 标题（当前类型/字段名，根为 Documentation Explorer 标题） | DocExplorer.tsx | 显示当前位置 | 已有 | B13：根页标题 `Documentation Explorer`，类型页/字段页显示名称 |
+| PR-065 | Docs Explorer › 搜索框 `Search {name}...` + 清除按钮 | DocExplorer/SearchBox.tsx | 在根或当前类型内搜索 | 已有 | B13：根页与有字段的类型页显示搜索框 `Search {name}...` + 清除按钮，每页单独保存搜索词 |
+| PR-066 | Docs Explorer › 搜索结果（类型、字段、`other results`、`No results found.`） | DocExplorer/SearchResults.tsx | 点击类型/字段跳转 | 已有 | B13：同 JS SearchResults：当前类型字段在前、`other results` 分组、类型名与 `Type.field`、只匹配参数时列出参数、`No results found.`；最多 100 条（JS 只在每个类型前检查上限，单个类型可超出；Rust 对每条结果都检查）；类型页字段多时只绘制可见行 |
+| PR-067 | Docs Explorer › 根页 `root types`（query/mutation/subscription 链接） | DocExplorer/SchemaDoc.tsx | 显示 schema 描述与根类型 | 已有 | B13：根页 schema 描述（默认 `A GraphQL schema provides a root type for each kind of operation.`）+ `root types`（query/mutation/subscription 链接） |
+| PR-068 | Docs Explorer › 类型页：描述、`fields`、参数、类型链接 | DocExplorer/TypeDoc.tsx | 字段列表，点击字段进入字段页，点击类型名进入类型页 | 已有 | B13：类型页描述（`No Description`）、`fields`（参数、类型链接、默认值、描述、废弃原因），点字段进字段页、点类型进类型页 |
+| PR-069 | Docs Explorer › `implements` / `implementations` / `possible types` | TypeDoc.tsx | 接口/联合关系 | 已有 | B13：对象 `implements` 在前；接口 `implementations`、联合 `possible types` 在后（SDL 时由 implements 反推） |
+| PR-070 | Docs Explorer › `values`（枚举值）与 `deprecated values` | TypeDoc.tsx | 枚举值列表 | 已有 | B13：`values` 与 `deprecated values`（`Show deprecated values...`） |
+| PR-071 | Docs Explorer › `Show deprecated fields...` 按钮 | TypeDoc.tsx | 展开废弃字段 | 已有 | B13：`deprecated fields` + `Show deprecated fields...` |
+| PR-072 | Docs Explorer › 字段页（`arguments`、`deprecated arguments`、`directives`、`type`、默认值） | DocExplorer/FieldDoc.tsx | 字段详情 | 已有 | B13：字段页 `type`、`arguments`、`directives`（仅 SDL 文件有）、`deprecated arguments`（`Show deprecated arguments...`）、默认值。差异：内省查询不请求参数的废弃信息（同 graphql-js 默认） |
+| PR-073 | Docs Explorer › Markdown 描述渲染 | DocExplorer/MarkdownContent.tsx | 渲染描述 markdown | 已有 | B13：描述用 markdown.rs 渲染 |
+| PR-074 | Docs Explorer › 状态 `Error fetching schema` / `No Schema Available` / 加载 spinner | DocExplorer.tsx | 状态提示 | 已有 | B13：`Error fetching schema` / `No Schema Available` / 加载中转圈 |
 | PR-075 | 集合设置 › `GraphQL Settings` › `HTTP Version`（Inherit/Auto/HTTP/1.1/HTTP/2，Beta）+ `Save` | CollectionSettings/GraphqlSettings | 为集合内 GraphQL 请求指定 HTTP 版本 | 已有 | B5：见 ST-145（集合设置 GraphQL 页，Inherit = HTTP/1.1） |
 | PR-076 | gRPC › 地址栏协议标识 `gRPC` | RequestPane/GrpcQueryUrl | 左侧彩色 gRPC 标记 | 已有 | grpc/mod.rs controls `ui.strong("gRPC")` |
 | PR-077 | gRPC › URL 输入（变量高亮/补全、Enter 发送、Cmd+S 保存） | GrpcQueryUrl SingleLineEditor | 编辑服务器地址 | 已有 | B7b：grpc/mod.rs URL 用 codeedit::VarText：变量着色（不标 `/:x` 路径参数，同 JS）/悬停/`{{` 补全，Enter 发送，Cmd/Ctrl+S 保存；占位 `grpc://host:port` |
-| PR-078 | gRPC › URL 变化自动反射（防抖） | GrpcQueryUrl onUrlChange、useReflectionManagement | 未选 proto 时自动调用反射加载方法 | 缺失 | native 需手动点 `Reflect` |
-| PR-079 | gRPC › 切换环境自动重新加载方法 | GrpcQueryUrl useEffect | 环境变化时按当前模式重新加载 | 缺失 | — |
-| PR-080 | gRPC › 方法下拉触发器（类型图标 + 短方法名 / `Select Method`） | GrpcQueryUrl/MethodDropdown | 显示当前方法 | 部分 | grpc/mod.rs ComboBox 显示完整路径 / `Select method`，旁边文字显示 kind |
-| PR-081 | gRPC › 方法下拉搜索框 `Search` | MethodDropdown | 模糊搜索方法，打开时自动聚焦 | 缺失 | — |
-| PR-082 | gRPC › 方法按服务分组（服务名标题） | MethodDropdown groupMethodsByService | 分组列表 | 缺失 | 扁平完整路径列表 |
-| PR-083 | gRPC › 方法项（类型图标 unary/client-streaming/server-streaming/bidi-streaming + 方法名 + 类型文字，选中高亮） | MethodDropdown | 点选方法 | 部分 | 仅文字 selectable_label |
-| PR-084 | gRPC › 方法列表键盘导航（↑/↓/Enter） | MethodDropdown handleKeyDown | 键盘选择 | 缺失 | — |
-| PR-085 | gRPC › 方法搜索无结果 `No methods found for the search term` | MethodDropdown | 空提示 | 缺失 | — |
-| PR-086 | gRPC › 选方法时若连接活跃则取消连接（toast `gRPC connection cancelled`） | GrpcQueryUrl onMethodSelect | 切换方法自动取消 | 部分 | native 调用进行中整个控件区禁用，无法切换 |
-| PR-087 | gRPC › Proto 下拉触发器（`Using Reflection` / `Select Proto File` / 文件名） | GrpcQueryUrl/ProtoFileDropdown | 打开 proto/反射面板 | 部分 | native 为 `Proto…` 按钮 + proto 路径文本框（占位 `Collection proto files`） |
-| PR-088 | gRPC › 模式开关 `Mode`：`Proto File` ⇄ `Reflection` | ProtoFileDropdown ToggleSwitch | 切换方法来源；切到反射清空 protoPath 并立即反射 | 部分 | native 用 `Load` / `Reflect` 两个按钮触发，无持久模式状态 |
-| PR-089 | gRPC › 反射模式说明 `Using server reflection to discover gRPC methods.` | ProtoFileDropdown | 提示 | 部分 | `Reflect` 按钮悬停 `Load RPC methods from the server using request metadata` |
-| PR-090 | gRPC › 子页签 `Proto Files (n)` / `Import Paths (n)` | GrpcQueryUrl/Tabs/TabNavigation | 切换列表 | 缺失 | — |
-| PR-091 | gRPC › `From Collection Settings` 列表 + 设置齿轮按钮 | Tabs/ProtoFilesTab | 列出集合配置的 proto 文件；齿轮打开集合 Protobuf 设置 | 缺失 | grpc/collection.rs compile 在后台读取集合 protoFiles，但无列表 UI |
-| PR-092 | gRPC › 点选集合 proto 文件（选中高亮、无效文件不可选+警告图标） | Tabs/ProtoFilesTab | 设为本请求 protoPath 并加载方法 | 缺失 | — |
-| PR-093 | gRPC › 警告 `Some proto files could not be found.` + 链接 `Manage proto files` | Tabs/ProtoFilesTab | 跳转集合设置 | 缺失 | — |
-| PR-094 | gRPC › 空状态 `No proto files configured in collection settings` | Tabs/ProtoFilesTab | 提示 | 缺失 | — |
-| PR-095 | gRPC › 按钮 `Browse for Proto File` | Tabs/ProtoFilesTab、useProtoFileManagement | 选文件并加入集合设置，toast `Added proto file to collection` / `Proto file already exists in collection settings` | 部分 | grpc/mod.rs `Proto…` 选文件只写入当前请求，不加入集合 |
-| PR-096 | gRPC › Import Paths 列表（勾选启用/禁用，toast `Import path enabled/disabled`） | Tabs/ImportPathsTab | 切换集合 importPaths | 缺失 | 集合 importPaths 的 enabled 仅在编译时读取（grpc/collection.rs） |
-| PR-097 | gRPC › 警告 `Some import paths could not be found.` + `Manage import paths` | Tabs/ImportPathsTab | 跳转集合设置 | 缺失 | — |
-| PR-098 | gRPC › 空状态 `No import paths configured in collection settings` | Tabs/ImportPathsTab | 提示 | 缺失 | — |
-| PR-099 | gRPC › 按钮 `Browse for Import Path` | Tabs/ImportPathsTab | 选目录加入集合设置 | 部分 | native 文本框 `Extra import folder`（不浏览、不持久化到集合） |
-| PR-100 | gRPC › 刷新方法图标（`Refresh server reflection` / `Refresh proto file methods`，加载中旋转） | GrpcQueryUrl | 跳过缓存重新加载；无 proto 时 toast `No proto file selected` | 部分 | `Load` / `Reflect` 按钮每次都重新加载；无旋转指示 |
-| PR-101 | gRPC › 方法加载结果 toast（`Loaded N gRPC methods from reflection/proto file`、失败提示） | GrpcQueryUrl | 提示 | 部分 | 错误显示在红字错误行（grpc/mod.rs show `Dismiss`）；无成功计数提示 |
+| PR-078 | gRPC › URL 变化自动反射（防抖） | GrpcQueryUrl onUrlChange、useReflectionManagement | 未选 proto 时自动调用反射加载方法 | 已有 | B13：反射模式、无 protoPath 时 URL 停止变化 3 秒后自动反射（同 REFLECTION_DEBOUNCE_MS）；打开请求时自动加载 |
+| PR-079 | gRPC › 切换环境自动重新加载方法 | GrpcQueryUrl useEffect | 环境变化时按当前模式重新加载 | 已有 | B13：切换环境后按当前模式重新加载方法 |
+| PR-080 | gRPC › 方法下拉触发器（类型图标 + 短方法名 / `Select Method`） | GrpcQueryUrl/MethodDropdown | 显示当前方法 | 已有 | B13：grpc/pickers.rs 触发按钮：方法类型色点 + 短名（同 JS `path.split('.').at(-1)`）/ `Select Method`；无方法时不显示（同 JS） |
+| PR-081 | gRPC › 方法下拉搜索框 `Search` | MethodDropdown | 模糊搜索方法，打开时自动聚焦 | 已有 | B13：弹出框搜索框 `Search`，打开时自动聚焦并清空。按 fast-fuzzy 默认选项：忽略大小写、符号与空格，Damerau 编辑距离的子串匹配（Sellers），得分 1 − 编辑数/查询长度 ≥ 0.6，按得分、匹配位置、路径长度排序（本机无 fast-fuzzy，按其算法实现，未逐字比对） |
+| PR-082 | gRPC › 方法按服务分组（服务名标题） | MethodDropdown groupMethodsByService | 分组列表 | 已有 | B13：按服务名分组，组标题为服务全名 |
+| PR-083 | gRPC › 方法项（类型图标 unary/client-streaming/server-streaming/bidi-streaming + 方法名 + 类型文字，选中高亮） | MethodDropdown | 点选方法 | 已有 | B13：每项类型色点 + 方法名 + 类型文字，选中/键盘焦点高亮。差异：色点代替 JS 的四种 gRPC 图标（字体无此图标） |
+| PR-084 | gRPC › 方法列表键盘导航（↑/↓/Enter） | MethodDropdown handleKeyDown | 键盘选择 | 已有 | B13：↑/↓ 移动焦点、Enter 选择；输入搜索词时焦点到第一项 |
+| PR-085 | gRPC › 方法搜索无结果 `No methods found for the search term` | MethodDropdown | 空提示 | 已有 | B13：`No methods found for the search term` |
+| PR-086 | gRPC › 选方法时若连接活跃则取消连接（toast `gRPC connection cancelled`） | GrpcQueryUrl onMethodSelect | 切换方法自动取消 | 已有 | B13：调用中仍可切换方法，切换即取消调用并 toast `gRPC connection cancelled` |
+| PR-087 | gRPC › Proto 下拉触发器（`Using Reflection` / `Select Proto File` / 文件名） | GrpcQueryUrl/ProtoFileDropdown | 打开 proto/反射面板 | 已有 | B13：URL 旁下拉 `Using Reflection` / `Select Proto File` / 文件名 |
+| PR-088 | gRPC › 模式开关 `Mode`：`Proto File` ⇄ `Reflection` | ProtoFileDropdown ToggleSwitch | 切换方法来源；切到反射清空 protoPath 并立即反射 | 已有 | B13：`Mode` `Proto File` ⇄ `Reflection`；切到反射清空 protoPath 并立即反射，切回清空方法。打开请求时按有无 protoPath 决定模式（同 JS）；原 Rust “protoPath 为空时编译集合全部 proto” 的分支已删除（D15）；方法重新加载后已保存的方法不在列表中时清空（同 reconcileSelectedMethod） |
+| PR-089 | gRPC › 反射模式说明 `Using server reflection to discover gRPC methods.` | ProtoFileDropdown | 提示 | 已有 | B13：`Using server reflection to discover gRPC methods.` |
+| PR-090 | gRPC › 子页签 `Proto Files (n)` / `Import Paths (n)` | GrpcQueryUrl/Tabs/TabNavigation | 切换列表 | 已有 | B13：`Proto Files (n)` / `Import Paths (n)` |
+| PR-091 | gRPC › `From Collection Settings` 列表 + 设置齿轮按钮 | Tabs/ProtoFilesTab | 列出集合配置的 proto 文件；齿轮打开集合 Protobuf 设置 | 已有 | B13：`From Collection Settings` 列表 + 齿轮打开集合 Protobuf 设置 |
+| PR-092 | gRPC › 点选集合 proto 文件（选中高亮、无效文件不可选+警告图标） | Tabs/ProtoFilesTab | 设为本请求 protoPath 并加载方法 | 已有 | B13：点选设为 protoPath 并加载方法；缺失文件红字 ⚠ 且不可选 |
+| PR-093 | gRPC › 警告 `Some proto files could not be found.` + 链接 `Manage proto files` | Tabs/ProtoFilesTab | 跳转集合设置 | 已有 | B13：`Some proto files could not be found.` + `Manage proto files` |
+| PR-094 | gRPC › 空状态 `No proto files configured in collection settings` | Tabs/ProtoFilesTab | 提示 | 已有 | B13：`No proto files configured in collection settings` |
+| PR-095 | gRPC › 按钮 `Browse for Proto File` | Tabs/ProtoFilesTab、useProtoFileManagement | 选文件并加入集合设置，toast `Added proto file to collection` / `Proto file already exists in collection settings` | 已有 | B13：`Browse for Proto File` 加入集合设置（相对集合根）并 toast `Added proto file to collection` / `Proto file already exists in collection settings`；不在集合中时只写入请求 |
+| PR-096 | gRPC › Import Paths 列表（勾选启用/禁用，toast `Import path enabled/disabled`） | Tabs/ImportPathsTab | 切换集合 importPaths | 已有 | B13：勾选写回集合设置并 toast `Import path enabled` / `Import path disabled`；缺失目录不可勾选 |
+| PR-097 | gRPC › 警告 `Some import paths could not be found.` + `Manage import paths` | Tabs/ImportPathsTab | 跳转集合设置 | 已有 | B13：`Some import paths could not be found.` + `Manage import paths` |
+| PR-098 | gRPC › 空状态 `No import paths configured in collection settings` | Tabs/ImportPathsTab | 提示 | 已有 | B13：`No import paths configured in collection settings` |
+| PR-099 | gRPC › 按钮 `Browse for Import Path` | Tabs/ImportPathsTab | 选目录加入集合设置 | 已有 | B13：`Browse for Import Path` 选目录加入集合设置，toast `Added import path to collection`，重复时 `Failed to add import path: Import path already exists`；原“Extra import folder”文本框已移除 |
+| PR-100 | gRPC › 刷新方法图标（`Refresh server reflection` / `Refresh proto file methods`，加载中旋转） | GrpcQueryUrl | 跳过缓存重新加载；无 proto 时 toast `No proto file selected` | 已有 | B13：刷新图标悬停 `Refresh server reflection` / `Refresh proto file methods`，加载中显示转圈；无 proto 时 toast `No proto file selected` |
+| PR-101 | gRPC › 方法加载结果 toast（`Loaded N gRPC methods from reflection/proto file`、失败提示） | GrpcQueryUrl | 提示 | 已有 | B13：toast `Loaded N gRPC methods from reflection/proto file`、`Failed to load gRPC methods: …`（反射）/ `Failed to load gRPC methods`（proto）；详细错误仍显示在错误行 |
 | PR-102 | gRPC › 方法缓存（反射/proto 结果存 localStorage） | useReflectionManagement、useProtoFileManagement | 重开请求无需重新加载 | 缺失 | — |
-| PR-103 | gRPC › `Generate grpcurl command` 按钮 | GrpcQueryUrl handleGrpcurl | 生成 grpcurl 命令；缺 URL/方法时报错 | 缺失 | — |
-| PR-104 | gRPC › 模态框 `Generate gRPCurl Command`（只读 shell 编辑器 + 复制按钮，toast `Command copied to clipboard`） | GrpcQueryUrl/GrpcurlModal | 查看并复制命令 | 缺失 | — |
+| PR-103 | gRPC › `Generate grpcurl command` 按钮 | GrpcQueryUrl handleGrpcurl | 生成 grpcurl 命令；缺 URL/方法时报错 | 已有 | B13：终端图标 `Generate grpcurl command`；缺 URL toast `Please enter a valid gRPC server URL`，缺方法 `Please select a gRPC method`；命令按 JS generateGrpcurlCommand 生成（-plaintext/unix（含 unix-abstract:）、无协议的 `host:port` 按 JS 规则：回环地址明文、其他走 TLS，-H 元数据含认证、-import-path/-proto、-d、客户端流 heredoc），变量已替换、不运行脚本。差异：不加 -cacert/-cert/-key |
+| PR-104 | gRPC › 模态框 `Generate gRPCurl Command`（只读 shell 编辑器 + 复制按钮，toast `Command copied to clipboard`） | GrpcQueryUrl/GrpcurlModal | 查看并复制命令 | 已有 | B13：窗口 `Generate gRPCurl Command`（只读）+ `Copy`，toast `Command copied to clipboard` |
 | PR-105 | gRPC › 保存图标 `Save (Cmd + S)`（有草稿时着色） | GrpcQueryUrl | 保存请求 | 已有 | grpc/mod.rs `Save` 按钮 + Cmd+S，`Edited` 标记 |
 | PR-106 | gRPC › 发送箭头 | GrpcQueryUrl grpc-send-request-button | 发起调用（unary 发送 / streaming 建立连接） | 已有 | grpc/mod.rs actions `Send`（client-streaming 显示 `Connect`），Cmd+Enter |
-| PR-107 | gRPC › 流式连接中 `Cancel`（X 图标，toast `gRPC connection cancelled`） | GrpcQueryUrl handleCancelConnection | 取消调用 | 已有 | grpc/mod.rs `Cancel`（任意进行中调用均显示） |
-| PR-108 | gRPC › 客户端流 结束流（绿色 ✓ 图标，toast `gRPC stream ended`） | GrpcQueryUrl handleEndConnection | 半关闭发送端 | 已有 | grpc/mod.rs `End stream` |
+| PR-107 | gRPC › 流式连接中 `Cancel`（X 图标，toast `gRPC connection cancelled`） | GrpcQueryUrl handleCancelConnection | 取消调用 | 已有 | B13：X 图标 `Cancel`，toast `gRPC connection cancelled` |
+| PR-108 | gRPC › 客户端流 结束流（绿色 ✓ 图标，toast `gRPC stream ended`） | GrpcQueryUrl handleEndConnection | 半关闭发送端 | 已有 | B13：✓ 图标 `End stream`，toast `gRPC stream ended` |
 | PR-109 | gRPC › 连接活跃状态条 | GrpcQueryUrl connection-status-strip | 地址栏下方彩条 | 部分 | grpc/mod.rs spinner + 状态文本 `Streaming`/`Sending` |
-| PR-110 | gRPC › 请求页签 `Message`（单消息圆点 / 客户端流显示条数） | RequestPane/GrpcRequestPane | 消息编辑 | 部分 | grpc/editor.rs `Messages`，无计数/圆点 |
-| PR-111 | gRPC › 请求页签 `Metadata`（启用条数） | GrpcRequestPane | 元数据表 | 部分 | grpc/editor.rs `Metadata`，无计数 |
-| PR-112 | gRPC › 请求页签 `Auth`（有效认证圆点） | GrpcRequestPane | 认证 | 部分 | grpc/editor.rs `Auth`，无圆点 |
-| PR-113 | gRPC › 请求页签 `Script`（有脚本圆点，脚本错误红点） | GrpcRequestPane | 生命周期脚本 | 部分 | grpc/editor.rs `Scripts`；动作行显示 `N script phases`，页签无圆点 |
+| PR-110 | gRPC › 请求页签 `Message`（单消息圆点 / 客户端流显示条数） | RequestPane/GrpcRequestPane | 消息编辑 | 已有 | B13：页签改名 `Message`；客户端/双向流显示条数，其余有消息时圆点 |
+| PR-111 | gRPC › 请求页签 `Metadata`（启用条数） | GrpcRequestPane | 元数据表 | 已有 | B13：`Metadata` 显示启用条数 |
+| PR-112 | gRPC › 请求页签 `Auth`（有效认证圆点） | GrpcRequestPane | 认证 | 已有 | B13：`Auth` 非 none 时圆点（不解析继承来源） |
+| PR-113 | gRPC › 请求页签 `Script`（有脚本圆点，脚本错误红点） | GrpcRequestPane | 生命周期脚本 | 部分 | B13：页签改名 `Script`，有脚本时圆点；无脚本错误红点 |
 | PR-114 | gRPC › 请求页签 `Docs` | GrpcRequestPane | 请求文档 | 缺失 | — |
-| PR-115 | gRPC › 消息工具栏标签 `Message N` | RequestPane/GrpcBody MessageToolbar | 每条消息标题 | 部分 | grpc/mod.rs edit_messages 用数字选择 `1 2 …` + 可编辑名称框（JS 不可编辑名称） |
-| PR-116 | gRPC › 消息按钮 `Format JSON` | GrpcBody | 格式化该消息 JSON；失败 `Unable to prettify. Invalid JSON format.` | 缺失 | — |
-| PR-117 | gRPC › 消息按钮 `Generate sample` | GrpcBody onRegenerateMessage | 依据方法描述生成示例消息，toast `Sample message generated` | 缺失 | — |
-| PR-118 | gRPC › 消息按钮 `Send message` / `Connection not active`（仅客户端流） | GrpcBody onSend | 向活动流发送该条消息 | 部分 | grpc/mod.rs 进行中时 `Send` 发送“当前选中”消息 |
-| PR-119 | gRPC › 消息按钮 `Delete message`（第 2 条起） | GrpcBody | 删除该条 | 部分 | `Remove` 删除选中条，第一条也可删 |
-| PR-120 | gRPC › `Add Message`（客户端流底部按钮 / 空状态按钮） | GrpcBody | 追加 `{}` 消息并滚到底 | 已有 | `+ Message` |
-| PR-121 | gRPC › 空状态 `No gRPC messages available` | GrpcBody | 无消息提示 | 部分 | `Empty message  {}` |
-| PR-122 | gRPC › 非客户端流只显示第 1 条消息 | GrpcBody messagesToShow | unary/server-streaming 隐藏多余消息 | 缺失 | native 始终显示全部消息 |
+| PR-115 | gRPC › 消息工具栏标签 `Message N` | RequestPane/GrpcBody MessageToolbar | 每条消息标题 | 已有 | B13：每条消息标题 `Message N`；名称不再显示/编辑（仍随文件保存） |
+| PR-116 | gRPC › 消息按钮 `Format JSON` | GrpcBody | 格式化该消息 JSON；失败 `Unable to prettify. Invalid JSON format.` | 已有 | B13：`Format JSON`（保留 {{变量}}），失败 toast `Unable to prettify. Invalid JSON format.` |
+| PR-117 | gRPC › 消息按钮 `Generate sample` | GrpcBody onRegenerateMessage | 依据方法描述生成示例消息，toast `Sample message generated` | 已有 | B13：刷新图标 `Generate sample`：按方法输入类型生成（grpc/sample.rs，数值/布尔/字符串/bytes/枚举/嵌套/repeated/map，递归 6 层截止且全部最多约 2000 个值，oneof 只取第一个成员；Timestamp、Duration、包装类型、Any、FieldMask、Struct 等按 proto3 JSON 形式生成，可直接发送），toast `Sample message generated`；未加载方法时 `Method path not found in request`。差异：随机值不是 faker；JS 把 Timestamp 等写成普通字段对象 |
+| PR-118 | gRPC › 消息按钮 `Send message` / `Connection not active`（仅客户端流） | GrpcBody onSend | 向活动流发送该条消息 | 已有 | B13：客户端/双向流每条消息的发送图标，悬停 `Send message` / `Connection not active` |
+| PR-119 | gRPC › 消息按钮 `Delete message`（第 2 条起） | GrpcBody | 删除该条 | 已有 | B13：垃圾桶 `Delete message`，第 2 条起显示 |
+| PR-120 | gRPC › `Add Message`（客户端流底部按钮 / 空状态按钮） | GrpcBody | 追加 `{}` 消息并滚到底 | 已有 | B13：客户端/双向流底部 `Add Message`，追加后消息列表滚到底；无消息时空状态 `Add Message` |
+| PR-121 | gRPC › 空状态 `No gRPC messages available` | GrpcBody | 无消息提示 | 已有 | B13：`No gRPC messages available` + `Add Message` |
+| PR-122 | gRPC › 非客户端流只显示第 1 条消息 | GrpcBody messagesToShow | unary/server-streaming 隐藏多余消息 | 已有 | B13：unary/server-streaming 只显示第 1 条消息 |
 | PR-123 | gRPC › 消息 JSON 编辑器（变量高亮、滚动位置记忆、Cmd+Enter 发送） | GrpcBody SingleGrpcMessage CodeEditor | 编辑消息 | 部分 | B7b：消息用 codeedit::code JSON 模式：语法高亮、变量着色/悬停/补全、jsonlint、折叠、查找替换、Ctrl/Cmd+Enter 发送；滚动位置仅会话内按消息保留，不持久化（同 RQ-152，B7c） |
-| PR-124 | gRPC › Prettify 快捷键 `Alt+Shift+F` | GrpcBody useKeybinding('prettify') | 格式化光标所在消息 | 缺失 | — |
+| PR-124 | gRPC › Prettify 快捷键 `Alt+Shift+F` | GrpcBody useKeybinding('prettify') | 格式化光标所在消息 | 已有 | B13：Prettify 快捷键格式化最近点击的消息 |
 | PR-125 | gRPC › Metadata 表格 + `Add Metadata` | GrpcRequestPane → RequestHeaders | 增删改启用元数据 | 部分 | grpc/mod.rs edit_metadata：`+ Metadata`、勾选、Name/Value、`×`、提示 `Use base64 for -bin values`；Name/Value 为 codeedit 单行编辑器（B7b：变量着色/悬停/`{{` 补全）；无批量编辑 |
 | PR-126 | gRPC Auth › 模式下拉 | GrpcAuth/GrpcAuthMode | 选择认证模式 | 已有 | grpc/editor.rs auth ComboBox |
 | PR-127 | gRPC Auth › `Basic Auth` | GrpcAuthMode | — | 已有 | `Basic`（Username/Password） |
@@ -141,31 +141,31 @@ JS 来源路径均相对 `packages/bruno-app/src/components/`（Docs Explorer �
 | PR-133 | gRPC Auth › `No Auth` | GrpcAuthMode | — | 已有 | `None`；native 另有 `Inline metadata` 模式 |
 | PR-134 | gRPC Script › 子页签 `Before Call Start` / `Before Message Send` / `After Message Receive` / `After Call End`（有代码圆点/错误红点） | RequestPane/GrpcScript | 切换 4 个钩子编辑器，默认打开有代码者 | 部分 | grpc/editor.rs scripts 下拉 `Before call`/`Before message send`/`After message receive`/`After call`/`Tests`（有代码加 `•`）+ `Remove`；native 多 `Tests` 阶段 |
 | PR-135 | gRPC Script › JS 编辑器（`bru` 提示、错误行定位、滚动记忆） | GrpcScript/ScriptEditorPane | 编辑脚本 | 部分 | 纯 code_editor TextEdit，占位 `Write a JavaScript hook here…` |
-| PR-136 | gRPC 响应 › 页签 `Response`（条数） | ResponsePane/GrpcResponsePane | 响应消息 | 部分 | grpc/mod.rs Response::show 单一文本日志，无页签 |
-| PR-137 | gRPC 响应 › 单条响应只读 JSON 编辑器 | GrpcResponsePane/GrpcQueryResult | 格式化显示 | 部分 | 逐行文本，可选择复制 |
-| PR-138 | gRPC 响应 › 多条响应列表 `Response N` + `Latest` 标签 + 展开/折叠 | GrpcQueryResult | 最新在上，默认展开最新 | 缺失 | native 按到达顺序追加并贴底滚动 |
-| PR-139 | gRPC 响应 › 错误横幅 `gRPC Server Error` + 关闭 | GrpcResponsePane/GrpcError | 显示服务器错误，可关闭 | 部分 | 错误消息追加到日志，状态红色 |
-| PR-140 | gRPC 响应 › 空状态 `No messages received` / `…A server error occurred but has been dismissed.` | GrpcQueryResult | 提示 | 缺失 | — |
-| PR-141 | gRPC 响应 › 页签 `Metadata`（条数，Name/Value 表，`No metadata received`） | GrpcResponsePane/GrpcResponseHeaders | 响应头元数据 | 部分 | grpc/wire.rs display_metadata("Headers") 以文本写入日志 |
-| PR-142 | gRPC 响应 › 页签 `Trailers`（条数，`No trailers received`） | GrpcResponsePane/ResponseTrailers | 尾部元数据 | 部分 | display_metadata("Trailers") 写入日志 |
+| PR-136 | gRPC 响应 › 页签 `Response`（条数） | ResponsePane/GrpcResponsePane | 响应消息 | 已有 | B13：grpc/response.rs 页签 `Response`（条数） |
+| PR-137 | gRPC 响应 › 单条响应只读 JSON 编辑器 | GrpcResponsePane/GrpcQueryResult | 格式化显示 | 已有 | B13：单条响应为只读 JSON 视图（语法着色） |
+| PR-138 | gRPC 响应 › 多条响应列表 `Response N` + `Latest` 标签 + 展开/折叠 | GrpcQueryResult | 最新在上，默认展开最新 | 已有 | B13：多条时 `Response N` 列表，最新在上带 `Latest`，可展开/折叠，默认展开最新 |
+| PR-139 | gRPC 响应 › 错误横幅 `gRPC Server Error` + 关闭 | GrpcResponsePane/GrpcError | 显示服务器错误，可关闭 | 已有 | B13：`gRPC Server Error` 横幅 + ✕ 关闭 |
+| PR-140 | gRPC 响应 › 空状态 `No messages received` / `…A server error occurred but has been dismissed.` | GrpcQueryResult | 提示 | 已有 | B13：`No messages received` / `No messages received. A server error occurred but has been dismissed.` |
+| PR-141 | gRPC 响应 › 页签 `Metadata`（条数，Name/Value 表，`No metadata received`） | GrpcResponsePane/GrpcResponseHeaders | 响应头元数据 | 已有 | B13：`Metadata` 页签（条数，Name/Value 表，`No metadata received`） |
+| PR-142 | gRPC 响应 › 页签 `Trailers`（条数，`No trailers received`） | GrpcResponsePane/ResponseTrailers | 尾部元数据 | 已有 | B13：`Trailers` 页签（条数，`No trailers received`；错误时取状态里的尾部元数据） |
 | PR-143 | gRPC 响应 › 页签 `Timeline` | GrpcResponsePane → Timeline | 调用事件时间线 | 缺失 | — |
 | PR-144 | gRPC 响应 › 时间线事件（`Request`+方法类型徽标、`Message`、`Metadata`、`Response Message`、`Status`、`Error`、`Stream Ended`、`Cancelled`，可展开） | ResponsePane/Timeline/GrpcTimelineItem | 逐事件展示详情 | 缺失 | — |
 | PR-145 | gRPC 响应 › `Clear Timeline`（Timeline 页签时） | ResponsePane/ClearTimeline | 清空时间线 | 缺失 | — |
-| PR-146 | gRPC 响应 › 页签 `Tests`（通过数/失败数上标） | GrpcResponsePane/GrpcTestResultsLabel | 测试结果入口 | 部分 | 汇总行 `Tests    N passed    N failed    N script errors` |
+| PR-146 | gRPC 响应 › 页签 `Tests`（通过数/失败数上标） | GrpcResponsePane/GrpcTestResultsLabel | 测试结果入口 | 部分 | B13：`Tests` 页签上标（失败红、通过绿）；内容仍为汇总行 + 脚本输出 |
 | PR-147 | gRPC 响应 › 测试分组（`Before Call Start Tests (n), Passed: x, Failed: y` 等 4 组可折叠，按消息分组，`No tests found`） | GrpcResponsePane/GrpcTestResults | 逐条通过/失败及错误 | 缺失 | 无逐条结果 |
-| PR-148 | gRPC 响应 › 状态码 + 文字（`0 OK`、`3 Invalid Argument` 等，PENDING/STREAMING 着色） | GrpcResponsePane/GrpcStatusCode | 状态显示 | 部分 | `0 OK` / `{code} {Code:?}`（如 InvalidArgument）+ 耗时 |
+| PR-148 | gRPC 响应 › 状态码 + 文字（`0 OK`、`3 Invalid Argument` 等，PENDING/STREAMING 着色） | GrpcResponsePane/GrpcStatusCode | 状态显示 | 已有 | B13：`0 OK`、`3 Invalid Argument` 等（同 grpcStatusCodePhraseMap）、`PENDING`/`STREAMING` 着色；非 gRPC 失败显示 `Call failed` |
 | PR-149 | gRPC 响应 › 响应耗时 | ResponsePane/ResponseTime | 显示 ms | 已有 | 状态文本内 `… ms` |
-| PR-150 | gRPC 响应 › `Clear response` | ResponsePane/ResponseClear | 清空响应 | 缺失 | — |
+| PR-150 | gRPC 响应 › `Clear response` | ResponsePane/ResponseClear | 清空响应 | 已有 | B13：垃圾桶图标 `Clear response` |
 | PR-151 | gRPC 响应 › 布局切换（上下/左右） | ResponsePane/ResponseLayoutToggle | 切换响应方向 | 缺失 | grpc/mod.rs 固定左右两列 |
 | PR-152 | gRPC 响应 › 复制 | （JS 编辑器内复制） | — | 已有 | `Copy` 复制全部日志（native 额外按钮） |
 | PR-153 | gRPC 响应 › 错误卡片/图标（ResponseAlertsSection、ResponseErrorsIcon） | GrpcResponsePane | 脚本等错误汇总卡片，可关闭后图标重开 | 缺失 | — |
-| PR-154 | gRPC 响应 › 加载遮罩 / 占位 | ResponsePane/Overlay、Placeholder | 调用中遮罩，无响应占位 | 部分 | spinner；无占位页 |
+| PR-154 | gRPC 响应 › 加载遮罩 / 占位 | ResponsePane/Overlay、Placeholder | 调用中遮罩，无响应占位 | 部分 | B13：调用中状态 `PENDING`/`STREAMING` + 转圈；无占位页 |
 | PR-155 | gRPC › 多请求标签页并存 | RequestTabPanel | 每个 gRPC 请求独立标签 | 部分 | native 仅一个 gRPC 工作区（app.rs grpc: Workspace），顶部一个 gRPC 标签 |
-| PR-156 | 集合设置 › Protobuf › `Proto Files (n)` 表（Name/Path，`No proto files added`，无效警告） | CollectionSettings/Protobuf | 管理集合 proto 文件 | 缺失 | — |
-| PR-157 | 集合设置 › Protobuf › `Replace file` / `Remove file` / `+ Add Proto File` | CollectionSettings/Protobuf | 替换/移除/添加 | 缺失 | — |
-| PR-158 | 集合设置 › Protobuf › `Import Paths (n)` 表（启用勾选 `Enable/Disable this import path`、`No import paths added`） | CollectionSettings/Protobuf | 管理 import 路径 | 缺失 | — |
-| PR-159 | 集合设置 › Protobuf › `Replace directory` / `Remove import path` / `+ Add Import Path` / `Save` | CollectionSettings/Protobuf | 修改并保存 | 缺失 | — |
-| PR-160 | WebSocket › 地址栏协议标识 `WS` | RequestPane/WsQueryUrl | 标记 | 部分 | ws/mod.rs 以状态文本 `Offline`/`Connecting`/`Connected`/`Closing` 代替 |
+| PR-156 | 集合设置 › Protobuf › `Proto Files (n)` 表（Name/Path，`No proto files added`，无效警告） | CollectionSettings/Protobuf | 管理集合 proto 文件 | 已有 | B13：核对：B5 集合设置 Protobuf 已实现（ST-100～ST-102） |
+| PR-157 | 集合设置 › Protobuf › `Replace file` / `Remove file` / `+ Add Proto File` | CollectionSettings/Protobuf | 替换/移除/添加 | 已有 | B13：核对：B5（ST-103～ST-105） |
+| PR-158 | 集合设置 › Protobuf › `Import Paths (n)` 表（启用勾选 `Enable/Disable this import path`、`No import paths added`） | CollectionSettings/Protobuf | 管理 import 路径 | 已有 | B13：核对：B5（ST-106～ST-108） |
+| PR-159 | 集合设置 › Protobuf › `Replace directory` / `Remove import path` / `+ Add Import Path` / `Save` | CollectionSettings/Protobuf | 修改并保存 | 已有 | B13：核对：B5 集合设置 Protobuf 页（Replace directory / Remove import path / + Add Import Path / Save） |
+| PR-160 | WebSocket › 地址栏协议标识 `WS` | RequestPane/WsQueryUrl | 标记 | 已有 | B13：地址栏左侧 `WS` 标识，后接连接状态文字 |
 | PR-161 | WebSocket › URL 输入 `ws://localhost:8080 or wss://example.com` | WsQueryUrl SingleLineEditor | 变量高亮/补全，Enter 运行 | 已有 | B7b：ws/mod.rs URL 用 codeedit::VarText（等宽字体）：变量着色/悬停/`{{` 补全，Enter 连接；占位同 JS `ws://localhost:8080 or wss://example.com`。差异：连接中 URL 不可编辑（Rust 保留） |
 | PR-162 | WebSocket › 保存图标 `Save (⌘S)` | WsQueryUrl | 保存 | 已有 | `Save` 按钮 + Cmd+S，`Edited` 标记 |
 | PR-163 | WebSocket › `Connect`（插头图标，连接中闪烁） | WsQueryUrl handleConnect | 仅建立连接 | 已有 | `Connect`（primary）；连接中显示 `Cancel` |
@@ -176,11 +176,11 @@ JS 来源路径均相对 `packages/bruno-app/src/components/`（Docs Explorer �
 | PR-168 | WebSocket › 请求页签 `Message` | RequestPane/WSRequestPane | 消息编辑 | 已有 | ws/mod.rs Tab::Message |
 | PR-169 | WebSocket › 请求页签 `Headers`（启用条数） | WSRequestPane | 握手请求头 | 已有 | `Headers · n`（总数而非启用数） |
 | PR-170 | WebSocket › 请求页签 `Auth`（圆点） | WSRequestPane | 认证 | 已有 | `Auth · {type}` |
-| PR-171 | WebSocket › 请求页签 `Settings` | WSRequestPane | 连接设置 | 缺失 | — |
+| PR-171 | WebSocket › 请求页签 `Settings` | WSRequestPane | 连接设置 | 已有 | B13：ws/mod.rs `Settings` 页签（Message、Headers、Auth、Settings、Pre-request） |
 | PR-172 | WebSocket › 请求页签 `Docs` | WSRequestPane | 请求文档 | 缺失 | — |
 | PR-173 | WebSocket › 额外 `Pre-request` 页签 | （JS 无） | — | 已有 | ws/mod.rs Tab::PreRequest（native 额外，需确认） |
 | PR-174 | WebSocket › 连接时锁定握手编辑 | （JS 无） | — | 已有 | `Disconnect to edit the handshake.`（native 额外） |
-| PR-175 | WebSocket › Message 工具栏 `Prettify All` | WSRequestPane onPrettifyAll | 格式化所有 JSON 消息 | 缺失 | — |
+| PR-175 | WebSocket › Message 工具栏 `Prettify All` | WSRequestPane onPrettifyAll | 格式化所有 JSON 消息 | 已有 | B13：Message 工具栏 `Prettify All`：格式化全部 JSON/XML 消息（JSON 可含 // 与 /* */ 注释，注释留在原处，同 jsonc-parser），无变化 toast `Nothing to prettify` |
 | PR-176 | WebSocket › Message 工具栏 `Add Message`（+） | WSRequestPane addNewMessage | 新增 `message N`（json）并选中、展开 | 已有 | composer `+`（悬停 `Add message`），默认类型不同需核对 |
 | PR-177 | WebSocket › 空状态 `No WebSocket messages available` + `Add message` | RequestPane/WsBody | 无消息时引导 | 缺失 | native 至少保留 1 条消息 |
 | PR-178 | WebSocket › 消息手风琴列表（全部消息同屏，展开/折叠，Enter/Space 切换，展开状态持久化） | WsBody、SingleWSMessage | 浏览多条消息 | 部分 | composer 下拉 `n / total` 一次只显示一条 |
@@ -190,14 +190,14 @@ JS 来源路径均相对 `packages/bruno-app/src/components/`（Docs Explorer �
 | PR-182 | WebSocket › 单条消息 `Delete`（多于 1 条时） | SingleWSMessage onDeleteMessage | 删除 | 已有 | `−`（悬停 `Remove message`），≤1 条禁用 |
 | PR-183 | WebSocket › 消息类型下拉（`Raw` 分组：`JSON` / `XML` / `TEXT`） | WsBody/BodyMode | 切换消息格式与编辑器模式 | 已有 | composer 下拉 `text`/`json`/`xml`/`binary`（native 多 binary/Base64） |
 | PR-184 | WebSocket › 消息编辑器（语法模式、变量高亮、搜索、高度自适应） | SingleWSMessage CodeEditor | 编辑消息体 | 已有 | B7b：消息用 codeedit::code：按消息类型 JSON/XML/纯文本着色，变量着色/悬停/补全，查找替换，JSON lint 与折叠；占位 `Message or {{variable}}` / `Base64 bytes, e.g. AAH/`；高度填满消息区（Rust 无手风琴） |
-| PR-185 | WebSocket › Prettify 快捷键 `Alt+Shift+F` | WSRequestPane useKeybinding | 格式化全部 | 缺失 | — |
-| PR-186 | WebSocket Settings › `Timeout`（ms，提示 `Timeout in milliseconds`，默认取偏好，非数字报错） | RequestPane/WSSettingsPane | 连接超时 | 缺失 | ws/transport.rs 握手超时硬编码 20 s |
-| PR-187 | WebSocket Settings › `Keep Alive Interval`（ms，`0 (zero) = off`） | WSSettingsPane | 定时 ping 保活 | 缺失 | — |
+| PR-185 | WebSocket › Prettify 快捷键 `Alt+Shift+F` | WSRequestPane useKeybinding | 格式化全部 | 已有 | B13：Prettify 快捷键在 Message 页签执行 Prettify All |
+| PR-186 | WebSocket Settings › `Timeout`（ms，提示 `Timeout in milliseconds`，默认取偏好，非数字报错） | RequestPane/WSSettingsPane | 连接超时 | 已有 | B13：`Timeout`（info 提示 `Timeout in milliseconds`），未设置时显示偏好设置的请求超时；非数字红字并提示 `Timeout needs to be a valid number`，未设置或非数字时连接按 JS ws-client 默认 30000 ms；0 为不限时；.bru `settings` 块 / YAML `settings` 读写，按输入原样保存（.bru 去掉首尾空格，YAML 按 Number() 写数字：空为 0、1e3 为 1000）；YAML 里非数字按原文保存（JS 写 0） |
+| PR-187 | WebSocket Settings › `Keep Alive Interval`（ms，`0 (zero) = off`） | WSSettingsPane | 定时 ping 保活 | 已有 | B13：`Keep Alive Interval`（提示同 JS，`0 (zero) = off`），按间隔发送 ping |
 | PR-188 | WebSocket Auth › 模式 `Basic Auth` / `Bearer Token` / `API Key` / `Inherit` / `No Auth` | WSRequestPane/WSAuth | 认证 | 已有 | ws/mod.rs auth_panel：`None`/`Inherit`/`Basic`/`Bearer`/`API key`（Header/Query 放置） |
 | PR-189 | WebSocket Auth › `OAuth 2.0` | WSAuthMode | — | 缺失 | — |
 | PR-190 | WebSocket › Headers 表格 `Add Headers` | WSRequestPane → RequestHeaders | 增删改启用 | 部分 | ws/mod.rs headers：`+ Header`、勾选、`Header`/`Value or {{variable}}`、`×`；Header/Value 为 codeedit 单行编辑器（B7b：变量着色/悬停/`{{` 补全）；无批量编辑 |
 | PR-191 | WebSocket 响应 › 页签 `Messages` | ResponsePane/WsResponsePane | 收发消息列表 | 部分 | ws/mod.rs 底部可调高 `EVENTS` 面板 |
-| PR-192 | WebSocket 响应 › 页签 `Headers`（握手响应头，`No headers received`） | WsResponsePane/WSResponseHeaders | 显示响应头 | 缺失 | 仅记录 `Connected · HTTP 101` |
+| PR-192 | WebSocket 响应 › 页签 `Headers`（握手响应头，`No headers received`） | WsResponsePane/WSResponseHeaders | 显示响应头 | 已有 | B13：EVENTS 面板 `Headers` 页签：握手响应头 Name/Value 表，`No headers received` |
 | PR-193 | WebSocket 响应 › 页签 `Timeline` | WsResponsePane → Timeline | 时间线 | 缺失 | — |
 | PR-194 | WebSocket 响应 › 消息行方向图标（incoming/outgoing/info/error） | WsResponsePane/WSMessagesList | 区分方向 | 已有 | `RECV`/`SENT`/`INFO`/`ERROR` 彩色标签 |
 | PR-195 | WebSocket 响应 › 消息行内容预览 + ISO 时间戳 | WSMessagesList | 单行省略 | 部分 | 相对秒数 `x.xxs` + 标签 `Text · N B` + 180 字预览 |
@@ -205,9 +205,9 @@ JS 来源路径均相对 `packages/bruno-app/src/components/`（Docs Explorer �
 | PR-197 | WebSocket 响应 › 展开视图 `hexdump` / 数据类型（json/text…）切换 | WSMessagesList | 十六进制查看 | 缺失 | 二进制以 Base64 显示 |
 | PR-198 | WebSocket 响应 › 新消息高亮 2.5 s | WSMessagesList isNew | 视觉提示 | 缺失 | — |
 | PR-199 | WebSocket 响应 › 自动跟随底部（向上滚动或有展开项时暂停） | WSMessagesList followOutput | 自动滚动 | 已有 | ScrollArea stick_to_bottom |
-| PR-200 | WebSocket 响应 › 空状态 `No messages yet.` / 无响应占位 | WSMessagesList、Placeholder | 提示 | 部分 | 显示 `0 / N` 计数 |
+| PR-200 | WebSocket 响应 › 空状态 `No messages yet.` / 无响应占位 | WSMessagesList、Placeholder | 提示 | 已有 | B13：连接后无事件时 `No messages yet.` |
 | PR-201 | WebSocket 响应 › `Clear response` | ResponsePane/ResponseClear | 清空消息 | 已有 | EVENTS `Clear` |
-| PR-202 | WebSocket 响应 › 关闭码状态（`1000 NORMAL_CLOSURE` 等映射） | WsResponsePane/WSStatusCode | 显示关闭码 | 部分 | INFO 事件 `Peer closed {detail}` |
+| PR-202 | WebSocket 响应 › 关闭码状态（`1000 NORMAL_CLOSURE` 等映射） | WsResponsePane/WSStatusCode | 显示关闭码 | 已有 | B13：对端关闭码显示 `1000 NORMAL_CLOSURE` 等（同 wsStatusCodePhraseMap），1000 绿色其余红色 |
 | PR-203 | WebSocket 响应 › 耗时 / 布局切换 / `Clear Timeline` | WsResponsePane | 右侧工具 | 缺失 | — |
 | PR-204 | WebSocket 响应 › 事件上限与裁剪提示 | （JS 无） | — | 已有 | `count / HISTORY_SIZE`、`N older removed`（native 额外） |
 | PR-205 | WebSocket › 多请求标签页并存 | RequestTabPanel | 每个 WS 请求独立标签 | 部分 | native 仅一个 WS 工作区；切换文件时 `Discard WebSocket changes?`（`Keep editing`/`Discard`） |

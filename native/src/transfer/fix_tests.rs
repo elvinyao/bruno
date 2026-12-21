@@ -386,3 +386,55 @@ fn openapi_stub_warnings_reach_the_import_result() {
         .iter()
         .any(|i| i.severity == "warning" && i.message.contains("too large")));
 }
+
+/// Decision D14: the ZIP export leaves every `.env` / `.env.*` file out, at
+/// any level, while other dot files and `env/*.bru` stay in.
+#[test]
+fn zip_export_leaves_dotenv_files_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("C");
+    let sub = root.join("folder").join("deeper");
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::create_dir_all(root.join("environments")).unwrap();
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    for (path, body) in [
+        (
+            "bruno.json",
+            r#"{"version":"1","name":"C","type":"collection"}"#,
+        ),
+        (".env", "SECRET=1"),
+        (".env.local", "SECRET=2"),
+        ("folder/.env", "SECRET=3"),
+        ("folder/deeper/.env.production", "SECRET=4"),
+        ("folder/deeper/req.bru", "meta {\n  name: r\n}\n"),
+        ("environments/dev.bru", "vars {\n}\n"),
+        (".gitignore", ".env\n"),
+        (".envrc", "keep"),
+        ("env.txt", "keep"),
+        (".git/HEAD", "ref"),
+    ] {
+        std::fs::write(root.join(path), body).unwrap();
+    }
+    let bytes = super::zip::archive_collection(&root).unwrap();
+    let mut names: Vec<String> = super::zip::read(&bytes)
+        .unwrap()
+        .into_iter()
+        .map(|f| f.path.to_string_lossy().replace('\\', "/"))
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "C/.envrc",
+            "C/.gitignore",
+            "C/bruno.json",
+            "C/env.txt",
+            "C/environments/dev.bru",
+            "C/folder/deeper/req.bru",
+        ]
+    );
+    assert!(super::zip::is_dotenv_name(".env.example"));
+    assert!(!super::zip::is_dotenv_name(".envrc"));
+    // A folder called `.env` is not a dotenv file: its contents stay.
+    assert!(!super::zip::export_skips(".env", true));
+}

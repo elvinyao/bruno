@@ -14,13 +14,13 @@
 |---|---|---|---|---|---|
 | 外壳、侧栏、菜单、快捷键 | [checklist/01-shell-sidebar.md](checklist/01-shell-sidebar.md) | 228 | 71 | 43 | 114 |
 | HTTP 请求编辑 | [checklist/02-http-request.md](checklist/02-http-request.md) | 162 | 64 | 59 | 39 |
-| GraphQL / gRPC / WebSocket / SSE | [checklist/03-protocols.md](checklist/03-protocols.md) | 213 | 58 | 67 | 88 |
+| GraphQL / gRPC / WebSocket / SSE | [checklist/03-protocols.md](checklist/03-protocols.md) | 213 | 135 | 30 | 48 |
 | 响应面板、Runner、Devtools、Cookies | [checklist/04-response-runner.md](checklist/04-response-runner.md) | 212 | 133 | 41 | 38 |
 | 环境、变量、.env | [checklist/05-environments.md](checklist/05-environments.md) | 180 | 129 | 23 | 28 |
 | 集合设置、文件夹设置、偏好设置 | [checklist/06-settings.md](checklist/06-settings.md) | 254 | 175 | 38 | 41 |
 | Git | [checklist/07-git.md](checklist/07-git.md) | 151 | 75 | 44 | 32 |
 | 其他（导入导出、API Spec、Mock、AI 等） | [checklist/08-misc.md](checklist/08-misc.md) | 340 | 41 | 40 | 259 |
-| **合计** | | **1740** | **746** | **355** | **639** |
+| **合计** | | **1740** | **823** | **318** | **599** |
 
 各分区文件末尾的 Notes 记录了 egui 难点和需要取舍的地方。
 
@@ -55,7 +55,7 @@
 | B10 | Git 补齐 | Stage/Unstage/Discard all、Clone、可视化 diff、强制删分支、焦点刷新 | 完成（SSH 回退、访问令牌留待后续） |
 | B11 | 工具类 | Generate Code、Cookies 管理、Devtools 控制台/网络日志 | 完成（Cookies 只在本次运行中保留，是否存盘待用户决定；Terminal 页未做） |
 | B12 | 导入导出 | Bruno/Postman/Insomnia/OpenAPI 导入，导出 | 完成（批量导入、Postman v3、cURL 导入留待后续） |
-| B13 | 协议补齐 | GraphQL Docs/Query Builder、gRPC proto 管理、WS Settings 等 | 待做 |
+| B13 | 协议补齐 | GraphQL Docs/Query Builder、gRPC proto 管理、WS Settings 等 | B13a 完成；B13b（Query Builder、GraphQL 补全/校验、cURL 粘贴导入、WS 消息展开与十六进制视图等）待做 |
 | B14 | 多集合 / 工作区模型 | 侧栏同时挂多个集合、工作区管理、开始页 | 待用户决定 |
 
 ## 待用户决定
@@ -75,6 +75,8 @@
 | D11 | Runner：Run Again 按上次运行的范围和延迟重跑；等待中的请求不计入 Passed；重新打开 Runner 页时保留选择（JS 会重新全选） | 保留 Rust 的做法 |
 | D12 | Generate Code：JSON/GraphQL 正文里的变量值按 JSON 转义并保持原数值（JS 原样拼接，可能生成无效 JSON、或把大整数四舍五入） | 保留 Rust 的做法 |
 | D13 | Cookies 只在本次运行中保留，不写入磁盘（JS 加密存盘） | 用户 2026-12-20 选定不保留 |
+| D14 | 导出 ZIP 时不打包 .env 文件（JS 会一起打包） | 用户 2026-12-21 选定不打包 |
+| D15 | gRPC 请求未指定 proto 文件时使用服务器反射（与 JS 一致），不再编译集合内全部 proto | 与 JS 一致 |
 
 ## 进度记录
 
@@ -95,3 +97,4 @@
 | 2026-12-20 | B10 | 83a78df | Git 面板：全部暂存/取消暂存/丢弃（只限集合目录，含符号链接，先恢复后删除同 JS）、Clone 对话框（URL 校验拒绝带凭据与危险传输方式、进度、取消、60 秒无响应超时）、请求可视化 diff、强制删除分支（确认框）、回到窗口时刷新；bruno-files、serde_json、serde_yaml_ng 改为 bruno-git 直接依赖，未新增包；44 项改为已有 | 1206 通过、0 失败、12 忽略；clippy 0 警告；QA 新增 25 个测试，评审 4 条应修与 QA 5 处问题全部修复 |
 | 2026-12-20 | B11 | 145d663 | Generate Code（37 种语言，按 Bruno 构造 HAR、按 httpsnippet 3.0.10 输出；本机无 httpsnippet，未与真实输出逐字比对）、Cookies 管理（按域名列出、增改删、清空、搜索；只在本次运行中保留）、Devtools（Console 级别筛选与清空、脚本报错前的日志也保留、Network 列表与详情、Performance）；cookie、cookie_store 从 Cargo.lock 已有版本改为直接依赖；D12；33 项改为已有 | 1304 通过、0 失败、16 忽略；clippy 0 警告；QA 新增 35 个测试，评审 4 条应修（含 2 处输入导致崩溃）与 QA 11 处差异修复，4 处按 D12 保留 |
 | 2026-12-21 | B12 | 6702621 | 导入：Bruno JSON、Postman v2.0/v2.1（含环境、pm.* 脚本按 JS 正则表转换）、Insomnia v4/v5、OpenAPI 3.x/Swagger 2（JSON/YAML），位置选择、粘贴导入；导出：Bruno/OpenCollection、Postman v2.1、ZIP；Generate Docs 用系统浏览器打开（D3）；1037 个 JS 转换结果对照用例，904+64 个一致，其余差异逐条记录；regex、mime_guess、flate2、crc32fast 从 Cargo.lock 已有版本改为直接依赖；D13；44 项改为已有 | 1367 通过、0 失败、16 忽略；clippy 0 警告；QA 新增约 80 个测试，评审 1 个阻断（大型 OpenAPI 悄悄丢请求）与 7 条应修、QA 6 处问题全部修复 |
+| 2026-12-21 | B13a | (待填) | GraphQL：内省加载（沿用请求的认证/代理/证书）与从文件加载、Docs 浏览与搜索、Prettify（对照 prettier 3.8）；gRPC：方法搜索（fast-fuzzy 风格）、反射/proto 选择、示例消息（proto3 JSON 形式）、响应视图、复制 grpcurl；WS：Settings 页（超时、Keep Alive）与 .bru/.yml 读写；ZIP 导出不再打包 .env（D14）；D15；77 项改为已有 | 1443 通过、0 失败、16 忽略；clippy 0 警告；QA 新增 38 个测试，评审 6 条应修与 QA 19 处差异全部修复 |

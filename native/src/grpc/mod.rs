@@ -2,18 +2,23 @@ mod collection;
 mod document;
 mod editor;
 mod hooks;
+mod pickers;
+mod response;
+mod sample;
 use crate::app::FileAction;
 pub(crate) use document::Document;
 mod wire;
 
 use crate::{
-    theme::{self, accent, green, red},
+    theme::{self, accent, red, Icon},
+    toast::{self, Kind as Toast},
     workspace::Selection,
 };
 use anyhow::Result;
 use collection::Collection;
 use document::Row;
-use eframe::egui::{self, Button, ComboBox, Key, ScrollArea, TextEdit, Ui};
+use eframe::egui::{self, Button, Key, ScrollArea, TextEdit, Ui};
+use response::Response;
 use std::{
     path::Path,
     sync::mpsc,
@@ -22,9 +27,20 @@ use std::{
 use tokio::{runtime::Runtime, task::JoinHandle};
 use wire::Method;
 
+/// Bruno's `REFLECTION_DEBOUNCE_MS`: reflect this long after the URL
+/// stops changing.
+const REFLECTION_DEBOUNCE: Duration = Duration::from_millis(3000);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Source {
+    Proto,
+    Reflection,
+}
+
 enum Event {
-    Methods(Result<Vec<Method>>),
-    Output(String),
+    /// Loaded methods, where from, and whether the user asked to refresh.
+    Methods(Result<Vec<Method>>, Source),
+    Output(wire::Output),
     Script {
         passed: usize,
         failed: usize,
@@ -32,6 +48,19 @@ enum Event {
         text: String,
     },
     Finished(Result<()>, Duration),
+    Grpcurl(Result<String>),
+}
+
+/// What a background job does, so each part of the UI reacts only to its
+/// own kind (a grpcurl build is neither a call to cancel nor a load).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum JobKind {
+    /// Loading methods: the refresh icon spins.
+    Load,
+    /// A call: Cancel, Send and End stream apply.
+    Call,
+    /// Building the grpcurl command.
+    Grpcurl,
 }
 
 struct Job {
@@ -39,101 +68,12 @@ struct Job {
     events: mpsc::Receiver<Event>,
     input: Option<tokio::sync::mpsc::Sender<String>>,
     started: Instant,
+    kind: JobKind,
 }
 
 impl Drop for Job {
     fn drop(&mut self) {
         self.task.abort();
-    }
-}
-
-#[derive(Default)]
-struct Response {
-    passed: usize,
-    failed_tests: usize,
-    script_errors: usize,
-    text: String,
-    lines: Vec<std::ops::Range<usize>>,
-    status: String,
-    failed: bool,
-}
-
-impl Response {
-    // Index only the newly delivered chunk. Bound each row so even a
-    // single large bytes field stays cheap to lay out while scrolling.
-    fn append(&mut self, text: &str) {
-        let base = self.text.len();
-        let mut start = base;
-        self.text.push_str(text);
-        self.text.push('\n');
-        for (offset, ch) in text.char_indices() {
-            let pos = base + offset;
-            if ch == '\n' {
-                self.lines.push(start..pos);
-                start = pos + 1;
-            } else if pos - start >= 1024 {
-                self.lines.push(start..pos);
-                start = pos;
-            }
-        }
-        self.lines.push(start..self.text.len() - 1);
-    }
-
-    fn finish(&mut self, result: Result<()>, elapsed: Duration) {
-        self.failed = result.is_err();
-        let label = match result {
-            Ok(()) => "0 OK".to_owned(),
-            Err(e) => {
-                if let Some(status) = e.downcast_ref::<tonic::Status>() {
-                    self.append(status.message());
-                    self.append(&wire::display_metadata("Trailers", status.metadata()));
-                    format!("{} {:?}", status.code() as i32, status.code())
-                } else {
-                    self.append(&format!("{e:#}"));
-                    "Call failed".into()
-                }
-            }
-        };
-        self.status = format!("{label}    {} ms", elapsed.as_millis());
-    }
-
-    fn show(&self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            ui.strong("Response");
-            ui.colored_label(if self.failed { red() } else { green() }, &self.status);
-            if !self.text.is_empty() && ui.button("Copy").clicked() {
-                ui.ctx().copy_text(self.text.clone());
-            }
-        });
-        if self.passed + self.failed_tests + self.script_errors > 0 {
-            let color = if self.failed_tests + self.script_errors > 0 {
-                red()
-            } else {
-                green()
-            };
-            ui.colored_label(
-                color,
-                format!(
-                    "Tests    {} passed    {} failed    {} script errors",
-                    self.passed, self.failed_tests, self.script_errors
-                ),
-            );
-        }
-        ui.separator();
-        let height = ui.text_style_height(&egui::TextStyle::Monospace);
-        ScrollArea::both()
-            .id_salt("grpc-replies")
-            .stick_to_bottom(true)
-            .show_rows(ui, height, self.lines.len(), |ui, rows| {
-                for range in &self.lines[rows] {
-                    let line = &self.text[range.clone()];
-                    ui.add(
-                        egui::Label::new(egui::RichText::new(line).monospace())
-                            .selectable(true)
-                            .extend(),
-                    );
-                }
-            });
     }
 }
 
@@ -143,18 +83,25 @@ pub struct Workspace {
     pub(crate) file_action: Option<FileAction>,
     /// Set when the user asks for the collection's Protobuf settings.
     pub(crate) open_protobuf_settings: bool,
-    include: String,
     methods: Vec<Method>,
+    /// Methods come from server reflection, not a proto file (Bruno's
+    /// Mode switch). A request with no proto file uses reflection.
+    reflection: bool,
     auto_load: bool,
-    selected: usize,
     tab: editor::Tab,
     script_phase: usize,
     job: Option<Job>,
     response: Response,
     error: String,
-    /// The collection's proto files (stored path, name, exists), read from
-    /// bruno.json once each time the Collection menu opens.
-    collection_protos: Option<Vec<(String, String, bool)>>,
+    picker: pickers::State,
+    /// Reflect once the URL has been still this long.
+    reflect_at: Option<Instant>,
+    /// The environment the methods were loaded under.
+    environment: Option<Option<String>>,
+    /// The message the prettify shortcut formats.
+    focused_message: usize,
+    /// The generated grpcurl command, while its dialog is open.
+    grpcurl: Option<String>,
     /// Enter was pressed in the URL field this frame: run, as Bruno's
     /// single-line editor does.
     url_enter: bool,
@@ -167,81 +114,25 @@ impl Default for Workspace {
             session: Default::default(),
             file_action: None,
             open_protobuf_settings: false,
-            include: String::new(),
             methods: Vec::new(),
+            reflection: true,
             auto_load: false,
             url_enter: false,
-            selected: 0,
             tab: editor::Tab::Messages,
             script_phase: 0,
             job: None,
             response: Response::default(),
             error: String::new(),
-            collection_protos: None,
+            picker: Default::default(),
+            reflect_at: None,
+            environment: None,
+            focused_message: 0,
+            grpcurl: None,
         }
     }
 }
 
 impl Workspace {
-    /// Bruno's proto file picker: the collection's proto files, and a way
-    /// to its Protobuf settings.
-    fn collection_protos(&mut self, ui: &mut Ui, root: &Path) {
-        let menu = ui.menu_button("Collection", |ui| {
-            ui.set_min_width(220.);
-            ui.weak("Collection proto files");
-            let protos = self.collection_protos.get_or_insert_with(|| {
-                crate::collconfig::read(root)
-                    .map(|config| config.protobuf.proto_files)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|path| {
-                        let exists = crate::collconfig::proto_file_exists(root, &path);
-                        let name = crate::collconfig::resolved_name(root, &path);
-                        (path, name, exists)
-                    })
-                    .collect()
-            });
-            if protos.is_empty() {
-                ui.weak("No proto files added");
-            }
-            for (path, name, exists) in protos.iter() {
-                let exists = *exists;
-                let name = name.clone();
-                let label = if exists {
-                    egui::RichText::new(name)
-                } else {
-                    egui::RichText::new(format!("{name}  !")).color(crate::theme::red())
-                };
-                let selected = self.doc.request.proto == *path;
-                let response = ui
-                    .selectable_label(selected, label)
-                    .on_hover_text(if exists {
-                        path.clone()
-                    } else {
-                        format!("{path} — Proto file not found")
-                    });
-                if response.clicked() {
-                    if exists {
-                        self.doc.request.proto.clone_from(path);
-                        self.methods.clear();
-                        self.auto_load = true;
-                    } else {
-                        self.error = "Proto file not found".into();
-                    }
-                    ui.close();
-                }
-            }
-            ui.separator();
-            if ui.button("Protobuf settings").clicked() {
-                self.open_protobuf_settings = true;
-                ui.close();
-            }
-        });
-        if menu.inner.is_none() {
-            self.collection_protos = None;
-        }
-    }
-
     pub fn dirty(&self) -> bool {
         self.doc.dirty()
     }
@@ -264,9 +155,11 @@ impl Workspace {
 
     pub fn open(&mut self, doc: Document) {
         if self.can_replace() {
+            let proto = !doc.request.proto.is_empty();
             *self = Self {
                 session: self.session.clone(),
-                auto_load: !doc.request.proto.is_empty(),
+                auto_load: proto || !doc.request.url.trim().is_empty(),
+                reflection: !proto,
                 doc,
                 ..Default::default()
             };
@@ -296,20 +189,31 @@ impl Workspace {
         Ok(())
     }
 
-    fn load(&mut self, rt: &Runtime, collection: Collection) {
-        let proto = self.doc.request.proto.clone();
-        let include = self.include.clone();
-        let (tx, events) = mpsc::channel();
-        let task = rt.spawn_blocking(move || {
-            let _ = tx.send(Event::Methods(collection.compile(&proto, &include)));
-        });
+    fn spawn_job(&mut self, task: JoinHandle<()>, events: mpsc::Receiver<Event>, kind: JobKind) {
         self.job = Some(Job {
             task,
             events,
             input: None,
             started: Instant::now(),
+            kind,
         });
-        self.methods.clear();
+    }
+
+    /// The running job is of this kind.
+    fn job_is(&self, kind: JobKind) -> bool {
+        self.job.as_ref().is_some_and(|job| job.kind == kind)
+    }
+
+    fn load(&mut self, rt: &Runtime, collection: Collection) {
+        let proto = self.doc.request.proto.clone();
+        let (tx, events) = mpsc::channel();
+        let task = rt.spawn_blocking(move || {
+            let _ = tx.send(Event::Methods(
+                collection.compile(&proto, ""),
+                Source::Proto,
+            ));
+        });
+        self.spawn_job(task, events, JobKind::Load);
         self.error.clear();
     }
 
@@ -333,16 +237,78 @@ impl Workspace {
             let result = tokio::time::timeout(Duration::from_secs(30), lookup)
                 .await
                 .unwrap_or_else(|_| Err(anyhow::anyhow!("Server reflection timed out")));
-            let _ = tx.send(Event::Methods(result));
+            let _ = tx.send(Event::Methods(result, Source::Reflection));
         });
-        self.job = Some(Job {
-            task,
-            events,
-            input: None,
-            started: Instant::now(),
-        });
-        self.methods.clear();
+        self.spawn_job(task, events, JobKind::Load);
         self.error.clear();
+    }
+
+    /// Bruno's `generateGrpcurlCommand`: the request resolved as for a
+    /// call, without running its scripts.
+    fn grpcurl(&mut self, rt: &Runtime, collection: Collection) {
+        let request = &self.doc.request;
+        if request.url.trim().is_empty() {
+            self.toast_later(Toast::Error, "Please enter a valid gRPC server URL");
+            return;
+        }
+        if request.method.is_empty() {
+            self.toast_later(Toast::Error, "Please select a gRPC method");
+            return;
+        }
+        let mut request = request.clone();
+        let proto = (!self.reflection && !request.proto.trim().is_empty()).then(|| {
+            collection
+                .root
+                .as_deref()
+                .or_else(|| collection.path.as_deref().and_then(Path::parent))
+                .unwrap_or(Path::new("."))
+                .join(request.proto.trim())
+        });
+        let streaming = self.method().map_or(
+            matches!(request.kind.as_str(), "client-streaming" | "bidi-streaming"),
+            |m| m.descriptor.is_client_streaming(),
+        );
+        let (tx, events) = mpsc::channel();
+        let session = self.session.clone();
+        let task = rt.spawn(async move {
+            let build = async {
+                let (mut request, state) = tokio::task::spawn_blocking(move || {
+                    let state = collection.resolve(&mut request)?;
+                    Ok::<_, anyhow::Error>((request, state))
+                })
+                .await??;
+                let mut hooks = hooks::Hooks::new(state, session, tx.clone());
+                hooks.prepare(&mut request, false).await?;
+                let vars = hooks.vars();
+                let headers: Vec<(String, String)> = request
+                    .metadata
+                    .iter()
+                    .filter(|row| !row.disabled)
+                    .map(|row| (row.name.clone(), row.value.clone()))
+                    .collect();
+                let messages: Vec<String> = request
+                    .messages
+                    .iter()
+                    .map(|row| bruno_http::interpolate(&row.value, &vars))
+                    .collect();
+                let proto = proto.map(|p| p.canonicalize().unwrap_or(p));
+                Ok(sample::grpcurl(&sample::Curl {
+                    url: &request.url,
+                    method: &request.method,
+                    client_streaming: streaming,
+                    headers: &headers,
+                    messages: &messages,
+                    proto: proto.as_deref(),
+                }))
+            };
+            let _ = tx.send(Event::Grpcurl(build.await));
+        });
+        self.spawn_job(task, events, JobKind::Grpcurl);
+    }
+
+    /// Queue a toast; it shows on the next frame.
+    fn toast_later(&mut self, kind: Toast, text: impl Into<String>) {
+        self.picker.toasts.push((kind, text.into()));
     }
 
     fn method(&self) -> Option<&Method> {
@@ -351,13 +317,26 @@ impl Workspace {
             .find(|m| m.path == self.doc.request.method)
     }
 
+    /// The method kind: the loaded method's, else the saved one.
+    fn kind(&self) -> &str {
+        match self.method() {
+            Some(method) => method.kind(),
+            None => &self.doc.request.kind,
+        }
+    }
+
+    fn client_streaming(&self) -> bool {
+        matches!(self.kind(), "client-streaming" | "bidi-streaming")
+    }
+
     fn start(&mut self, rt: &Runtime, collection: Collection, method: Method) {
         let (tx, events) = mpsc::channel();
         let (input, rx) = tokio::sync::mpsc::channel(8);
         let streaming = method.descriptor.is_client_streaming();
+        let server_streaming = method.descriptor.is_server_streaming();
         if !streaming {
             // This is the only producer and the channel is still empty.
-            let _ = input.try_send(self.doc.message(self.selected));
+            let _ = input.try_send(self.doc.message(0));
         }
         let mut request = self.doc.request.clone();
         let session = self.session.clone();
@@ -377,8 +356,8 @@ impl Workspace {
                 .await??;
                 let mut hooks = hooks::Hooks::new(state, session, tx.clone());
                 hooks.modules = modules;
-                wire::execute(method, request, rx, hooks, client, |text| {
-                    let _ = tx.send(Event::Output(text));
+                wire::execute(method, request, rx, hooks, client, |output| {
+                    let _ = tx.send(Event::Output(output));
                 })
                 .await
             };
@@ -394,31 +373,68 @@ impl Workspace {
             events,
             input: streaming.then_some(input),
             started,
+            kind: JobKind::Call,
         });
         self.error.clear();
-        self.response = Response {
-            status: if streaming { "Streaming" } else { "Sending" }.into(),
-            ..Default::default()
-        };
+        self.response = Response::started(server_streaming || streaming);
+    }
+
+    fn methods_loaded(&mut self, ctx: &egui::Context, result: Result<Vec<Method>>, source: Source) {
+        match result {
+            Ok(methods) => {
+                let from = match source {
+                    Source::Proto => "proto file",
+                    Source::Reflection => "reflection",
+                };
+                toast::post(
+                    ctx,
+                    Toast::Success,
+                    format!("Loaded {} gRPC methods from {from}", methods.len()),
+                );
+                // Bruno's `reconcileSelectedMethod`: a saved method the
+                // new list lacks is cleared (an empty list keeps it).
+                if !methods.is_empty() && !methods.iter().any(|m| m.path == self.doc.request.method)
+                {
+                    self.doc.request.method.clear();
+                    self.doc.request.kind.clear();
+                }
+                self.methods = methods;
+                self.reflection = source == Source::Reflection;
+            }
+            Err(e) => {
+                let text = match source {
+                    Source::Proto => "Failed to load gRPC methods".to_owned(),
+                    Source::Reflection => format!("Failed to load gRPC methods: {e:#}"),
+                };
+                toast::post(ctx, Toast::Error, text);
+                self.methods.clear();
+                self.error = format!("{e:#}");
+            }
+        }
     }
 
     fn poll(&mut self, ui: &Ui) {
+        for (kind, text) in self.picker.toasts.drain(..) {
+            toast::post(ui.ctx(), kind, text);
+        }
         let Some(job) = &self.job else {
             return;
         };
         ui.ctx().request_repaint_after(Duration::from_millis(40));
         loop {
             match job.events.try_recv() {
-                Ok(Event::Methods(result)) => {
+                Ok(Event::Methods(result, source)) => {
+                    self.methods_loaded(ui.ctx(), result, source);
+                    break;
+                }
+                Ok(Event::Grpcurl(result)) => {
                     match result {
-                        Ok(methods) => self.methods = methods,
-                        Err(e) => self.error = format!("{e:#}"),
+                        Ok(command) => self.grpcurl = Some(command),
+                        Err(e) => toast::post(ui.ctx(), Toast::Error, format!("{e:#}")),
                     }
                     break;
                 }
-                Ok(Event::Output(text)) => {
-                    self.response.append(&text);
-                }
+                Ok(Event::Output(output)) => self.response.output(output),
                 Ok(Event::Script {
                     passed,
                     failed,
@@ -444,10 +460,44 @@ impl Workspace {
         self.job = None;
     }
 
+    /// Cancel the running call, as Bruno's Cancel and method switch do.
+    fn cancel(&mut self, ctx: &egui::Context) {
+        if let Some(job) = self.job.take() {
+            if job.kind == JobKind::Call {
+                self.response.finish(
+                    Err(tonic::Status::cancelled("Cancelled").into()),
+                    job.started.elapsed(),
+                );
+                toast::post(ctx, Toast::Success, "gRPC connection cancelled");
+            }
+        }
+    }
+
+    fn collection(&self, root: Option<&Path>, selection: &Selection) -> Collection {
+        Collection {
+            root: root
+                .filter(|dir| self.doc.path.as_ref().is_none_or(|p| p.starts_with(dir)))
+                .map(Path::to_owned),
+            path: self.doc.path.clone(),
+            selection: selection.clone(),
+        }
+    }
+
+    /// Load methods the way Bruno does on open and on an environment
+    /// switch: from the proto file, else by reflection.
+    fn reload(&mut self, rt: &Runtime, collection: Collection) {
+        if !self.doc.request.proto.trim().is_empty() {
+            self.reflection = false;
+            self.load(rt, collection);
+        } else if !self.doc.request.url.trim().is_empty() {
+            self.reflection = true;
+            self.reflect(rt, collection);
+        }
+    }
+
     fn controls(&mut self, ui: &mut Ui, rt: &Runtime, root: Option<&Path>, selection: &Selection) {
         let idle = self.job.is_none();
         ui.horizontal_wrapped(|ui| {
-            ui.strong("gRPC");
             if ui.add_enabled(idle, Button::new("New")).clicked() && self.can_replace() {
                 *self = Self {
                     session: self.session.clone(),
@@ -474,99 +524,97 @@ impl Workspace {
                     .on_hover_text(path.display().to_string());
             }
         });
-        let collection = Collection {
-            root: root
-                .filter(|dir| self.doc.path.as_ref().is_none_or(|p| p.starts_with(dir)))
-                .map(Path::to_owned),
-            path: self.doc.path.clone(),
-            selection: selection.clone(),
-        };
-        ui.add_enabled_ui(idle, |ui| {
-            ui.horizontal(|ui| {
-                if ui.button("Proto…").clicked() {
-                    let mut dialog =
-                        rfd::FileDialog::new().add_filter("Protocol Buffers", &["proto"]);
-                    let base = collection
-                        .root
-                        .as_deref()
-                        .or_else(|| self.doc.path.as_deref().and_then(Path::parent));
-                    if let Some(dir) = base {
-                        dialog = dialog.set_directory(dir);
-                    }
-                    if let Some(path) = dialog.pick_file() {
-                        let path = path.canonicalize().unwrap_or(path);
-                        let file = base
-                            .and_then(|dir| path.strip_prefix(dir).ok())
-                            .unwrap_or(&path);
-                        self.doc.request.proto = file.to_string_lossy().into_owned();
-                        self.auto_load = true;
-                    }
-                }
-                if let Some(root) = collection.root.clone() {
-                    self.collection_protos(ui, &root);
-                }
-                let width = (ui.available_width() - 185.).max(100.) * 0.5;
-                let proto = ui.add(
-                    TextEdit::singleline(&mut self.doc.request.proto)
-                        .desired_width(width)
-                        .hint_text("Collection proto files"),
-                );
-                let include = ui.add(
-                    TextEdit::singleline(&mut self.include)
-                        .desired_width(width)
-                        .hint_text("Extra import folder"),
-                );
-                if proto.changed() || include.changed() {
-                    self.methods.clear();
-                }
-                if idle && (ui.button("Load").clicked() || self.auto_load) {
-                    self.auto_load = false;
-                    self.load(rt, collection.clone());
-                } else if idle
-                    && ui
-                        .button("Reflect")
-                        .on_hover_text("Load RPC methods from the server using request metadata")
-                        .clicked()
+        let collection = self.collection(root, selection);
+        let environment = Some(selection.environment.clone());
+        if self.environment.is_none() {
+            self.environment = environment;
+        } else if self.environment != environment && idle {
+            // Bruno reloads the methods when the environment changes.
+            self.environment = environment;
+            self.methods.clear();
+            self.reload(rt, collection.clone());
+        }
+        if idle && std::mem::take(&mut self.auto_load) {
+            self.reload(rt, collection.clone());
+        }
+        if idle && self.reflect_at.is_some_and(|at| Instant::now() >= at) {
+            self.reflect_at = None;
+            if self.reflection && self.doc.request.proto.is_empty() {
+                self.reflect(rt, collection.clone());
+            }
+        }
+        if let Some(at) = self.reflect_at {
+            ui.ctx()
+                .request_repaint_after(at.saturating_duration_since(Instant::now()));
+        }
+        ui.horizontal(|ui| {
+            ui.strong("gRPC");
+            let width = (ui.available_width() - 330.).max(140.);
+            let url = ui
+                .add_enabled_ui(idle, |ui| {
+                    crate::codeedit::var_field(
+                        ui,
+                        crate::codeedit::VarText::new(&mut self.doc.request.url)
+                            .id(ui.id().with("grpc-url"))
+                            .hint("grpc://host:port"),
+                        width,
+                    )
+                })
+                .inner;
+            self.url_enter = url.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            if url.changed()
+                && self.reflection
+                && self.doc.request.proto.is_empty()
+                && !self.doc.request.url.trim().is_empty()
+            {
+                self.reflect_at = Some(Instant::now() + REFLECTION_DEBOUNCE);
+            }
+            ui.add_enabled_ui(idle, |ui| self.proto_picker(ui, rt, &collection));
+            let loading = self.job_is(JobKind::Load);
+            if loading {
+                ui.spinner();
+            } else {
+                let tip = if self.reflection {
+                    "Refresh server reflection"
+                } else {
+                    "Refresh proto file methods"
+                };
+                if ui
+                    .add_enabled_ui(idle, |ui| Icon::Refresh.button(ui, tip))
+                    .inner
+                    .clicked()
                 {
-                    self.reflect(rt, collection.clone());
-                }
-            });
-            ui.horizontal(|ui| {
-                let req = &mut self.doc.request;
-                let width = (ui.available_width() - 145.) * 0.5;
-                let url = crate::codeedit::var_field(
-                    ui,
-                    crate::codeedit::VarText::new(&mut req.url)
-                        .id(ui.id().with("grpc-url"))
-                        .hint("grpc://host:port"),
-                    width,
-                );
-                self.url_enter = url.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                ComboBox::from_id_salt("grpc-method")
-                    .width(width)
-                    .truncate()
-                    .selected_text(if req.method.is_empty() {
-                        "Select method"
+                    if self.reflection {
+                        self.reflect(rt, collection.clone());
+                    } else if self.doc.request.proto.trim().is_empty() {
+                        toast::post(ui.ctx(), Toast::Error, "No proto file selected");
                     } else {
-                        &req.method
-                    })
-                    .show_ui(ui, |ui| {
-                        for method in &self.methods {
-                            if ui
-                                .selectable_label(method.path == req.method, &method.path)
-                                .clicked()
-                            {
-                                req.method.clone_from(&method.path);
-                                req.kind = method.kind().into();
-                            }
-                        }
-                    });
-                if let Some(method) = self.method() {
-                    ui.colored_label(accent(), method.kind());
-                } else if !self.methods.is_empty() {
-                    ui.weak("Choose method");
+                        self.load(rt, collection.clone());
+                    }
                 }
-            });
+            }
+            if let Some(path) = self.method_picker(ui) {
+                if self.job_is(JobKind::Call) {
+                    self.cancel(ui.ctx());
+                }
+                let kind = self
+                    .methods
+                    .iter()
+                    .find(|m| m.path == path)
+                    .map_or("", Method::kind)
+                    .to_owned();
+                self.doc.request.method = path;
+                self.doc.request.kind = kind;
+            }
+            if ui
+                .add_enabled_ui(idle, |ui| {
+                    Icon::Terminal.button(ui, "Generate grpcurl command")
+                })
+                .inner
+                .clicked()
+            {
+                self.grpcurl(rt, collection.clone());
+            }
         });
         self.actions(ui, rt, collection);
         self.url_enter = false;
@@ -574,26 +622,26 @@ impl Workspace {
 
     fn actions(&mut self, ui: &mut Ui, rt: &Runtime, collection: Collection) {
         ui.horizontal_wrapped(|ui| {
-            if let Some(job) = &mut self.job {
+            let calling = self.job_is(JobKind::Call);
+            if calling {
                 ui.spinner();
+                let job = self.job.as_mut().unwrap();
                 if let Some(input) = &job.input {
                     if theme::primary(ui, "Send").clicked() || shortcut(ui, Key::Enter) {
-                        if let Err(e) = input.try_send(self.doc.message(self.selected)) {
+                        let index = self
+                            .focused_message
+                            .min(self.doc.request.messages.len().saturating_sub(1));
+                        if let Err(e) = input.try_send(self.doc.message(index)) {
                             self.error = e.to_string();
                         }
                     }
-                    if ui.button("End stream").clicked() {
+                    if Icon::Check.button(ui, "End stream").clicked() {
                         job.input = None;
+                        toast::post(ui.ctx(), Toast::Success, "gRPC stream ended");
                     }
                 }
-                if ui.button("Cancel").clicked() {
-                    if !self.methods.is_empty() {
-                        self.response.finish(
-                            Err(tonic::Status::cancelled("Cancelled").into()),
-                            job.started.elapsed(),
-                        );
-                    }
-                    self.job = None;
+                if Icon::X.button(ui, "Cancel").clicked() {
+                    self.cancel(ui.ctx());
                 }
             } else if let Some(method) = self.method().cloned() {
                 let button = if method.descriptor.is_client_streaming() {
@@ -602,7 +650,10 @@ impl Workspace {
                     "Send"
                 };
                 let enter = std::mem::take(&mut self.url_enter);
-                if theme::primary(ui, button).clicked() || shortcut(ui, Key::Enter) || enter {
+                let idle = self.job.is_none();
+                if idle
+                    && (theme::primary(ui, button).clicked() || shortcut(ui, Key::Enter) || enter)
+                {
                     self.start(rt, collection, method.clone());
                 }
                 ui.weak(format!(
@@ -611,19 +662,7 @@ impl Workspace {
                     method.descriptor.output().full_name()
                 ));
             } else {
-                ui.weak("Load a proto file or use Reflect to choose a method.");
-            }
-            let request = &self.doc.request;
-            if !request.scripts.is_empty() {
-                ui.weak(format!("{} script phases", request.scripts.len()))
-                    .on_hover_text(
-                        request
-                            .scripts
-                            .keys()
-                            .cloned()
-                            .collect::<Vec<_>>()
-                            .join("\n"),
-                    );
+                ui.weak("Load a proto file or use server reflection to choose a method.");
             }
         });
     }
@@ -652,8 +691,39 @@ impl Workspace {
             // not carry their state over to the next.
             let key = self.doc.path.clone();
             left.push_id(("grpc-doc", key), |ui| self.edit_request(ui));
-            self.response.show(&mut columns[1]);
+            if self.response.show(&mut columns[1]) {
+                self.response = Response::default();
+            }
         });
+        self.grpcurl_dialog(ui.ctx());
+    }
+
+    /// Bruno's `GrpcurlModal`.
+    fn grpcurl_dialog(&mut self, ctx: &egui::Context) {
+        let Some(command) = &self.grpcurl else {
+            return;
+        };
+        let mut open = true;
+        egui::Window::new("Generate gRPCurl Command")
+            .open(&mut open)
+            .collapsible(false)
+            .default_size([560., 260.])
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Copy").clicked() {
+                            ui.ctx().copy_text(command.clone());
+                            toast::post(ui.ctx(), Toast::Success, "Command copied to clipboard");
+                        }
+                    });
+                });
+                ScrollArea::both().show(ui, |ui| {
+                    crate::codeedit::view(ui, command, crate::codeedit::Mode::Plain);
+                });
+            });
+        if !open {
+            self.grpcurl = None;
+        }
     }
 }
 
@@ -714,67 +784,61 @@ fn edit_metadata(ui: &mut Ui, rows: &mut Vec<Row>) {
         });
 }
 
-fn edit_messages(ui: &mut Ui, rows: &mut Vec<Row>, selected: &mut usize) {
-    ui.horizontal_wrapped(|ui| {
-        for i in 0..rows.len() {
-            ui.selectable_value(selected, i, (i + 1).to_string());
-        }
-        if ui.button("+ Message").clicked() {
-            *selected = rows.len();
-            rows.push(Row::message(*selected + 1));
-        }
-        if !rows.is_empty() && ui.button("Remove").clicked() {
-            rows.remove(*selected);
-            *selected = (*selected).min(rows.len().saturating_sub(1));
-        }
-    });
-    if let Some(row) = rows.get_mut(*selected) {
-        ui.add(TextEdit::singleline(&mut row.name).desired_width(f32::INFINITY));
-        ScrollArea::vertical()
-            .id_salt(("grpc-message", *selected))
-            .show(ui, |ui| {
-                ui.push_id(("grpc-body", *selected), |ui| {
-                    crate::codeedit::code(ui, &mut row.value, "", crate::codeedit::Mode::Json);
-                });
-            });
-    } else {
-        ui.weak("Empty message  {}");
-    }
-}
-
 #[test]
 fn workspace_renders_request_tabs_and_large_unicode_response() -> Result<()> {
     let ctx = egui::Context::default();
+    crate::theme::install(&ctx);
     let rt = Runtime::new()?;
     let mut workspace = Workspace::default();
     workspace.doc.request.metadata.push(Row::default());
+    workspace.response = Response::started(false);
+    workspace.response.output(wire::Output::Message(
+        1,
+        format!("\"{}\"", "界".repeat(3000)),
+    ));
     workspace.response.append(&"界".repeat(3000));
     workspace.response.finish(
         Err(tonic::Status::invalid_argument("bad input").into()),
         Duration::ZERO,
     );
-    assert!(workspace.response.status.starts_with("3 InvalidArgument"));
+    assert_eq!(
+        response::status_label(workspace.response.status.as_ref().unwrap()),
+        "3 Invalid Argument"
+    );
     workspace.doc.request.set_auth("basic");
     workspace
         .doc
         .request
         .add_script("grpc:before-call-start", "console.log('demo');");
     for (tab, _) in editor::TABS {
-        workspace.tab = tab;
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(670., 540.),
-            )),
-            ..Default::default()
-        };
-        let output = ctx.run(input, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                workspace.show(ui, &rt, None, &Selection::default());
-                assert!(ui.min_rect().is_finite());
+        for response_tab in [
+            response::Tab::Response,
+            response::Tab::Metadata,
+            response::Tab::Trailers,
+            response::Tab::Tests,
+        ] {
+            workspace.tab = tab;
+            workspace.response.tab = response_tab;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(670., 540.),
+                )),
+                ..Default::default()
+            };
+            let output = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    workspace.show(ui, &rt, None, &Selection::default());
+                    assert!(ui.min_rect().is_finite());
+                });
             });
-        });
-        assert!(!output.shapes.is_empty());
+            assert!(!output.shapes.is_empty());
+        }
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod b13_qa_tests;
+#[cfg(test)]
+mod b13_tests;

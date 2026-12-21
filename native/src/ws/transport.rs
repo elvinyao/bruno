@@ -58,6 +58,60 @@ pub(super) struct History {
     pub state: State,
     pub events: VecDeque<Arc<Event>>,
     pub removed: usize,
+    /// The handshake response's headers, in arrival order.
+    pub headers: Vec<(String, String)>,
+    /// The close code the peer sent, when it closed the connection.
+    pub close_code: Option<u16>,
+}
+
+/// Bruno's `wsStatusCodePhraseMap`.
+pub(super) fn close_phrase(code: u16) -> Option<&'static str> {
+    Some(match code {
+        1000 => "NORMAL_CLOSURE",
+        1001 => "GOING_AWAY",
+        1002 => "PROTOCOL_ERROR",
+        1003 => "UNSUPPORTED_DATA",
+        1004 => "RESERVED",
+        1005 => "NO_STATUS_RECEIVED",
+        1006 => "ABNORMAL_CLOSURE",
+        1007 => "INVALID_FRAME_PAYLOAD_DATA",
+        1008 => "POLICY_VIOLATION",
+        1009 => "MESSAGE_TOO_BIG",
+        1010 => "MANDATORY_EXTENSION",
+        1011 => "INTERNAL_ERROR",
+        1012 => "SERVICE_RESTART",
+        1013 => "TRY_AGAIN_LATER",
+        1014 => "BAD_GATEWAY",
+        1015 => "TLS_HANDSHAKE",
+        _ => return None,
+    })
+}
+
+/// A setting typed in milliseconds, as Bruno reads it with `Number()`:
+/// blank is 0, text that is not a number is `None`.
+pub(super) fn millis(text: &str) -> Option<u64> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Some(0);
+    }
+    text.parse::<f64>()
+        .ok()
+        .filter(|n| n.is_finite() && *n >= 0.)
+        .map(|n| n as u64)
+}
+
+/// The handshake timeout and keep-alive ping interval of a request, as
+/// Bruno's ws client applies them: an unset timeout is ws-client's
+/// default of 30 s (`timeout = 30000`), one that is not a number falls back
+/// to 30 s too, and 0 turns either off.
+pub(super) fn connection_settings(request: &Request) -> (Option<Duration>, Option<Duration>) {
+    let timeout = match &request.timeout {
+        None => 30_000,
+        Some(text) => millis(text).unwrap_or(30_000),
+    };
+    let keep_alive = request.keep_alive.as_deref().and_then(millis).unwrap_or(0);
+    let some = |ms: u64| (ms > 0).then(|| Duration::from_millis(ms));
+    (some(timeout), some(keep_alive))
 }
 
 impl History {
@@ -159,6 +213,8 @@ impl Session {
                 state: State::Connecting,
                 events: VecDeque::new(),
                 removed: 0,
+                headers: Vec::new(),
+                close_code: None,
             })),
             start: Instant::now(),
             ctx: ctx.clone(),
@@ -170,7 +226,10 @@ impl Session {
             outgoing,
             cancel: cancel.clone(),
         };
+        let (handshake, keep_alive) = connection_settings(request);
         let setup = Setup {
+            handshake,
+            keep_alive,
             url: request.url.clone(),
             request: Scope {
                 headers: request.headers.clone(),
@@ -231,6 +290,8 @@ impl Session {
 }
 
 struct Setup {
+    handshake: Option<Duration>,
+    keep_alive: Option<Duration>,
     url: String,
     request: Scope,
     root: Option<PathBuf>,
@@ -554,6 +615,8 @@ async fn run(
     log: &Log,
     cancel: &CancellationToken,
 ) -> Result<()> {
+    let handshake = setup.handshake;
+    let keep_alive = setup.keep_alive;
     let connect = async {
         let log = log.clone();
         // Dropping a blocking task's JoinHandle does not cancel its work.
@@ -567,24 +630,58 @@ async fn run(
             .max_message_size(Some(MAX_FRAME));
         let url = Url::parse(&request.uri().to_string())?;
         let stream = client.socket(&url, bruno_http::Protocol::WebSocket).await?;
-        let (socket, _) = client_async_with_config(request, stream, Some(config)).await?;
-        Ok::<_, anyhow::Error>((socket, vars))
+        let (socket, response) = client_async_with_config(request, stream, Some(config)).await?;
+        Ok::<_, anyhow::Error>((socket, vars, response))
     };
-    let (mut socket, vars) = tokio::select! {
+    let limited = async {
+        match handshake {
+            Some(limit) => timeout(limit, connect)
+                .await
+                .context("Handshake timed out")?,
+            None => connect.await,
+        }
+    };
+    let (mut socket, vars, response) = tokio::select! {
         biased;
         _ = cancel.cancelled() => { log.info("Connection cancelled"); return Ok(()); }
-        result = timeout(Duration::from_secs(20),connect) => result.context("Handshake timed out")??,
+        result = limited => result?,
     };
+    log.history.lock().unwrap().headers = response
+        .headers()
+        .iter()
+        .map(|(name, value)| {
+            (
+                name.to_string(),
+                String::from_utf8_lossy(value.as_bytes()).into_owned(),
+            )
+        })
+        .collect();
     log.info("Connected · HTTP 101");
     log.set_state(State::Connected);
 
     // The outer cancellation also interrupts a stalled write or pong flush.
     let exchange = async {
+        let mut pings = keep_alive.map(|every| {
+            let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            ticker
+        });
         loop {
+            let ping = async {
+                match &mut pings {
+                    Some(ticker) => {
+                        ticker.tick().await;
+                    }
+                    None => std::future::pending().await,
+                }
+            };
             tokio::select! {
+                _ = ping => socket.send(Message::Ping(Vec::new().into())).await?,
                 incoming = socket.next() => match incoming.transpose()? {
                     Some(Message::Close(frame)) => {
                         let _ = timeout(Duration::from_millis(500),socket.flush()).await;
+                        let code = frame.as_ref().map_or(1005, |f| u16::from(f.code));
+                        log.history.lock().unwrap().close_code = Some(code);
                         let detail = frame.map(|f| f.to_string()).unwrap_or_default();
                         log.info(&format!("Peer closed {detail}"));
                         return Ok(());

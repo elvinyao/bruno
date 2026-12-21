@@ -18,6 +18,29 @@ struct Toast {
     until: Instant,
 }
 
+const OUTBOX: &str = "toast-outbox";
+
+#[derive(Clone, Default)]
+struct Outbox(Vec<(Kind, String)>);
+
+/// Queue a toast from a panel that has no handle on the app's toasts;
+/// the app shows it on its next pass.
+pub fn post(ctx: &Context, kind: Kind, text: impl Into<String>) {
+    let text = text.into();
+    ctx.data_mut(|d| {
+        d.get_temp_mut_or_default::<Outbox>(Id::new(OUTBOX))
+            .0
+            .push((kind, text))
+    });
+    ctx.request_repaint();
+}
+
+/// The toasts queued with [`post`] and not yet shown (tests).
+#[cfg(test)]
+pub fn posted(ctx: &Context) -> Vec<(Kind, String)> {
+    ctx.data(|d| d.get_temp::<Outbox>(Id::new(OUTBOX)).unwrap_or_default().0)
+}
+
 #[derive(Default)]
 pub struct Toasts {
     items: Vec<Toast>,
@@ -56,6 +79,12 @@ impl Toasts {
     }
 
     pub fn show(&mut self, ctx: &Context) {
+        for (kind, text) in ctx
+            .data_mut(|d| std::mem::take(d.get_temp_mut_or_default::<Outbox>(Id::new(OUTBOX))))
+            .0
+        {
+            self.push(kind, text);
+        }
         let now = Instant::now();
         self.items.retain(|t| t.until > now);
         let Some(next) = self.items.iter().map(|t| t.until).min() else {

@@ -1476,3 +1476,26 @@ fn api_doc(ui: &mut Ui, id: Id, entry: &api::Entry) {
     ui.add_space(6.);
     ui.hyperlink_to(RichText::new("Docs").size(12.), api::reference_url(entry));
 }
+
+/// A read-only code view in `mode`'s syntax colours, without variable
+/// marks: for replies such as gRPC response messages.
+pub fn view(ui: &mut Ui, text: &str, mode: Mode) {
+    let font = TextStyle::Monospace.resolve(ui.style());
+    let mut layouter = |ui: &Ui, buffer: &dyn TextBuffer, wrap: f32| {
+        let marks = Marks {
+            known: None,
+            search: &[],
+            current: None,
+            hidden: &[],
+        };
+        let job = layout::job(buffer.as_str(), mode, &marks, font.clone(), wrap);
+        ui.fonts(|f| f.layout_job(job))
+    };
+    let mut text = text;
+    ui.add(
+        TextEdit::multiline(&mut text)
+            .code_editor()
+            .desired_width(f32::INFINITY)
+            .layouter(&mut layouter),
+    );
+}

@@ -211,11 +211,17 @@ async fn graphql_introspection_shares_auth_but_skips_scripts() -> Result<()> {
         operations(payload["query"].as_str().unwrap())?[0].name,
         "IntrospectionQuery"
     );
-    assert_eq!(schema.types.len(), 2);
-    assert_eq!(schema.types[0].name, "Root");
-    let member = &schema.types[0].members[0];
-    assert_eq!(member.signature, "people(id: ID): [Person]!");
-    assert_eq!(member.target.as_deref(), Some("Person"));
+    // Like graphql-js's type map, introspection types are kept.
+    assert_eq!(schema.types.len(), 3);
+    assert_eq!(schema.query.as_deref(), Some("Root"));
+    let field = &schema.get("Root").unwrap().fields[0];
+    assert_eq!(field.name, "people");
+    assert_eq!(field.args[0].ty.as_ref().unwrap().text, "ID");
+    let ty = field.ty.as_ref().unwrap();
+    assert_eq!(
+        (ty.text.as_str(), ty.named.as_str()),
+        ("[Person]!", "Person")
+    );
     assert!(Schema::parse(200, br#"{"errors":[{"message":"disabled"}]}"#).is_err());
     Ok(())
 }
