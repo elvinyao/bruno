@@ -1,4 +1,5 @@
 mod alerts;
+pub mod events;
 mod format;
 pub(crate) mod highlight;
 mod jsonpath;

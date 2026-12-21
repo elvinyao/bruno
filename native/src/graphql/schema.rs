@@ -150,6 +150,9 @@ pub struct Schema {
     index: HashMap<String, usize>,
     /// graphql-js `validateSchema` messages for the problems checked here.
     pub warnings: Vec<String>,
+    /// The introspection JSON or schema file text it was read from, kept
+    /// for the schema cache.
+    pub raw: Option<std::sync::Arc<String>>,
 }
 
 const BUILTIN_SCALARS: [&str; 5] = ["String", "Int", "Float", "Boolean", "ID"];
@@ -344,16 +347,22 @@ impl Schema {
             json["data"].is_object(),
             "No data returned from introspection query"
         );
-        Self::from_introspection(&json)
+        let mut schema = Self::from_introspection(&json)?;
+        schema.raw = Some(std::sync::Arc::new(
+            String::from_utf8_lossy(bytes).into_owned(),
+        ));
+        Ok(schema)
     }
 
     /// A schema file: introspection JSON, else SDL.
     pub fn from_file(text: &str) -> Result<Self> {
         let text = text.trim_start_matches('\u{feff}');
-        match serde_json::from_str::<Value>(text) {
+        let mut schema = match serde_json::from_str::<Value>(text) {
             Ok(json) => Self::from_introspection(&json),
             Err(_) => Self::from_sdl(text),
-        }
+        }?;
+        schema.raw = Some(std::sync::Arc::new(text.to_owned()));
+        Ok(schema)
     }
 
     /// A schema from SDL, as graphql-js `buildSchema`: root types from the

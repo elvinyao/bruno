@@ -181,6 +181,13 @@ impl App {
         if ui.button("New request").clicked() {
             self.new_tab();
         }
+        if ui
+            .button("New request from cURL…")
+            .on_hover_text("Paste a cURL command to create a request")
+            .clicked()
+        {
+            self.curl.open_with(None);
+        }
         for (page, label) in [
             (Page::Requests, "Requests"),
             (Page::WebSocket, "WebSocket"),

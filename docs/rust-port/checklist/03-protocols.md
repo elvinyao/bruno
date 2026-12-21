@@ -10,11 +10,11 @@ JS 来源路径均相对 `packages/bruno-app/src/components/`（Docs Explorer �
 | PR-002 | 新建请求 › 类型单选 `GraphQL` | Sidebar/NewRequest/index.js | 创建 graphql-request（独立 .bru 类型） | 部分 | 无类型选择；editor.rs `graphql_choice` 在方法菜单/Body FORMAT 中把 HTTP 请求切成 body_type=graphql（并强制 POST） |
 | PR-003 | 新建请求 › 类型单选 `gRPC` | Sidebar/NewRequest/index.js | 创建 grpc-request，URL 行隐藏 HTTP 方法选择器 | 部分 | 需切到顶部菜单 `gRPC` 页面再点 `New`（grpc/mod.rs controls）；不在集合中建文件，保存时才选路径 |
 | PR-004 | 新建请求 › 类型单选 `WebSocket` | Sidebar/NewRequest/index.js | 创建 ws-request，URL 行隐藏方法选择器 | 部分 | 顶部菜单 `WebSocket` 页面 `+ New`（ws/mod.rs draw）；同上无模态框 |
-| PR-005 | 新建请求 › 类型单选 `From cURL` + 文本框 `Enter cURL request here..` | Sidebar/NewRequest/index.js | 粘贴 curl 命令生成请求，校验 curl 可解析 | 缺失 | native 全局无 cURL 导入 |
-| PR-006 | 新建请求 › From cURL 类型下拉 `HTTP` / `GraphQL` | Sidebar/NewRequest/index.js | 自动识别 curl 是否为 GraphQL（body 含 query 等），可手动改 | 缺失 | — |
-| PR-007 | 新建请求 › URL 框粘贴 curl 自动切换 From cURL | Sidebar/NewRequest/index.js handlePaste | 在 URL 中粘贴以 curl 开头文本时自动切换类型并识别 | 缺失 | — |
-| PR-008 | 新建请求 › `Request Name` / `File Name` / `Options › Show Filesystem Name` / `Cancel` / `Create` | Sidebar/NewRequest/index.js | 名称、文件名（可编辑/还原）、高级选项、创建并 toast `New request created!` | 缺失 | gRPC/WS 页面仅有名称输入框（`Request name`）+ `Save` 弹出文件对话框；细节归侧边栏清单 |
-| PR-009 | GraphQL › 地址栏粘贴 curl 解析为 GraphQL | RequestPane/QueryUrl/index.js | 在 graphql 请求 URL 中粘贴 curl，填充 URL/headers/query/variables | 缺失 | — |
+| PR-005 | 新建请求 › 类型单选 `From cURL` + 文本框 `Enter cURL request here..` | Sidebar/NewRequest/index.js | 粘贴 curl 命令生成请求，校验 curl 可解析 | 已有 | B13：两处入口——集合 New Request 弹窗（app/items.rs）类型单选新增 `From cURL`，显示 `cURL Command` 多行框（`Enter cURL request here..`），Create 写入新请求文件；顶部菜单 `New request from cURL…`（curl/dialog.rs，无需集合，开未保存标签页）。解析移植 utils/curl（curl/mod.rs 分词 + parse-curl，curl/import.rs 为 curl-to-json / getRequestFromCurlCommand），覆盖 parse-curl / curl-to-json / index 的 spec 用例；空框 `curlCommand is required`，无法解析 `Invalid cURL Command`。分词照搬 Bruno 的 cleanCurlCommand（`$'..'` 解码、`\'` 改写）+ shell-quote（未闭合引号跳过、未加引号的 `#` 注释掉其后全部、反斜杠+换行产生空参数并结束当前选项、`${` 无 `}` 为 Bad substitution 即无效、`*`/`?` 为 glob）；`-d ''` 视为无 body；`-H` 值只取第一行；`-b` 覆盖 `-H Cookie`；From cURL 新请求写 `encodeUrl: false`、`forwardAuthorizationHeader: false`；IDN 主机转 punycode。解析线性，超过 1 MiB 的命令判为无效（提示 `cURL command is too long`）；输入停顿 250 ms 后才重判类型。与 JS 差异：`-F 'k=a@b'` 文本值不被丢弃；`-u` 按第一个冒号拆分；任意 `-X<方法>` 连写都识别；URL 不做 Node url.parse 的其余转义，只转空格、引号、尖括号、反引号，保留 `{{var}}`；`{{baseUrl}}/x` 可识别为 URL；`-o`、`--max-time` 等的参数值不再误当 URL；不支持 Windows cmd 的 `^`（JS 亦不支持） |
+| PR-006 | 新建请求 › From cURL 类型下拉 `HTTP` / `GraphQL` | Sidebar/NewRequest/index.js | 自动识别 curl 是否为 GraphQL（body 含 query 等），可手动改 | 已有 | B13：HTTP / GraphQL 下拉，命令变化后（停顿 250 ms，防止长命令逐键解析）按 identifyCurlRequestType 重判（URL 以 /graphql 结尾或 Content-Type 含 application/graphql），可手动改；GraphQL 时解析 JSON body 的 query / variables（字符串形式的 variables 解包后美化，保留 `{{var}}`）；与 JS 差异：`application/graphql` 的原文 body 直接作为 query（JS 得到空 query） |
+| PR-007 | 新建请求 › URL 框粘贴 curl 自动切换 From cURL | Sidebar/NewRequest/index.js handlePaste | 在 URL 中粘贴以 curl 开头文本时自动切换类型并识别 | 已有 | B13：New Request 弹窗 URL 框粘贴 `curl …` 时切到 From cURL，命令填入文本框并识别类型（items.rs） |
+| PR-008 | 新建请求 › `Request Name` / `File Name` / `Options › Show Filesystem Name` / `Cancel` / `Create` | Sidebar/NewRequest/index.js | 名称、文件名（可编辑/还原）、高级选项、创建并 toast `New request created!` | 部分 | B13：集合 New Request 弹窗（B1，见 SH-070 / SH-120）已有 Request Name / File Name / Options / Cancel / Create 与 toast `New request created!`，From cURL 也走此弹窗（fsops::create_request_from）；gRPC / WebSocket 仍无此弹窗入口，页面上只有名称框 + `Save` |
+| PR-009 | GraphQL › 地址栏粘贴 curl 解析为 GraphQL | RequestPane/QueryUrl/index.js | 在 graphql 请求 URL 中粘贴 curl，填充 URL/headers/query/variables | 已有 | B13：GraphQL 请求 URL 栏粘贴 curl（editor.rs paste_curl）填入 URL、方法（仅 GET/POST）、请求头（命令有头时）、query、variables，toast `GraphQL query imported successfully`，无效命令 toast `Invalid cURL command`；HTTP 请求见 RQ-049 |
 | PR-010 | GraphQL › 请求页签 `Query` | RequestPane/GraphQLRequestPane/index.js | 查询编辑器 + 底部可折叠 Variables | 已有 | editor.rs Section::Body 标签显示为 `GraphQL`，内部 graphql/ui.rs 子页 `Query` |
 | PR-011 | GraphQL › 请求页签 `Headers` | GraphQLRequestPane | 请求头表格 | 已有 | editor.rs Headers（共用 HTTP） |
 | PR-012 | GraphQL › 请求页签 `Auth`（有效认证时显示圆点） | GraphQLRequestPane | 认证配置；StatusDot 指示 | 部分 | editor.rs Auth 已有；页签无状态圆点 |
@@ -32,17 +32,17 @@ JS 来源路径均相对 `packages/bruno-app/src/components/`（Docs Explorer �
 | PR-024 | GraphQL › 菜单项 `Load from Introspection` / `Refresh from Introspection` | GraphQLRequestPane + useGraphqlSchema | 执行内省请求加载 schema；加载中禁用 | 已有 | B13：`Schema` 菜单 `Load from Introspection`；已从内省加载后显示 `Refresh from Introspection`；加载中禁用并显示转圈 |
 | PR-025 | GraphQL › 菜单项 `Load from File` | useGraphqlSchema loadSchemaFromFile | 从本地 .graphql/.json 文件加载 schema | 已有 | B13：`Load from File`：.graphql/.graphqls/.gql/.json（内省 JSON 的 data.__schema、__schema 或 __schema 对象本身，否则按 SDL 解析，含 extend、extend schema、带描述的 schema 定义、@deprecated），最大 64 MiB，读取与解析在后台线程；加载失败时保留原 schema 与来源 |
 | PR-026 | GraphQL › schema 加载提示 toast | useGraphqlSchema | `GraphQL Schema loaded successfully`、校验警告、`Error occurred while loading GraphQL Schema: …` | 已有 | B13：toast `GraphQL Schema loaded successfully`、`Schema validation issues: …`（检查无字段的对象/接口/输入类型和缺少 Query 根类型，文案同 graphql-js）、`Error occurred while loading GraphQL Schema: …` |
-| PR-027 | GraphQL › schema 按 endpoint 缓存（localStorage） | useGraphqlSchema | 重启后同一 URL 自动恢复 schema | 缺失 | graphql/ui.rs toolbar：URL 变化即清空 schema，不持久化 |
+| PR-027 | GraphQL › schema 按 endpoint 缓存（localStorage） | useGraphqlSchema | 重启后同一 URL 自动恢复 schema | 已有 | B13：graphql/cache.rs 按 URL（FNV 散列为文件名）把 introspection JSON 或 schema 文件原文写入应用缓存目录 graphql-schemas/；打开或 URL 改为已缓存地址时后台读取恢复（不弹 toast），读不出的缓存删除；URL 改变时清空由 introspection / 缓存得来的 schema（同 JS） |
 | PR-028 | GraphQL › Query 编辑器 行号 | RequestPane/QueryEditor | 显示行号 | 已有 | editor.rs `code()` 绘制行号 |
-| PR-029 | GraphQL › Query 编辑器 语法高亮/主题 | QueryEditor（mode graphql） | GraphQL 高亮，深色 monokai | 缺失 | `code()` 为纯 TextEdit |
-| PR-030 | GraphQL › Query 编辑器 schema 自动补全 | QueryEditor hintOptions、onHasCompletion | 输入字母自动弹提示；`Ctrl-Space`/`Cmd-Space`/`Alt-Space`/`Shift-Space` 手动触发；提示带类型与描述 | 缺失 | — |
-| PR-031 | GraphQL › Query 编辑器 lint 校验 | QueryEditor lint | 依据 schema 标注错误 | 缺失 | 仅发送时 graphql/mod.rs `operations()` 报解析错误 |
-| PR-032 | GraphQL › Query 编辑器 悬停信息 / 点击跳转文档 | QueryEditor info/jump | 悬停显示字段说明；点击打开 Docs Explorer 定位到该类型/字段 | 缺失 | — |
+| PR-029 | GraphQL › Query 编辑器 语法高亮/主题 | QueryEditor（mode graphql） | GraphQL 高亮，深色 monokai | 已有 | B13：codeedit Mode::GraphQl 着色（response/highlight.rs graphql）：关键字、`$var`、`@directive`、`name:`（参数/别名/输入字段）、字段名、字符串（含单行 `"""`）、数字、`#` 注释；跨行块字符串只着色首行（按行着色） |
+| PR-030 | GraphQL › Query 编辑器 schema 自动补全 | QueryEditor hintOptions、onHasCompletion | 输入字母自动弹提示；`Ctrl-Space`/`Cmd-Space`/`Alt-Space`/`Shift-Space` 手动触发；提示带类型与描述 | 已有 | B13：graphql/service.rs（上下文分析）+ codeedit/service.rs（列表）：按 schema 补全字段（含 `__typename`）、参数、枚举值、`true/false`、输入对象字段、`... on` 后的类型、变量定义类型、顶层关键字；输入字母/数字/`_`/`@`/`(` 自动弹出，Ctrl/Alt/Shift/Cmd+Space 手动触发（每种手动触发在仅一项时都直接插入，同 `completeSingle: true`），↑↓ / Enter / Tab / Esc；条目右侧类型，下方描述（无描述 `Self descriptive.`）与弃用原因。与 JS 差异：过滤为子串匹配、前缀优先，不是 graphql-language-service 的模糊排序；片段名与变量名不补全；超过 512 KiB 的文本不再补全、不弹悬停卡片 |
+| PR-031 | GraphQL › Query 编辑器 lint 校验 | QueryEditor lint | 依据 schema 标注错误 | 已有 | B13：语法错误与 schema 校验的第一个错误标在行号槽（悬停显示消息，按 graphql-js 文案）：未知字段、未知参数、缺少必填参数、叶子字段带选择集、对象字段缺选择集、未知类型、无此根操作。与 JS 差异：只标第一处；未覆盖 graphql-js 其余校验规则（变量类型、片段、重复名等） |
+| PR-032 | GraphQL › Query 编辑器 悬停信息 / 点击跳转文档 | QueryEditor info/jump | 悬停显示字段说明；点击打开 Docs Explorer 定位到该类型/字段 | 已有 | B13：悬停字段、参数、输入字段、枚举值、类型名弹出卡片（`Type.field: Type`、描述、弃用）；Ctrl/Cmd+单击打开 Docs Explorer 定位到该字段或类型 |
 | PR-033 | GraphQL › Query 编辑器 代码折叠 | QueryEditor foldGutter | 折叠块 | 已有 | B7b：GraphQL Query 编辑器（codeedit Mode::GraphQl）括号折叠（跳过字符串、`"""` 块字符串与 `#` 注释）、Ctrl/Cmd+Y/I、`#` 注释切换；Query 仍无 GraphQL 语法着色 |
-| PR-034 | GraphQL › Query 编辑器 自动闭合括号/匹配括号 | QueryEditor | autoCloseBrackets、matchBrackets | 缺失 | — |
-| PR-035 | GraphQL › Query 编辑器 查找栏 | QueryEditor CodeMirrorSearch | Ctrl/Cmd+F 打开搜索替换栏 | 缺失 | — |
-| PR-036 | GraphQL › Query 编辑器 快捷键 `Shift-Ctrl-P` / `Shift-Ctrl-F` / 全局 Prettify `Alt+Shift+F` | QueryEditor extraKeys、useKeybinding('prettify') | 格式化 query | 部分 | B13：Prettify 快捷键（Preferences 中的 prettify，默认 Alt+Shift+F）在 GraphQL 页可用；Shift-Ctrl-P / Shift-Ctrl-F 编辑器内快捷键未做 |
-| PR-037 | GraphQL › Query 编辑器 粘贴时规范化特殊空白 | QueryEditor _onBeforeChange | 将   等替换为空格 | 缺失 | — |
+| PR-034 | GraphQL › Query 编辑器 自动闭合括号/匹配括号 | QueryEditor | autoCloseBrackets、matchBrackets | 已有 | B13：GraphQL 编辑器自动闭合 `() [] {} "" ''`（有选区时包裹，已有闭合符时跳过，空括号对中 Backspace 同删）；光标旁括号与配对括号高亮，无配对标红（跳过字符串与 `#` 注释） |
+| PR-035 | GraphQL › Query 编辑器 查找栏 | QueryEditor CodeMirrorSearch | Ctrl/Cmd+F 打开搜索替换栏 | 已有 | B13 核对：codeedit 查找替换栏（B7a）在 Query 编辑器可用，Ctrl/Cmd+F，Ctrl+H 或 Cmd+Alt+F 带替换 |
+| PR-036 | GraphQL › Query 编辑器 快捷键 `Shift-Ctrl-P` / `Shift-Ctrl-F` / 全局 Prettify `Alt+Shift+F` | QueryEditor extraKeys、useKeybinding('prettify') | 格式化 query | 已有 | B13：Prettify 快捷键（Preferences 的 prettify，默认 Alt+Shift+F）及 Query 页 Shift-Ctrl-P / Shift-Ctrl-F |
+| PR-037 | GraphQL › Query 编辑器 粘贴时规范化特殊空白 | QueryEditor _onBeforeChange | 将   等替换为空格 | 已有 | B13：GraphQL 编辑器粘贴时 U+2000–U+200A、U+2028、U+2029、U+202F、U+00A0 换成空格 |
 | PR-038 | GraphQL › Query 编辑器 `Cmd/Ctrl+Enter` 发送、`Cmd/Ctrl+S` 保存 | RequestTabPanel useKeybinding | 发送/保存 | 已有 | app.rs 快捷键（Key::Enter / Key::S） |
 | PR-039 | GraphQL › `Variables` 折叠区（标题按钮+箭头） | GraphQLRequestPane variables-header | 点击展开/折叠查询下方变量区 | 部分 | graphql/ui.rs 独立子页 `Variables`，不与 Query 同屏 |
 | PR-040 | GraphQL › Variables 拖拽条调整高度 | GraphQLRequestPane variables-dragbar | 拖动改变高度，拖到 <40px 自动折叠 | 缺失 | — |
@@ -51,22 +51,22 @@ JS 来源路径均相对 `packages/bruno-app/src/components/`（Docs Explorer �
 | PR-043 | GraphQL › 订阅（subscription）传输 | （JS 无） | JS 无订阅支持 | 已有 | graphql/mod.rs prepare（SSE）+ graphql/websocket.rs（graphql-transport-ws / graphql-ws）；工具栏提示 `HTTP for SSE · ws:// or wss:// for WebSocket`；native 额外 |
 | PR-044 | GraphQL › 方法限制 GET/POST | （JS 不限制） | — | 已有 | editor.rs request_bar 对 graphql 仅列 GET/POST；native 额外限制 |
 | PR-045 | GraphQL › 额外 `Params` 页签 | （JS GraphQL 无 Params 页签） | — | 已有 | editor.rs sections 仍显示 Params；与 JS 不一致，需决定是否隐藏 |
-| PR-046 | GraphQL Query Builder › 侧栏宽度拖拽条 | GraphQLRequestPane query-builder-dragbar | 200–600px 可调，按标签页记忆 | 缺失 | — |
-| PR-047 | GraphQL Query Builder › 搜索框 `Search operations...` | RequestPane/QueryBuilder/index.js | 按字段名过滤根字段，搜索时展开所有根类型 | 缺失 | — |
-| PR-048 | GraphQL Query Builder › 根类型节点（Query/Mutation/Subscription + 字段数） | QueryBuilder/index.js | 展开/折叠；已有选择时其他根类型禁用 | 缺失 | — |
-| PR-049 | GraphQL Query Builder › 字段勾选框 + 展开箭头 | QueryBuilder/FieldNode.js | 勾选字段即同步生成/修改查询文本；展开子字段 | 缺失 | — |
-| PR-050 | GraphQL Query Builder › `ARGUMENTS` / `FIELDS` 分区 | FieldNode.js | 字段展开后列出参数与子字段 | 缺失 | — |
-| PR-051 | GraphQL Query Builder › 参数勾选框 + 值输入 `Enter value`（必填 `!` 标记） | FieldNode.js ArgValueInput | 启用参数并填值，同步变量 | 缺失 | — |
-| PR-052 | GraphQL Query Builder › 枚举/布尔参数下拉 `Select option`（true/false） | FieldNode.js ArgValueInput | 下拉选值 | 缺失 | — |
-| PR-053 | GraphQL Query Builder › 列表参数多行输入 + 删除 `Remove item` | FieldNode.js ListArgValueInput | 末行自动追加空行，垃圾桶删除 | 缺失 | — |
-| PR-054 | GraphQL Query Builder › Input Object 参数展开（`Expand`/`Collapse`）及子字段勾选/填值 | FieldNode.js InputObjectArgRow | 嵌套输入对象编辑 | 缺失 | — |
-| PR-055 | GraphQL Query Builder › 复杂列表参数不支持提示图标 | FieldNode.js | 悬停 `List arguments for complex types are not currently supported.` | 缺失 | — |
-| PR-056 | GraphQL Query Builder › Union 片段 `... on X` 勾选 | FieldNode.js / QueryBuilderTree.js | 选择联合类型分支 | 缺失 | — |
-| PR-057 | GraphQL Query Builder › 空状态 `No Schema Loaded` + `Load from Introspection` / `Upload Schema File` | QueryBuilder/index.js | 无 schema 时引导加载 | 缺失 | — |
-| PR-058 | GraphQL Query Builder › 失败状态 `Failed to Load Schema` + `Try Again` / `Upload Schema File` | QueryBuilder/index.js | 显示错误并重试 | 缺失 | — |
-| PR-059 | GraphQL Query Builder › 横幅 `Multiple operations detected` | QueryBuilder/index.js | 多操作时提示无法同步 | 缺失 | — |
-| PR-060 | GraphQL Query Builder › 空列表 `No matching fields.` / `No fields available.` | QueryBuilder/index.js | 过滤无结果提示 | 缺失 | — |
-| PR-061 | GraphQL Query Builder › 错误边界 `Something went wrong` + `Try Again` | QueryBuilder/ErrorBoundary.js | 渲染异常兜底 | 缺失 | — |
+| PR-046 | GraphQL Query Builder › 侧栏宽度拖拽条 | GraphQLRequestPane query-builder-dragbar | 200–600px 可调，按标签页记忆 | 已有 | B13：Query 页工具栏 `Query Builder` 开关（悬停 Show/Hide Query Builder）；左侧面板拖宽 200–600px 且不超过一半宽，每个标签页各自记住宽度（graphql/builder_ui.rs） |
+| PR-047 | GraphQL Query Builder › 搜索框 `Search operations...` | RequestPane/QueryBuilder/index.js | 按字段名过滤根字段，搜索时展开所有根类型 | 已有 | B13：`Search operations...` 按根字段名（不分大小写）过滤，有搜索词时展开全部根类型 |
+| PR-048 | GraphQL Query Builder › 根类型节点（Query/Mutation/Subscription + 字段数） | QueryBuilder/index.js | 展开/折叠；已有选择时其他根类型禁用 | 已有 | B13：Query / Mutation / Subscription 节点与字段数，点击展开/折叠；某根类型已有勾选时其他根类型禁用 |
+| PR-049 | GraphQL Query Builder › 字段勾选框 + 展开箭头 | QueryBuilder/FieldNode.js | 勾选字段即同步生成/修改查询文本；展开子字段 | 已有 | B13：graphql/builder.rs 移植 queryBuilder.js + useQueryBuilder：勾选字段即生成查询（勾选祖先、启用必填参数、展开），取消勾选删除其下全部勾选与参数；编辑查询文本反向同步树（parseQueryToState，多操作/解析失败时不同步）；输出按 prettier 排版（一行超 80 列时变量定义/参数分行，经 prettier 核对），保留已有操作名，变量合并进 Variables JSON（删除先前生成而不再使用的）。与 JS 差异：JS 在同一类型再次出现（如 `User.friends`）时生成空选择集，Rust 按已勾选的路径生成 |
+| PR-050 | GraphQL Query Builder › `ARGUMENTS` / `FIELDS` 分区 | FieldNode.js | 字段展开后列出参数与子字段 | 已有 | B13：字段展开后 `ARGUMENTS` / `FIELDS` 分区 |
+| PR-051 | GraphQL Query Builder › 参数勾选框 + 值输入 `Enter value`（必填 `!` 标记） | FieldNode.js ArgValueInput | 启用参数并填值，同步变量 | 已有 | B13：参数勾选框、`!` 必填标记、未启用时显示类型、启用后 `Enter value`；值按 Int / Float / Boolean 转换写入变量（parseInt / parseFloat 语义） |
+| PR-052 | GraphQL Query Builder › 枚举/布尔参数下拉 `Select option`（true/false） | FieldNode.js ArgValueInput | 下拉选值 | 已有 | B13：枚举与布尔参数下拉 `Select option` / 枚举值 / `true` `false` |
+| PR-053 | GraphQL Query Builder › 列表参数多行输入 + 删除 `Remove item` | FieldNode.js ListArgValueInput | 末行自动追加空行，垃圾桶删除 | 已有 | B13：列表参数每项一行，末行为空行（填写后自动追加），已填行带 `Remove item` 垃圾桶 |
+| PR-054 | GraphQL Query Builder › Input Object 参数展开（`Expand`/`Collapse`）及子字段勾选/填值 | FieldNode.js InputObjectArgRow | 嵌套输入对象编辑 | 已有 | B13：Input Object 参数与嵌套字段 `Expand` / `Collapse`，子字段勾选、填值；勾选时自动展开并启用上级字段 |
+| PR-055 | GraphQL Query Builder › 复杂列表参数不支持提示图标 | FieldNode.js | 悬停 `List arguments for complex types are not currently supported.` | 已有 | B13：复杂类型列表参数显示 info 图标，悬停 `List arguments for complex types are not currently supported.` |
+| PR-056 | GraphQL Query Builder › Union 片段 `... on X` 勾选 | FieldNode.js / QueryBuilderTree.js | 选择联合类型分支 | 已有 | B13：Union 成员 `... on X` 行，勾选生成内联片段，可展开选字段 |
+| PR-057 | GraphQL Query Builder › 空状态 `No Schema Loaded` + `Load from Introspection` / `Upload Schema File` | QueryBuilder/index.js | 无 schema 时引导加载 | 已有 | B13：无 schema 时 `No Schema Loaded` + 说明 + `Load from Introspection` / `Upload Schema File` |
+| PR-058 | GraphQL Query Builder › 失败状态 `Failed to Load Schema` + `Try Again` / `Upload Schema File` | QueryBuilder/index.js | 显示错误并重试 | 已有 | B13：加载失败时 `Failed to Load Schema` + 错误信息 + `Try Again` / `Upload Schema File` |
+| PR-059 | GraphQL Query Builder › 横幅 `Multiple operations detected` | QueryBuilder/index.js | 多操作时提示无法同步 | 已有 | B13：多操作时横幅 `Multiple operations detected` + 说明，树不同步 |
+| PR-060 | GraphQL Query Builder › 空列表 `No matching fields.` / `No fields available.` | QueryBuilder/index.js | 过滤无结果提示 | 已有 | B13：`No matching fields.` / `No fields available.` |
+| PR-061 | GraphQL Query Builder › 错误边界 `Something went wrong` + `Try Again` | QueryBuilder/ErrorBoundary.js | 渲染异常兜底 | 已有 | B13：树绘制出错（panic）时 catch_unwind 兜底显示 `Something went wrong` + `Try Again` |
 | PR-062 | Docs Explorer › 右侧面板 + 关闭按钮 `✕`（Close Documentation Explorer） | RequestTabPanel/index.js | 浮层面板，按标签页记忆开关 | 已有 | B13：graphql/docs.rs 右侧面板，标题栏 ✕ 悬停 `Close Documentation Explorer` |
 | PR-063 | Docs Explorer › 标题栏返回按钮（显示上一级名称） | graphql-docs DocExplorer.tsx | 导航栈返回 | 已有 | B13：导航栈，返回链接显示上一级名称（根为 `Schema`），悬停 `Go back to …` |
 | PR-064 | Docs Explorer › 标题（当前类型/字段名，根为 Documentation Explorer 标题） | DocExplorer.tsx | 显示当前位置 | 已有 | B13：根页标题 `Documentation Explorer`，类型页/字段页显示名称 |
@@ -107,7 +107,7 @@ JS 来源路径均相对 `packages/bruno-app/src/components/`（Docs Explorer �
 | PR-099 | gRPC › 按钮 `Browse for Import Path` | Tabs/ImportPathsTab | 选目录加入集合设置 | 已有 | B13：`Browse for Import Path` 选目录加入集合设置，toast `Added import path to collection`，重复时 `Failed to add import path: Import path already exists`；原“Extra import folder”文本框已移除 |
 | PR-100 | gRPC › 刷新方法图标（`Refresh server reflection` / `Refresh proto file methods`，加载中旋转） | GrpcQueryUrl | 跳过缓存重新加载；无 proto 时 toast `No proto file selected` | 已有 | B13：刷新图标悬停 `Refresh server reflection` / `Refresh proto file methods`，加载中显示转圈；无 proto 时 toast `No proto file selected` |
 | PR-101 | gRPC › 方法加载结果 toast（`Loaded N gRPC methods from reflection/proto file`、失败提示） | GrpcQueryUrl | 提示 | 已有 | B13：toast `Loaded N gRPC methods from reflection/proto file`、`Failed to load gRPC methods: …`（反射）/ `Failed to load gRPC methods`（proto）；详细错误仍显示在错误行 |
-| PR-102 | gRPC › 方法缓存（反射/proto 结果存 localStorage） | useReflectionManagement、useProtoFileManagement | 重开请求无需重新加载 | 缺失 | — |
+| PR-102 | gRPC › 方法缓存（反射/proto 结果存 localStorage） | useReflectionManagement、useProtoFileManagement | 重开请求无需重新加载 | 已有 | B13：grpc/cache.rs 把反射或 proto 加载得到的 DescriptorPool 编码后存入应用缓存目录 grpc-methods/（反射按插值后的 URL，与 Bruno 一样每个环境各占一格；proto 按路径 + 集合根）。打开请求、环境切换、URL 防抖反射、切换模式、选 proto 时先读缓存（在后台线程读，不卡界面），命中且含已保存方法则直接列出、不弹 toast，否则照常加载；刷新按钮跳过缓存。写入用唯一临时文件名，目录最多保留 128 个文件 / 128 MiB（旧的先删）。与 JS 差异：存在磁盘缓存目录而非 localStorage |
 | PR-103 | gRPC › `Generate grpcurl command` 按钮 | GrpcQueryUrl handleGrpcurl | 生成 grpcurl 命令；缺 URL/方法时报错 | 已有 | B13：终端图标 `Generate grpcurl command`；缺 URL toast `Please enter a valid gRPC server URL`，缺方法 `Please select a gRPC method`；命令按 JS generateGrpcurlCommand 生成（-plaintext/unix（含 unix-abstract:）、无协议的 `host:port` 按 JS 规则：回环地址明文、其他走 TLS，-H 元数据含认证、-import-path/-proto、-d、客户端流 heredoc），变量已替换、不运行脚本。差异：不加 -cacert/-cert/-key |
 | PR-104 | gRPC › 模态框 `Generate gRPCurl Command`（只读 shell 编辑器 + 复制按钮，toast `Command copied to clipboard`） | GrpcQueryUrl/GrpcurlModal | 查看并复制命令 | 已有 | B13：窗口 `Generate gRPCurl Command`（只读）+ `Copy`，toast `Command copied to clipboard` |
 | PR-105 | gRPC › 保存图标 `Save (Cmd + S)`（有草稿时着色） | GrpcQueryUrl | 保存请求 | 已有 | grpc/mod.rs `Save` 按钮 + Cmd+S，`Edited` 标记 |
@@ -148,15 +148,15 @@ JS 来源路径均相对 `packages/bruno-app/src/components/`（Docs Explorer �
 | PR-140 | gRPC 响应 › 空状态 `No messages received` / `…A server error occurred but has been dismissed.` | GrpcQueryResult | 提示 | 已有 | B13：`No messages received` / `No messages received. A server error occurred but has been dismissed.` |
 | PR-141 | gRPC 响应 › 页签 `Metadata`（条数，Name/Value 表，`No metadata received`） | GrpcResponsePane/GrpcResponseHeaders | 响应头元数据 | 已有 | B13：`Metadata` 页签（条数，Name/Value 表，`No metadata received`） |
 | PR-142 | gRPC 响应 › 页签 `Trailers`（条数，`No trailers received`） | GrpcResponsePane/ResponseTrailers | 尾部元数据 | 已有 | B13：`Trailers` 页签（条数，`No trailers received`；错误时取状态里的尾部元数据） |
-| PR-143 | gRPC 响应 › 页签 `Timeline` | GrpcResponsePane → Timeline | 调用事件时间线 | 缺失 | — |
-| PR-144 | gRPC 响应 › 时间线事件（`Request`+方法类型徽标、`Message`、`Metadata`、`Response Message`、`Status`、`Error`、`Stream Ended`、`Cancelled`，可展开） | ResponsePane/Timeline/GrpcTimelineItem | 逐事件展示详情 | 缺失 | — |
-| PR-145 | gRPC 响应 › `Clear Timeline`（Timeline 页签时） | ResponsePane/ClearTimeline | 清空时间线 | 缺失 | — |
+| PR-143 | gRPC 响应 › 页签 `Timeline` | GrpcResponsePane → Timeline | 调用事件时间线 | 已有 | B13：gRPC 响应新增 `Timeline` 页签（事件数上标），response/events.rs |
+| PR-144 | gRPC 响应 › 时间线事件（`Request`+方法类型徽标、`Message`、`Metadata`、`Response Message`、`Status`、`Error`、`Stream Ended`、`Cancelled`，可展开） | ResponsePane/Timeline/GrpcTimelineItem | 逐事件展示详情 | 已有 | B13：Request（方法类型徽标、URL 与方法、Metadata、非客户端流的首条消息）、Message（客户端流发送）、Metadata、Response Message #n、Status（`0 OK` 徽标 + Trailers）、Error（错误、状态徽标、Error Metadata）、Stream Ended（Total messages）、Cancelled；逐条展开，相对时间（悬停 ISO）；最多 500 条；清空响应与新调用不清时间线。与 JS 差异：Request 事件不显示代理信息 |
+| PR-145 | gRPC 响应 › `Clear Timeline`（Timeline 页签时） | ResponsePane/ClearTimeline | 清空时间线 | 已有 | B13：Timeline 页签时右侧 `Clear Timeline` |
 | PR-146 | gRPC 响应 › 页签 `Tests`（通过数/失败数上标） | GrpcResponsePane/GrpcTestResultsLabel | 测试结果入口 | 部分 | B13：`Tests` 页签上标（失败红、通过绿）；内容仍为汇总行 + 脚本输出 |
 | PR-147 | gRPC 响应 › 测试分组（`Before Call Start Tests (n), Passed: x, Failed: y` 等 4 组可折叠，按消息分组，`No tests found`） | GrpcResponsePane/GrpcTestResults | 逐条通过/失败及错误 | 缺失 | 无逐条结果 |
 | PR-148 | gRPC 响应 › 状态码 + 文字（`0 OK`、`3 Invalid Argument` 等，PENDING/STREAMING 着色） | GrpcResponsePane/GrpcStatusCode | 状态显示 | 已有 | B13：`0 OK`、`3 Invalid Argument` 等（同 grpcStatusCodePhraseMap）、`PENDING`/`STREAMING` 着色；非 gRPC 失败显示 `Call failed` |
 | PR-149 | gRPC 响应 › 响应耗时 | ResponsePane/ResponseTime | 显示 ms | 已有 | 状态文本内 `… ms` |
 | PR-150 | gRPC 响应 › `Clear response` | ResponsePane/ResponseClear | 清空响应 | 已有 | B13：垃圾桶图标 `Clear response` |
-| PR-151 | gRPC 响应 › 布局切换（上下/左右） | ResponsePane/ResponseLayoutToggle | 切换响应方向 | 缺失 | grpc/mod.rs 固定左右两列 |
+| PR-151 | gRPC 响应 › 布局切换（上下/左右） | ResponsePane/ResponseLayoutToggle | 切换响应方向 | 已有 | B13：响应头部布局按钮在左右两列与上下（下方面板可拖高）之间切换，新调用与清空保留选择 |
 | PR-152 | gRPC 响应 › 复制 | （JS 编辑器内复制） | — | 已有 | `Copy` 复制全部日志（native 额外按钮） |
 | PR-153 | gRPC 响应 › 错误卡片/图标（ResponseAlertsSection、ResponseErrorsIcon） | GrpcResponsePane | 脚本等错误汇总卡片，可关闭后图标重开 | 缺失 | — |
 | PR-154 | gRPC 响应 › 加载遮罩 / 占位 | ResponsePane/Overlay、Placeholder | 调用中遮罩，无响应占位 | 部分 | B13：调用中状态 `PENDING`/`STREAMING` + 转圈；无占位页 |
@@ -171,8 +171,8 @@ JS 来源路径均相对 `packages/bruno-app/src/components/`（Docs Explorer �
 | PR-163 | WebSocket › `Connect`（插头图标，连接中闪烁） | WsQueryUrl handleConnect | 仅建立连接 | 已有 | `Connect`（primary）；连接中显示 `Cancel` |
 | PR-164 | WebSocket › `Close Connection` / `Disconnecting...`（toast `WebSocket connection closed`） | WsQueryUrl handleDisconnect | 关闭连接 | 已有 | `Disconnect`，关闭中 `Closing` 禁用 |
 | PR-165 | WebSocket › 连接状态条（已连接绿条 / 断开中） | WsQueryUrl connection-status-strip | 视觉状态 | 部分 | 彩色状态文字 |
-| PR-166 | WebSocket › 地址栏 `Send` 按钮 | WsQueryUrl SendButton | 未连接则先连接，再发送当前选中消息；空 URL toast `Please enter a valid WebSocket URL` | 部分 | ws/mod.rs Message 页签 `Send` 仅已连接可用，不会自动连接 |
-| PR-167 | WebSocket › 解析后 URL 变化时自动断开 | WsQueryUrl useEffect | 环境/变量改动导致地址变化即断开 | 缺失 | — |
+| PR-166 | WebSocket › 地址栏 `Send` 按钮 | WsQueryUrl SendButton | 未连接则先连接，再发送当前选中消息；空 URL toast `Please enter a valid WebSocket URL` | 已有 | B13：未连接时 Send（及消息行 Send）先连接，连上后发送该条（同 ensureWsConnection），连接失败则丢弃；空 URL toast `Please enter a valid WebSocket URL`；发送失败 toast `Failed to send message` |
+| PR-167 | WebSocket › 解析后 URL 变化时自动断开 | WsQueryUrl useEffect | 环境/变量改动导致地址变化即断开 | 已有 | B13：连接期间在后台按集合 / 环境 / 请求变量插值 URL（每 250 ms 及 URL 改动时重算）；插值后的 URL 与连接时不同且稳定 400 ms 即断开，空 URL 不断开——URL 栏编辑与变量值改动都触发；环境 / 集合切换本已重置会话。与 JS 差异：变量值改动最多晚 250 ms 被发现 |
 | PR-168 | WebSocket › 请求页签 `Message` | RequestPane/WSRequestPane | 消息编辑 | 已有 | ws/mod.rs Tab::Message |
 | PR-169 | WebSocket › 请求页签 `Headers`（启用条数） | WSRequestPane | 握手请求头 | 已有 | `Headers · n`（总数而非启用数） |
 | PR-170 | WebSocket › 请求页签 `Auth`（圆点） | WSRequestPane | 认证 | 已有 | `Auth · {type}` |
@@ -182,11 +182,11 @@ JS 来源路径均相对 `packages/bruno-app/src/components/`（Docs Explorer �
 | PR-174 | WebSocket › 连接时锁定握手编辑 | （JS 无） | — | 已有 | `Disconnect to edit the handshake.`（native 额外） |
 | PR-175 | WebSocket › Message 工具栏 `Prettify All` | WSRequestPane onPrettifyAll | 格式化所有 JSON 消息 | 已有 | B13：Message 工具栏 `Prettify All`：格式化全部 JSON/XML 消息（JSON 可含 // 与 /* */ 注释，注释留在原处，同 jsonc-parser），无变化 toast `Nothing to prettify` |
 | PR-176 | WebSocket › Message 工具栏 `Add Message`（+） | WSRequestPane addNewMessage | 新增 `message N`（json）并选中、展开 | 已有 | composer `+`（悬停 `Add message`），默认类型不同需核对 |
-| PR-177 | WebSocket › 空状态 `No WebSocket messages available` + `Add message` | RequestPane/WsBody | 无消息时引导 | 缺失 | native 至少保留 1 条消息 |
-| PR-178 | WebSocket › 消息手风琴列表（全部消息同屏，展开/折叠，Enter/Space 切换，展开状态持久化） | WsBody、SingleWSMessage | 浏览多条消息 | 部分 | composer 下拉 `n / total` 一次只显示一条 |
-| PR-179 | WebSocket › 点击消息设为“选中”（未选中消息变灰） | SingleWSMessage onSelect | 决定 Send 发送哪条 | 已有 | 下拉选择即 `req.selected` |
-| PR-180 | WebSocket › 消息名称（双击重命名，Enter 确认/Esc 取消，新建时自动聚焦，悬停显示全名） | SingleWSMessage | 编辑名称 | 部分 | 常驻 `Message name` 输入框 |
-| PR-181 | WebSocket › 单条消息 `Send`（悬停按钮） | SingleWSMessage onSendMessage | 发送该条；失败 toast `Failed to send message` | 部分 | 只能发送选中条；错误红字 + `Dismiss` |
+| PR-177 | WebSocket › 空状态 `No WebSocket messages available` + `Add message` | RequestPane/WsBody | 无消息时引导 | 已有 | B13：消息可删到 0 条，显示 `No WebSocket messages available` + `Add message`（ws/messages.rs） |
+| PR-178 | WebSocket › 消息手风琴列表（全部消息同屏，展开/折叠，Enter/Space 切换，展开状态持久化） | WsBody、SingleWSMessage | 浏览多条消息 | 部分 | B13：全部消息同屏手风琴，点 chevron 展开/折叠，消息头获焦时 Enter/Space 切换，默认展开选中消息；部分：展开状态只在本次打开期间保留（JS 按请求存 localStorage） |
+| PR-179 | WebSocket › 点击消息设为“选中”（未选中消息变灰） | SingleWSMessage onSelect | 决定 Send 发送哪条 | 已有 | B13：点击消息头选中；选中的描边高亮，未选中名称变灰 |
+| PR-180 | WebSocket › 消息名称（双击重命名，Enter 确认/Esc 取消，新建时自动聚焦，悬停显示全名） | SingleWSMessage | 编辑名称 | 已有 | B13：双击名称重命名（Enter / 失焦确认，Esc 取消），新建消息自动进入改名并聚焦，悬停显示全名 |
+| PR-181 | WebSocket › 单条消息 `Send`（悬停按钮） | SingleWSMessage onSendMessage | 发送该条；失败 toast `Failed to send message` | 已有 | B13：每条消息头 Send 按钮（常显，JS 为悬停显示）；未连接时先连接；失败 toast `Failed to send message` |
 | PR-182 | WebSocket › 单条消息 `Delete`（多于 1 条时） | SingleWSMessage onDeleteMessage | 删除 | 已有 | `−`（悬停 `Remove message`），≤1 条禁用 |
 | PR-183 | WebSocket › 消息类型下拉（`Raw` 分组：`JSON` / `XML` / `TEXT`） | WsBody/BodyMode | 切换消息格式与编辑器模式 | 已有 | composer 下拉 `text`/`json`/`xml`/`binary`（native 多 binary/Base64） |
 | PR-184 | WebSocket › 消息编辑器（语法模式、变量高亮、搜索、高度自适应） | SingleWSMessage CodeEditor | 编辑消息体 | 已有 | B7b：消息用 codeedit::code：按消息类型 JSON/XML/纯文本着色，变量着色/悬停/补全，查找替换，JSON lint 与折叠；占位 `Message or {{variable}}` / `Base64 bytes, e.g. AAH/`；高度填满消息区（Rust 无手风琴） |
@@ -198,20 +198,20 @@ JS 来源路径均相对 `packages/bruno-app/src/components/`（Docs Explorer �
 | PR-190 | WebSocket › Headers 表格 `Add Headers` | WSRequestPane → RequestHeaders | 增删改启用 | 部分 | ws/mod.rs headers：`+ Header`、勾选、`Header`/`Value or {{variable}}`、`×`；Header/Value 为 codeedit 单行编辑器（B7b：变量着色/悬停/`{{` 补全）；无批量编辑 |
 | PR-191 | WebSocket 响应 › 页签 `Messages` | ResponsePane/WsResponsePane | 收发消息列表 | 部分 | ws/mod.rs 底部可调高 `EVENTS` 面板 |
 | PR-192 | WebSocket 响应 › 页签 `Headers`（握手响应头，`No headers received`） | WsResponsePane/WSResponseHeaders | 显示响应头 | 已有 | B13：EVENTS 面板 `Headers` 页签：握手响应头 Name/Value 表，`No headers received` |
-| PR-193 | WebSocket 响应 › 页签 `Timeline` | WsResponsePane → Timeline | 时间线 | 缺失 | — |
+| PR-193 | WebSocket 响应 › 页签 `Timeline` | WsResponsePane → Timeline | 时间线 | 已有 | B13：WebSocket `Timeline` 页签：Request（URL、Headers）、Metadata（握手响应头）、Message（发送）、Response Message（接收）、Error、Stream Ended（关闭码徽标）；跨连接保留 |
 | PR-194 | WebSocket 响应 › 消息行方向图标（incoming/outgoing/info/error） | WsResponsePane/WSMessagesList | 区分方向 | 已有 | `RECV`/`SENT`/`INFO`/`ERROR` 彩色标签 |
 | PR-195 | WebSocket 响应 › 消息行内容预览 + ISO 时间戳 | WSMessagesList | 单行省略 | 部分 | 相对秒数 `x.xxs` + 标签 `Text · N B` + 180 字预览 |
-| PR-196 | WebSocket 响应 › 展开消息查看（只读编辑器 300px） | WSMessagesList | 行内展开 | 部分 | 点击打开浮窗 `Event preview`（最多 8 KiB）+ `Copy preview` |
-| PR-197 | WebSocket 响应 › 展开视图 `hexdump` / 数据类型（json/text…）切换 | WSMessagesList | 十六进制查看 | 缺失 | 二进制以 Base64 显示 |
-| PR-198 | WebSocket 响应 › 新消息高亮 2.5 s | WSMessagesList isNew | 视觉提示 | 缺失 | — |
+| PR-196 | WebSocket 响应 › 展开消息查看（只读编辑器 300px） | WSMessagesList | 行内展开 | 部分 | B13：消息列表改为手风琴，点击收/发消息行内展开只读编辑器（最高 300 px，可滚动），`json`/`raw` 与 `hexdump` 切换，`Copy`；展开内容按消息缓存，不每帧重算。差异：会话只保留每条消息前 8 KiB，展开内容最多 8 KiB |
+| PR-197 | WebSocket 响应 › 展开视图 `hexdump` / 数据类型（json/text…）切换 | WSMessagesList | 十六进制查看 | 已有 | B13：事件列表改为手风琴：收/发消息可展开，`hexdump`（hexy 格式：8 位偏移、4 位一组、ASCII）与 `json` / `raw` 切换，内容区最高 300px，带 Copy；行尾 ISO 时间戳（悬停相对连接时刻）。与 JS 差异：二进制消息正文以 Base64 显示（JS 按 UTF-8 解码），hexdump 为原始字节；单条最多 8 KiB |
+| PR-198 | WebSocket 响应 › 新消息高亮 2.5 s | WSMessagesList isNew | 视觉提示 | 已有 | B13：新收/发消息底色高亮 2.5 s |
 | PR-199 | WebSocket 响应 › 自动跟随底部（向上滚动或有展开项时暂停） | WSMessagesList followOutput | 自动滚动 | 已有 | ScrollArea stick_to_bottom |
 | PR-200 | WebSocket 响应 › 空状态 `No messages yet.` / 无响应占位 | WSMessagesList、Placeholder | 提示 | 已有 | B13：连接后无事件时 `No messages yet.` |
 | PR-201 | WebSocket 响应 › `Clear response` | ResponsePane/ResponseClear | 清空消息 | 已有 | EVENTS `Clear` |
 | PR-202 | WebSocket 响应 › 关闭码状态（`1000 NORMAL_CLOSURE` 等映射） | WsResponsePane/WSStatusCode | 显示关闭码 | 已有 | B13：对端关闭码显示 `1000 NORMAL_CLOSURE` 等（同 wsStatusCodePhraseMap），1000 绿色其余红色 |
-| PR-203 | WebSocket 响应 › 耗时 / 布局切换 / `Clear Timeline` | WsResponsePane | 右侧工具 | 缺失 | — |
+| PR-203 | WebSocket 响应 › 耗时 / 布局切换 / `Clear Timeline` | WsResponsePane | 右侧工具 | 已有 | B13：事件栏右侧显示最后一个事件距连接的毫秒数、布局切换（下方 / 右侧）、Timeline 页签时 `Clear Timeline`。与 JS 差异：耗时取最后事件时刻 |
 | PR-204 | WebSocket 响应 › 事件上限与裁剪提示 | （JS 无） | — | 已有 | `count / HISTORY_SIZE`、`N older removed`（native 额外） |
 | PR-205 | WebSocket › 多请求标签页并存 | RequestTabPanel | 每个 WS 请求独立标签 | 部分 | native 仅一个 WS 工作区；切换文件时 `Discard WebSocket changes?`（`Keep editing`/`Discard`） |
-| PR-206 | SSE › 流式响应以消息列表呈现 | ResponsePane/index.js（stream → WSMessagesList） | text/event-stream 逐事件显示，可展开 | 部分 | sse.rs Stream::show 编号行列表，不可展开 |
+| PR-206 | SSE › 流式响应以消息列表呈现 | ResponsePane/index.js（stream → WSMessagesList） | text/event-stream 逐事件显示，可展开 | 已有 | B13：SSE 事件行可点击展开 data（JSON 美化 / raw，或 hexdump），按可见区域绘制（show_viewport），展开状态按事件序号保留 |
 | PR-207 | SSE › 状态码后缀 ` - STREAMING` | ResponsePane/StatusCode | 流进行中标识 | 已有 | sse.rs `SSE • Live` / `SSE • Stopped`（GraphQL WS 为 `GraphQL WS • Live`） |
 | PR-208 | SSE › 实时秒表 | ResponsePane/ResponseStopWatch | 流进行中计时 | 已有 | sse.rs 状态行 `… s` |
 | PR-209 | SSE › 响应大小 | ResponsePane/ResponseSize | 已接收字节 | 已有 | sse.rs `… KiB` + `N events` |

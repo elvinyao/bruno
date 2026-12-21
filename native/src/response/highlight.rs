@@ -8,6 +8,8 @@ pub enum Lang {
     Json,
     Xml,
     JavaScript,
+    /// A GraphQL query (codemirror-graphql's mode).
+    GraphQl,
     Plain,
 }
 
@@ -228,12 +230,72 @@ fn javascript(line: &str) -> Vec<Span> {
     out
 }
 
+const GRAPHQL_KEYWORDS: [&str; 6] = [
+    "query",
+    "mutation",
+    "subscription",
+    "fragment",
+    "on",
+    "extend",
+];
+
+/// GraphQL: keywords, `$variables`, `@directives`, names before `:`
+/// (arguments, aliases, input fields), field names, strings, numbers and
+/// `#` comments.
+fn graphql(line: &str) -> Vec<Span> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < line.len() {
+        let rest = &line[i..];
+        let c = rest.chars().next().unwrap();
+        let (end, tok) = match c {
+            '#' => (line.len(), Tok::Comment),
+            '"' => {
+                if let Some(block) = rest.strip_prefix("\"\"\"") {
+                    (
+                        block.find("\"\"\"").map_or(line.len(), |e| i + 3 + e + 3),
+                        Tok::Str,
+                    )
+                } else {
+                    (string_end(line, i, '"'), Tok::Str)
+                }
+            }
+            '-' | '0'..='9' => (word_end(line, i, number_char), Tok::Number),
+            '$' | '@' => {
+                let end = word_end(line, i + 1, |c| c.is_alphanumeric() || c == '_');
+                (end, if c == '$' { Tok::Atom } else { Tok::Attr })
+            }
+            c if c.is_alphabetic() || c == '_' => {
+                let end = word_end(line, i, |c| c.is_alphanumeric() || c == '_');
+                let word = &line[i..end];
+                let tok = if GRAPHQL_KEYWORDS.contains(&word) {
+                    Tok::Tag
+                } else if matches!(word, "true" | "false" | "null") {
+                    Tok::Atom
+                } else if line[end..].trim_start().starts_with(':') {
+                    Tok::Attr
+                } else {
+                    Tok::Key
+                };
+                (end, tok)
+            }
+            '{' | '}' | '[' | ']' | '(' | ')' | ':' | '!' | '=' | '|' | '&' => (i + 1, Tok::Punct),
+            '.' if rest.starts_with("...") => (i + 3, Tok::Punct),
+            _ => (i + c.len_utf8(), Tok::Plain),
+        };
+        out.push((i..end.max(i + c.len_utf8()), tok));
+        i = end.max(i + c.len_utf8());
+    }
+    out
+}
+
 /// The coloured spans of one line, covering it from start to end.
 pub fn spans(line: &str, lang: Lang) -> Vec<Span> {
     let spans = match lang {
         Lang::Json => json(line),
         Lang::Xml => xml(line),
         Lang::JavaScript => javascript(line),
+        Lang::GraphQl => graphql(line),
         Lang::Plain => vec![(0..line.len(), Tok::Plain)],
     };
     // Adjacent spans of one kind draw as one section.

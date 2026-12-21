@@ -68,12 +68,12 @@ fn response_collects_outputs_and_errors() {
 fn loading_methods_posts_bruno_toasts() {
     let ctx = egui::Context::default();
     let mut workspace = Workspace::default();
-    workspace.methods_loaded(&ctx, Ok(methods()), Source::Proto);
+    workspace.methods_loaded(&ctx, Ok(methods()), Source::Proto, None);
     assert!(!workspace.reflection);
-    workspace.methods_loaded(&ctx, Ok(methods()), Source::Reflection);
+    workspace.methods_loaded(&ctx, Ok(methods()), Source::Reflection, None);
     assert!(workspace.reflection);
-    workspace.methods_loaded(&ctx, Err(anyhow::anyhow!("down")), Source::Reflection);
-    workspace.methods_loaded(&ctx, Err(anyhow::anyhow!("bad proto")), Source::Proto);
+    workspace.methods_loaded(&ctx, Err(anyhow::anyhow!("down")), Source::Reflection, None);
+    workspace.methods_loaded(&ctx, Err(anyhow::anyhow!("bad proto")), Source::Proto, None);
     let texts: Vec<String> = toast::posted(&ctx).into_iter().map(|(_, t)| t).collect();
     assert_eq!(
         texts,
@@ -236,13 +236,13 @@ fn loaded_methods_clear_a_missing_saved_method() {
     let mut workspace = Workspace::default();
     workspace.doc.request.method = "/demo.Gone/Call".into();
     workspace.doc.request.kind = "unary".into();
-    workspace.methods_loaded(&ctx, Ok(vec![]), Source::Reflection);
+    workspace.methods_loaded(&ctx, Ok(vec![]), Source::Reflection, None);
     assert_eq!(workspace.doc.request.method, "/demo.Gone/Call");
-    workspace.methods_loaded(&ctx, Ok(methods()), Source::Reflection);
+    workspace.methods_loaded(&ctx, Ok(methods()), Source::Reflection, None);
     assert!(workspace.doc.request.method.is_empty());
     assert!(workspace.doc.request.kind.is_empty());
     workspace.doc.request.method = "/demo.Echo/Say".into();
-    workspace.methods_loaded(&ctx, Ok(methods()), Source::Proto);
+    workspace.methods_loaded(&ctx, Ok(methods()), Source::Proto, None);
     assert_eq!(workspace.doc.request.method, "/demo.Echo/Say");
 }
 

@@ -400,7 +400,7 @@ impl Workspace {
             self.doc.request.proto.clear();
             self.methods.clear();
             if !self.doc.request.url.trim().is_empty() {
-                self.reflect(rt, collection.clone());
+                self.reflect(rt, collection.clone(), false);
             }
         } else {
             self.methods.clear();
@@ -484,7 +484,7 @@ impl Workspace {
                         self.doc.request.proto.clone_from(path);
                         self.reflection = false;
                         self.methods.clear();
-                        self.load(rt, collection.clone());
+                        self.load(rt, collection.clone(), false);
                         close = true;
                     }
                 }
@@ -547,7 +547,7 @@ impl Workspace {
         self.reflection = false;
         self.methods.clear();
         self.picker.lists = None;
-        self.load(rt, collection.clone());
+        self.load(rt, collection.clone(), false);
         true
     }
 

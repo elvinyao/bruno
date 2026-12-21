@@ -487,10 +487,6 @@ pub fn create_request(
     if let Some(error) = filename_error(filename, false, dir == root) {
         bail!(error);
     }
-    let base = filename.trim();
-    let extension = Format::of(root).extension();
-    guard(root, &dir.join(suffixed(base, extension, 0)))?;
-    let (items, _) = sibling_counts(root, dir);
     let mut request = Request {
         name: name.trim().to_owned(),
         method: method.to_owned(),
@@ -502,6 +498,27 @@ pub fn create_request(
         request.body_type = "graphql".into();
         request.method = "POST".into();
     }
+    create_request_from(root, dir, filename, request)
+}
+
+/// Create a request file holding `request` (New Request › From cURL);
+/// its name is the request's.
+pub fn create_request_from(
+    root: &Path,
+    dir: &Path,
+    filename: &str,
+    request: Request,
+) -> Result<PathBuf> {
+    if let Some(error) = display_name_error(&request.name) {
+        bail!(error);
+    }
+    if let Some(error) = filename_error(filename, false, dir == root) {
+        bail!(error);
+    }
+    let base = filename.trim();
+    let extension = Format::of(root).extension();
+    guard(root, &dir.join(suffixed(base, extension, 0)))?;
+    let (items, _) = sibling_counts(root, dir);
     for candidate in candidates(base, extension) {
         let path = dir.join(candidate);
         if fs::symlink_metadata(&path).is_ok() {

@@ -21,7 +21,7 @@ pub enum Mode {
     JavaScript,
     /// A request URL: `:pathParams` are marked too.
     Url,
-    /// A GraphQL query: not coloured, but folded and commented with `#`.
+    /// A GraphQL query: coloured, folded and commented with `#`.
     GraphQl,
 }
 
@@ -87,7 +87,8 @@ fn lang(mode: Mode) -> Option<Lang> {
         Mode::Json => Some(Lang::Json),
         Mode::Xml => Some(Lang::Xml),
         Mode::JavaScript => Some(Lang::JavaScript),
-        Mode::Plain | Mode::Url | Mode::GraphQl => None,
+        Mode::GraphQl => Some(Lang::GraphQl),
+        Mode::Plain | Mode::Url => None,
     }
 }
 

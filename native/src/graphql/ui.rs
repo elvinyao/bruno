@@ -21,6 +21,8 @@ enum Page {
 enum Source {
     Introspection,
     File,
+    /// Restored from the schema cache for this URL.
+    Cache,
 }
 
 /// Schema files over this size are refused rather than parsed.
@@ -41,6 +43,17 @@ pub struct Panel {
     toasts: Vec<(Toast, String)>,
     /// A schema file being read and parsed off the UI thread.
     file_load: Option<std::sync::mpsc::Receiver<anyhow::Result<Schema>>>,
+    /// The last load's error, for the Query Builder's failed state.
+    error: Option<String>,
+    /// A cached schema being read for this URL.
+    cache_load: Option<std::sync::mpsc::Receiver<Option<Schema>>>,
+    /// Counts the schemas this panel has held.
+    generation: u64,
+    builder: super::builder_ui::Builder,
+    /// The URL the running introspection was started for.
+    fetching: Option<String>,
+    /// The query editor had the keyboard focus last frame.
+    query_focused: bool,
 }
 
 fn operation_picker(ui: &mut Ui, body: &mut Graphql) -> bool {
@@ -85,22 +98,51 @@ impl Panel {
         let fetch = std::mem::take(&mut self.fetch);
         if fetch {
             self.loading = true;
+            self.fetching = Some(self.endpoint.clone());
         }
         fetch
     }
 
     /// Bruno's `useGraphqlSchema` loadSchema outcome for introspection,
-    /// with its toasts.
+    /// with its toasts. A reply for a URL the request no longer has is
+    /// dropped; a kept schema is cached under the URL it was fetched for.
     pub fn loaded(&mut self, result: anyhow::Result<Schema>) {
         self.loading = false;
-        self.apply(result, Source::Introspection);
+        let endpoint = self
+            .fetching
+            .take()
+            .unwrap_or_else(|| self.endpoint.clone());
+        if endpoint != self.endpoint {
+            return;
+        }
+        self.apply(result, Source::Introspection, &endpoint);
+    }
+
+    /// The running introspection will not report (its request changed).
+    pub fn dropped(&mut self) {
+        self.loading = false;
+        self.fetching = None;
     }
 
     /// A load's outcome: the schema and where it came from are kept only
     /// when it succeeded, so a failed load leaves the last schema's source.
-    fn apply(&mut self, result: anyhow::Result<Schema>, source: Source) {
+    fn apply(&mut self, result: anyhow::Result<Schema>, source: Source, endpoint: &str) {
         match result {
+            Ok(schema) if source == Source::Cache => {
+                self.schema = Some(schema);
+                self.source = Some(source);
+                self.failed = false;
+                self.error = None;
+                self.generation += 1;
+                self.explorer.reset();
+            }
             Ok(schema) => {
+                if let (Some(raw), Some(dir)) = (schema.raw.clone(), super::cache::dir()) {
+                    let endpoint = endpoint.to_owned();
+                    std::thread::spawn(move || {
+                        let _ = super::cache::save(&dir, &endpoint, &raw);
+                    });
+                }
                 if schema.warnings.is_empty() {
                     self.toasts
                         .push((Toast::Success, "GraphQL Schema loaded successfully".into()));
@@ -113,6 +155,8 @@ impl Panel {
                 self.schema = Some(schema);
                 self.source = Some(source);
                 self.failed = false;
+                self.error = None;
+                self.generation += 1;
                 self.explorer.reset();
             }
             Err(error) => {
@@ -120,6 +164,7 @@ impl Panel {
                     Toast::Error,
                     format!("Error occurred while loading GraphQL Schema: {error:#}"),
                 ));
+                self.error = Some(format!("{error:#}"));
                 self.failed = self.schema.is_none();
             }
         }
@@ -171,8 +216,55 @@ impl Panel {
             }
         };
         self.file_load = None;
-        self.apply(result, Source::File);
+        let endpoint = self.endpoint.clone();
+        self.apply(result, Source::File, &endpoint);
         false
+    }
+
+    /// Read the cached schema of the current URL off the UI thread.
+    fn load_cached(&mut self, ctx: &Context) {
+        self.cache_load = None;
+        let Some(dir) = super::cache::dir() else {
+            return;
+        };
+        let endpoint = self.endpoint.clone();
+        if endpoint.trim().is_empty() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let schema =
+                super::cache::load(&dir, &endpoint).and_then(|text| {
+                    match Schema::from_file(&text) {
+                        Ok(schema) => Some(schema),
+                        Err(_) => {
+                            super::cache::forget(&dir, &endpoint);
+                            None
+                        }
+                    }
+                });
+            let _ = tx.send(schema);
+            ctx.request_repaint();
+        });
+        self.cache_load = Some(rx);
+    }
+
+    /// Take a finished cache read: a schema only when none was loaded
+    /// meanwhile.
+    fn poll_cache(&mut self) {
+        let Some(rx) = &self.cache_load else { return };
+        match rx.try_recv() {
+            Ok(found) => {
+                self.cache_load = None;
+                if let Some(schema) = found.filter(|_| self.schema.is_none()) {
+                    let endpoint = self.endpoint.clone();
+                    self.apply(Ok(schema), Source::Cache, &endpoint);
+                }
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.cache_load = None,
+        }
     }
 
     /// Bruno's Prettify: the query, and the variables when they are JSON.
@@ -204,12 +296,18 @@ impl Panel {
     pub fn toolbar(&mut self, ui: &mut Ui, req: &mut Request, running: bool) -> bool {
         if self.endpoint != req.url {
             self.endpoint.clone_from(&req.url);
-            if self.source == Some(Source::Introspection) {
+            if matches!(self.source, Some(Source::Introspection | Source::Cache)) {
                 self.schema = None;
                 self.source = None;
                 self.failed = false;
+                self.error = None;
+                self.generation += 1;
+            }
+            if self.schema.is_none() {
+                self.load_cached(ui.ctx());
             }
         }
+        self.poll_cache();
         if !running {
             self.loading = false;
         }
@@ -220,6 +318,18 @@ impl Panel {
         let mut edited = false;
         for (page, label) in [(Page::Query, "Query"), (Page::Variables, "Variables")] {
             ui.selectable_value(&mut self.page, page, label);
+        }
+        if self.page == Page::Query
+            && ui
+                .selectable_label(self.builder.open, "Query Builder")
+                .on_hover_text(if self.builder.open {
+                    "Hide Query Builder"
+                } else {
+                    "Show Query Builder"
+                })
+                .clicked()
+        {
+            self.builder.open = !self.builder.open;
         }
         if ui
             .selectable_label(self.docs, "Docs")
@@ -232,7 +342,9 @@ impl Panel {
         let label = if busy { "Schema…" } else { "Schema" };
         let menu = ui.add_enabled(!running && !reading, Button::new(label));
         Popup::menu(&menu).width(200.).show(|ui| {
-            let load = if self.schema.is_some() && self.source == Some(Source::Introspection) {
+            let load = if self.schema.is_some()
+                && matches!(self.source, Some(Source::Introspection | Source::Cache))
+            {
                 "Refresh from Introspection"
             } else {
                 "Load from Introspection"
@@ -253,7 +365,16 @@ impl Panel {
         if busy {
             ui.spinner();
         }
-        let prettify = ui.input_mut(|i| crate::prefs::keymap::consume(i, "prettify"));
+        // The query editor's own Shift-Ctrl-P and Shift-Ctrl-F, only while
+        // it has the focus.
+        let editor_keys = self.page == Page::Query
+            && self.query_focused
+            && ui.input_mut(|i| {
+                i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::P)
+                    || i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::F)
+            });
+        let prettify =
+            editor_keys || ui.input_mut(|i| crate::prefs::keymap::consume(i, "prettify"));
         if ui.button("Prettify").clicked() || prettify {
             edited |= self.prettify(&mut req.graphql);
         }
@@ -286,34 +407,77 @@ impl Panel {
                     }
                 });
         }
-        CentralPanel::default()
-            .frame(Frame::new())
-            .show_inside(ui, |ui| {
-                ui.push_id(("graphql", self.page), |ui| {
-                    ScrollArea::both()
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            if self.page == Page::Variables {
-                                code(
-                                    ui,
-                                    &mut req.graphql.variables,
-                                    r#"{"id": "{{id}}"}"#,
-                                    crate::codeedit::Mode::Json,
-                                )
-                            } else {
-                                code(
-                                    ui,
-                                    &mut req.graphql.query,
-                                    "query Example {\n  __typename\n}",
-                                    crate::codeedit::Mode::GraphQl,
-                                )
-                            }
-                        })
-                        .inner
+        let mut edited = false;
+        if self.builder.open && self.page == Page::Query {
+            let max = (ui.available_width() * 0.5)
+                .clamp(super::builder_ui::MIN_WIDTH, super::builder_ui::MAX_WIDTH);
+            let panel = SidePanel::left(self.builder.panel_id())
+                .resizable(true)
+                .default_width(self.builder.width.clamp(super::builder_ui::MIN_WIDTH, max))
+                .width_range(super::builder_ui::MIN_WIDTH..=max)
+                .frame(Frame::new().inner_margin(Margin::symmetric(4, 4)))
+                .show_inside(ui, |ui| {
+                    let loading = self.loading || self.file_load.is_some();
+                    let schema = self.schema.as_ref().map(|s| (s, self.generation));
+                    let error = if self.failed {
+                        self.error.as_deref()
+                    } else {
+                        None
+                    };
+                    self.builder
+                        .show(ui, schema, loading, error, &mut req.graphql)
+                });
+            self.builder.width = panel.response.rect.width();
+            let (changed, request) = panel.inner;
+            edited |= changed;
+            match request {
+                Some(super::builder_ui::Request::Introspection) => self.fetch = true,
+                Some(super::builder_ui::Request::File) => self.load_file(ui.ctx()),
+                None => {}
+            }
+        }
+        edited
+            | CentralPanel::default()
+                .frame(Frame::new())
+                .show_inside(ui, |ui| {
+                    ui.push_id(("graphql", self.page), |ui| {
+                        ScrollArea::both()
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                if self.page == Page::Variables {
+                                    code(
+                                        ui,
+                                        &mut req.graphql.variables,
+                                        r#"{"id": "{{id}}"}"#,
+                                        crate::codeedit::Mode::Json,
+                                    )
+                                } else {
+                                    let service = super::service::GraphqlService {
+                                        schema: self.schema.as_ref(),
+                                        generation: self.generation,
+                                    };
+                                    let editor = ui.id().with("code");
+                                    let (changed, jump) = crate::codeedit::code_service(
+                                        ui,
+                                        &mut req.graphql.query,
+                                        "query Example {\n  __typename\n}",
+                                        crate::codeedit::Mode::GraphQl,
+                                        &service,
+                                    );
+                                    self.query_focused = ui.memory(|m| m.has_focus(editor));
+                                    if let Some(jump) = jump {
+                                        // Bruno's onClickReference: open the docs there.
+                                        self.docs = true;
+                                        self.explorer.open(super::service::nav_of(&jump));
+                                    }
+                                    changed
+                                }
+                            })
+                            .inner
+                    })
+                    .inner
                 })
                 .inner
-            })
-            .inner
     }
 }
 
@@ -346,5 +510,21 @@ impl Panel {
     pub fn open_docs(&mut self) -> &mut Explorer {
         self.docs = true;
         &mut self.explorer
+    }
+
+    pub fn request_fetch_for_test(&mut self) {
+        self.fetch = true;
+    }
+
+    pub fn has_schema_for_test(&self) -> bool {
+        self.schema.is_some()
+    }
+
+    pub fn loading_for_test(&self) -> bool {
+        self.loading
+    }
+
+    pub fn set_query_focused_for_test(&mut self, focused: bool) {
+        self.query_focused = focused;
     }
 }

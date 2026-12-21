@@ -153,6 +153,26 @@ fn kind_hint(directory: bool) -> &'static str {
     }
 }
 
+#[derive(Default)]
+pub(super) struct CurlForm {
+    command: String,
+    graphql: bool,
+    invalid: bool,
+    detect: crate::curl::Detect,
+}
+
+impl CurlForm {
+    fn new(command: String) -> Self {
+        let graphql = crate::curl::detect_graphql(&command).unwrap_or(false);
+        Self {
+            command,
+            graphql,
+            invalid: false,
+            detect: crate::curl::Detect::default(),
+        }
+    }
+}
+
 pub(super) enum Dialog {
     NewRequest {
         dir: PathBuf,
@@ -160,6 +180,9 @@ pub(super) enum Dialog {
         kind: RequestKind,
         method: String,
         url: String,
+        /// The From cURL type, its command, its HTTP / GraphQL choice and
+        /// whether Create found the command invalid.
+        curl: Option<CurlForm>,
     },
     NewFolder {
         parent: PathBuf,
@@ -314,6 +337,7 @@ impl App {
             kind,
             method: "GET".into(),
             url,
+            curl: None,
         });
     }
 
@@ -664,12 +688,26 @@ impl App {
                     kind,
                     method,
                     url,
+                    curl,
                 } => {
                     title(ui, "New Request");
                     ui.label(RichText::new("Type").strong());
                     ui.horizontal(|ui| {
-                        ui.radio_value(kind, RequestKind::Http, "HTTP");
-                        ui.radio_value(kind, RequestKind::Graphql, "GraphQL");
+                        let from_curl = curl.is_some();
+                        if ui.radio(!from_curl && *kind == RequestKind::Http, "HTTP").clicked() {
+                            *kind = RequestKind::Http;
+                            *curl = None;
+                        }
+                        if ui
+                            .radio(!from_curl && *kind == RequestKind::Graphql, "GraphQL")
+                            .clicked()
+                        {
+                            *kind = RequestKind::Graphql;
+                            *curl = None;
+                        }
+                        if ui.radio(from_curl, "From cURL").clicked() && !from_curl {
+                            *curl = Some(CurlForm::default());
+                        }
                     });
                     ui.add_space(6.);
                     let top = *dir == root;
@@ -682,53 +720,131 @@ impl App {
                         Some(extension),
                     );
                     ui.add_space(6.);
-                    ui.label(RichText::new("URL").strong());
-                    ui.horizontal(|ui| {
-                        if *kind == RequestKind::Http {
-                            let picker = ui.add(
-                                Button::new(
-                                    RichText::new(method.as_str()).color(method_color(method)),
-                                )
-                                .min_size(vec2(72., 0.)),
-                            );
-                            Popup::menu(&picker).show(|ui| {
-                                for m in crate::editor::METHODS {
-                                    ui.selectable_value(
-                                        method,
-                                        m.to_string(),
-                                        RichText::new(m).color(method_color(m)),
-                                    );
-                                }
+                    if let Some(form_curl) = curl.as_mut() {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("cURL Command").strong());
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ComboBox::from_id_salt("new-request-curl-type")
+                                    .width(96.)
+                                    .selected_text(if form_curl.graphql { "GraphQL" } else { "HTTP" })
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(&mut form_curl.graphql, false, "HTTP");
+                                        ui.selectable_value(&mut form_curl.graphql, true, "GraphQL");
+                                    });
                             });
-                        }
-                        let input = ui.add(
-                            TextEdit::singleline(url)
-                                .hint_text("Request URL")
+                        });
+                        let text = ui.add(
+                            TextEdit::multiline(&mut form_curl.command)
+                                .code_editor()
+                                .hint_text("Enter cURL request here..")
+                                .desired_rows(6)
                                 .desired_width(f32::INFINITY),
                         );
-                        enter |= input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                    });
+                        if text.changed() {
+                            form_curl.invalid = false;
+                            form_curl.detect.changed(ui.ctx());
+                        }
+                        // Detected once typing rests, so a long command
+                        // never parses on each key.
+                        if form_curl.detect.due(ui.ctx()) {
+                            if let Some(graphql) = crate::curl::detect_graphql(&form_curl.command) {
+                                form_curl.graphql = graphql;
+                            }
+                        }
+                        if form_curl.invalid {
+                            ui.colored_label(red(), crate::curl::invalid_message(&form_curl.command));
+                        }
+                    } else {
+                        ui.label(RichText::new("URL").strong());
+                        ui.horizontal(|ui| {
+                            if *kind == RequestKind::Http {
+                                let picker = ui.add(
+                                    Button::new(
+                                        RichText::new(method.as_str()).color(method_color(method)),
+                                    )
+                                    .min_size(vec2(72., 0.)),
+                                );
+                                Popup::menu(&picker).show(|ui| {
+                                    for m in crate::editor::METHODS {
+                                        ui.selectable_value(
+                                            method,
+                                            m.to_string(),
+                                            RichText::new(m).color(method_color(m)),
+                                        );
+                                    }
+                                });
+                            }
+                            let url_id = ui.id().with("new-request-url");
+                            // Bruno's handlePaste: a cURL command switches to
+                            // From cURL with the command in its box.
+                            if ui.memory(|m| m.has_focus(url_id)) {
+                                let pasted = ui.input_mut(|i| {
+                                    let at = i.events.iter().position(|e| {
+                                        matches!(e, egui::Event::Paste(t) if crate::curl::is_curl(t))
+                                    })?;
+                                    match i.events.remove(at) {
+                                        egui::Event::Paste(text) => Some(text),
+                                        _ => None,
+                                    }
+                                });
+                                if let Some(text) = pasted {
+                                    *curl = Some(CurlForm::new(text));
+                                }
+                            }
+                            let input = ui.add(
+                                TextEdit::singleline(url)
+                                    .id(url_id)
+                                    .hint_text("Request URL")
+                                    .desired_width(f32::INFINITY),
+                            );
+                            enter |= input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                        });
+                    }
                     let (cancel, create) = footer(ui, Some(form), "Create");
                     if cancel {
                         keep = false;
-                    } else if (create || enter) && form.submit(false, top) {
-                        match fsops::create_request(
-                            &root,
-                            dir,
-                            &form.name,
-                            &form.filename,
-                            *kind,
-                            method,
-                            url.trim(),
-                        ) {
-                            Ok(path) => {
+                    } else if (create || (enter && curl.is_none())) && form.submit(false, top) {
+                        let created = match curl.as_mut() {
+                            Some(form_curl) => {
+                                match crate::curl::request_from_curl(&form_curl.command, form_curl.graphql) {
+                                    Some(mut request) => {
+                                        request.name = form.name.trim().to_owned();
+                                        if request.auth_type == "none" {
+                                            request.auth_type = "inherit".into();
+                                        }
+                                        Some(fsops::create_request_from(
+                                            &root,
+                                            dir,
+                                            &form.filename,
+                                            request,
+                                        ))
+                                    }
+                                    None => {
+                                        form_curl.invalid = true;
+                                        None
+                                    }
+                                }
+                            }
+                            None => Some(fsops::create_request(
+                                &root,
+                                dir,
+                                &form.name,
+                                &form.filename,
+                                *kind,
+                                method,
+                                url.trim(),
+                            )),
+                        };
+                        match created {
+                            Some(Ok(path)) => {
                                 self.toasts.success("New request created!");
                                 self.sidebar.reveal(&path);
                                 self.rescan(ctx);
                                 self.open(ctx, &path);
                                 keep = false;
                             }
-                            Err(error) => self.toasts.error(format!("{error:#}")),
+                            Some(Err(error)) => self.toasts.error(format!("{error:#}")),
+                            None => {}
                         }
                     }
                 }

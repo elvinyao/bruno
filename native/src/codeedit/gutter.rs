@@ -72,6 +72,28 @@ impl Gutter {
         }
     }
 
+    /// A language service's lint error of `text`, found again only when
+    /// the text or the service changed.
+    pub fn lint_service(
+        &mut self,
+        text: &str,
+        mode: Mode,
+        service: &dyn super::service::Service,
+    ) -> Option<lint::Error> {
+        if text.len() > SYNTAX_LIMIT {
+            return None;
+        }
+        let key = key(text, mode) ^ service.stamp().rotate_left(17);
+        match &self.lint {
+            Some((at, error)) if *at == key => error.clone(),
+            _ => {
+                let error = service.lint(text);
+                self.lint = Some((key, error.clone()));
+                error
+            }
+        }
+    }
+
     /// The marker of a folded block, counted once per text.
     fn marker(&mut self, key: u64, text: &str, block: &Block, mode: Mode) -> String {
         if self.markers.0 != key {

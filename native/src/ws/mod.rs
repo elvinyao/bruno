@@ -1,6 +1,8 @@
 mod document;
+mod messages;
 use crate::app::FileAction;
 pub(crate) use document::Document;
+pub(crate) use messages::Views;
 #[cfg(test)]
 mod tests;
 mod transport;
@@ -9,9 +11,11 @@ use crate::{theme::*, workspace::Selection};
 use bruno_files::Field;
 use document::{Payload, Request};
 use eframe::egui::*;
-use std::{path::Path, sync::Arc};
+use std::{path::Path, sync::Arc, time::Instant};
 use tokio::runtime::Runtime;
-use transport::{Direction, Event as SocketEvent, History, Session, State, HISTORY_SIZE};
+#[cfg(test)]
+use transport::Direction;
+use transport::{Event as SocketEvent, History, Session, State, HISTORY_SIZE};
 
 enum Action {
     New,
@@ -33,6 +37,7 @@ enum ResponseTab {
     #[default]
     Messages,
     Headers,
+    Timeline,
 }
 
 #[derive(Default)]
@@ -46,6 +51,106 @@ pub struct Workspace {
     detail: Option<Arc<SocketEvent>>,
     revision: u64,
     response_tab: ResponseTab,
+    list: messages::ListState,
+    composer: messages::ComposerState,
+    /// A message Send asked for before the connection was up: sent once
+    /// it is (Bruno's `ensureWsConnection`).
+    queued: Option<Payload>,
+    /// Watches the interpolated URL while connected: a change disconnects.
+    url_watch: UrlWatch,
+    /// Every connection's events; Clear Timeline empties it.
+    timeline: crate::response::events::Timeline,
+    /// The next history event the timeline has not taken, the handshake
+    /// headers and the close it recorded.
+    timeline_seen: (u64, bool, bool),
+    /// The events beside the request instead of below it.
+    side_by_side: bool,
+}
+
+/// Bruno's `useDebounce(interpolatedURL, 400)` and its disconnect: the
+/// interpolated URL, worked out off the UI thread, compared with the one
+/// the connection was made for.
+#[derive(Default)]
+struct UrlWatch {
+    /// A connection is up (or coming up) that a change ends.
+    connected: bool,
+    /// The interpolated URL at connect (the first one seen).
+    baseline: Option<String>,
+    /// The latest interpolated URL and since when it has held.
+    latest: Option<(String, Instant)>,
+    /// The raw URL last interpolated, and when.
+    checked: Option<(String, Instant)>,
+    job: Option<std::sync::mpsc::Receiver<Option<String>>>,
+}
+
+/// How long the interpolated URL must hold before it counts.
+const URL_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(400);
+/// How often variable values are looked at again while connected.
+const URL_RECHECK: std::time::Duration = std::time::Duration::from_millis(250);
+
+impl UrlWatch {
+    /// True when the connection should end: the interpolated URL changed
+    /// from the connected one, held for 400 ms and is not empty.
+    fn check(
+        &mut self,
+        ctx: &Context,
+        request: &Request,
+        root: Option<&Path>,
+        path: Option<&Path>,
+        selection: &Selection,
+    ) -> bool {
+        let now = Instant::now();
+        if let Some(job) = &self.job {
+            match job.try_recv() {
+                Ok(found) => {
+                    self.job = None;
+                    if let Some(url) = found {
+                        if self.baseline.is_none() {
+                            self.baseline = Some(url.clone());
+                        }
+                        if self.latest.as_ref().is_none_or(|(u, _)| *u != url) {
+                            self.latest = Some((url, now));
+                        }
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.job = None,
+            }
+        }
+        let due = self
+            .checked
+            .as_ref()
+            .is_none_or(|(raw, at)| *raw != request.url || now.duration_since(*at) >= URL_RECHECK);
+        if self.job.is_none() && due {
+            self.checked = Some((request.url.clone(), now));
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (request, root, path, selection, ctx) = (
+                request.clone(),
+                root.map(Path::to_owned),
+                path.map(Path::to_owned),
+                selection.clone(),
+                ctx.clone(),
+            );
+            std::thread::spawn(move || {
+                let url = transport::interpolated_url(
+                    &request,
+                    root.as_deref(),
+                    path.as_deref(),
+                    &selection,
+                );
+                let _ = tx.send(url);
+                ctx.request_repaint();
+            });
+            self.job = Some(rx);
+        }
+        ctx.request_repaint_after(URL_RECHECK);
+        match (&self.baseline, &self.latest) {
+            (Some(baseline), Some((url, since))) => {
+                !url.is_empty() && url != baseline && now.duration_since(*since) >= URL_DEBOUNCE
+            }
+            _ => false,
+        }
+    }
 }
 
 impl Workspace {
@@ -63,6 +168,89 @@ impl Workspace {
         self.session = None;
         self.detail = None;
         self.error = None;
+        self.queued = None;
+        self.url_watch = UrlWatch::default();
+        self.list = Default::default();
+    }
+
+    fn connect(&mut self, ui: &Ui, rt: &Runtime, root: Option<&Path>, selection: &Selection) {
+        use crate::response::events::{Block, Event, Kind};
+        self.reset_session();
+        self.url_watch.connected = true;
+        self.timeline_seen = (0, false, false);
+        self.timeline.push(Event::new(
+            Kind::Request,
+            vec![
+                Block::Line(self.doc.request.url.clone()),
+                Block::Pairs(
+                    "Headers".into(),
+                    self.doc
+                        .request
+                        .headers
+                        .iter()
+                        .filter(|h| h.enabled && !h.name.is_empty())
+                        .map(|h| (h.name.clone(), h.value.clone()))
+                        .collect(),
+                    String::new(),
+                ),
+            ],
+        ));
+        self.session = Some(Session::start(
+            rt,
+            ui.ctx(),
+            &self.doc.request,
+            root.filter(|dir| {
+                self.doc
+                    .path
+                    .as_ref()
+                    .is_none_or(|path| path.starts_with(dir))
+            }),
+            self.doc.path.as_deref(),
+            selection,
+        ));
+    }
+
+    /// Bruno's Send: connect first when not connected, then send the
+    /// message; an empty URL is refused.
+    fn send(
+        &mut self,
+        ui: &Ui,
+        rt: &Runtime,
+        root: Option<&Path>,
+        selection: &Selection,
+        index: usize,
+        state: State,
+    ) {
+        let Some(message) = self.doc.request.messages.get(index).cloned() else {
+            return;
+        };
+        if self.doc.request.url.trim().is_empty() {
+            crate::toast::post(
+                ui.ctx(),
+                crate::toast::Kind::Error,
+                "Please enter a valid WebSocket URL",
+            );
+            return;
+        }
+        match state {
+            State::Connected => {
+                if let Some(session) = &self.session {
+                    if let Err(e) = session.send(&message) {
+                        crate::toast::post(
+                            ui.ctx(),
+                            crate::toast::Kind::Error,
+                            "Failed to send message",
+                        );
+                        self.error = Some(e.to_string());
+                    }
+                }
+            }
+            State::Connecting => self.queued = Some(message),
+            State::Closed | State::Closing => {
+                self.connect(ui, rt, root, selection);
+                self.queued = Some(message);
+            }
+        }
     }
 
     fn request_action(&mut self, action: Action) {
@@ -80,6 +268,8 @@ impl Workspace {
         };
         self.reset_session();
         self.doc = doc;
+        self.composer = Default::default();
+        self.timeline_seen = (0, false, false);
         self.tab = Tab::Message;
         self.revision += 1;
     }
@@ -167,8 +357,50 @@ impl Workspace {
             }
         });
 
-        let history = self.session.as_ref().map(Session::snapshot);
-        let state = history.as_ref().map_or(State::Closed, |h| h.state);
+        let mut history = self.session.as_ref().map(Session::snapshot);
+        let mut state = history.as_ref().map_or(State::Closed, |h| h.state);
+        // A queued message goes once the connection is up; a failed
+        // connection drops it.
+        match state {
+            State::Connected => {
+                if let (Some(message), Some(session)) = (self.queued.take(), &self.session) {
+                    if let Err(e) = session.send(&message) {
+                        self.error = Some(e.to_string());
+                    }
+                    history = self.session.as_ref().map(Session::snapshot);
+                    state = history.as_ref().map_or(State::Closed, |h| h.state);
+                }
+            }
+            State::Closed => self.queued = None,
+            _ => {}
+        }
+        // Bruno disconnects when the interpolated URL changes under a
+        // connection (typing or a variable's value), once it has held for
+        // 400 ms, and never for an empty URL.
+        if state == State::Closed {
+            self.url_watch.connected = false;
+        } else if self.url_watch.connected {
+            let root = root.filter(|dir| {
+                self.doc
+                    .path
+                    .as_ref()
+                    .is_none_or(|path| path.starts_with(dir))
+            });
+            let changed = self.url_watch.check(
+                ui.ctx(),
+                &self.doc.request,
+                root,
+                self.doc.path.as_deref(),
+                selection,
+            );
+            if changed {
+                if let Some(session) = &self.session {
+                    session.disconnect();
+                }
+                self.url_watch.connected = false;
+                self.queued = None;
+            }
+        }
         let idle = state == State::Closed;
         let connected = state == State::Connected;
         ui.horizontal(|ui| {
@@ -181,24 +413,11 @@ impl Workspace {
             ui.label(RichText::new("WS").strong().color(accent()));
             ui.colored_label(color, label);
             let width = (ui.available_width() - 121.).max(80.);
-            let url = url_field(ui, &mut self.doc.request.url, width, idle);
+            let url = url_field(ui, &mut self.doc.request.url, width, true);
             let enter = url.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             if idle {
                 if primary(ui, button).clicked() || execute || enter {
-                    self.reset_session();
-                    self.session = Some(Session::start(
-                        rt,
-                        ui.ctx(),
-                        &self.doc.request,
-                        root.filter(|dir| {
-                            self.doc
-                                .path
-                                .as_ref()
-                                .is_none_or(|path| path.starts_with(dir))
-                        }),
-                        self.doc.path.as_deref(),
-                        selection,
-                    ));
+                    self.connect(ui, rt, root, selection);
                 }
             } else if ui
                 .add_enabled(state != State::Closing, Button::new(button))
@@ -219,12 +438,23 @@ impl Workspace {
         }
 
         let height = ui.available_height();
-        TopBottomPanel::bottom("ws-events")
-            .resizable(true)
-            .default_height(height * 0.46)
-            .height_range(110.0..=(height - 158.).max(110.))
-            .frame(Frame::new().fill(bg()).inner_margin(6))
-            .show_inside(ui, |ui| self.events(ui, history.as_ref()));
+        if self.side_by_side {
+            let width = ui.available_width();
+            SidePanel::right("ws-events-side")
+                .resizable(true)
+                .default_width(width * 0.46)
+                .width_range(240.0..=(width - 240.).max(240.))
+                .frame(Frame::new().fill(bg()).inner_margin(6))
+                .show_inside(ui, |ui| self.events(ui, history.as_ref()));
+        } else {
+            TopBottomPanel::bottom("ws-events")
+                .resizable(true)
+                .default_height(height * 0.46)
+                .height_range(110.0..=(height - 158.).max(110.))
+                .frame(Frame::new().fill(bg()).inner_margin(6))
+                .show_inside(ui, |ui| self.events(ui, history.as_ref()));
+        }
+        let mut send_index = None;
         CentralPanel::default()
             .frame(Frame::new())
             .show_inside(ui, |ui| {
@@ -266,20 +496,24 @@ impl Workspace {
                                     "Nothing to prettify",
                                 );
                             }
-                            let send = ui.add_enabled_ui(connected, |ui| primary(ui, "Send")).inner;
-                            if connected && (send.clicked() || execute) {
-                                if let Some(session) = &self.session {
-                                    self.error = session
-                                        .send(&req.messages[req.selected])
-                                        .err()
-                                        .map(|e| e.to_string());
-                                }
+                            let enabled = !req.messages.is_empty();
+                            let send = ui.add_enabled_ui(enabled, |ui| primary(ui, "Send")).inner;
+                            if enabled && (send.clicked() || (execute && connected)) {
+                                send_index = Some(req.selected);
                             }
                         });
                     }
                 });
                 if self.tab == Tab::Message {
-                    composer(ui, req);
+                    ScrollArea::vertical()
+                        .id_salt("ws-messages")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            let out = messages::composer(ui, req, &mut self.composer);
+                            if out.send.is_some() {
+                                send_index = out.send;
+                            }
+                        });
                 } else {
                     if !idle {
                         ui.colored_label(muted(), "Disconnect to edit the handshake.");
@@ -304,6 +538,9 @@ impl Workspace {
                     });
                 }
             });
+        if let Some(index) = send_index {
+            self.send(ui, rt, root, selection, index, state);
+        }
         if let Some(event) = &self.detail {
             let mut open = true;
             Window::new("Event preview")
@@ -326,12 +563,67 @@ impl Workspace {
         }
     }
 
+    /// Take the history's new events into the timeline.
+    fn follow_timeline(&mut self, history: Option<&History>) {
+        use crate::response::events::{Block, Event, Kind};
+        let Some(history) = history else { return };
+        let (seen, headers, closed) = &mut self.timeline_seen;
+        if !*headers && !history.headers.is_empty() {
+            *headers = true;
+            self.timeline.push(Event::new(
+                Kind::Metadata,
+                vec![Block::Pairs(
+                    "Response Headers".into(),
+                    history.headers.clone(),
+                    "No headers received".into(),
+                )],
+            ));
+        }
+        let from = *seen;
+        for event in history.events.iter().filter(|e| e.seq >= from) {
+            *seen = event.seq + 1;
+            let entry = match event.direction {
+                transport::Direction::In => Event::new(
+                    Kind::Response,
+                    vec![Block::Text(event.label.clone(), event.text.clone())],
+                ),
+                transport::Direction::Out => Event::new(
+                    Kind::Message,
+                    vec![Block::Text(event.label.clone(), event.text.clone())],
+                ),
+                transport::Direction::Error => {
+                    Event::new(Kind::Error, vec![Block::Line(event.text.clone())])
+                }
+                transport::Direction::Info => continue,
+            };
+            self.timeline.push(entry);
+        }
+        if !*closed && history.state == State::Closed && *seen > 0 {
+            *closed = true;
+            let code = history.close_code.map(|code| {
+                format!(
+                    "{code} {}",
+                    transport::close_phrase(code).unwrap_or_default()
+                )
+                .trim_end()
+                .to_owned()
+            });
+            let mut entry = Event::new(Kind::End, vec![Block::Line("Connection closed".into())]);
+            if let Some(code) = code {
+                entry = entry.badge(code);
+            }
+            self.timeline.push(entry);
+        }
+    }
+
     fn events(&mut self, ui: &mut Ui, history: Option<&History>) {
+        self.follow_timeline(history);
         ui.horizontal(|ui| {
             section(ui, "EVENTS");
             for (id, label) in [
                 (ResponseTab::Messages, "Messages"),
                 (ResponseTab::Headers, "Headers"),
+                (ResponseTab::Timeline, "Timeline"),
             ] {
                 if tab(ui, label, self.response_tab == id).clicked() {
                     self.response_tab = id;
@@ -344,6 +636,24 @@ impl Workspace {
             }
             let count = history.map_or(0, |h| h.events.len());
             ui.colored_label(muted(), format!("{count} / {HISTORY_SIZE}"));
+            if let Some(last) = history.and_then(|h| h.events.back()) {
+                ui.colored_label(muted(), format!("{} ms", last.elapsed.as_millis()))
+                    .on_hover_text("Time since connecting, at the last event");
+            }
+            let (icon, tip) = if self.side_by_side {
+                (Icon::LayoutRows, "Events below the request")
+            } else {
+                (Icon::LayoutColumns, "Events beside the request")
+            };
+            if icon.button(ui, tip).clicked() {
+                self.side_by_side = !self.side_by_side;
+            }
+            if self.response_tab == ResponseTab::Timeline {
+                if !self.timeline.is_empty() && ui.small_button("Clear Timeline").clicked() {
+                    self.timeline.clear();
+                }
+                return;
+            }
             if let Some(history) = history {
                 if history.removed > 0 {
                     ui.colored_label(muted(), format!("{} older removed", history.removed));
@@ -360,54 +670,25 @@ impl Workspace {
             response_headers(ui, history.map_or(&[][..], |h| &h.headers));
             return;
         }
+        if self.response_tab == ResponseTab::Timeline {
+            self.timeline.show(ui);
+            return;
+        }
         let Some(history) = history else { return };
         if history.events.is_empty() {
             ui.colored_label(muted(), "No messages yet.");
             return;
         }
-        ScrollArea::vertical().stick_to_bottom(true).show_rows(
-            ui,
-            26.,
-            history.events.len(),
-            |ui, rows| {
-                for i in rows {
-                    let event = &history.events[i];
-                    let (kind, color) = match event.direction {
-                        Direction::In => ("RECV", green()),
-                        Direction::Out => ("SENT", blue()),
-                        Direction::Info => ("INFO", muted()),
-                        Direction::Error => ("ERROR", red()),
-                    };
-                    ui.horizontal(|ui| {
-                        ui.monospace(format!("{:7.2}s", event.elapsed.as_secs_f32()));
-                        ui.colored_label(color, kind);
-                        if !event.label.is_empty() {
-                            ui.colored_label(muted(), &event.label);
-                        }
-                        let text = event
-                            .text
-                            .chars()
-                            .take(180)
-                            .collect::<String>()
-                            .replace(['\n', '\r'], " ");
-                        if ui
-                            .add(
-                                Label::new(
-                                    RichText::new(if text.is_empty() { "(empty)" } else { &text })
-                                        .monospace(),
-                                )
-                                .truncate()
-                                .sense(Sense::click()),
-                            )
-                            .on_hover_text("View event · up to 8 KiB")
-                            .clicked()
-                        {
-                            self.detail = Some(event.clone());
-                        }
-                    });
+        ScrollArea::vertical()
+            .stick_to_bottom(true)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.;
+                for event in &history.events {
+                    messages::event_row(ui, event, &mut self.list);
                 }
-            },
-        );
+            });
+        self.list.prune(history.events.front().map(|e| e.seq));
     }
 }
 
@@ -643,67 +924,6 @@ fn headers(ui: &mut Ui, headers: &mut Vec<Field>) {
     if ui.button("+ Header").clicked() {
         headers.push(Field::default());
     }
-}
-
-fn composer(ui: &mut Ui, req: &mut Request) {
-    ui.horizontal_wrapped(|ui| {
-        ComboBox::from_id_salt("ws-message")
-            .selected_text(format!("{} / {}", req.selected + 1, req.messages.len()))
-            .show_ui(ui, |ui| {
-                for (i, p) in req.messages.iter().enumerate() {
-                    ui.selectable_value(&mut req.selected, i, format!("{}  {}", i + 1, p.name));
-                }
-            });
-        if ui.small_button("+").on_hover_text("Add message").clicked() {
-            req.selected = req.messages.len();
-            req.messages.push(Payload {
-                name: format!("message {}", req.selected + 1),
-                ..Default::default()
-            });
-        }
-        if ui
-            .add_enabled(req.messages.len() > 1, Button::new("−").small())
-            .on_hover_text("Remove message")
-            .clicked()
-        {
-            req.messages.remove(req.selected);
-            req.selected = req.selected.min(req.messages.len() - 1);
-        }
-        let msg = &mut req.messages[req.selected];
-        ui.push_id(req.selected, |ui| {
-            ui.add(
-                TextEdit::singleline(&mut msg.name)
-                    .desired_width(145.)
-                    .hint_text("Message name"),
-            );
-        });
-        ComboBox::from_id_salt("ws-kind")
-            .selected_text(&msg.kind)
-            .show_ui(ui, |ui| {
-                for kind in ["text", "json", "xml", "binary"] {
-                    ui.selectable_value(&mut msg.kind, kind.to_owned(), kind);
-                }
-            });
-        if msg.kind == "binary" {
-            ui.colored_label(muted(), "Base64");
-        }
-    });
-    let msg = &mut req.messages[req.selected];
-    let hint = if msg.kind == "binary" {
-        "Base64 bytes, e.g. AAH/"
-    } else {
-        "Message or {{variable}}"
-    };
-    let mode = match msg.kind.as_str() {
-        "json" => crate::codeedit::Mode::Json,
-        "xml" => crate::codeedit::Mode::Xml,
-        _ => crate::codeedit::Mode::Plain,
-    };
-    ScrollArea::vertical()
-        .id_salt(("ws-body", req.selected))
-        .show(ui, |ui| {
-            crate::codeedit::code(ui, &mut msg.data, hint, mode);
-        });
 }
 
 /// The connection URL: Bruno's single-line editor (variables coloured,

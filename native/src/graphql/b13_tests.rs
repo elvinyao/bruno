@@ -300,3 +300,39 @@ fn schema_file_loads_off_the_ui_thread() {
         .1
         .starts_with("Error occurred while loading GraphQL Schema"));
 }
+
+/// The query editor's Shift-Ctrl-P prettifies only while that editor has
+/// the focus; elsewhere the keys are left to others.
+#[test]
+fn shift_ctrl_p_needs_the_query_editor_focus() {
+    let ctx = egui::Context::default();
+    crate::theme::install(&ctx);
+    let mut panel = super::Panel::default();
+    let mut req = bruno_files::Request {
+        body_type: "graphql".into(),
+        ..Default::default()
+    };
+    req.graphql.query = "{a{b}}".into();
+    let press = |panel: &mut super::Panel, req: &mut bruno_files::Request| {
+        let input = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::P,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
+            }],
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.horizontal(|ui| panel.toolbar(ui, req, false));
+            });
+        });
+    };
+    press(&mut panel, &mut req);
+    assert_eq!(req.graphql.query, "{a{b}}");
+    panel.set_query_focused_for_test(true);
+    press(&mut panel, &mut req);
+    assert_ne!(req.graphql.query, "{a{b}}");
+}

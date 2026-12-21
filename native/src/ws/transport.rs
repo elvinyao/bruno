@@ -51,11 +51,20 @@ pub(super) struct Event {
     pub direction: Direction,
     pub label: String,
     pub text: String,
+    /// Counts the session's events from 0.
+    pub seq: u64,
+    /// When it arrived, for the new-message highlight and its time.
+    pub at: Instant,
+    pub time: std::time::SystemTime,
+    /// The message's bytes (at most the preview size), for the hexdump.
+    pub raw: Option<Arc<[u8]>>,
 }
 
 #[derive(Clone)]
 pub(super) struct History {
     pub state: State,
+    /// The next event's sequence number.
+    pub next: u64,
     pub events: VecDeque<Arc<Event>>,
     pub removed: usize,
     /// The handshake response's headers, in arrival order.
@@ -115,7 +124,9 @@ pub(super) fn connection_settings(request: &Request) -> (Option<Duration>, Optio
 }
 
 impl History {
-    fn push(&mut self, event: Event) {
+    fn push(&mut self, mut event: Event) {
+        event.seq = self.next;
+        self.next += 1;
         if self.events.len() == HISTORY_SIZE {
             self.events.pop_front();
             self.removed += 1;
@@ -133,11 +144,25 @@ struct Log {
 
 impl Log {
     fn record(&self, direction: Direction, label: String, text: String) {
+        self.record_raw(direction, label, text, None);
+    }
+
+    fn record_raw(
+        &self,
+        direction: Direction,
+        label: String,
+        text: String,
+        raw: Option<Arc<[u8]>>,
+    ) {
         self.history.lock().unwrap().push(Event {
             elapsed: self.start.elapsed(),
             direction,
             label,
             text,
+            seq: 0,
+            at: Instant::now(),
+            time: std::time::SystemTime::now(),
+            raw,
         });
         self.ctx.request_repaint_after(Duration::from_millis(16));
     }
@@ -151,19 +176,27 @@ impl Log {
     }
 
     fn message(&self, direction: Direction, message: &Message) {
-        let (kind, data) = match message {
-            Message::Text(text) => ("Text", preview(text)),
+        let (kind, data, raw) = match message {
+            Message::Text(text) => {
+                let raw: Arc<[u8]> = Arc::from(&text.as_bytes()[..text.len().min(MAX_PREVIEW)]);
+                ("Text", preview(text), raw)
+            }
             Message::Binary(bytes) => {
                 let size = bytes.len().min(MAX_PREVIEW / 4 * 3);
                 let mut encoded = STANDARD.encode(&bytes[..size]);
                 if size < bytes.len() {
                     encoded.push('…');
                 }
-                ("Binary · Base64", encoded)
+                ("Binary · Base64", encoded, Arc::from(&bytes[..size]))
             }
             _ => return,
         };
-        self.record(direction, format!("{kind} · {} B", message.len()), data);
+        self.record_raw(
+            direction,
+            format!("{kind} · {} B", message.len()),
+            data,
+            Some(raw),
+        );
     }
 
     fn set_state(&self, state: State) {
@@ -211,6 +244,7 @@ impl Session {
         let log = Log {
             history: Arc::new(Mutex::new(History {
                 state: State::Connecting,
+                next: 0,
                 events: VecDeque::new(),
                 removed: 0,
                 headers: Vec::new(),
@@ -411,6 +445,37 @@ fn authorize(
         HeaderValue::from_str(&value).context("Invalid WebSocket authorization header")?;
     value.set_sensitive(true);
     Ok(Some((name, value)))
+}
+
+/// The request's URL with its variables filled in, as Bruno's URL bar
+/// interpolates it (`getAllVariables`, no scripts run). `None` when the
+/// collection or environment does not read.
+pub fn interpolated_url(
+    request: &Request,
+    root: Option<&Path>,
+    path: Option<&Path>,
+    selection: &Selection,
+) -> Option<String> {
+    let setup = Setup {
+        handshake: None,
+        keep_alive: None,
+        url: request.url.clone(),
+        request: Scope {
+            vars: request.vars.clone(),
+            ..Default::default()
+        },
+        root: root.map(Path::to_owned),
+        path: path.map(Path::to_owned),
+        selection: selection.clone(),
+    };
+    let (state, _) = setup.load_scopes().ok()?;
+    let mut vars = state.scopes.global_env;
+    vars.extend(state.scopes.collection);
+    vars.extend(state.env);
+    vars.extend(state.scopes.folder);
+    vars.extend(state.scopes.request);
+    vars.extend(state.vars);
+    Some(interpolate(request.url.trim(), &vars))
 }
 
 impl Setup {

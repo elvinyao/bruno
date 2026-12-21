@@ -1,3 +1,4 @@
+mod cache;
 mod collection;
 mod document;
 mod editor;
@@ -38,8 +39,11 @@ enum Source {
 }
 
 enum Event {
-    /// Loaded methods, where from, and whether the user asked to refresh.
-    Methods(Result<Vec<Method>>, Source),
+    /// Loaded methods, where from, and the cache key to keep them under
+    /// (for reflection, the interpolated URL, as Bruno keys its cache).
+    Methods(Result<Vec<Method>>, Source, Option<String>),
+    /// Methods restored from the cache: shown without a toast.
+    Cached(Vec<Method>, Source),
     Output(wire::Output),
     Script {
         passed: usize,
@@ -69,6 +73,12 @@ struct Job {
     input: Option<tokio::sync::mpsc::Sender<String>>,
     started: Instant,
     kind: JobKind,
+}
+
+/// The methods the cache keeps for `key` that still hold the saved
+/// `method` (read on a worker thread).
+fn cached(key: Option<&str>, method: &str) -> Option<Vec<Method>> {
+    cache::restore(&cache::dir()?, key?, method)
 }
 
 impl Drop for Job {
@@ -140,7 +150,7 @@ impl Workspace {
     pub fn reset_call(&mut self) {
         self.session = Default::default();
         self.job = None;
-        self.response = Response::default();
+        self.response = self.response.carry(Response::default());
     }
 
     fn can_replace(&self) -> bool {
@@ -204,21 +214,40 @@ impl Workspace {
         self.job.as_ref().is_some_and(|job| job.kind == kind)
     }
 
-    fn load(&mut self, rt: &Runtime, collection: Collection) {
+    /// Load the methods of the proto file; unless `refresh`, from the
+    /// cache when it holds them (read off the UI thread).
+    fn load(&mut self, rt: &Runtime, collection: Collection, refresh: bool) {
+        let key = cache::key(
+            false,
+            "",
+            &self.doc.request.proto,
+            collection.root.as_deref(),
+        );
         let proto = self.doc.request.proto.clone();
+        let method = self.doc.request.method.clone();
         let (tx, events) = mpsc::channel();
         let task = rt.spawn_blocking(move || {
+            if !refresh {
+                if let Some(methods) = cached(key.as_deref(), &method) {
+                    let _ = tx.send(Event::Cached(methods, Source::Proto));
+                    return;
+                }
+            }
             let _ = tx.send(Event::Methods(
                 collection.compile(&proto, ""),
                 Source::Proto,
+                key,
             ));
         });
         self.spawn_job(task, events, JobKind::Load);
         self.error.clear();
     }
 
-    fn reflect(&mut self, rt: &Runtime, collection: Collection) {
+    /// Load the methods by server reflection; unless `refresh`, from the
+    /// cache kept for the interpolated URL (each environment has its own).
+    fn reflect(&mut self, rt: &Runtime, collection: Collection, refresh: bool) {
         let mut request = self.doc.request.clone();
+        let method = request.method.clone();
         let (tx, events) = mpsc::channel();
         let session = self.session.clone();
         let task = rt.spawn(async move {
@@ -231,13 +260,38 @@ impl Workspace {
                 })
                 .await??;
                 let mut hooks = hooks::Hooks::new(state, session, tx.clone());
+                let url = bruno_http::interpolate(&request.url, &hooks.vars());
+                let key = cache::key(true, &url, "", None);
+                if !refresh {
+                    let (key, method) = (key.clone(), method.clone());
+                    let found =
+                        tokio::task::spawn_blocking(move || cached(key.as_deref(), &method))
+                            .await?;
+                    if found.is_some() {
+                        return Ok(found);
+                    }
+                }
                 hooks.prepare(&mut request, false).await?;
-                wire::reflection::discover(&request, client).await
+                let methods = wire::reflection::discover(&request, client).await?;
+                let _ = tx.send(Event::Methods(Ok(methods), Source::Reflection, key));
+                Ok(None)
             };
-            let result = tokio::time::timeout(Duration::from_secs(30), lookup)
-                .await
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("Server reflection timed out")));
-            let _ = tx.send(Event::Methods(result, Source::Reflection));
+            match tokio::time::timeout(Duration::from_secs(30), lookup).await {
+                Ok(Ok(Some(methods))) => {
+                    let _ = tx.send(Event::Cached(methods, Source::Reflection));
+                }
+                Ok(Ok(None)) => {}
+                Ok(Err(e)) => {
+                    let _ = tx.send(Event::Methods(Err(e), Source::Reflection, None));
+                }
+                Err(_) => {
+                    let _ = tx.send(Event::Methods(
+                        Err(anyhow::anyhow!("Server reflection timed out")),
+                        Source::Reflection,
+                        None,
+                    ));
+                }
+            }
         });
         self.spawn_job(task, events, JobKind::Load);
         self.error.clear();
@@ -334,6 +388,7 @@ impl Workspace {
         let (input, rx) = tokio::sync::mpsc::channel(8);
         let streaming = method.descriptor.is_client_streaming();
         let server_streaming = method.descriptor.is_server_streaming();
+        let kind = method.kind().to_owned();
         if !streaming {
             // This is the only producer and the channel is still empty.
             let _ = input.try_send(self.doc.message(0));
@@ -376,12 +431,53 @@ impl Workspace {
             kind: JobKind::Call,
         });
         self.error.clear();
-        self.response = Response::started(server_streaming || streaming);
+        let next = Response::started(server_streaming || streaming);
+        self.response = self.response.carry(next);
+        let mut blocks = vec![crate::response::events::Block::Pairs(
+            "Metadata".into(),
+            self.doc
+                .request
+                .metadata
+                .iter()
+                .filter(|h| !h.disabled && !h.name.is_empty())
+                .map(|h| (h.name.clone(), h.value.clone()))
+                .collect(),
+            String::new(),
+        )];
+        if !streaming {
+            blocks.push(crate::response::events::Block::Text(
+                "Message".into(),
+                self.doc.message(0),
+            ));
+        }
+        blocks.insert(
+            0,
+            crate::response::events::Block::Line(format!(
+                "{} {}",
+                self.doc.request.url, self.doc.request.method
+            )),
+        );
+        self.response.timeline.push(
+            crate::response::events::Event::new(crate::response::events::Kind::Request, blocks)
+                .badge(kind),
+        );
     }
 
-    fn methods_loaded(&mut self, ctx: &egui::Context, result: Result<Vec<Method>>, source: Source) {
+    fn methods_loaded(
+        &mut self,
+        ctx: &egui::Context,
+        result: Result<Vec<Method>>,
+        source: Source,
+        key: Option<String>,
+    ) {
         match result {
             Ok(methods) => {
+                if let (Some(key), Some(dir)) = (key, cache::dir()) {
+                    let kept = methods.clone();
+                    std::thread::spawn(move || {
+                        let _ = cache::save(&dir, &key, &kept);
+                    });
+                }
                 let from = match source {
                     Source::Proto => "proto file",
                     Source::Reflection => "reflection",
@@ -423,8 +519,12 @@ impl Workspace {
         ui.ctx().request_repaint_after(Duration::from_millis(40));
         loop {
             match job.events.try_recv() {
-                Ok(Event::Methods(result, source)) => {
-                    self.methods_loaded(ui.ctx(), result, source);
+                Ok(Event::Methods(result, source, key)) => {
+                    self.methods_loaded(ui.ctx(), result, source, key);
+                    break;
+                }
+                Ok(Event::Cached(methods, source)) => {
+                    self.methods_cached(methods, source);
                     break;
                 }
                 Ok(Event::Grpcurl(result)) => {
@@ -473,6 +573,13 @@ impl Workspace {
         }
     }
 
+    /// Methods restored from the cache, shown as Bruno shows a cached
+    /// list: no toast, the mode set from where they came.
+    fn methods_cached(&mut self, methods: Vec<Method>, source: Source) {
+        self.methods = methods;
+        self.reflection = source == Source::Reflection;
+    }
+
     fn collection(&self, root: Option<&Path>, selection: &Selection) -> Collection {
         Collection {
             root: root
@@ -484,14 +591,15 @@ impl Workspace {
     }
 
     /// Load methods the way Bruno does on open and on an environment
-    /// switch: from the proto file, else by reflection.
+    /// switch: from the proto file, else by reflection, from the cache
+    /// when it holds them.
     fn reload(&mut self, rt: &Runtime, collection: Collection) {
         if !self.doc.request.proto.trim().is_empty() {
             self.reflection = false;
-            self.load(rt, collection);
+            self.load(rt, collection, false);
         } else if !self.doc.request.url.trim().is_empty() {
             self.reflection = true;
-            self.reflect(rt, collection);
+            self.reflect(rt, collection, false);
         }
     }
 
@@ -540,7 +648,7 @@ impl Workspace {
         if idle && self.reflect_at.is_some_and(|at| Instant::now() >= at) {
             self.reflect_at = None;
             if self.reflection && self.doc.request.proto.is_empty() {
-                self.reflect(rt, collection.clone());
+                self.reflect(rt, collection.clone(), false);
             }
         }
         if let Some(at) = self.reflect_at {
@@ -585,11 +693,11 @@ impl Workspace {
                     .clicked()
                 {
                     if self.reflection {
-                        self.reflect(rt, collection.clone());
+                        self.reflect(rt, collection.clone(), true);
                     } else if self.doc.request.proto.trim().is_empty() {
                         toast::post(ui.ctx(), Toast::Error, "No proto file selected");
                     } else {
-                        self.load(rt, collection.clone());
+                        self.load(rt, collection.clone(), true);
                     }
                 }
             }
@@ -631,12 +739,25 @@ impl Workspace {
                         let index = self
                             .focused_message
                             .min(self.doc.request.messages.len().saturating_sub(1));
-                        if let Err(e) = input.try_send(self.doc.message(index)) {
-                            self.error = e.to_string();
+                        let message = self.doc.message(index);
+                        match input.try_send(message.clone()) {
+                            Ok(()) => {
+                                self.response
+                                    .timeline
+                                    .push(crate::response::events::Event::new(
+                                        crate::response::events::Kind::Message,
+                                        vec![crate::response::events::Block::Text(
+                                            "Message".into(),
+                                            message,
+                                        )],
+                                    ))
+                            }
+                            Err(e) => self.error = e.to_string(),
                         }
                     }
                     if Icon::Check.button(ui, "End stream").clicked() {
                         job.input = None;
+                        self.response.stream_ended();
                         toast::post(ui.ctx(), Toast::Success, "gRPC stream ended");
                     }
                 }
@@ -685,16 +806,35 @@ impl Workspace {
             });
         }
         ui.separator();
-        ui.columns(2, |columns| {
-            let left = &mut columns[0];
-            // Per-document ids, so masked fields and editors of one file do
-            // not carry their state over to the next.
-            let key = self.doc.path.clone();
-            left.push_id(("grpc-doc", key), |ui| self.edit_request(ui));
-            if self.response.show(&mut columns[1]) {
-                self.response = Response::default();
-            }
-        });
+        // Per-document ids, so masked fields and editors of one file do
+        // not carry their state over to the next.
+        let key = self.doc.path.clone();
+        let clear = if self.response.vertical {
+            let height = ui.available_height();
+            let clear = egui::TopBottomPanel::bottom("grpc-response")
+                .resizable(true)
+                .default_height(height * 0.5)
+                .height_range(120.0..=(height - 120.).max(120.))
+                .show_inside(ui, |ui| self.response.show(ui))
+                .inner;
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new())
+                .show_inside(ui, |ui| {
+                    ui.push_id(("grpc-doc", key), |ui| self.edit_request(ui));
+                });
+            clear
+        } else {
+            let mut clear = false;
+            ui.columns(2, |columns| {
+                let left = &mut columns[0];
+                left.push_id(("grpc-doc", key), |ui| self.edit_request(ui));
+                clear = self.response.show(&mut columns[1]);
+            });
+            clear
+        };
+        if clear {
+            self.response = self.response.carry(Response::default());
+        }
         self.grpcurl_dialog(ui.ctx());
     }
 
@@ -842,3 +982,14 @@ fn workspace_renders_request_tabs_and_large_unicode_response() -> Result<()> {
 mod b13_qa_tests;
 #[cfg(test)]
 mod b13_tests;
+#[cfg(test)]
+mod b13b_tests;
+#[cfg(test)]
+mod cache_qa_tests;
+
+#[cfg(test)]
+impl Workspace {
+    pub(crate) fn poll_for_test(&mut self, ui: &Ui) {
+        self.poll(ui);
+    }
+}

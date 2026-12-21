@@ -9,6 +9,10 @@
 mod api;
 mod api_manifest;
 #[cfg(test)]
+mod b13_tests;
+#[cfg(test)]
+mod b13b_qa_tests;
+#[cfg(test)]
 mod b7a_qa_tests;
 #[cfg(test)]
 mod b7b_qa_tests;
@@ -21,12 +25,14 @@ mod known;
 mod layout;
 mod lint;
 mod marks;
+mod service;
 #[cfg(test)]
 mod tests;
 
 pub use api::Script;
 pub use known::{Found, Known, Scope};
 pub use layout::Mode;
+pub use service::{Hint, HintList, Info, LintError, Service};
 
 use crate::theme::*;
 use eframe::egui::text::{CCursor, CCursorRange};
@@ -936,16 +942,36 @@ fn editing_keys(ui: &Ui, id: Id, text: &mut String, mode: Mode) -> bool {
 /// Ctrl+H or Cmd+Alt+F opens it with replace). Returns whether the text
 /// changed.
 pub fn code(ui: &mut Ui, text: &mut String, hint: &str, mode: Mode) -> bool {
-    code_in(ui, text, hint, mode, None)
+    code_in(ui, text, hint, mode, None, None).0
+}
+
+/// The code editor with a language service: its completion list,
+/// information card, lint and brackets. Returns whether the text changed
+/// and the jump of a Ctrl/Cmd+click on a name.
+pub fn code_service(
+    ui: &mut Ui,
+    text: &mut String,
+    hint: &str,
+    mode: Mode,
+    service: &dyn Service,
+) -> (bool, Option<String>) {
+    code_in(ui, text, hint, mode, None, Some(service))
 }
 
 /// A script editor: the code editor in JavaScript, with hints for the
 /// `bru`, `req` and `res` members that `script` can use.
 pub fn script(ui: &mut Ui, text: &mut String, hint: &str, script: Script) -> bool {
-    code_in(ui, text, hint, Mode::JavaScript, Some(script))
+    code_in(ui, text, hint, Mode::JavaScript, Some(script), None).0
 }
 
-fn code_in(ui: &mut Ui, text: &mut String, hint: &str, mode: Mode, script: Option<Script>) -> bool {
+fn code_in(
+    ui: &mut Ui,
+    text: &mut String,
+    hint: &str,
+    mode: Mode,
+    script: Option<Script>,
+    service: Option<&dyn Service>,
+) -> (bool, Option<String>) {
     let id = ui.id().with("code");
     let known = known(ui.ctx());
     let find_id = id.with("find");
@@ -1003,7 +1029,22 @@ fn code_in(ui: &mut Ui, text: &mut String, hint: &str, mode: Mode, script: Optio
         .unwrap_or_default();
     let api_id = id.with("api");
     let mut api_state: ApiAssist = ui.data(|d| d.get_temp(api_id)).unwrap_or_default();
-    let keys = take_keys(ui, id, &mut state, script.is_some() && api_state.open);
+    let svc_id = id.with("svc");
+    let mut svc: service::State = ui.data(|d| d.get_temp(svc_id)).unwrap_or_default();
+    let keys = take_keys(
+        ui,
+        id,
+        &mut state,
+        (script.is_some() && api_state.open) || (service.is_some() && svc.is_open()),
+    );
+    let mut svc_manual = false;
+    if service.is_some() && state.manual == Some(usize::MAX) {
+        state.manual = None;
+        svc_manual = true;
+    }
+    if service.is_some() {
+        changed |= service::before_edit(ui, id, text, mode, &mut svc);
+    }
     if let Some(script) = script {
         if state.manual == Some(usize::MAX) {
             // Ctrl+Space in a script: the API's globals where no word is
@@ -1024,7 +1065,7 @@ fn code_in(ui: &mut Ui, text: &mut String, hint: &str, mode: Mode, script: Optio
             api_state.dismissed = false;
         }
     }
-    if !state.open && !api_state.open {
+    if !state.open && !api_state.open && !svc.is_open() {
         changed |= editing_keys(ui, id, text, mode);
     }
     let gutter_id = id.with("gutter");
@@ -1048,7 +1089,11 @@ fn code_in(ui: &mut Ui, text: &mut String, hint: &str, mode: Mode, script: Optio
         }
     }
     let mut hidden = gutter.folds.hidden(text, &blocks);
-    let mut lint = gutter.lint(text, mode);
+    let lint_of = |gutter: &mut gutter::Gutter, text: &str| match service {
+        Some(service) => gutter.lint_service(text, mode, service),
+        None => gutter.lint(text, mode),
+    };
+    let mut lint = lint_of(&mut gutter, text);
     // The text the hidden ranges belong to: a keystroke in this frame's
     // text edit lays out other text, whose ranges are found again.
     let hidden_for =
@@ -1107,7 +1152,7 @@ fn code_in(ui: &mut Ui, text: &mut String, hint: &str, mode: Mode, script: Optio
                 gutter.folds.follow(text);
                 gutter.folds.keep(&blocks, text);
                 hidden = gutter.folds.hidden(text, &blocks);
-                lint = gutter.lint(text, mode);
+                lint = lint_of(&mut gutter, text);
             }
             gutter.draw(
                 ui,
@@ -1149,6 +1194,26 @@ fn code_in(ui: &mut Ui, text: &mut String, hint: &str, mode: Mode, script: Optio
         }
     }
     ui.data_mut(|d| d.insert_temp(find_id, find));
+    let mut jump = None;
+    let keys = match service {
+        Some(service) if !state.open => {
+            service::paint_brackets(ui, text, &output);
+            let keys = service::complete(
+                ui,
+                id,
+                text,
+                &mut output,
+                service,
+                &mut svc,
+                keys,
+                svc_manual,
+            );
+            jump = service::hover(ui, id, text, &output, service, &mut svc);
+            keys
+        }
+        _ => keys,
+    };
+    ui.data_mut(|d| d.insert_temp(svc_id, svc));
     let variables_open = state.open;
     let keys = if let Some(script) = script.filter(|_| !variables_open) {
         api_complete(ui, id, text, &mut output, script, &mut api_state, keys)
@@ -1167,7 +1232,7 @@ fn code_in(ui: &mut Ui, text: &mut String, hint: &str, mode: Mode, script: Optio
         keys,
         false,
     );
-    changed || output.response.changed()
+    (changed || output.response.changed(), jump)
 }
 
 /// The script API list of one editor.

@@ -6,6 +6,9 @@ use eframe::egui::*;
 mod oauth1;
 
 #[cfg(test)]
+#[path = "editor/b13_tests.rs"]
+mod b13_tests;
+#[cfg(test)]
 #[path = "editor/b8_tests.rs"]
 mod b8_tests;
 pub(crate) mod bulk;
@@ -1204,6 +1207,44 @@ pub fn code_button(ui: &mut Ui, tip: &str) -> Response {
     response.on_hover_text(tip)
 }
 
+/// Bruno's URL box paste handlers: a pasted cURL command fills the
+/// request instead of going into the URL. Returns whether it did.
+fn paste_curl(ui: &Ui, url_id: Id, req: &mut Request) -> bool {
+    if !ui.memory(|m| m.has_focus(url_id)) {
+        return false;
+    }
+    let pasted = ui.input_mut(|i| {
+        let at = i
+            .events
+            .iter()
+            .position(|e| matches!(e, Event::Paste(text) if crate::curl::is_curl(text)))?;
+        match i.events.remove(at) {
+            Event::Paste(text) => Some(text),
+            _ => None,
+        }
+    });
+    let Some(text) = pasted else {
+        return false;
+    };
+    let graphql = req.body_type == "graphql";
+    match crate::curl::apply_paste(req, &text) {
+        Some(()) => {
+            if graphql {
+                crate::toast::post(
+                    ui.ctx(),
+                    crate::toast::Kind::Success,
+                    "GraphQL query imported successfully",
+                );
+            }
+            true
+        }
+        None => {
+            crate::toast::post(ui.ctx(), crate::toast::Kind::Error, "Invalid cURL command");
+            false
+        }
+    }
+}
+
 pub fn request_bar(ui: &mut Ui, req: &mut Request, running: bool, dirty: bool) -> BarResult {
     let mut edited = false;
     let mut save = false;
@@ -1244,6 +1285,7 @@ pub fn request_bar(ui: &mut Ui, req: &mut Request, running: bool, dirty: bool) -
             }
         });
         let width = ui.available_width() - 134.;
+        edited |= paste_curl(ui, ui.id().with("url"), req);
         let url = ui.add_sized(
             [width, 31.],
             VarText::new(&mut req.url)

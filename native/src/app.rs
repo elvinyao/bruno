@@ -326,6 +326,8 @@ pub struct App {
     quitting: bool,
     toasts: crate::toast::Toasts,
     dialog: Option<items::Dialog>,
+    /// New Request › From cURL.
+    curl: crate::curl::Dialog,
     /// The sidebar item last copied with Copy, pasted by Paste.
     clipboard: Option<PathBuf>,
     /// Files of recently closed request tabs, most recent last.
@@ -431,6 +433,7 @@ impl App {
             file_pending: false,
             error: None,
             confirm: None,
+            curl: Default::default(),
             quitting: false,
             toasts: Default::default(),
             dialog: None,
@@ -642,6 +645,8 @@ impl App {
                         tab.running = None;
                         if tab.request.url == url {
                             tab.graphql.loaded(result);
+                        } else {
+                            tab.graphql.dropped();
                         }
                     }
                 }
@@ -775,6 +780,21 @@ impl App {
     fn new_tab(&mut self) {
         let id = self.next();
         self.tabs.push(Tab::new(id));
+        self.active = self.tabs.len() - 1;
+        self.page = Page::Requests;
+    }
+    /// A new unsaved tab holding `request` (New Request › From cURL).
+    fn new_tab_with(&mut self, request: Request) {
+        let id = self.next();
+        let mut tab = Tab::new(id);
+        tab.section = if request.body_type == "graphql" {
+            Section::Body
+        } else {
+            Section::Params
+        };
+        tab.request = request;
+        tab.dirty = true;
+        self.tabs.push(tab);
         self.active = self.tabs.len() - 1;
         self.page = Page::Requests;
     }
@@ -1592,6 +1612,7 @@ impl eframe::App for App {
             && self.git_clone.is_none()
             && self.confirm.is_none()
             && self.dialog.is_none()
+            && !self.curl.open
             && self.env_dialog.is_none()
             && self.env_io.is_none()
             && !self.file_pending
@@ -1690,6 +1711,10 @@ impl eframe::App for App {
                     self.error = Some(error.to_string());
                 }
             }
+        }
+        if let Some(request) = self.curl.show(ctx) {
+            self.new_tab_with(request);
+            self.toasts.success("New request created!");
         }
         if self.confirm.is_none() {
             self.dialogs(ctx);

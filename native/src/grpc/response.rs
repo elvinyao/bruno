@@ -1,6 +1,7 @@
 //! Bruno's `GrpcResponsePane`: Response, Metadata, Trailers and Tests
 //! tabs, the status code with its phrase, and the server error banner.
 use super::{sample::status_phrase, wire::Output};
+use crate::response::events::{Block, Event as TimelineEvent, Kind as EventKind, Timeline};
 use crate::theme::{self, green, muted, red, Icon, Mark};
 use anyhow::Result;
 use eframe::egui::{self, RichText, ScrollArea, Ui};
@@ -13,6 +14,7 @@ pub(super) enum Tab {
     Metadata,
     Trailers,
     Tests,
+    Timeline,
 }
 
 #[derive(Default)]
@@ -39,6 +41,10 @@ pub(super) struct Response {
     /// Row ranges of each message at least [`LARGE_MESSAGE`] long (empty
     /// for smaller ones), built once when the message is first shown.
     large_rows: Vec<Vec<Range<usize>>>,
+    /// Every call's events; kept when the response is cleared.
+    pub timeline: Timeline,
+    /// Response below the request instead of beside it.
+    pub vertical: bool,
 }
 
 /// Messages this long are shown as plain rows that only lay out what is
@@ -102,6 +108,20 @@ impl Response {
         }
     }
 
+    /// A new response that keeps the timeline and layout of this one.
+    pub fn carry(&mut self, next: Response) -> Response {
+        Response {
+            timeline: std::mem::take(&mut self.timeline),
+            vertical: self.vertical,
+            tab: if self.tab == Tab::Timeline {
+                Tab::Timeline
+            } else {
+                next.tab
+            },
+            ..next
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.status.is_none() && self.log.is_empty()
     }
@@ -121,8 +141,25 @@ impl Response {
 
     pub fn output(&mut self, output: Output) {
         match output {
-            Output::Headers(rows) => self.headers = rows,
-            Output::Message(_, json) => {
+            Output::Headers(rows) => {
+                self.timeline.push(TimelineEvent::new(
+                    EventKind::Metadata,
+                    vec![Block::Pairs(
+                        "Metadata Headers".into(),
+                        rows.clone(),
+                        "No metadata headers".into(),
+                    )],
+                ));
+                self.headers = rows;
+            }
+            Output::Message(number, json) => {
+                self.timeline.push(TimelineEvent::new(
+                    EventKind::Response,
+                    vec![Block::Text(
+                        format!("Response Message #{number}"),
+                        json.clone(),
+                    )],
+                ));
                 self.messages.push(json);
                 // Keep the newest open, as Bruno opens the latest.
                 if self.expanded.is_some() {
@@ -151,6 +188,48 @@ impl Response {
             }
         });
         self.dismissed = false;
+        let trailers =
+            |title: &str| Block::Pairs(title.into(), self.trailers.clone(), String::new());
+        let event = match &self.status {
+            Some(Status::Code(1)) => TimelineEvent::new(
+                EventKind::Cancel,
+                vec![Block::Line(
+                    self.error
+                        .clone()
+                        .unwrap_or_else(|| "The gRPC stream was cancelled".into()),
+                )],
+            ),
+            Some(status @ Status::Code(0)) => {
+                let mut blocks = Vec::new();
+                if !self.trailers.is_empty() {
+                    blocks.push(trailers("Trailers"));
+                }
+                TimelineEvent::new(EventKind::Status, blocks).badge(status_label(status))
+            }
+            Some(status) => {
+                let mut blocks = vec![Block::Text(
+                    "Error".into(),
+                    self.error.clone().unwrap_or_else(|| "Unknown error".into()),
+                )];
+                if !self.trailers.is_empty() {
+                    blocks.push(trailers("Error Metadata"));
+                }
+                TimelineEvent::new(EventKind::Error, blocks).badge(status_label(status))
+            }
+            None => return,
+        };
+        self.timeline.push(event);
+    }
+
+    /// The client ended its stream: Bruno's Stream Ended event.
+    pub fn stream_ended(&mut self) {
+        self.timeline.push(TimelineEvent::new(
+            EventKind::End,
+            vec![
+                Block::Line("Stream Ended".into()),
+                Block::Line(format!("Total messages: {}", self.messages.len())),
+            ],
+        ));
     }
 
     fn failed(&self) -> bool {
@@ -175,13 +254,26 @@ impl Response {
                 (Tab::Metadata, "Metadata", count(self.headers.len())),
                 (Tab::Trailers, "Trailers", count(self.trailers.len())),
                 (Tab::Tests, "Tests", tests),
+                (Tab::Timeline, "Timeline", count(self.timeline.events.len())),
             ] {
                 if theme::tab_marked(ui, label, self.tab == tab, mark).clicked() {
                     self.tab = tab;
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if !self.is_empty() && Icon::Trash.button(ui, "Clear response").clicked() {
+                let (icon, tip) = if self.vertical {
+                    (Icon::LayoutColumns, "Response beside the request")
+                } else {
+                    (Icon::LayoutRows, "Response below the request")
+                };
+                if icon.button(ui, tip).clicked() {
+                    self.vertical = !self.vertical;
+                }
+                if self.tab == Tab::Timeline {
+                    if !self.timeline.is_empty() && ui.small_button("Clear Timeline").clicked() {
+                        self.timeline.clear();
+                    }
+                } else if !self.is_empty() && Icon::Trash.button(ui, "Clear response").clicked() {
                     clear = true;
                 }
                 if !self.messages.is_empty() && ui.small_button("Copy").clicked() {
@@ -206,6 +298,7 @@ impl Response {
             Tab::Metadata => table(ui, &self.headers, "No metadata received"),
             Tab::Trailers => table(ui, &self.trailers, "No trailers received"),
             Tab::Tests => self.tests_view(ui),
+            Tab::Timeline => self.timeline.show(ui),
         }
         clear
     }

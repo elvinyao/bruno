@@ -1176,3 +1176,40 @@ fn unique_path_numbering_and_limit() {
         "{error}"
     );
 }
+
+#[test]
+fn b13_create_request_from_curl_in_both_formats() {
+    for format in FORMATS {
+        let f = fixture(format);
+        let mut request = crate::curl::request_from_curl(
+            "curl -X PUT 'https://e.com/u?id=1' -H 'X-A: 1' -H 'content-type: application/json' -d '{\"n\":\"ü\"}' -u a:b",
+            false,
+        )
+        .unwrap();
+        request.name = "Imported ü".into();
+        let path = create_request_from(&f.root, &f.root, "Imported ü", request).unwrap();
+        assert_eq!(path, f.root.join(format!("Imported ü.{}", f.ext)));
+        let doc = Document::open(&path).unwrap().request;
+        assert_eq!(doc.name, "Imported ü");
+        assert_eq!(doc.method, "PUT");
+        assert_eq!(doc.url, "https://e.com/u?id=1");
+        assert_eq!(doc.params.len(), 1);
+        assert_eq!(doc.headers.len(), 2);
+        assert_eq!(doc.body_type, "json");
+        assert!(doc.body.contains("\"n\": \"ü\""));
+        assert_eq!(doc.auth_type, "basic");
+        // A second one takes the next file name; bad names are refused.
+        let again = crate::curl::request_from_curl("curl https://e.com/graphql", true).unwrap();
+        let mut named = again.clone();
+        named.name = "Imported ü".into();
+        let second = create_request_from(&f.root, &f.root, "Imported ü", named).unwrap();
+        assert_ne!(second, path);
+        assert_eq!(
+            Document::open(&second).unwrap().request.body_type,
+            "graphql"
+        );
+        let mut blank = again;
+        blank.name = " ".into();
+        assert!(create_request_from(&f.root, &f.root, "x", blank).is_err());
+    }
+}

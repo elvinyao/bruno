@@ -75,7 +75,7 @@
 | SH-067 | Collection 行右键 / "…" 按钮弹出上下文菜单 | CollectionRow | 打开菜单 | 已有 | B1：sidebar.rs 右键与悬停 … 菜单 |
 | SH-068 | Collection 行名称 tooltip、加载中 spinner | CollectionRow | 状态提示 | 部分 | Rust hover 显示根路径；扫描时全屏 spinner |
 | SH-069 | Collection/文件夹 InvalidFilesBadge（无效文件数徽标） | Collection/InvalidFilesBadge | 提示解析失败文件 | 缺失 | workspace.rs 解析失败静默回退 |
-| SH-070 | Collection 菜单 "New Request"（快捷键 Cmd+N） | CollectionRow | 打开 NewRequest 弹窗 | 部分 | B1：New Request 弹窗（app/items.rs），类型只有 HTTP / GraphQL；gRPC、WebSocket、From cURL 待 B13 |
+| SH-070 | Collection 菜单 "New Request"（快捷键 Cmd+N） | CollectionRow | 打开 NewRequest 弹窗 | 部分 | B1：New Request 弹窗（app/items.rs），类型 HTTP / GraphQL；B13：加 From cURL；gRPC、WebSocket 仍缺 |
 | SH-071 | Collection 菜单 "New Folder" | CollectionRow | 打开 NewFolder 弹窗 | 已有 | B1：fsops::create_folder |
 | SH-072 | Collection 菜单 "New App" | CollectionRow | 打开 NewApp 弹窗 | 缺失 | App 功能整体缺失（见 SH-196） |
 | SH-073 | Collection 菜单 "Run" | CollectionRow | 打开 Collection Runner 标签 | 已有 | B1：侧栏菜单 Run 打开 runner |
@@ -125,10 +125,10 @@
 | SH-117 | 拖放：collection 之间拖动排序 | CollectionRow | 调整 collection 顺序 | 缺失 | Rust 单 collection |
 | SH-118 | 拖放：多选整体拖动、拖动预览、不可拖时禁止光标 | CollectionItemDragPreview；utils/dragBlockedCursor | 拖动反馈 | 缺失 |  |
 | SH-119 | 键盘焦点：行可 Tab 聚焦，聚焦行上响应 Cmd+D/C/V/R/N | CollectionRow；CollectionItemRow | 行级快捷操作 | 缺失 |  |
-| SH-120 | NewRequest 弹窗 "New Request"：Type 单选 HTTP / GraphQL / gRPC / WebSocket / From cURL | Sidebar/NewRequest | 选择请求类型 | 部分 | 无弹窗；HTTP 由 + 新建，WebSocket/gRPC 由 Menu 切换页面 |
+| SH-120 | NewRequest 弹窗 "New Request"：Type 单选 HTTP / GraphQL / gRPC / WebSocket / From cURL | Sidebar/NewRequest | 选择请求类型 | 部分 | 集合 New Request 弹窗有 HTTP / GraphQL（B1）与 From cURL（B13）；WebSocket / gRPC 仍由 Menu 切换页面 |
 | SH-121 | NewRequest：Request Name 输入、File Name（"Show/Hide Filesystem Name"、Help 提示） | Sidebar/NewRequest | 命名请求与文件 | 部分 | 保存时 rfd 另存为对话框决定文件名（app.rs `save()`） |
 | SH-122 | NewRequest：方法下拉 + Request URL 输入 | Sidebar/NewRequest | 预填方法/URL | 缺失 | 标签页内可编辑，但弹窗无 |
-| SH-123 | NewRequest：From cURL 文本框 + HTTP/GraphQL 类型下拉 | Sidebar/NewRequest | 从 cURL 导入 | 缺失 |  |
+| SH-123 | NewRequest：From cURL 文本框 + HTTP/GraphQL 类型下拉 | Sidebar/NewRequest | 从 cURL 导入 | 已有 | B13：New Request 弹窗 From cURL：`cURL Command` 文本框 + HTTP / GraphQL 下拉（自动识别可改），见 PR-005–007 |
 | SH-124 | NewRequest：Advanced options、"Cancel" / "Create" | Sidebar/NewRequest | 提交 | 缺失 |  |
 | SH-125 | NewFolder 弹窗 "New Folder"：Folder Name、文件系统名切换、Cancel/Create | Sidebar/NewFolder | 新建文件夹 | 已有 | B1：New Folder 弹窗 |
 | SH-126 | NewApp 弹窗 "New App"：名称、Create | Sidebar/NewApp | 新建 App 项 | 缺失 |  |

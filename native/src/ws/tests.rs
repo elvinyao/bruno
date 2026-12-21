@@ -1,6 +1,8 @@
 mod auth;
 mod b13;
 mod b13_qa;
+mod b13b;
+mod b13b_qa_tests;
 mod editing;
 
 use super::*;

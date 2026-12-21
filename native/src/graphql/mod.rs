@@ -1,8 +1,22 @@
 //! GraphQL documents share HTTP transport, authentication and script state.
+mod builder;
+#[cfg(test)]
+mod builder_qa_tests;
+#[cfg(test)]
+mod builder_tests;
+mod builder_ui;
+mod cache;
+#[cfg(test)]
+mod cache_qa_tests;
 mod docs;
 mod format;
 mod schema;
 mod sdl_extras;
+mod service;
+#[cfg(test)]
+mod service_qa_tests;
+#[cfg(test)]
+mod service_tests;
 mod websocket;
 pub use websocket::subscribe;
 #[cfg(test)]
