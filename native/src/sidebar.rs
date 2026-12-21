@@ -41,6 +41,10 @@ pub enum Command {
     Delete,
     /// Bruno's "Generate Code" on an HTTP or GraphQL request.
     GenerateCode,
+    /// The collection's Share dialog (B12).
+    Share,
+    /// The collection's Generate Docs dialog (B12).
+    GenerateDocs,
 }
 
 pub enum Action {
@@ -48,6 +52,8 @@ pub enum Action {
     Refresh,
     New,
     Choose,
+    /// Bruno's Import collection page (B12).
+    Import,
     /// A menu command or row shortcut on the collection root.
     Root(Command),
     /// A menu command or row shortcut on a request (`false`) or folder.
@@ -83,6 +89,8 @@ fn root_menu(ui: &mut Ui, can_paste: bool) -> Option<Command> {
         add(ui, "Paste", Some(Key::V), Command::Paste);
     }
     add(ui, "Rename", Some(Key::R), Command::Rename);
+    add(ui, "Share", None, Command::Share);
+    add(ui, "Generate Docs", None, Command::GenerateDocs);
     add(ui, "Collapse", None, Command::Collapse);
     add(ui, crate::fsops::reveal_label(), None, Command::Reveal);
     ui.separator();
@@ -265,6 +273,9 @@ impl Sidebar {
                     if ui.button("Open collection…").clicked() {
                         action = Some(Action::Choose);
                     }
+                    if ui.button("Import collection…").clicked() {
+                        action = Some(Action::Import);
+                    }
                     if root.is_some() && ui.button("Refresh").clicked() {
                         action = Some(Action::Refresh);
                     }
@@ -290,6 +301,9 @@ impl Sidebar {
             ui.vertical_centered(|ui| {
                 if ui.button("Open collection").clicked() {
                     action = Some(Action::Choose);
+                }
+                if ui.button("Import collection").clicked() {
+                    action = Some(Action::Import);
                 }
             });
             return action;

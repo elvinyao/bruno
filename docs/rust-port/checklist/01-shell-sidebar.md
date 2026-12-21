@@ -53,7 +53,7 @@
 | SH-045 | Collections 分区标题（盒子图标 + "Collections"） | Sidebar/Sections/CollectionsSection | 分区头 | 已有 | sidebar.rs `draw()` |
 | SH-046 | 分区头 "Search requests" 按钮 | CollectionsSection | 切换侧栏搜索框 | 已有 | sidebar.rs `Icon::Search` |
 | SH-047 | 分区头 "New collection" (+) 按钮 | CollectionsSection | 显示行内创建 collection | 缺失 | Rust 的 + 为 "New request" |
-| SH-048 | 分区头 "Open or Import collection" 按钮（tooltip 含快捷键） | CollectionsSection | 打开 OpenCollectionModal（上次页面） | 部分 | sidebar.rs `FolderPlus` → rfd 选目录 |
+| SH-048 | 分区头 "Open or Import collection" 按钮（tooltip 含快捷键） | CollectionsSection | 打开 OpenCollectionModal（上次页面） | 部分 | sidebar.rs `FolderPlus` → rfd 选目录；B12：分区 ⋯ 菜单与空态加 "Import collection…" |
 | SH-049 | 分区头 "More actions" ⋮ 菜单 | CollectionsSection | 弹出下列菜单项 | 部分 | sidebar.rs ⋮ 仅 "Open collection…"/"Refresh"（Refresh 为 Rust 独有） |
 | SH-050 | More actions › "Sort A-Z" / "Sort Z-A" / "Clear sort"（循环切换） | CollectionsSection | collection 排序 | 缺失 | Rust 单 collection |
 | SH-051 | More actions › "Close all" | CollectionsSection | 关闭全部 collection（走 RemoveCollections 流程） | 缺失 |  |
@@ -84,8 +84,8 @@
 | SH-076 | Collection 菜单 "Git" | CollectionRow | 打开 Git 面板标签 | 已有 | B1：侧栏菜单 Git |
 | SH-077 | Collection 菜单 "Paste"（有复制项时出现，Cmd+V） | CollectionRow | 粘贴到 collection 根 | 已有 | B1：内部剪贴板粘贴 |
 | SH-078 | Collection 菜单 "Rename"（Cmd+R） | CollectionRow | 打开 RenameCollection 弹窗 | 已有 | B1：fsops::rename_collection |
-| SH-079 | Collection 菜单 "Share" | CollectionRow | 打开 ShareCollection 弹窗 | 缺失 |  |
-| SH-080 | Collection 菜单 "Generate Docs" | CollectionRow | 打开 GenerateDocumentation 弹窗 | 缺失 |  |
+| SH-079 | Collection 菜单 "Share" | CollectionRow | 打开 ShareCollection 弹窗 | 已有 | B12：sidebar.rs Command::Share |
+| SH-080 | Collection 菜单 "Generate Docs" | CollectionRow | 打开 GenerateDocumentation 弹窗 | 已有 | B12：sidebar.rs Command::GenerateDocs |
 | SH-081 | Collection 菜单 "Collapse" | CollectionRow | 折叠整个 collection 所有层级 | 已有 | B1：Collapse 折叠全部层级 |
 | SH-082 | Collection 菜单 "Reveal in Finder" / "Reveal in File Explorer" / "Reveal in File Manager" | CollectionRow；utils/common/platform.js | 系统文件管理器中显示 | 已有 | B1：fsops::reveal，按系统显示 Finder / File Explorer / File Manager |
 | SH-083 | Collection 菜单 "Create Mock server"（功能开关） | CollectionRow | 打开 CreateMockServerModal | 缺失 | 功能开关控制 |
@@ -145,15 +145,15 @@
 | SH-137 | RemoveCollections 弹窗 "Remove Collection(s)" + 草稿确认（"Save and Remove"、放弃、取消、临时请求需先处理提示） | Collection/RemoveCollections；ConfirmCollectionCloseDrafts | 关闭 collection | 缺失 |  |
 | SH-138 | DeleteCollection 弹窗 "Delete Collection" | Collection/DeleteCollection | 删除 collection 目录 | 缺失 |  |
 | SH-139 | MoveToWorkspace 弹窗 "Move into Workspace"（Destination 选择、草稿确认） | Collection/MoveToWorkspace | 移到其他工作区 | 缺失 |  |
-| SH-140 | ShareCollection 弹窗 "Share Collection"：Bruno Collection (ZIP) / Single File (YAML) / Postman | ShareCollection | 导出分享 | 缺失 |  |
-| SH-141 | ExportToPostman 弹窗 "Export to Postman"（"Preserve scripts"） | Collection/ExportCollection/ExportToPostman | 导出 Postman | 缺失 |  |
+| SH-140 | ShareCollection 弹窗 "Share Collection"：Bruno Collection (ZIP) / Single File (YAML) / Postman | ShareCollection | 导出分享 | 已有 | B12：transfer/ui.rs |
+| SH-141 | ExportToPostman 弹窗 "Export to Postman"（"Preserve scripts"） | Collection/ExportCollection/ExportToPostman | 导出 Postman | 已有 | B12：transfer/ui.rs |
 | SH-142 | GenerateDocumentation 弹窗：Environments To Include、Advanced（Requests to include、Include Git repo URL） | Collection/GenerateDocumentation | 生成 HTML 文档 | 缺失 |  |
 | SH-143 | ChangeCollectionVersion 弹窗（Current Version / New Version "e.g. v1.0.0"） | Collection/ChangeCollectionVersion | 修改版本号 | 缺失 |  |
 | SH-144 | CreateCollection 弹窗 "Create Collection"：Name、Location + "Browse"、Folder Name（可编辑）、格式 OpenCollection (YAML) / BRU Format (.bru) | Sidebar/CreateCollection | 新建 collection | 缺失 | engine.rs 仅测试中创建目录 |
-| SH-145 | ImportCollectionLocation 弹窗 "Import Collection"：位置、文件格式、"Preserve scripts"、导入设置（目录结构、Auth 放置、请求名来源、检查规格更新） | Sidebar/ImportCollectionLocation；ImportSettings/* | 导入后选位置 | 缺失 |  |
-| SH-146 | BulkImportCollectionLocation 弹窗 "Bulk Import"（Collections/Environments 列表、Location、格式、OpenAPI 配置、Error Details） | Sidebar/BulkImportCollectionLocation | 批量导入 | 缺失 |  |
+| SH-145 | ImportCollectionLocation 弹窗 "Import Collection"：位置、文件格式、"Preserve scripts"、导入设置（目录结构、Auth 放置、请求名来源、检查规格更新） | Sidebar/ImportCollectionLocation；ImportSettings/* | 导入后选位置 | 已有 | B12：transfer/ui.rs Location |
+| SH-146 | BulkImportCollectionLocation 弹窗 "Bulk Import"（Collections/Environments 列表、Location、格式、OpenAPI 配置、Error Details） | Sidebar/BulkImportCollectionLocation | 批量导入 | 缺失 | B12：无 Bulk Import，多文件时提示 |
 | SH-147 | CloneGitRepository 弹窗（仓库 URL、Branch 下拉、SSH 回退面板、仓库内 collection 列表） | Sidebar/CloneGitRespository | 从 Git 克隆 | 部分 | B10：crates/git/src/ui/clone.rs（仓库 URL、位置、Branch 下拉、进度、集合列表）；无 SSH 回退面板，按 D1 只能选一个集合打开，见 07-git GT-119~139 |
-| SH-148 | PostmanPackageReport "Install packages"（依赖包列表、复制安装命令、Developer Mode / Safe Mode） | Sidebar/PostmanPackageReport | 导入后依赖提示 | 缺失 |  |
+| SH-148 | PostmanPackageReport "Install packages"（依赖包列表、复制安装命令、Developer Mode / Safe Mode） | Sidebar/PostmanPackageReport | 导入后依赖提示 | 缺失 | B12：包检测已移植（postman.rs package_report），无 UI |
 | SH-149 | API Specs 分区："Add new API Spec" 菜单（"Create API Spec" / "Open API Spec"） | Sidebar/Sections/ApiSpecsSection | 管理 API 规格 | 缺失 | 与 API Spec 清单重叠 |
 | SH-150 | API Spec 项菜单："Generate Collection" / "Create Mock Server" / "Clone" / "Rename" / Reveal / "Remove" / "Delete" | Sidebar/ApiSpecs/ApiSpecItem | 规格操作 | 缺失 | 与 API Spec 清单重叠 |
 | SH-151 | Mock Servers 分区（"Create mock server"） | Sidebar/Sections/MockServersSection | 功能开关控制 | 缺失 | 功能开关 |
@@ -161,7 +161,7 @@
 | SH-153 | Recents 页（最近添加/移除的 collection 列表，空状态） | sidebar/RecentsPage | 快速重开 | 部分 | 工作区下拉列出历史 collection |
 | SH-154 | Choose folder 页："Drop Bruno collection folders here" 拖放区、"Choose folder" 按钮、发现列表 | sidebar/ChooseFolderPage；DropZone | 选择/拖入目录 | 部分 | 仅 rfd "Open Bruno collection" 目录对话框；无拖放 |
 | SH-155 | CollectionList：搜索 "Search collections"、清除、"Select all" 勾选、行勾选、"Open N collections"、单行打开 | components/CollectionList | 批量打开发现的 collection | 缺失 |  |
-| SH-156 | Import 页：输入框 "Paste a URL or raw JSON/YAML" + Enter、"Drop anywhere to import"、文件选择 | sidebar/ImportPage | 从文件/URL 导入 | 缺失 |  |
+| SH-156 | Import 页：输入框 "Paste a URL or raw JSON/YAML" + Enter、"Drop anywhere to import"、文件选择 | sidebar/ImportPage | 从文件/URL 导入 | 已有 | B12：transfer/ui.rs ImportPage |
 | SH-157 | My computer 页：本机 collection 发现、SearchLocationsBanner（"Find collections on this computer"、Dismiss） | sidebar/MyComputerPage | 扫描本机 | 缺失 |  |
 | SH-158 | Locations 子页："Search my whole computer" 开关、"Search locations" 列表、"What Bruno skips" 提示 | sidebar/LocationsPage | 配置扫描位置 | 缺失 |  |
 | SH-159 | Git 页 "Clone from Git"（"From Git repo URL" 标签） | sidebar/GitPage | 克隆远程 collection | 缺失 |  |
@@ -170,7 +170,7 @@
 | SH-162 | StartPage 品牌区："Bruno" + 标语 + 三个价值点 | StartPage/index.js | 无标签时的起始页 | 部分 | app/collection.rs 无 collection 时 "My Workspace" 标题 |
 | SH-163 | StartPage Start › "New request" ▾（New HTTP / GraphQL / gRPC / WebSocket request） | StartPage/index.js | 新建临时请求 | 部分 | Rust "New request" 链接只建 HTTP |
 | SH-164 | StartPage Start › "Workspace overview" | StartPage/index.js | 打开工作区概览 | 缺失 |  |
-| SH-165 | StartPage Start › "Open or Import collection" ▾（"Open collection folder" / "Import collection"） | StartPage/index.js | 打开 OpenCollectionModal 对应页 | 部分 | Rust "Open collection…" 按钮 |
+| SH-165 | StartPage Start › "Open or Import collection" ▾（"Open collection folder" / "Import collection"） | StartPage/index.js | 打开 OpenCollectionModal 对应页 | 部分 | Rust "Open collection…" 按钮；B12：工作区页加 "Import collection…" 按钮（非下拉） |
 | SH-166 | StartPage Start › "Clone a collection from Git" | StartPage/index.js | 打开克隆弹窗 | 已有 | B10：无集合的概览页和主菜单 "Clone a collection from Git" 打开 Clone Git Repository 弹窗 |
 | SH-167 | StartPage "Or create new"：New workspace / New collection / New global environment / New API spec / New mock server | StartPage/index.js | 快捷创建 | 缺失 |  |
 | SH-168 | StartPage Help：Documentation / "Ask the community on Discord" / "Suggest a feature or report an issue" | StartPage/index.js | 外部链接 | 缺失 |  |
@@ -181,7 +181,7 @@
 | SH-173 | WelcomeModal 步骤4：Create Collection / Import Collection / Open existing collection / Get started with a request | WelcomeModal/GetStartedStep | 快速开始 | 缺失 |  |
 | SH-174 | WelcomeModal 底部按钮 "Skip" / "Back" / "Get Started"·"Next" / 完成 | WelcomeModal/index.js | 导航并保存 hasSeenWelcomeModal | 缺失 |  |
 | SH-175 | Workspace Overview 标签：统计（Collections / Environments 数） | WorkspaceHome/WorkspaceOverview | 工作区概览 | 缺失 | Rust Overview 为单 collection 信息卡（Location/Environments/Requests/Auth） |
-| SH-176 | Workspace Overview Quick Actions："Create Collection" / "Open Collection" / "Import Collection" | WorkspaceOverview | 快捷操作 | 部分 | 仅无 collection 时 "Open collection…" |
+| SH-176 | Workspace Overview Quick Actions："Create Collection" / "Open Collection" / "Import Collection" | WorkspaceOverview | 快捷操作 | 部分 | 仅无 collection 时 "Open collection…"；B12：加 "Import collection…"（无 Create Collection） |
 | SH-177 | Workspace Overview collection 列表（状态 "Failed to open"/"Not cloned"、空状态 "No collections yet"） | WorkspaceOverview/CollectionsList | 列出工作区 collection | 缺失 |  |
 | SH-178 | Workspace collection 行菜单：Rename / Share / Copy Git URL / Connect to Git / Remove Git Remote / Remove / Delete | WorkspaceOverview/CollectionsList | 管理 collection | 缺失 |  |
 | SH-179 | ConnectGitRemote 弹窗（"https://github.com/owner/repo"）/ RemoveGitRemote 确认 | CollectionsList/ConnectGitRemote；RemoveGitRemote | 设置工作区内 git 远程 | 缺失 |  |
@@ -203,7 +203,7 @@
 | SH-195 | Notifications 弹窗 "Notifications"：All / Unread 标签、"Mark all as read"、清空全部、列表+详情（可调宽度）、"You are all caught up!"、"No notifications to show." | Notifications/NotificationsModal/* | 查看通知 | 缺失 | cloud |
 | SH-196 | AppView "App mode - {name}" 工具条 + "Exit to editor"、Webview；EmptyAppState "No app yet"（"Add app code" / "Learn more"） | AppView/index.js；EmptyAppState | 自定义 HTML App 运行 | 缺失 | 需内嵌 webview，egui 难 |
 | SH-197 | Toast 通知（react-hot-toast 成功/错误提示） | providers/Toaster | 操作反馈 | 已有 | B1：toast.rs，顶部，2 秒自动消失；原错误条保留 |
-| SH-198 | ImportIssuesToast："Imported with issues"、"Include failed request data" 勾选、"Report on GitHub"、关闭 | Toast/ImportIssuesToast | 导入问题报告 | 缺失 |  |
+| SH-198 | ImportIssuesToast："Imported with issues"、"Include failed request data" 勾选、"Report on GitHub"、关闭 | Toast/ImportIssuesToast | 导入问题报告 | 部分 | B12：toast "Imported with issues"（条数 + 首条），无勾选/GitHub 报告 |
 | SH-199 | Help 问号提示气泡（表单字段旁 ? 图标） | Help/index.js | 字段说明 | 部分 | Rust 使用 `on_hover_text` 提示，无问号图标 |
 | SH-200 | BrunoSupport "Support" 弹窗（Documentation / Report Issues / Discord / GitHub / Twitter） | BrunoSupport/index.js | 支持链接 | 缺失 | JS 中未被引用（死代码） |
 | SH-201 | GoldenEdition 弹窗（Buy / One Time Payment） | Sidebar/GoldenEdition | 付费推广 | 缺失 | cloud/付费，且未被引用，不移植 |
@@ -223,7 +223,7 @@
 | SH-215 | 快捷键 Change Orientation（Cmd/Ctrl+J） | Hotkeys | 切换响应布局 | 已有 | B9：Cmd/Ctrl+J（B3）改由键位表驱动，方向写入 layout.responsePaneOrientation |
 | SH-216 | 快捷键 Prettify（Alt+Shift+F） | RequestBodyMode 等 | 格式化正文 | 缺失 | 归编辑器清单 |
 | SH-217 | 快捷键 Trigger Autocomplete（Alt+Space / Ctrl+Space） | Hotkeys | 编辑器补全 | 部分 | B7：codeedit 编辑器获焦时 Ctrl+Space / Alt+Space 弹出变量补全（仅精确组合键，不输入空格/macOS 不换行空格）；B7b：WebSocket/gRPC 的 URL、消息与脚本编辑器已接入，脚本编辑器无单词时列出 bru/req/res 全局（同 JS showRootHints）；参数 Bulk Edit 对话框仍为纯文本框（B7c）（同 RQ-150） |
-| SH-218 | 快捷键 Import Collection（Cmd/Ctrl+O） | CollectionsSection；OpenCollectionModal | 打开导入页 | 部分 | B9：Cmd/Ctrl+O 按 JS 绑定 importCollection，但 Rust 无导入（B12），暂与 Open Collection Folder 一样打开目录 |
+| SH-218 | 快捷键 Import Collection（Cmd/Ctrl+O） | CollectionsSection；OpenCollectionModal | 打开导入页 | 已有 | B12：Cmd/Ctrl+O 打开 Import 页 |
 | SH-219 | 快捷键 Open Collection Folder（Cmd/Ctrl+Shift+O） | CollectionsSection；OpenCollectionModal | 打开选目录页 | 已有 | B9：Cmd/Ctrl+Shift+O 打开集合目录（默认起始目录取 Default Location） |
 | SH-220 | 快捷键 Edit Environment（Cmd/Ctrl+E） | Hotkeys | 打开环境设置 | 已有 | app.rs → Overview/Environments |
 | SH-221 | 快捷键 New Request（Cmd/Ctrl+N） | RequestTab；CollectionRow | 打开 New Request 弹窗 | 部分 | app.rs 直接新建无标题标签 |

@@ -1,0 +1,1339 @@
+//! The Import, Import Collection, Share Collection, Export to Postman and
+//! Generate Documentation dialogs. Work that touches the disk or the
+//! network runs off the UI thread; the dialogs only report what the app
+//! should do next.
+use super::detect::{self, ImportOptions, Kind, Source};
+use super::write::{FileFormat, Written};
+use crate::theme::*;
+use eframe::egui::{self, *};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Receiver, Sender};
+
+pub const IMPORT_DOCS_URL: &str =
+    "https://docs.usebruno.com/get-started/import-export-data/import-collections";
+pub const OPENCOLLECTION_URL: &str = "https://opencollection.com";
+pub const FORMAT_HINT: &str = "Postman · Insomnia · OpenAPI · WSDL · OpenCollection · Bruno";
+pub const FILE_EXISTS: &str = "Name already exists in this location.";
+pub const ACCEPTED_EXTENSIONS: [&str; 6] = ["json", "yaml", "yml", "wsdl", "zip", "xml"];
+
+/// What the app does after a dialog step.
+#[derive(Debug)]
+pub enum Event {
+    Success(String),
+    Error(String),
+    /// Open the imported collection.
+    Imported(Box<Written>),
+    /// Open a page in the system browser (D3).
+    OpenUrl(String),
+}
+
+enum Work {
+    Read(anyhow::Result<Source>),
+    Imported(anyhow::Result<Written>),
+    /// The outcome, the failure toast's prefix and a page to open after.
+    Exported(anyhow::Result<String>, &'static str, Option<String>),
+}
+
+/// The import page ("Import" in Bruno's Open collection modal).
+#[derive(Default)]
+pub struct ImportPage {
+    pub text: String,
+    pub loading: bool,
+    pub error: Option<String>,
+}
+
+impl ImportPage {
+    /// Bruno's hint under the box: Enter, or the ZIP URL warning.
+    pub fn hint(&self) -> Option<&'static str> {
+        let trimmed = self.text.trim();
+        if detect::is_zip_url(trimmed) {
+            Some("Bruno collection (.zip) from a URL · not supported yet. Download it and drop it here.")
+        } else if !trimmed.is_empty() && !self.loading {
+            Some("Enter to import")
+        } else {
+            None
+        }
+    }
+
+    /// Whether Enter imports what is in the box now.
+    pub fn can_load(&self) -> bool {
+        let t = self.text.trim();
+        !t.is_empty() && !detect::is_zip_url(t) && !self.loading
+    }
+}
+
+/// The Import Collection dialog's choices.
+pub struct Location {
+    pub source: Source,
+    pub name: String,
+    pub location: String,
+    pub show_format: bool,
+    pub options: ImportOptions,
+    pub advanced: bool,
+    pub touched: bool,
+    pub importing: bool,
+}
+
+impl Location {
+    pub fn new(source: Source, default_location: &str) -> Self {
+        let name = detect::collection_name(&source);
+        Self {
+            source,
+            name,
+            location: default_location.to_owned(),
+            show_format: false,
+            options: ImportOptions {
+                openapi: super::openapi::Options {
+                    auth_placement: "request".into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            advanced: false,
+            touched: false,
+            importing: false,
+        }
+    }
+
+    /// The Location field's error, as Bruno's form shows it.
+    pub fn location_error(&self) -> Option<&'static str> {
+        let l = self.location.trim();
+        if l.is_empty() {
+            Some("Location is required")
+        } else if l.chars().count() > 500 {
+            Some("must be 500 characters or less")
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ShareFormat {
+    #[default]
+    Zip,
+    Yaml,
+    Postman,
+}
+
+pub struct Share {
+    pub root: PathBuf,
+    pub name: String,
+    pub format: ShareFormat,
+    /// Request kinds Postman cannot take ("gRPC", "WebSocket").
+    pub skipped: Vec<String>,
+    pub exporting: bool,
+}
+
+/// `Note: {types} requests in this collection will not be exported`.
+pub fn non_exportable_note(skipped: &[String]) -> Option<String> {
+    (!skipped.is_empty()).then(|| {
+        format!(
+            "Note: {} requests in this collection will not be exported",
+            skipped.join(", ")
+        )
+    })
+}
+
+/// A paste (not typing, however fast) into the empty Import box, which
+/// imports at once as Bruno's onPaste does.
+pub fn pasted_into_empty(before: &str, after: &str, paste: bool) -> bool {
+    paste && before.trim().is_empty() && after != before && !after.trim().is_empty()
+}
+
+pub struct PostmanExport {
+    pub root: PathBuf,
+    pub file_name: String,
+    pub location: String,
+    pub advanced: bool,
+    pub preserve_scripts: bool,
+    /// The file an export found in the way. Replace applies only while the
+    /// name and location still point at it: any change of either (typed or
+    /// browsed) asks again.
+    pub found: Option<PathBuf>,
+    pub touched: bool,
+    pub exporting: bool,
+}
+
+impl PostmanExport {
+    /// The target exists and the dialog offers to replace it.
+    pub fn exists(&self) -> bool {
+        self.found.as_deref() == Some(self.target().as_path())
+    }
+
+    /// The Name field's error (Bruno's `validateName` rules).
+    pub fn name_error(&self) -> Option<String> {
+        let n = self.file_name.trim();
+        if n.is_empty() {
+            return Some("Name is required".into());
+        }
+        if n.chars().count() > 255 {
+            return Some("must be 255 characters or less".into());
+        }
+        if self.exists() {
+            return Some(FILE_EXISTS.into());
+        }
+        crate::fsops::name_error(n)
+    }
+
+    pub fn target(&self) -> PathBuf {
+        Path::new(self.location.trim()).join(format!("{}.json", self.file_name.trim()))
+    }
+}
+
+pub struct Docs {
+    pub root: PathBuf,
+    pub name: String,
+    pub environments: Vec<String>,
+    pub selected: Vec<bool>,
+    pub tags: Vec<String>,
+    pub advanced: bool,
+    pub filter_by_tags: bool,
+    pub include: String,
+    pub exclude: String,
+    pub include_git: bool,
+    pub git_url: Option<String>,
+    pub generating: bool,
+}
+
+/// Tags typed as a comma-separated list.
+pub fn split_tags(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for t in text.split(',').map(str::trim).filter(|t| !t.is_empty()) {
+        if !out.iter().any(|o| o == t) {
+            out.push(t.to_owned());
+        }
+    }
+    out
+}
+
+enum Dialog {
+    Import(ImportPage),
+    Location(Box<Location>),
+    Share(Share),
+    Postman(PostmanExport),
+    Docs(Docs),
+}
+
+/// The dialogs, one at a time.
+pub struct Transfer {
+    dialog: Option<Dialog>,
+    tx: Sender<Work>,
+    rx: Receiver<Work>,
+    client: reqwest::Client,
+}
+
+impl Default for Transfer {
+    fn default() -> Self {
+        let (tx, rx) = channel();
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(30))
+            .build()
+            .unwrap_or_default();
+        Self {
+            dialog: None,
+            tx,
+            rx,
+            client,
+        }
+    }
+}
+
+fn label(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).strong());
+}
+
+fn link(ui: &mut Ui, text: &str) -> Response {
+    ui.add(Button::new(RichText::new(text).color(accent())).frame(false))
+}
+
+fn switch(ui: &mut Ui, on: &mut bool, enabled: bool) -> Response {
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(26., 15.),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    if response.clicked() {
+        *on = !*on;
+    }
+    let t = ui.ctx().animate_bool(response.id, *on);
+    let fill = palette().edge_strong.lerp_to_gamma(accent(), t);
+    let fill = if enabled {
+        fill
+    } else {
+        fill.gamma_multiply(0.5)
+    };
+    ui.painter().rect_filled(rect, 8, fill);
+    let x = egui::lerp(rect.left() + 7.5..=rect.right() - 7.5, t);
+    ui.painter()
+        .circle_filled(pos2(x, rect.center().y), 5.5, on_accent());
+    response
+}
+
+fn setting_row(
+    ui: &mut Ui,
+    title: &str,
+    description: &str,
+    enabled: bool,
+    control: impl FnOnce(&mut Ui),
+) {
+    ui.add_enabled_ui(enabled, |ui| {
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(ui.available_width() - 120.);
+                label(ui, title);
+                ui.label(RichText::new(description).color(muted()).size(11.));
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), control);
+        });
+    });
+}
+
+fn choice(ui: &mut Ui, id: &str, current: &mut String, options: &[(&str, &str)]) {
+    let shown = options
+        .iter()
+        .find(|(v, _)| v == current)
+        .map_or(options[0].1, |o| o.1);
+    let trigger = dropdown(ui, shown, 110., true);
+    Popup::menu(&trigger).id(Id::new(id)).show(|ui| {
+        for (value, text) in options {
+            if ui.selectable_label(current == value, *text).clicked() {
+                *current = (*value).to_owned();
+            }
+        }
+    });
+}
+
+fn modal_frame<R>(
+    ctx: &Context,
+    id: &str,
+    title: &str,
+    width: f32,
+    body: impl FnOnce(&mut Ui) -> R,
+) -> (R, bool) {
+    let mut closed = false;
+    let modal = Modal::new(Id::new(id)).show(ctx, |ui| {
+        ui.set_width(width);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(title).size(15.).strong());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if Icon::X.button(ui, "Close").clicked() {
+                    closed = true;
+                }
+            });
+        });
+        ui.add_space(10.);
+        body(ui)
+    });
+    let should_close = modal.should_close();
+    (modal.inner, closed || should_close)
+}
+
+impl Transfer {
+    pub fn is_open(&self) -> bool {
+        self.dialog.is_some()
+    }
+
+    /// Open the Import page (Cmd/Ctrl+O).
+    pub fn open_import(&mut self) {
+        self.dialog = Some(Dialog::Import(ImportPage::default()));
+    }
+
+    pub fn open_share(&mut self, root: &Path, name: &str) {
+        let skipped = super::export::read_collection(root)
+            .map(|r| r.skipped)
+            .unwrap_or_default();
+        self.dialog = Some(Dialog::Share(Share {
+            root: root.to_owned(),
+            name: name.to_owned(),
+            format: ShareFormat::Zip,
+            skipped,
+            exporting: false,
+        }));
+    }
+
+    pub fn open_docs(
+        &mut self,
+        root: &Path,
+        name: &str,
+        environments: Vec<String>,
+        tags: Vec<String>,
+    ) {
+        let git_url = super::docs::git_remote(root);
+        let selected = vec![false; environments.len()];
+        self.dialog = Some(Dialog::Docs(Docs {
+            root: root.to_owned(),
+            name: name.to_owned(),
+            environments,
+            selected,
+            tags,
+            advanced: false,
+            filter_by_tags: false,
+            include: String::new(),
+            exclude: String::new(),
+            include_git: true,
+            git_url,
+            generating: false,
+        }));
+    }
+
+    fn spawn<F: FnOnce() -> Work + Send + 'static>(
+        &self,
+        runtime: &tokio::runtime::Runtime,
+        ctx: &Context,
+        f: F,
+    ) {
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        runtime.spawn_blocking(move || {
+            let _ = tx.send(f());
+            ctx.request_repaint();
+        });
+    }
+
+    fn read_paths(
+        &mut self,
+        runtime: &tokio::runtime::Runtime,
+        ctx: &Context,
+        paths: Vec<PathBuf>,
+    ) {
+        if let Some(Dialog::Import(page)) = &mut self.dialog {
+            page.loading = true;
+            page.error = None;
+        }
+        self.spawn(runtime, ctx, move || Work::Read(detect::read_files(&paths)));
+    }
+
+    fn read_text(&mut self, runtime: &tokio::runtime::Runtime, ctx: &Context, text: String) {
+        if let Some(Dialog::Import(page)) = &mut self.dialog {
+            page.loading = true;
+            page.error = None;
+        }
+        if detect::is_http_url(text.trim()) {
+            let tx = self.tx.clone();
+            let ctx = ctx.clone();
+            let client = self.client.clone();
+            runtime.spawn(async move {
+                let _ = tx.send(Work::Read(detect::fetch_url(&client, text.trim()).await));
+                ctx.request_repaint();
+            });
+        } else {
+            self.spawn(runtime, ctx, move || Work::Read(detect::read_text(&text)));
+        }
+    }
+
+    fn receive(&mut self, default_location: &str, events: &mut Vec<Event>) {
+        while let Ok(work) = self.rx.try_recv() {
+            match work {
+                Work::Read(Ok(source)) => {
+                    if source.kind == Kind::Wsdl {
+                        events.push(Event::Error(detect::WSDL_UNSUPPORTED.into()));
+                        continue;
+                    }
+                    self.dialog = Some(Dialog::Location(Box::new(Location::new(
+                        source,
+                        default_location,
+                    ))));
+                }
+                Work::Read(Err(e)) => {
+                    if let Some(Dialog::Import(page)) = &mut self.dialog {
+                        page.loading = false;
+                        page.error = Some(format!("{e:#}"));
+                    }
+                    events.push(Event::Error(format!("{e:#}")));
+                }
+                Work::Imported(Ok(written)) => {
+                    self.dialog = None;
+                    events.push(Event::Imported(Box::new(written)));
+                }
+                Work::Imported(Err(e)) => {
+                    if let Some(Dialog::Location(l)) = &mut self.dialog {
+                        l.importing = false;
+                    }
+                    events.push(Event::Error(format!(
+                        "Failed to import the collection: {e:#}"
+                    )));
+                }
+                Work::Exported(Ok(message), _, open) => {
+                    self.dialog = None;
+                    events.push(Event::Success(message));
+                    if let Some(url) = open {
+                        // Generated docs open in the system browser (D3).
+                        events.push(Event::OpenUrl(url));
+                    }
+                }
+                Work::Exported(Err(e), what, _) => {
+                    match &mut self.dialog {
+                        Some(Dialog::Postman(p)) if e.to_string().contains("already exists") => {
+                            p.exporting = false;
+                            p.found = Some(p.target());
+                            continue;
+                        }
+                        Some(Dialog::Postman(p)) => p.exporting = false,
+                        Some(Dialog::Share(s)) => s.exporting = false,
+                        Some(Dialog::Docs(d)) => d.generating = false,
+                        _ => {}
+                    }
+                    events.push(Event::Error(format!("{what}: {e:#}")));
+                }
+            }
+        }
+    }
+
+    /// Draw the open dialog; returns what the app should do.
+    pub fn show(
+        &mut self,
+        ctx: &Context,
+        runtime: &tokio::runtime::Runtime,
+        default_location: &str,
+    ) -> Vec<Event> {
+        let mut events = vec![];
+        self.receive(default_location, &mut events);
+        let Some(dialog) = self.dialog.take() else {
+            return events;
+        };
+        self.dialog = match dialog {
+            Dialog::Import(page) => self.import_page(ctx, runtime, page, &mut events),
+            Dialog::Location(l) => self.location(ctx, runtime, *l, &mut events),
+            Dialog::Share(s) => self.share(ctx, runtime, s, &mut events),
+            Dialog::Postman(p) => self.postman(ctx, runtime, p, &mut events),
+            Dialog::Docs(d) => self.docs(ctx, runtime, d, &mut events),
+        };
+        events
+    }
+
+    fn import_page(
+        &mut self,
+        ctx: &Context,
+        runtime: &tokio::runtime::Runtime,
+        mut page: ImportPage,
+        events: &mut Vec<Event>,
+    ) -> Option<Dialog> {
+        let dropped: Vec<PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .filter_map(|f| f.path.clone())
+                .collect()
+        });
+        let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
+        let mut load_text = None;
+        let mut pick = false;
+        let ((), closed) = modal_frame(ctx, "import-page", "Import collection", 520., |ui| {
+            let before = page.text.clone();
+            let enter = ui.input(|i| i.key_pressed(Key::Enter) && !i.modifiers.shift);
+            let paste = ui.input(|i| {
+                i.events
+                    .iter()
+                    .any(|e| matches!(e, egui::Event::Paste(t) if !t.is_empty()))
+            });
+            let edit = TextEdit::multiline(&mut page.text)
+                .hint_text("Paste a URL or raw JSON/YAML")
+                .desired_rows(3)
+                .desired_width(f32::INFINITY)
+                .interactive(!page.loading);
+            let response = ui.add(edit);
+            if response.has_focus() && enter && page.can_load() {
+                // Enter imports; Shift+Enter keeps the new line.
+                if page.text.ends_with('\n') && !before.ends_with('\n') {
+                    page.text.pop();
+                }
+                load_text = Some(page.text.clone());
+            }
+            if pasted_into_empty(&before, &page.text, paste) && !page.loading {
+                // Pasting into an empty box imports at once.
+                let pasted = detect::tidy_pasted(&page.text);
+                page.text = pasted.clone();
+                if !pasted.is_empty() && !detect::is_zip_url(&pasted) {
+                    load_text = Some(pasted);
+                }
+            }
+            ui.horizontal(|ui| {
+                if page.loading {
+                    ui.spinner();
+                }
+                if let Some(hint) = page.hint() {
+                    let color = if hint.starts_with("Bruno collection") {
+                        warning()
+                    } else {
+                        muted()
+                    };
+                    ui.label(RichText::new(hint).color(color).size(11.));
+                }
+            });
+            if let Some(error) = &page.error {
+                ui.colored_label(red(), error);
+            }
+            ui.add_space(8.);
+            let fill = if hovering {
+                tint(accent(), 0.12)
+            } else {
+                rail()
+            };
+            Frame::new()
+                .fill(fill)
+                .stroke(Stroke::new(1_f32, if hovering { accent() } else { edge() }))
+                .corner_radius(8)
+                .inner_margin(Margin::same(18))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.vertical_centered(|ui| {
+                        ui.label(RichText::new("Drop anywhere to import").strong());
+                        ui.label(RichText::new(FORMAT_HINT).color(muted()).size(11.));
+                        ui.label(
+                            RichText::new(crate::prefs::keymap::shortcut_text("importCollection"))
+                                .color(muted())
+                                .size(11.),
+                        );
+                        ui.horizontal(|ui| {
+                            ui.add_space((ui.available_width() - 110.).max(0.) / 2.);
+                            ui.label("Or");
+                            if link(ui, "select files").clicked() {
+                                pick = true;
+                            }
+                        });
+                    });
+                });
+            ui.add_space(8.);
+            if link(ui, "Migrating from other tools? ↗").clicked() {
+                events.push(Event::OpenUrl(IMPORT_DOCS_URL.into()));
+            }
+        });
+        if closed && !page.loading {
+            return None;
+        }
+        if let Some(text) = load_text {
+            self.dialog = Some(Dialog::Import(page));
+            self.read_text(runtime, ctx, text);
+            return self.dialog.take();
+        }
+        if !dropped.is_empty() && !page.loading {
+            self.dialog = Some(Dialog::Import(page));
+            self.read_paths(runtime, ctx, dropped);
+            return self.dialog.take();
+        }
+        if pick && !page.loading {
+            if let Some(files) = rfd::FileDialog::new()
+                .set_title("Import collection")
+                .add_filter("Collections", &ACCEPTED_EXTENSIONS)
+                .pick_files()
+            {
+                self.dialog = Some(Dialog::Import(page));
+                self.read_paths(runtime, ctx, files);
+                return self.dialog.take();
+            }
+        }
+        Some(Dialog::Import(page))
+    }
+
+    fn location(
+        &mut self,
+        ctx: &Context,
+        runtime: &tokio::runtime::Runtime,
+        mut l: Location,
+        _events: &mut Vec<Event>,
+    ) -> Option<Dialog> {
+        let mut submit = false;
+        let mut browse = false;
+        let mut cancel = false;
+        let ((), closed) = modal_frame(ctx, "import-collection", "Import Collection", 500., |ui| {
+            label(ui, "Name");
+            ui.label(&l.name);
+            ui.add_space(10.);
+            ui.horizontal(|ui| {
+                label(ui, "Location");
+                info_tip(ui, "Bruno stores your collections on your computer's filesystem.\n\nChoose the location where you want to store this collection.");
+            });
+            let field = ui.add(TextEdit::singleline(&mut l.location).desired_width(f32::INFINITY));
+            if field.clicked() && l.location.trim().is_empty() {
+                browse = true;
+            }
+            if l.touched {
+                if let Some(e) = l.location_error() {
+                    ui.colored_label(red(), e);
+                }
+            }
+            if link(ui, "Browse").clicked() {
+                browse = true;
+            }
+            let zip = l.source.kind == Kind::BrunoZip;
+            if l.show_format && !zip {
+                ui.add_space(10.);
+                ui.horizontal(|ui| {
+                    label(ui, "File Format");
+                    info_tip(ui, "Choose the file format for storing requests in this collection.\n\nOpenCollection (YAML): Industry-standard YAML format (.yml files)\nBRU: Bruno's native file format (.bru files)");
+                });
+                let trigger = dropdown(ui, l.options.format.label(), ui.available_width(), true);
+                Popup::menu(&trigger)
+                    .id(Id::new("import-format"))
+                    .show(|ui| {
+                        for f in [FileFormat::Yml, FileFormat::Bru] {
+                            if ui
+                                .selectable_label(l.options.format == f, f.label())
+                                .clicked()
+                            {
+                                l.options.format = f;
+                            }
+                        }
+                    });
+            }
+            let openapi = l.source.kind == Kind::OpenApi;
+            if openapi {
+                ui.add_space(10.);
+                setting_row(
+                    ui,
+                    "Folder arrangement",
+                    "Select whether to create folders according to the spec's paths or tags.",
+                    true,
+                    |ui| {
+                        choice(
+                            ui,
+                            "import-grouping",
+                            &mut l.options.openapi.group_by,
+                            &[("tags", "Tags"), ("path", "Paths")],
+                        );
+                    },
+                );
+                let (show, swagger2) = detect::spec_updates(&l.source);
+                if show {
+                    ui.add_space(8.);
+                    let description = if swagger2 {
+                        "OpenAPI Sync is not supported for Swagger 2.0 specs."
+                    } else {
+                        "Stay notified of spec changes and sync your collection with the spec."
+                    };
+                    if swagger2 {
+                        l.options.check_spec_updates = false;
+                    }
+                    setting_row(ui, "Check for Spec Updates", description, !swagger2, |ui| {
+                        switch(ui, &mut l.options.check_spec_updates, !swagger2);
+                    });
+                }
+            }
+            if openapi || l.source.kind == Kind::Postman {
+                ui.add_space(8.);
+                let arrow = if l.advanced {
+                    "▾ Advanced"
+                } else {
+                    "▸ Advanced"
+                };
+                if ui
+                    .add(Button::new(RichText::new(arrow).color(muted())).frame(false))
+                    .clicked()
+                {
+                    l.advanced = !l.advanced;
+                }
+                if l.advanced && openapi {
+                    setting_row(
+                        ui,
+                        "Naming requests",
+                        "How requests in the generated collection are named.",
+                        true,
+                        |ui| {
+                            choice(
+                                ui,
+                                "import-naming",
+                                &mut l.options.openapi.request_name_source,
+                                &[
+                                    ("summary", "Summary"),
+                                    ("operationId", "OperationId"),
+                                    ("description", "Description"),
+                                    ("path", "Path"),
+                                ],
+                            );
+                            info_tip(ui, "If an operation doesn't have the selected option, Bruno tries the others in this order: Summary → OperationId → Description → Path.");
+                        },
+                    );
+                    let mut collection = l.options.openapi.auth_placement == "collection";
+                    setting_row(
+                        ui,
+                        "Inherit authentication from collection folder",
+                        "Requests inherit auth from collection instead of getting their own copy.",
+                        true,
+                        |ui| {
+                            if switch(ui, &mut collection, true).clicked() {}
+                        },
+                    );
+                    l.options.openapi.auth_placement = if collection {
+                        "collection".into()
+                    } else {
+                        "request".into()
+                    };
+                }
+                if l.advanced && l.source.kind == Kind::Postman {
+                    setting_row(
+                        ui,
+                        "Preserve scripts",
+                        "Import Postman scripts without translating them.",
+                        true,
+                        |ui| {
+                            switch(ui, &mut l.options.preserve_scripts, true);
+                        },
+                    );
+                }
+            }
+            ui.add_space(14.);
+            ui.horizontal(|ui| {
+                if !zip {
+                    let trigger = ui
+                        .add(Button::new(RichText::new("Options ▾").color(accent())).frame(false));
+                    Popup::menu(&trigger)
+                        .id(Id::new("import-options"))
+                        .show(|ui| {
+                            let text = if l.show_format {
+                                "Hide file format"
+                            } else {
+                                "Show file format"
+                            };
+                            if ui.button(text).clicked() {
+                                l.show_format = !l.show_format;
+                            }
+                        });
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add_enabled_ui(!l.importing, |ui| {
+                        if primary(
+                            ui,
+                            if l.importing {
+                                "Importing…"
+                            } else {
+                                "Import"
+                            },
+                        )
+                        .clicked()
+                        {
+                            submit = true;
+                        }
+                    });
+                    if flat(ui, "Cancel").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        });
+        if (closed || cancel) && !l.importing {
+            return None;
+        }
+        if browse {
+            if let Some(dir) = rfd::FileDialog::new()
+                .set_title("Select a location")
+                .pick_folder()
+            {
+                l.location = dir.display().to_string();
+            }
+        }
+        if submit && !l.importing {
+            l.touched = true;
+            if l.location_error().is_none() {
+                l.importing = true;
+                let source = l.source.clone();
+                let options = l.options.clone();
+                let location = PathBuf::from(l.location.trim());
+                self.spawn(runtime, ctx, move || {
+                    Work::Imported(super::write::import(&source, &options, &location))
+                });
+            }
+        }
+        Some(Dialog::Location(Box::new(l)))
+    }
+
+    fn share(
+        &mut self,
+        ctx: &Context,
+        runtime: &tokio::runtime::Runtime,
+        mut s: Share,
+        events: &mut Vec<Event>,
+    ) -> Option<Dialog> {
+        let mut proceed = false;
+        let ((), closed) = modal_frame(ctx, "share-collection", "Share Collection", 560., |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.;
+                ui.label("Bruno uses ");
+                if ui.link("OpenCollection").clicked() {
+                    events.push(Event::OpenUrl(OPENCOLLECTION_URL.into()));
+                }
+                ui.label(" - An open format for API collections");
+            });
+            ui.add_space(10.);
+            section(ui, "Bruno Format");
+            ui.columns(2, |cols| {
+                card(
+                    &mut cols[0],
+                    &mut s.format,
+                    ShareFormat::Zip,
+                    "Bruno Collection (ZIP)",
+                    true,
+                    "OpenCollection format organized as folders and files",
+                    &[
+                        "Folder structure with individual .yml files",
+                        "Collaborate with your team via pull requests",
+                        "Extract and open directly in Bruno",
+                    ],
+                    "Best for: Team collaboration, version control, publishing",
+                    !s.exporting,
+                );
+                card(
+                    &mut cols[1],
+                    &mut s.format,
+                    ShareFormat::Yaml,
+                    "Single File (YAML)",
+                    false,
+                    "OpenCollection format bundled into one .yml file",
+                    &[
+                        "Everything in a single YAML file",
+                        "Paste in a gist or attach to an issue",
+                    ],
+                    "Best for: Quick sharing as a single file",
+                    !s.exporting,
+                );
+            });
+            ui.add_space(10.);
+            section(ui, "Other Format");
+            card(
+                ui,
+                &mut s.format,
+                ShareFormat::Postman,
+                "Postman",
+                false,
+                "Export for Postman",
+                &[],
+                "",
+                !s.exporting,
+            );
+            if s.format == ShareFormat::Postman {
+                if let Some(note) = non_exportable_note(&s.skipped) {
+                    ui.add_space(6.);
+                    ui.colored_label(warning(), note);
+                }
+            }
+            ui.add_space(12.);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_enabled_ui(!s.exporting, |ui| {
+                    if primary(
+                        ui,
+                        if s.exporting {
+                            "Exporting..."
+                        } else {
+                            "Proceed"
+                        },
+                    )
+                    .clicked()
+                    {
+                        proceed = true;
+                    }
+                });
+            });
+        });
+        if closed && !s.exporting {
+            return None;
+        }
+        if proceed && !s.exporting {
+            match s.format {
+                ShareFormat::Postman => {
+                    return Some(Dialog::Postman(PostmanExport {
+                        root: s.root.clone(),
+                        file_name: crate::fsops::sanitize_name(&s.name),
+                        location: String::new(),
+                        advanced: false,
+                        preserve_scripts: false,
+                        found: None,
+                        touched: false,
+                        exporting: false,
+                    }));
+                }
+                ShareFormat::Zip => {
+                    let default = format!("{}.zip", crate::fsops::sanitize_name(&s.name));
+                    if let Some(file) = rfd::FileDialog::new()
+                        .set_title("Export Collection as ZIP")
+                        .set_file_name(&default)
+                        .add_filter("Zip Files", &["zip"])
+                        .save_file()
+                    {
+                        s.exporting = true;
+                        let root = s.root.clone();
+                        self.spawn(runtime, ctx, move || {
+                            let bytes = super::zip::archive_dir(&root, &|n| {
+                                matches!(n.to_lowercase().as_str(), "node_modules" | ".git")
+                            });
+                            Work::Exported(
+                                bytes
+                                    .and_then(|b| Ok(std::fs::write(&file, b)?))
+                                    .map(|_| "Collection exported successfully".into()),
+                                "Failed to export collection",
+                                None,
+                            )
+                        });
+                    }
+                }
+                ShareFormat::Yaml => {
+                    if let Some(file) = rfd::FileDialog::new()
+                        .set_title("Export Collection as YAML")
+                        .set_file_name(super::export::yaml_file_name(&s.name))
+                        .add_filter("YAML Files", &["yml", "yaml"])
+                        .save_file()
+                    {
+                        s.exporting = true;
+                        let root = s.root.clone();
+                        self.spawn(runtime, ctx, move || {
+                            let result = super::export::opencollection(&root, &|_| true, None)
+                                .and_then(|v| Ok(serde_yaml_ng::to_string(&v)?))
+                                .and_then(|text| Ok(std::fs::write(&file, text)?))
+                                .map(|_| "Collection exported successfully".to_owned());
+                            Work::Exported(result, "Failed to export collection", None)
+                        });
+                    }
+                }
+            }
+        }
+        Some(Dialog::Share(s))
+    }
+
+    fn postman(
+        &mut self,
+        ctx: &Context,
+        runtime: &tokio::runtime::Runtime,
+        mut p: PostmanExport,
+        _events: &mut Vec<Event>,
+    ) -> Option<Dialog> {
+        let mut submit = false;
+        let mut browse = false;
+        let mut cancel = false;
+        let ((), closed) = modal_frame(ctx, "export-postman", "Export to Postman", 480., |ui| {
+            label(ui, "Name");
+            ui.horizontal(|ui| {
+                ui.add(
+                    TextEdit::singleline(&mut p.file_name)
+                        .desired_width(ui.available_width() - 44.),
+                );
+                ui.label(RichText::new(".json").color(muted()));
+            });
+            if p.touched || p.exists() {
+                if let Some(e) = p.name_error() {
+                    ui.colored_label(red(), e);
+                }
+            }
+            ui.add_space(8.);
+            label(ui, "Location");
+            let field = ui.add(TextEdit::singleline(&mut p.location).desired_width(f32::INFINITY));
+            if field.clicked() && p.location.trim().is_empty() {
+                browse = true;
+            }
+            if p.touched && p.location.trim().is_empty() {
+                ui.colored_label(red(), "Location is required");
+            }
+            if link(ui, "Browse").clicked() {
+                browse = true;
+            }
+            if p.advanced {
+                ui.add_space(8.);
+                ui.checkbox(
+                    &mut p.preserve_scripts,
+                    RichText::new("Preserve scripts").strong(),
+                );
+                ui.label(
+                    RichText::new("Export Bruno scripts without translating them.")
+                        .color(muted())
+                        .size(11.),
+                );
+            }
+            ui.add_space(12.);
+            ui.horizontal(|ui| {
+                let trigger =
+                    ui.add(Button::new(RichText::new("Options ▾").color(accent())).frame(false));
+                Popup::menu(&trigger)
+                    .id(Id::new("postman-options"))
+                    .show(|ui| {
+                        let text = if p.advanced {
+                            "Hide Advanced Options"
+                        } else {
+                            "Show Advanced Options"
+                        };
+                        if ui.button(text).clicked() {
+                            p.advanced = !p.advanced;
+                        }
+                    });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add_enabled_ui(!p.exporting, |ui| {
+                        let text = if p.exists() { "Replace" } else { "Export" };
+                        let button = if p.exists() {
+                            Button::new(RichText::new(text).color(on_accent()))
+                                .fill(red())
+                                .corner_radius(6)
+                        } else {
+                            Button::new(RichText::new(text).color(on_accent()))
+                                .fill(accent())
+                                .corner_radius(6)
+                        };
+                        if ui.add_sized([72., 34.], button).clicked() {
+                            submit = true;
+                        }
+                    });
+                    if flat(ui, "Cancel").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        });
+        if (closed || cancel) && !p.exporting {
+            return None;
+        }
+        if browse {
+            if let Some(dir) = rfd::FileDialog::new()
+                .set_title("Select a location")
+                .pick_folder()
+            {
+                p.location = dir.display().to_string();
+            }
+        }
+        if submit && !p.exporting {
+            p.touched = true;
+            let name_ok = p.name_error().is_none() || p.exists();
+            if name_ok && !p.location.trim().is_empty() {
+                let overwrite = p.exists();
+                let target = p.target();
+                let root = p.root.clone();
+                let preserve = p.preserve_scripts;
+                p.exporting = true;
+                self.spawn(runtime, ctx, move || {
+                    Work::Exported(
+                        export_postman(&root, &target, preserve, overwrite),
+                        "Failed to export collection",
+                        None,
+                    )
+                });
+            }
+        }
+        Some(Dialog::Postman(p))
+    }
+
+    fn docs(
+        &mut self,
+        ctx: &Context,
+        runtime: &tokio::runtime::Runtime,
+        mut d: Docs,
+        _events: &mut Vec<Event>,
+    ) -> Option<Dialog> {
+        let mut generate = false;
+        let mut cancel = false;
+        let ((), closed) = modal_frame(
+            ctx,
+            "generate-docs",
+            "Generate Documentation",
+            500.,
+            |ui| {
+                label(ui, "Interactive API Documentation");
+                ui.label(RichText::new("Generate a standalone HTML file that can be hosted anywhere or shared with your team.").color(muted()));
+                ui.add_space(6.);
+                for f in super::docs::FEATURES {
+                    ui.label(format!("✓ {f}"));
+                }
+                ui.add_space(8.);
+                let arrow = if d.advanced {
+                    "▾ Advanced"
+                } else {
+                    "▸ Advanced"
+                };
+                if ui
+                    .add(Button::new(RichText::new(arrow).color(muted())).frame(false))
+                    .clicked()
+                {
+                    d.advanced = !d.advanced;
+                }
+                if d.advanced {
+                    ui.horizontal(|ui| {
+                        label(ui, "Requests to include");
+                        info_tip(
+                            ui,
+                            "Pick which requests go into the documentation by their tags.",
+                        );
+                    });
+                    ui.radio_value(&mut d.filter_by_tags, false, "All requests");
+                    ui.radio_value(&mut d.filter_by_tags, true, "Filter by Tags");
+                    if d.filter_by_tags {
+                        ui.horizontal(|ui| {
+                            ui.label("Include Tags");
+                            ui.add(
+                                TextEdit::singleline(&mut d.include).hint_text(d.tags.join(", ")),
+                            );
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Exclude Tags");
+                            ui.add(TextEdit::singleline(&mut d.exclude));
+                        });
+                    }
+                    if d.git_url.is_some() {
+                        setting_row(ui, "Include Git repo URL", "Show", true, |ui| {
+                            switch(ui, &mut d.include_git, true);
+                        });
+                    }
+                }
+                if !d.environments.is_empty() {
+                    ui.add_space(8.);
+                    ui.horizontal(|ui| {
+                        label(ui, "Environments");
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let all = d.selected.iter().all(|s| *s);
+                            if link(ui, if all { "Deselect All" } else { "Select All" }).clicked() {
+                                d.selected.iter_mut().for_each(|s| *s = !all);
+                            }
+                        });
+                    });
+                    for (env, on) in d.environments.iter().zip(d.selected.iter_mut()) {
+                        ui.checkbox(on, env);
+                    }
+                }
+                ui.add_space(12.);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add_enabled_ui(!d.generating, |ui| {
+                        if primary(
+                            ui,
+                            if d.generating {
+                                "Loading..."
+                            } else {
+                                "Generate"
+                            },
+                        )
+                        .clicked()
+                        {
+                            generate = true;
+                        }
+                    });
+                    if flat(ui, "Cancel").clicked() {
+                        cancel = true;
+                    }
+                });
+            },
+        );
+        if (closed || cancel) && !d.generating {
+            return None;
+        }
+        if generate && !d.generating {
+            if let Some(file) = rfd::FileDialog::new()
+                .set_title("Save documentation")
+                .set_file_name(super::docs::file_name(&d.name))
+                .add_filter("HTML", &["html"])
+                .save_file()
+            {
+                d.generating = true;
+                let options = super::docs::DocsOptions {
+                    include_tags: if d.filter_by_tags {
+                        split_tags(&d.include)
+                    } else {
+                        vec![]
+                    },
+                    exclude_tags: if d.filter_by_tags {
+                        split_tags(&d.exclude)
+                    } else {
+                        vec![]
+                    },
+                    environments: d
+                        .environments
+                        .iter()
+                        .zip(&d.selected)
+                        .filter(|(_, s)| **s)
+                        .map(|(e, _)| e.clone())
+                        .collect(),
+                    git_url: d.git_url.clone().filter(|_| d.include_git),
+                    version: crate::collconfig::read(&d.root)
+                        .map(|c| c.version)
+                        .unwrap_or_default(),
+                    exported_at: crate::envio::iso8601(std::time::SystemTime::now()),
+                };
+                let root = d.root.clone();
+                let open = Some(file.display().to_string());
+                self.spawn(runtime, ctx, move || {
+                    let result = super::docs::generate(&root, &options)
+                        .and_then(|html| Ok(std::fs::write(&file, html)?));
+                    Work::Exported(
+                        result.map(|_| "Documentation generated successfully".to_owned()),
+                        "Failed to generate documentation",
+                        open,
+                    )
+                });
+            }
+        }
+        Some(Dialog::Docs(d))
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn card(
+    ui: &mut Ui,
+    current: &mut ShareFormat,
+    value: ShareFormat,
+    title: &str,
+    recommended: bool,
+    description: &str,
+    features: &[&str],
+    best: &str,
+    enabled: bool,
+) {
+    let selected = *current == value;
+    let response = Frame::new()
+        .fill(if selected {
+            tint(accent(), 0.08)
+        } else {
+            rail()
+        })
+        .stroke(Stroke::new(
+            if selected { 1.5_f32 } else { 1. },
+            if selected { accent() } else { edge() },
+        ))
+        .corner_radius(8)
+        .inner_margin(Margin::same(12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(title).strong());
+                if recommended {
+                    ui.label(RichText::new("Recommended").color(accent()).size(10.));
+                }
+            });
+            ui.label(RichText::new(description).color(muted()).size(11.));
+            for f in features {
+                ui.label(RichText::new(format!("✓ {f}")).size(11.));
+            }
+            if !best.is_empty() {
+                ui.label(RichText::new(best).color(muted()).size(10.));
+            }
+        })
+        .response
+        .interact(Sense::click());
+    if enabled && response.clicked() {
+        *current = value;
+    }
+}
+
+/// Export the collection at `root` as a Postman v2.1 file at `target`.
+pub fn export_postman(
+    root: &Path,
+    target: &Path,
+    preserve_scripts: bool,
+    overwrite: bool,
+) -> anyhow::Result<String> {
+    let dir = target
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("Export location does not exist"))?;
+    if !dir.is_dir() {
+        anyhow::bail!("Export location does not exist");
+    }
+    let dir = dir.canonicalize()?;
+    let name = target
+        .file_name()
+        .ok_or_else(|| anyhow::anyhow!("Invalid file name"))?;
+    if Path::new(name).components().count() != 1 {
+        anyhow::bail!("Invalid file name");
+    }
+    let target = dir.join(name);
+    if !overwrite && std::fs::symlink_metadata(&target).is_ok() {
+        anyhow::bail!("path: {} already exists", target.display());
+    }
+    let read = super::export::read_collection(root)?;
+    let collection =
+        super::postman_export::to_postman_with(&read.collection, preserve_scripts, true)?;
+    std::fs::write(&target, crate::transfer::js::stringify(&collection, 2))?;
+    Ok("Collection exported successfully".into())
+}

@@ -353,6 +353,8 @@ impl App {
             Command::Reveal => self.reveal(&root),
             Command::Settings => self.page = Page::Overview,
             Command::Collapse => self.sidebar.collapse_all(),
+            Command::Share => self.open_share(),
+            Command::GenerateDocs => self.open_docs(),
             Command::Clone
             | Command::Copy
             | Command::Info
@@ -440,7 +442,12 @@ impl App {
             Command::GenerateCode => {}
             Command::Run if directory => self.run_folder(ctx, Some(&path)),
             Command::Settings if directory => self.open_folder_settings(path, None),
-            Command::Run | Command::Git | Command::Settings | Command::Collapse => {}
+            Command::Run
+            | Command::Git
+            | Command::Settings
+            | Command::Collapse
+            | Command::Share
+            | Command::GenerateDocs => {}
         }
     }
 

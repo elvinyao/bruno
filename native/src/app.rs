@@ -345,6 +345,8 @@ pub struct App {
     generate: Option<crate::codegen::Dialog>,
     /// Generate Code's language and interpolation choice.
     codegen_prefs: crate::codegen::Prefs,
+    /// The Import, Share, Export to Postman and Generate Docs dialogs (B12).
+    transfer: crate::transfer::ui::Transfer,
     /// The Cookies manager, while open.
     /// The open Cookies manager and the session client it edits, taken
     /// once when it opens rather than locked out of the engine every frame.
@@ -442,6 +444,7 @@ impl App {
             applied: Default::default(),
             generate: None,
             codegen_prefs: Default::default(),
+            transfer: Default::default(),
             cookies: None,
             devtools: Default::default(),
         };
@@ -1100,6 +1103,7 @@ impl App {
                 }
             }
             Some(Action::Choose) => self.choose(ui.ctx()),
+            Some(Action::Import) => self.transfer.open_import(),
             None => {}
         }
     }
@@ -1457,9 +1461,10 @@ impl App {
                 let ids = self.tabs.iter().map(|tab| tab.id).collect();
                 self.close_tabs(ctx, ids);
             }
-        } else if fired("openCollection") || fired("importCollection") {
-            // Bruno Native imports nothing yet (B12): both open a folder.
+        } else if fired("openCollection") {
             self.choose(ctx);
+        } else if fired("importCollection") {
+            self.transfer.open_import();
         } else if fired("editEnvironment") {
             if self.root.is_some() {
                 self.page = Page::Overview;

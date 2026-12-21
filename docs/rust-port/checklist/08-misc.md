@@ -13,13 +13,13 @@
 | MS-007 | [打开集合模态框] 链接 "choose folders" | ChooseFolderPage | 多选文件夹的系统对话框 | 部分 | rfd pick_folder 只能单选 |
 | MS-008 | [打开集合模态框] 空状态 "No collections found in this folder" | ChooseFolderPage, components/EmptyState | 所选目录无集合时提示 | 缺失 | native 打开非集合目录时走扫描错误 |
 | MS-009 | [打开集合模态框] 全局拖放覆盖层 "Drop to open" | components/DropOverlay | 模态框上拖入文件夹即打开 | 缺失 | egui 需处理 dropped_files |
-| MS-010 | [打开集合模态框] 菜单项 "Import file or URL"（标题 "Import"） | sidebar/pages.js, ImportPage | 导入外部格式集合的入口页 | 缺失 |  |
-| MS-011 | [打开集合模态框] 文本框 "Paste a URL or raw JSON/YAML" | ImportPage | 粘贴 URL 或原始 JSON/YAML，Enter 导入（Shift+Enter 换行），粘贴到空框自动导入 | 缺失 |  |
-| MS-012 | [打开集合模态框] 提示 "Enter to import" / 加载转圈 | ImportPage | 有内容时显示 Enter 提示，加载中只读 | 缺失 |  |
-| MS-013 | [打开集合模态框] ZIP URL 警告 "Bruno collection (.zip) from a URL · not supported yet…" | ImportPage | URL 指向 zip 时提示先下载再拖入 | 缺失 |  |
-| MS-014 | [打开集合模态框] 拖放区 "Drop anywhere to import"（Postman · Insomnia · OpenAPI · WSDL · OpenCollection · Bruno）+ 快捷键提示 | ImportPage, DropZone | 拖入导入文件 | 缺失 |  |
-| MS-015 | [打开集合模态框] 链接按钮 "select files" | ImportPage | 多选文件 (.json/.yaml/.yml/.wsdl/.zip/xml) | 缺失 |  |
-| MS-016 | [打开集合模态框] 外链 "Migrating from other tools?" | ImportPage | 打开导入文档网页 | 缺失 |  |
+| MS-010 | [打开集合模态框] 菜单项 "Import file or URL"（标题 "Import"） | sidebar/pages.js, ImportPage | 导入外部格式集合的入口页 | 部分 | B12：Import 页为独立模态框（transfer/ui.rs ImportPage），入口为菜单/侧栏 "Import collection…" 与 Cmd/Ctrl+O，不在 Open collection 模态框分页内 |
+| MS-011 | [打开集合模态框] 文本框 "Paste a URL or raw JSON/YAML" | ImportPage | 粘贴 URL 或原始 JSON/YAML，Enter 导入（Shift+Enter 换行），粘贴到空框自动导入 | 已有 | B12：transfer/ui.rs；Enter 导入、Shift+Enter 换行、粘贴到空框自动导入；URL 用 reqwest 拉取 |
+| MS-012 | [打开集合模态框] 提示 "Enter to import" / 加载转圈 | ImportPage | 有内容时显示 Enter 提示，加载中只读 | 已有 | B12：transfer/ui.rs ImportPage::hint + spinner |
+| MS-013 | [打开集合模态框] ZIP URL 警告 "Bruno collection (.zip) from a URL · not supported yet…" | ImportPage | URL 指向 zip 时提示先下载再拖入 | 已有 | B12：detect::is_zip_url |
+| MS-014 | [打开集合模态框] 拖放区 "Drop anywhere to import"（Postman · Insomnia · OpenAPI · WSDL · OpenCollection · Bruno）+ 快捷键提示 | ImportPage, DropZone | 拖入导入文件 | 已有 | B12：模态框打开时接收拖放文件（egui dropped_files），文案与快捷键提示同 JS |
+| MS-015 | [打开集合模态框] 链接按钮 "select files" | ImportPage | 多选文件 (.json/.yaml/.yml/.wsdl/.zip/xml) | 部分 | B12：rfd 多选 + 扩展名过滤；多于 1 个文件时提示一次选一个（无 Bulk Import） |
+| MS-016 | [打开集合模态框] 外链 "Migrating from other tools?" | ImportPage | 打开导入文档网页 | 已有 | B12：系统浏览器打开文档页 |
 | MS-017 | [打开集合模态框] 菜单分组 "Sources" / 菜单项 "My computer" | sidebar/pages.js, MyComputerPage | 扫描默认目录和工作区目录下所有集合 | 缺失 |  |
 | MS-018 | [打开集合模态框] My computer 副标题状态 + "Manage" 链接 | MyComputerPage/MyComputerSubtitle | 显示扫描状态/错误，跳到 Locations 子页 | 缺失 |  |
 | MS-019 | [打开集合模态框] 图标按钮 "Rescan locations" | MyComputerSubtitle | 重新扫描 | 缺失 |  |
@@ -41,28 +41,28 @@
 | MS-035 | [打开集合模态框] 提示条 Note 动作 "Import it" / "Open workspace" / "Open as workspace" / "Add to search locations" + Dismiss | components/Note, ModalShell | 拖入的是导出文件/工作区/新目录时给出对应动作 | 缺失 |  |
 | MS-036 | [打开集合模态框] 页头 "Back" / "Close" 图标按钮 | components/PageHeader | 子页返回、关闭模态框 | 缺失 |  |
 | MS-037 | [打开集合模态框] 忙碌遮罩 "Opening…" + "Cancel" | components/BusyOverlay | 打开中可取消 | 部分 | native 扫描中禁用 UI（file_pending/scan），无取消按钮 |
-| MS-038 | [打开集合模态框] 快捷键 importCollection（Cmd/Ctrl+O 组合） | providers/Hotkeys/keyMappings.js, ModalShell | 直接打开 Import 页 | 缺失 |  |
-| MS-039 | [导入集合] "Import Collection" 模态框 | Sidebar/ImportCollectionLocation | 单个导入源解析后选择保存位置 | 缺失 |  |
-| MS-040 | [导入集合] 只读 "Name"（集合名） | ImportCollectionLocation | 显示从源文件解析出的集合名 | 缺失 |  |
-| MS-041 | [导入集合] "Location" 输入框 + 帮助 tooltip + "Browse" | ImportCollectionLocation | 选择保存目录（只读输入，点击即浏览） | 缺失 |  |
-| MS-042 | [导入集合] "Options" 菜单 → "Show file format" / "Hide file format" | Sidebar/ImportSettings/ImportOptionsMenu | 显示/隐藏文件格式选择 | 缺失 |  |
-| MS-043 | [导入集合] "File Format" 下拉：OpenCollection (YAML) / BRU Format (.bru) + 帮助 | ImportCollectionLocation | 选择导入后存储格式 | 缺失 |  |
-| MS-044 | [导入集合] "Folder arrangement" 下拉：Tags / Paths（OpenAPI） | ImportSettings/FolderArrangementOption | OpenAPI 导入按 tag 或路径分组 | 缺失 |  |
-| MS-045 | [导入集合] 开关 "Check for Spec Updates"（Swagger2 禁用并提示） | ImportSettings/CheckForSpecUpdatesOption | 导入后建立 OpenAPI 同步 | 缺失 |  |
-| MS-046 | [导入集合] 折叠区（Advanced）切换按钮 | ImportSettings/ImportAdvancedSection | 展开高级导入设置 | 缺失 |  |
-| MS-047 | [导入集合] "Naming requests" 下拉：Summary / OperationId / Description / Path | ImportSettings/RequestNameSourceOption | OpenAPI 请求命名来源 | 缺失 |  |
-| MS-048 | [导入集合] 开关 "Inherit authentication from collection folder" | ImportSettings/AuthPlacementOption | OpenAPI 认证放置方式 | 缺失 |  |
-| MS-049 | [导入集合] 开关 "Preserve scripts"（"Import Postman scripts without translating them."） | ImportCollectionLocation | Postman 导入时不翻译脚本 | 缺失 |  |
-| MS-050 | [导入集合] 按钮 "Import" / "Cancel" | ImportCollectionLocation | 执行导入；失败 toast "Failed to import the collection…" | 缺失 |  |
-| MS-051 | [导入集合] 导入源：Bruno 导出 JSON | utils/importers (bruno), ImportHandoff | 转换 Bruno JSON 导出 | 缺失 |  |
-| MS-052 | [导入集合] 导入源：Bruno 集合 ZIP | importCollectionFromZip | 解压 zip 集合 | 缺失 |  |
-| MS-053 | [导入集合] 导入源：Postman Collection v2.x | utils/importers postman | 转换 Postman 集合（含脚本翻译） | 缺失 |  |
-| MS-054 | [导入集合] 导入源：Insomnia | utils/importers insomnia | 转换 Insomnia 导出 | 缺失 |  |
-| MS-055 | [导入集合] 导入源：OpenAPI 3.x / Swagger 2.0（JSON/YAML/URL） | utils/importers openapi | 转换 OpenAPI 规范 | 缺失 |  |
-| MS-056 | [导入集合] 导入源：WSDL | utils/importers wsdl | 从 WSDL 生成 SOAP 请求 | 缺失 |  |
-| MS-057 | [导入集合] 导入源：OpenCollection 单文件 YAML | utils/importers opencollection | 导入单文件 YAML 集合 | 缺失 |  |
-| MS-058 | [导入集合] 导入源：工作区 ZIP | ImportHandoff → WorkspaceSidebar/ImportWorkspace | 识别为工作区包并转交工作区导入 | 缺失 | 工作区导入 UI 归 Workspace 组 |
-| MS-059 | [导入集合] "Bulk Import" 模态框（多文件） | Sidebar/BulkImportCollectionLocation | 一次导入多个集合及环境 | 缺失 |  |
+| MS-038 | [打开集合模态框] 快捷键 importCollection（Cmd/Ctrl+O 组合） | providers/Hotkeys/keyMappings.js, ModalShell | 直接打开 Import 页 | 已有 | B12：Cmd/Ctrl+O 打开 Import 页（openCollection 仍打开目录） |
+| MS-039 | [导入集合] "Import Collection" 模态框 | Sidebar/ImportCollectionLocation | 单个导入源解析后选择保存位置 | 已有 | B12：transfer/ui.rs Location |
+| MS-040 | [导入集合] 只读 "Name"（集合名） | ImportCollectionLocation | 显示从源文件解析出的集合名 | 已有 | B12：detect::collection_name |
+| MS-041 | [导入集合] "Location" 输入框 + 帮助 tooltip + "Browse" | ImportCollectionLocation | 选择保存目录（只读输入，点击即浏览） | 已有 | B12：点击空输入框或 Browse 弹 rfd 选目录；默认取 Preferences 默认位置 |
+| MS-042 | [导入集合] "Options" 菜单 → "Show file format" / "Hide file format" | Sidebar/ImportSettings/ImportOptionsMenu | 显示/隐藏文件格式选择 | 已有 | B12 |
+| MS-043 | [导入集合] "File Format" 下拉：OpenCollection (YAML) / BRU Format (.bru) + 帮助 | ImportCollectionLocation | 选择导入后存储格式 | 已有 | B12：write.rs FileFormat（yml 默认） |
+| MS-044 | [导入集合] "Folder arrangement" 下拉：Tags / Paths（OpenAPI） | ImportSettings/FolderArrangementOption | OpenAPI 导入按 tag 或路径分组 | 已有 | B12：openapi.rs group_by tags/path |
+| MS-045 | [导入集合] 开关 "Check for Spec Updates"（Swagger2 禁用并提示） | ImportSettings/CheckForSpecUpdatesOption | 导入后建立 OpenAPI 同步 | 部分 | B12：开关与 Swagger2 禁用同 JS，开启时写 brunoConfig.openapi；Rust 无 OpenAPI 同步功能本身 |
+| MS-046 | [导入集合] 折叠区（Advanced）切换按钮 | ImportSettings/ImportAdvancedSection | 展开高级导入设置 | 已有 | B12 |
+| MS-047 | [导入集合] "Naming requests" 下拉：Summary / OperationId / Description / Path | ImportSettings/RequestNameSourceOption | OpenAPI 请求命名来源 | 已有 | B12：Summary → OperationId → Description → Path 回退 |
+| MS-048 | [导入集合] 开关 "Inherit authentication from collection folder" | ImportSettings/AuthPlacementOption | OpenAPI 认证放置方式 | 已有 | B12：auth_placement request/collection |
+| MS-049 | [导入集合] 开关 "Preserve scripts"（"Import Postman scripts without translating them."） | ImportCollectionLocation | Postman 导入时不翻译脚本 | 已有 | B12 |
+| MS-050 | [导入集合] 按钮 "Import" / "Cancel" | ImportCollectionLocation | 执行导入；失败 toast "Failed to import the collection…" | 已有 | B12：后台线程导入，成功后打开集合；有问题时 toast "Imported with issues" |
+| MS-051 | [导入集合] 导入源：Bruno 导出 JSON | utils/importers (bruno), ImportHandoff | 转换 Bruno JSON 导出 | 部分 | B12：detect::bruno_collection + write.rs（经 bruno_files 校验写盘）；gRPC / WebSocket 请求不导入（列为 issue） |
+| MS-052 | [导入集合] 导入源：Bruno 集合 ZIP | importCollectionFromZip | 解压 zip 集合 | 已有 | B12：自带 zip 读写（flate2/crc32fast 由 lock 提升为直接依赖），拒绝 ../绝对路径/符号链接/加密/超大条目 |
+| MS-053 | [导入集合] 导入源：Postman Collection v2.x | utils/importers postman | 转换 Postman 集合（含脚本翻译） | 部分 | B12：postman.rs v2.0/v2.1 全量移植并跑 JS fixture；脚本 pm.*→bru.* 用正则表（JS AST 翻译未移植）；Postman v3 未支持 |
+| MS-054 | [导入集合] 导入源：Insomnia | utils/importers insomnia | 转换 Insomnia 导出 | 已有 | B12：insomnia.rs v4/v5 + 环境 |
+| MS-055 | [导入集合] 导入源：OpenAPI 3.x / Swagger 2.0（JSON/YAML/URL） | utils/importers openapi | 转换 OpenAPI 规范 | 部分 | B12：openapi.rs OpenAPI 3.x / Swagger 2.0，JSON/YAML/URL；高级 schema 组合（not/enum 交集/discriminator 深层）简化，71 个 JS fixture 差异列于 transfer/fixtures/js_golden_known.txt |
+| MS-056 | [导入集合] 导入源：WSDL | utils/importers wsdl | 从 WSDL 生成 SOAP 请求 | 部分 | B12：识别 WSDL，提示 "WSDL import is not supported in Bruno Native yet" |
+| MS-057 | [导入集合] 导入源：OpenCollection 单文件 YAML | utils/importers opencollection | 导入单文件 YAML 集合 | 已有 | B12：write_opencollection（yml 校验后原样写，bru 转换） |
+| MS-058 | [导入集合] 导入源：工作区 ZIP | ImportHandoff → WorkspaceSidebar/ImportWorkspace | 识别为工作区包并转交工作区导入 | 缺失 | B12：识别工作区文件并报错提示，无工作区导入 |
+| MS-059 | [导入集合] "Bulk Import" 模态框（多文件） | Sidebar/BulkImportCollectionLocation | 一次导入多个集合及环境 | 缺失 | B12：多文件时提示 bulk import 尚不可用 |
 | MS-060 | [导入集合] Bulk：Collections 选择列表（搜索/全选/单选） | BulkImportCollectionLocation + SelectionList | 选择要导入的集合 | 缺失 |  |
 | MS-061 | [导入集合] Bulk：Environments 选择列表 | BulkImportCollectionLocation + SelectionList | 选择要导入的环境 | 缺失 |  |
 | MS-062 | [导入集合] Bulk："Environment Assignment" 单选 Global Environment / Duplicate Across Collections | BulkImportCollectionLocation | 环境导入为全局或复制到每个集合 | 缺失 |  |
@@ -72,32 +72,32 @@
 | MS-066 | [导入集合] Bulk：进度 "Importing Collections (n)" + 每行状态（加载/成功/失败）+ "(x/n failed)" | BulkImportCollectionLocation | 显示逐个导入结果 | 缺失 |  |
 | MS-067 | [导入集合] Bulk：行按钮 "See error" → "Error Details" 模态框 + "Copy" | BulkImportCollectionLocation | 查看/复制失败详情 | 缺失 |  |
 | MS-068 | [导入集合] Bulk：按钮 "Import" → "Close" | BulkImportCollectionLocation | 开始导入/完成关闭 | 缺失 |  |
-| MS-069 | [导入集合] "Install packages" 模态框（Postman 依赖报告） | Sidebar/PostmanPackageReport | 导入后列出脚本用到的 npm 包 | 缺失 |  |
+| MS-069 | [导入集合] "Install packages" 模态框（Postman 依赖报告） | Sidebar/PostmanPackageReport | 导入后列出脚本用到的 npm 包 | 缺失 | B12：包检测已移植（postman.rs package_report，跑 JS fixture），无 UI |
 | MS-070 | [导入集合] "Packages used in scripts" 列表 + "Or install manually" + 复制命令按钮 | PostmanPackageReport | 显示并复制 npm install 命令 | 缺失 |  |
 | MS-071 | [导入集合] 按钮 Install / "Installing…" / "Done" + "Skip" | PostmanPackageReport | 在集合目录执行 npm install | 缺失 |  |
 | MS-072 | [导入集合] 按钮 "Switch to Developer Mode"（两处提示） | PostmanPackageReport | 切换脚本沙箱到开发者模式 | 缺失 | native 有 "Collection modules" 会话开关，但无此流程 |
 | MS-073 | [导入集合] "Not supported in Bruno" 包列表 | PostmanPackageReport | 列出不支持的模块 | 缺失 |  |
 | MS-074 | [导入集合] WelcomeModal 卡片 "Import Collection" | WelcomeModal/GetStartedStep | 首次启动入口 | 缺失 |  |
-| MS-075 | [导出 / 分享] "Share Collection" 模态框（入口：集合行菜单、集合 Overview、工作区集合列表） | ShareCollection | 选择导出格式 | 缺失 |  |
-| MS-076 | [导出 / 分享] OpenCollection 外链说明 | ShareCollection | 打开 opencollection.com | 缺失 |  |
-| MS-077 | [导出 / 分享] 格式卡片 "Bruno Collection (ZIP)" + "Recommended" 徽标 | ShareCollection | 导出为文件夹结构的 zip | 缺失 |  |
-| MS-078 | [导出 / 分享] 格式卡片 "Single File (YAML)" | ShareCollection | 导出为单个 OpenCollection yml | 缺失 |  |
-| MS-079 | [导出 / 分享] 格式卡片 "Postman"（"Export for Postman"） | ShareCollection | 选择后进入 Export to Postman | 缺失 |  |
-| MS-080 | [导出 / 分享] 不可导出提示 "Note: {types} requests in this collection will not be exported" | ShareCollection | Postman 不支持的请求类型（gRPC/WS 等）提示 | 缺失 |  |
-| MS-081 | [导出 / 分享] 按钮 "Proceed" / "Exporting..." | ShareCollection | 执行导出，toast 成功/失败 | 缺失 |  |
-| MS-082 | [导出 / 分享] "Export to Postman" 模态框 | ExportCollection/ExportToPostman | Postman 导出参数 | 缺失 |  |
-| MS-083 | [导出 / 分享] Export to Postman："Name" 输入 | ExportToPostman | 导出文件名 | 缺失 |  |
-| MS-084 | [导出 / 分享] Export to Postman："Location" 输入 + "Browse" | ExportToPostman | 导出目录 | 缺失 |  |
-| MS-085 | [导出 / 分享] Export to Postman：复选框 "Preserve scripts"（"Export Bruno scripts without translating them."） | ExportToPostman | 不翻译脚本 | 缺失 |  |
-| MS-086 | [导出 / 分享] Export to Postman：Options 下拉 "Show Advanced Options" / "Hide Advanced Options" | ExportToPostman | 切换高级选项 | 缺失 |  |
-| MS-087 | [导出 / 分享] Export to Postman：确认 "Export" / 文件存在时 "Replace" | ExportToPostman | 写出文件或覆盖 | 缺失 |  |
-| MS-088 | [导出 / 分享] "Generate Documentation" 模态框 | Sidebar/Collections/Collection/GenerateDocumentation | 生成集合 HTML 文档 | 缺失 |  |
-| MS-089 | [导出 / 分享] 文档生成：折叠 "Advanced" | GenerateDocumentation/Advanced | 展开高级选项 | 缺失 |  |
-| MS-090 | [导出 / 分享] 文档生成："Requests to include" 单选 All requests / Filter by Tags + tooltip | GenerateDocumentation/Advanced | 按标签过滤请求 | 缺失 |  |
-| MS-091 | [导出 / 分享] 文档生成：Include Tags / Exclude Tags 输入 | IncludeExcludeTags（复用） | 标签过滤 | 缺失 |  |
-| MS-092 | [导出 / 分享] 文档生成："Include Git repo URL" 开关 "Show" | GenerateDocumentation/Advanced | 文档中加入仓库链接 | 缺失 |  |
-| MS-093 | [导出 / 分享] 文档生成：环境选择列表 + "Select All" | GenerateDocumentation/EnvironmentSelectionList | 选择要包含的环境 | 缺失 |  |
-| MS-094 | [导出 / 分享] 文档生成：按钮 "Generate" / "Loading..." / "Cancel"；集合丢失时 "Close" | GenerateDocumentation | 生成 HTML，toast 结果 | 缺失 |  |
+| MS-075 | [导出 / 分享] "Share Collection" 模态框（入口：集合行菜单、集合 Overview、工作区集合列表） | ShareCollection | 选择导出格式 | 部分 | B12：transfer/ui.rs Share；入口仅集合行菜单 "Share"（无 Overview/工作区列表入口） |
+| MS-076 | [导出 / 分享] OpenCollection 外链说明 | ShareCollection | 打开 opencollection.com | 已有 | B12 |
+| MS-077 | [导出 / 分享] 格式卡片 "Bruno Collection (ZIP)" + "Recommended" 徽标 | ShareCollection | 导出为文件夹结构的 zip | 已有 | B12：zip 跳过 .git/node_modules |
+| MS-078 | [导出 / 分享] 格式卡片 "Single File (YAML)" | ShareCollection | 导出为单个 OpenCollection yml | 已有 | B12：export::opencollection 单文件 YAML |
+| MS-079 | [导出 / 分享] 格式卡片 "Postman"（"Export for Postman"） | ShareCollection | 选择后进入 Export to Postman | 已有 | B12 |
+| MS-080 | [导出 / 分享] 不可导出提示 "Note: {types} requests in this collection will not be exported" | ShareCollection | Postman 不支持的请求类型（gRPC/WS 等）提示 | 已有 | B12：gRPC/WebSocket 列入提示 |
+| MS-081 | [导出 / 分享] 按钮 "Proceed" / "Exporting..." | ShareCollection | 执行导出，toast 成功/失败 | 已有 | B12 |
+| MS-082 | [导出 / 分享] "Export to Postman" 模态框 | ExportCollection/ExportToPostman | Postman 导出参数 | 已有 | B12：postman_export.rs v2.1 |
+| MS-083 | [导出 / 分享] Export to Postman："Name" 输入 | ExportToPostman | 导出文件名 | 已有 | B12：默认 sanitize(name)，后缀 .json |
+| MS-084 | [导出 / 分享] Export to Postman："Location" 输入 + "Browse" | ExportToPostman | 导出目录 | 已有 | B12 |
+| MS-085 | [导出 / 分享] Export to Postman：复选框 "Preserve scripts"（"Export Bruno scripts without translating them."） | ExportToPostman | 不翻译脚本 | 已有 | B12：未勾选时 bru.*→pm.* 反向正则表翻译 |
+| MS-086 | [导出 / 分享] Export to Postman：Options 下拉 "Show Advanced Options" / "Hide Advanced Options" | ExportToPostman | 切换高级选项 | 已有 | B12 |
+| MS-087 | [导出 / 分享] Export to Postman：确认 "Export" / 文件存在时 "Replace" | ExportToPostman | 写出文件或覆盖 | 已有 | B12：文件存在时按钮变红 "Replace"，确认后覆盖 |
+| MS-088 | [导出 / 分享] "Generate Documentation" 模态框 | Sidebar/Collections/Collection/GenerateDocumentation | 生成集合 HTML 文档 | 已有 | B12：docs.rs，HTML 写盘后用系统浏览器打开（D3） |
+| MS-089 | [导出 / 分享] 文档生成：折叠 "Advanced" | GenerateDocumentation/Advanced | 展开高级选项 | 已有 | B12 |
+| MS-090 | [导出 / 分享] 文档生成："Requests to include" 单选 All requests / Filter by Tags + tooltip | GenerateDocumentation/Advanced | 按标签过滤请求 | 已有 | B12 |
+| MS-091 | [导出 / 分享] 文档生成：Include Tags / Exclude Tags 输入 | IncludeExcludeTags（复用） | 标签过滤 | 部分 | B12：逗号分隔文本输入（JS 为标签选择器） |
+| MS-092 | [导出 / 分享] 文档生成："Include Git repo URL" 开关 "Show" | GenerateDocumentation/Advanced | 文档中加入仓库链接 | 已有 | B12：git remote 去凭据 |
+| MS-093 | [导出 / 分享] 文档生成：环境选择列表 + "Select All" | GenerateDocumentation/EnvironmentSelectionList | 选择要包含的环境 | 已有 | B12：默认全不选，同 JS |
+| MS-094 | [导出 / 分享] 文档生成：按钮 "Generate" / "Loading..." / "Cancel"；集合丢失时 "Close" | GenerateDocumentation | 生成 HTML，toast 结果 | 部分 | B12：Generate / Loading... / Cancel；集合丢失时的 "Close" 状态未做 |
 | MS-095 | [集合文件格式 / 迁移到 YML] 读取 .yml（opencollection.yml）与 .bru 集合 | app.rs is_yaml_collection, workspace.rs | 两种格式都能打开、浏览、编辑 | 已有 | native/src/app.rs:902, workspace.rs |
 | MS-096 | [集合文件格式 / 迁移到 YML] 新建请求按集合格式选择扩展名 | app.rs:622, grpc/mod.rs:213, env_editor.rs | 保存新请求/环境时 yml 或 bru 跟随集合 | 已有 |  |
 | MS-097 | [集合文件格式 / 迁移到 YML] 新建集合 "File Format" 下拉（Options 内） | Sidebar/CreateCollection | 新建集合时选 yml / bru | 缺失 | native 无新建集合 |

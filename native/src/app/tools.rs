@@ -148,7 +148,7 @@ impl App {
 
     /// Whether a tool's modal is open (it takes the keyboard).
     pub(super) fn tool_open(&self) -> bool {
-        self.generate.is_some() || self.cookies.is_some()
+        self.generate.is_some() || self.cookies.is_some() || self.transfer.is_open()
     }
 
     pub(super) fn tool_dialogs(&mut self, ctx: &egui::Context) {
@@ -163,6 +163,62 @@ impl App {
             if !manager.show(ctx, client, &mut self.toasts) {
                 self.cookies = None;
             }
+        }
+        self.transfer_dialogs(ctx);
+    }
+
+    /// Show the import/export dialogs and act on what they report.
+    fn transfer_dialogs(&mut self, ctx: &egui::Context) {
+        use crate::transfer::ui::Event;
+        let location = self.prefs.app.general.default_location.clone();
+        for event in self.transfer.show(ctx, &self.runtime, &location) {
+            match event {
+                Event::Success(text) => self.toasts.success(text),
+                Event::Error(text) => self.toasts.error(text),
+                Event::OpenUrl(url) => {
+                    if let Err(e) = webbrowser::open(&url) {
+                        self.toasts.error(format!("Could not open the link: {e}"));
+                    }
+                }
+                Event::Imported(written) => {
+                    self.toasts.success("Collection imported successfully");
+                    if !written.issues.is_empty() {
+                        let errors = written
+                            .issues
+                            .iter()
+                            .filter(|i| i.severity == "error")
+                            .count();
+                        let text = format!(
+                            "Imported {} with issues: {} warning(s), {errors} error(s)",
+                            written.name,
+                            written.issues.len() - errors
+                        );
+                        let first = &written.issues[0];
+                        let text = format!("{text}\n{}: {}", first.path, first.message);
+                        self.toasts.info(text);
+                    }
+                    self.confirm(ctx, super::Confirm::Switch(written.root));
+                }
+            }
+        }
+    }
+
+    /// Open Share Collection on the open collection.
+    pub(super) fn open_share(&mut self) {
+        if let Some(root) = self.root.clone() {
+            let name = self.sidebar.tree.title.clone();
+            self.transfer.open_share(&root, &name);
+        }
+    }
+
+    /// Open Generate Documentation on the open collection.
+    pub(super) fn open_docs(&mut self) {
+        if let Some(root) = self.root.clone() {
+            let tree = &self.sidebar.tree;
+            let name = tree.title.clone();
+            let environments = tree.environments.clone();
+            let tags = tree.all_tags().to_vec();
+            self.transfer.open_docs(&root, &name, environments, tags);
         }
     }
 

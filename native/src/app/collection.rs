@@ -49,6 +49,9 @@ impl App {
             if ui.button("Open collection…").clicked() {
                 self.choose(ui.ctx());
             }
+            if ui.button("Import collection…").clicked() {
+                self.transfer.open_import();
+            }
             if ui.button("Clone a collection from Git").clicked() {
                 self.clone_from_git();
             }

@@ -29,6 +29,7 @@ mod sidebar;
 mod sse;
 mod theme;
 mod toast;
+mod transfer;
 mod uploads;
 mod vartype;
 mod workspace;

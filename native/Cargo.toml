@@ -43,6 +43,11 @@ tokio-stream = "0.1"
 http = "1"
 tower = { version = "0.5", features = ["util"] }
 hyper-util = { version = "0.1.17", features = ["tokio"] }
+# Already in Cargo.lock (B12 import/export): pm.* translation table, file content types.
+regex = "1"
+mime_guess = "2"
+flate2 = "1"
+crc32fast = "1"
 
 [dev-dependencies]
 h2 = "0.4"
