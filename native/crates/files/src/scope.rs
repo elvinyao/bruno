@@ -90,6 +90,34 @@ pub fn read_environment(path: &Path) -> Result<Vec<Field>> {
     Ok(merge_layers(layers))
 }
 
+/// [`read_environment`] and the names of the secret variables that win
+/// after inheritance (names only: no secret value is ever read).
+pub fn read_environment_with_secrets(path: &Path) -> Result<(Vec<Field>, Vec<String>)> {
+    let layers = environment_layers(path, |_| {})?;
+    let secrets = winning_secrets(&layers);
+    Ok((merge_layers(layers), secrets))
+}
+
+/// Names whose winning declaration is a secret, layer by layer from the
+/// outermost parent: an enabled plain row or a secret in a nearer layer
+/// replaces the parent's, and a secret beats a plain row in its own layer.
+fn winning_secrets(layers: &[Environment]) -> Vec<String> {
+    let mut secret: std::collections::BTreeMap<&str, bool> = Default::default();
+    for env in layers.iter().rev() {
+        for field in env.fields.iter().filter(|f| f.enabled) {
+            secret.insert(&field.name, false);
+        }
+        for name in &env.secrets {
+            secret.insert(name, true);
+        }
+    }
+    secret
+        .into_iter()
+        .filter(|&(_, is)| is)
+        .map(|(name, _)| name.to_owned())
+        .collect()
+}
+
 /// The color of a collection environment file, if it has a usable one.
 pub fn read_environment_color(path: &Path) -> Result<Option<String>> {
     let text = read(path)?;

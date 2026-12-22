@@ -47,6 +47,11 @@ pub struct Known {
     pub(super) process_env: BTreeMap<String, String>,
     /// The selected collection environment, if any.
     environment: Option<String>,
+    /// The saved variable each name resolves to for the sensitive field
+    /// warning, in Bruno's `getVariableScope` order (request, folders,
+    /// environment, collection, global; runtime never counts), and
+    /// whether it is a secret environment variable (name only, D10).
+    saved: BTreeMap<String, (Scope, bool)>,
     stamp: std::sync::OnceLock<u64>,
     /// Every value by the name interpolation looks it up by.
     flat: std::sync::OnceLock<BTreeMap<String, String>>,
@@ -79,9 +84,13 @@ impl Known {
     /// Add `(name, value)` pairs at `scope`, replacing less specific ones.
     pub fn add<'a>(&mut self, scope: Scope, vars: impl IntoIterator<Item = (&'a str, &'a str)>) {
         self.changed();
+        let saved = is_saved(scope);
         for (name, value) in vars {
             if name.trim().is_empty() {
                 continue;
+            }
+            if saved {
+                self.saved.insert(name.to_owned(), (scope, false));
             }
             self.vars.insert(
                 name.to_owned(),
@@ -90,6 +99,17 @@ impl Known {
                     scope,
                 },
             );
+        }
+    }
+
+    /// Secret variables of a global or collection environment, by name
+    /// only: they resolve nothing here, but a sensitive field that names
+    /// one is stored safely, as in Bruno's `isSecretEnvironmentVariable`.
+    pub fn add_secret_names<'a>(&mut self, scope: Scope, names: impl IntoIterator<Item = &'a str>) {
+        for name in names {
+            if !name.trim().is_empty() {
+                self.saved.insert(name.to_owned(), (scope, true));
+            }
         }
     }
 
@@ -170,6 +190,17 @@ impl Known {
         Found::Missing
     }
 
+    /// The scope of the saved variable `name` resolves to: none for
+    /// runtime, `process.env` and dynamic names, as Bruno's
+    /// `resolveSensitiveVariable` skips them, and none for a secret
+    /// environment variable (`isSecretEnvironmentVariable`).
+    pub fn saved_scope(&self, name: &str) -> Option<Scope> {
+        match self.saved.get(name) {
+            Some(&(scope, false)) => Some(scope),
+            _ => None,
+        }
+    }
+
     /// A fingerprint of which names resolve, so coloured text is laid out
     /// again only when that changes.
     /// Computed once; [`Known::add`] and [`Known::set_process_env`] start
@@ -210,6 +241,14 @@ impl Known {
         hints.sort_by(super::marks::hint_order);
         hints
     }
+}
+
+/// The scopes `getVariableScope` reads saved variables from.
+fn is_saved(scope: Scope) -> bool {
+    matches!(
+        scope,
+        Scope::Global | Scope::Collection | Scope::Environment | Scope::Folder | Scope::Request
+    )
 }
 
 /// Bruno's `variableNameRegex` (`^[\w-.]*$`).

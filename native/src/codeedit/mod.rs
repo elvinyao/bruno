@@ -13,6 +13,10 @@ mod b13_tests;
 #[cfg(test)]
 mod b13b_qa_tests;
 #[cfg(test)]
+mod b15_qa_tests;
+#[cfg(test)]
+mod b15_tests;
+#[cfg(test)]
 mod b7a_qa_tests;
 #[cfg(test)]
 mod b7b_qa_tests;
@@ -638,12 +642,17 @@ struct Find {
     query: String,
     replace: String,
     show_replace: bool,
+    /// Treat the query as a regular expression.
+    regex: bool,
     case_sensitive: bool,
     whole_word: bool,
     current: usize,
     /// Text fingerprint, query and options the matches were found for.
     key: u64,
     matches: Arc<Vec<Range<usize>>>,
+    /// The regex query does not compile (or uses syntax this engine
+    /// lacks, D17).
+    invalid: bool,
     focus: bool,
     /// Focus the replace field next frame.
     focus_replace: bool,
@@ -666,14 +675,25 @@ impl Find {
         }
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         marks::fingerprint(text.as_bytes()).hash(&mut hasher);
-        (self.open, &self.query, self.case_sensitive, self.whole_word).hash(&mut hasher);
+        (
+            self.open,
+            &self.query,
+            self.regex,
+            self.case_sensitive,
+            self.whole_word,
+        )
+            .hash(&mut hasher);
         let key = hasher.finish();
         if key != self.key {
             self.key = key;
+            self.invalid = self.regex
+                && !self.query.is_empty()
+                && marks::search_regex(&self.query, self.case_sensitive).is_err();
             self.matches = Arc::new(if self.open {
-                marks::find_matches(
+                marks::search(
                     text,
                     &self.query,
+                    self.regex,
                     self.case_sensitive,
                     self.whole_word,
                     MATCH_LIMIT,
@@ -718,9 +738,10 @@ impl Find {
 
     /// Replace every match, however many (the marks stop at a cap).
     fn replace_all(&mut self, text: &mut String) -> bool {
-        let all = marks::find_matches(
+        let all = marks::search(
             text,
             &self.query,
+            self.regex,
             self.case_sensitive,
             self.whole_word,
             usize::MAX,
@@ -744,7 +765,7 @@ impl Find {
         }
     }
 
-    /// Bruno's search bar: query, result count, match case and whole word,
+    /// Bruno's search bar: query, result count, regex, match case and whole word,
     /// previous / next / close, and the replace row. Returns whether the
     /// text changed.
     fn bar(&mut self, ui: &mut Ui, id: Id, text: &mut String) -> bool {
@@ -805,11 +826,13 @@ impl Find {
             ui.label(
                 RichText::new(if count > 0 {
                     format!("{} / {count}", self.current + 1)
+                } else if self.invalid {
+                    "Invalid regex".into()
                 } else {
                     "0 results".into()
                 })
                 .size(12.)
-                .color(muted()),
+                .color(if self.invalid { red() } else { muted() }),
             );
             let toggle = |ui: &mut Ui, on: &mut bool, label: &str, tip: &str| {
                 let text =
@@ -827,8 +850,9 @@ impl Find {
                     false
                 }
             };
-            if toggle(ui, &mut self.case_sensitive, "Aa", "Match case")
-                | toggle(ui, &mut self.whole_word, "W", "Match whole word")
+            if toggle(ui, &mut self.regex, ".*", "Regex search")
+                | toggle(ui, &mut self.case_sensitive, "Aa", "Case sensitive")
+                | toggle(ui, &mut self.whole_word, "W", "Whole word")
             {
                 self.jump = true;
             }

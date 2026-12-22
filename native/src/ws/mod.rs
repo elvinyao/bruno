@@ -1,7 +1,7 @@
 mod document;
 mod messages;
 use crate::app::FileAction;
-pub(crate) use document::Document;
+pub(crate) use document::{set_yaml_docs, yaml_docs, Document};
 pub(crate) use messages::Views;
 #[cfg(test)]
 mod tests;
@@ -30,6 +30,7 @@ enum Tab {
     Auth,
     Settings,
     PreRequest,
+    Docs,
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +66,8 @@ pub struct Workspace {
     timeline_seen: (u64, bool, bool),
     /// The events beside the request instead of below it.
     side_by_side: bool,
+    /// The Docs tab shows its editor rather than the preview.
+    docs_editing: bool,
 }
 
 /// Bruno's `useDebounce(interpolatedURL, 400)` and its disconnect: the
@@ -473,6 +476,7 @@ impl Workspace {
                                 "Pre-request · 1"
                             },
                         ),
+                        (Tab::Docs, "Docs"),
                     ];
                     for (id, label) in headings {
                         if tab(ui, label, self.tab == id).clicked() {
@@ -482,6 +486,11 @@ impl Workspace {
                     if !transport::supported_auth(&req.auth_type) {
                         ui.colored_label(red(), "Unsupported auth")
                             .on_hover_text(&req.auth_type);
+                    }
+                    if self.tab == Tab::Docs {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            crate::editor::docs_toggle(ui, &mut self.docs_editing);
+                        });
                     }
                     if self.tab == Tab::Message {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -514,6 +523,14 @@ impl Workspace {
                                 send_index = out.send;
                             }
                         });
+                } else if self.tab == Tab::Docs {
+                    // Docs do not touch the handshake: editable while open.
+                    ScrollArea::vertical()
+                        .id_salt("ws-docs")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            crate::editor::docs_editor(ui, &mut req.docs, &mut self.docs_editing);
+                        });
                 } else {
                     if !idle {
                         ui.colored_label(muted(), "Disconnect to edit the handshake.");
@@ -533,7 +550,7 @@ impl Workspace {
                                         crate::codeedit::Script::PreRequest,
                                     );
                                 }
-                                Tab::Message => unreachable!(),
+                                Tab::Message | Tab::Docs => unreachable!(),
                             });
                     });
                 }

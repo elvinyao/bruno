@@ -101,6 +101,38 @@ pub(super) fn canonical_setting(text: &str) -> String {
     setting(&setting_value(text)).unwrap_or_default()
 }
 
+/// `docs` as text, or a `{ type, content }` mapping's content.
+pub(crate) fn docs(value: &Value) -> String {
+    value
+        .as_str()
+        .or_else(|| value["content"].as_str())
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// Write the docs into `root`: the content of a `{ type, content }` mapping,
+/// else a plain string; empty docs remove the key, as Bruno writes none.
+/// Returns the section and key that changed.
+pub(crate) fn set_docs(root: &mut Value, docs: &str) -> Result<(&'static str, &'static str)> {
+    let current = &mut root["docs"];
+    if docs.is_empty() {
+        if let Some(map) = root.as_mapping_mut() {
+            map.remove("docs");
+        }
+        Ok(("", "docs"))
+    } else if current.is_mapping() {
+        ensure!(
+            current["content"].is_null() || current["content"].is_string(),
+            "Cannot rewrite these docs"
+        );
+        current["content"] = docs.into();
+        Ok(("docs", "content"))
+    } else {
+        *current = docs.into();
+        Ok(("", "docs"))
+    }
+}
+
 pub(super) fn parse(source: &str) -> Result<Request> {
     let root: Value = serde_yaml_ng::from_str(source)?;
     let ws = &root["websocket"];
@@ -133,6 +165,7 @@ pub(super) fn parse(source: &str) -> Result<Request> {
         selected: 0,
         timeout: setting(&root["settings"]["timeout"]),
         keep_alive: setting(&root["settings"]["keepAliveInterval"]),
+        docs: docs(&root["docs"]),
     };
     let message = &ws["message"];
     if let Some(variants) = message.as_sequence() {
@@ -525,6 +558,9 @@ pub(super) fn render(source: &str, old: &Request, request: &Request) -> Result<S
         if !existed {
             updates.push(("", "settings"));
         }
+    }
+    if old.docs != request.docs && !(new && request.docs.is_empty()) {
+        updates.push(set_docs(&mut root, &request.docs)?);
     }
     let script_index = if old.pre_script != request.pre_script {
         update_script(&mut root, &request.pre_script, &mut updates)?

@@ -111,6 +111,7 @@ pub(super) fn parse(text: &str) -> Result<Request> {
             .collect::<Result<_>>()?,
         auth: mode,
         scripts: Default::default(),
+        docs: crate::ws::yaml_docs(&doc["docs"]),
     };
     if let Some(scripts) = doc["runtime"]["scripts"].as_sequence() {
         for script in scripts {
@@ -330,6 +331,9 @@ pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
     let previous = expected.clone();
     edit_auth(&mut expected, old, new);
     let removed = edit_scripts(&mut expected, old, new)?;
+    if old.docs != new.docs {
+        crate::ws::set_yaml_docs(&mut expected, &new.docs)?;
+    }
     if previous != expected {
         output = patch::render(&output, &previous, &expected, &removed)?;
     }

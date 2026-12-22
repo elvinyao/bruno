@@ -26,8 +26,8 @@ use tempfile::NamedTempFile;
 
 pub use scope::{
     environment_inputs, parse_dotenv, read_active_dotenv, read_collection, read_dotenv,
-    read_environment, read_environment_color, read_inheritance, read_scope, valid_dotenv_name,
-    Scope,
+    read_environment, read_environment_color, read_environment_with_secrets, read_inheritance,
+    read_scope, valid_dotenv_name, Scope,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -222,6 +222,11 @@ pub struct Request {
     /// none, json, xml, text, sparql, formUrlEncoded, multipartForm file or graphql.
     pub body_type: String,
     pub body: String,
+    /// The stored text of the other raw modes (json, xml, text, sparql),
+    /// as Bruno keeps `body.json`, `body.xml`… apart: switching modes
+    /// shows each one's own body. A .bru file keeps every block; a .yml
+    /// file only the active body, so there these live for the session.
+    pub inactive_bodies: std::collections::BTreeMap<String, String>,
     pub pre_script: String,
     pub post_script: String,
     pub tests: String,
@@ -265,6 +270,7 @@ impl Default for Request {
             vars: vec![],
             post_vars: vec![],
             body: String::new(),
+            inactive_bodies: Default::default(),
             pre_script: String::new(),
             post_script: String::new(),
             tests: String::new(),
@@ -405,7 +411,22 @@ impl Document {
                 .auth
                 .sort_by_key(|field| self.request.auth.iter().position(|f| f.name == field.name));
         }
-        if reloaded != self.request {
+        let mut expected = self.request.clone();
+        if matches!(format(&self.path)?, Format::Yaml) {
+            // OpenCollection keeps only the active body.
+            expected
+                .inactive_bodies
+                .clone_from(&reloaded.inactive_bodies);
+        } else {
+            // Blocks of modes the request does not hold stay as they are,
+            // and an empty text is the same as no block.
+            let mut merged = reloaded.inactive_bodies.clone();
+            merged.extend(expected.inactive_bodies.clone());
+            merged.retain(|_, text| !text.is_empty());
+            expected.inactive_bodies = merged;
+            reloaded.inactive_bodies.retain(|_, text| !text.is_empty());
+        }
+        if reloaded != expected && reloaded != assertions_trimmed(&expected) {
             return Err(Unsupported("edit would change the request on reload"));
         }
         Ok(output)
@@ -533,6 +554,38 @@ fn raw(mode: &str) -> bool {
     matches!(mode, "json" | "text" | "xml" | "sparql")
 }
 
+/// The raw body modes, each with its own stored text.
+pub const RAW_BODY_MODES: [&str; 4] = ["json", "xml", "text", "sparql"];
+
+impl Request {
+    /// The stored text of raw mode `mode`: the body when it is active.
+    pub fn raw_body(&self, mode: &str) -> Option<&str> {
+        if self.body_type == mode {
+            Some(&self.body)
+        } else {
+            self.inactive_bodies.get(mode).map(String::as_str)
+        }
+    }
+
+    /// Switch the body mode as Bruno's mode menu does: the raw text of the
+    /// mode left is kept, and a raw mode shows its own stored text (empty
+    /// when it has none). Whether anything changed.
+    pub fn switch_body_mode(&mut self, mode: &str) -> bool {
+        if self.body_type == mode {
+            return false;
+        }
+        let old = std::mem::replace(&mut self.body_type, mode.to_owned());
+        let body = std::mem::take(&mut self.body);
+        if raw(&old) {
+            self.inactive_bodies.insert(old, body);
+        }
+        if raw(mode) {
+            self.body = self.inactive_bodies.remove(mode).unwrap_or_default();
+        }
+        true
+    }
+}
+
 /// AWS Sig v4 fields, in Bruno's file order.
 pub const AWSV4_FIELDS: &[&str] = &[
     "accessKeyId",
@@ -596,13 +649,27 @@ fn auth_keys(mode: &str) -> &'static [&'static str] {
     }
 }
 
+/// `request` with trailing spaces off its assertion conditions, as both
+/// formats read them back: picking `eq` over a unary operator leaves
+/// `eq ` (Bruno's `${op} ${value}`), which reloads as `eq`.
+fn assertions_trimmed(request: &Request) -> Request {
+    let mut request = request.clone();
+    for field in &mut request.assertions {
+        field.value.truncate(field.value.trim_end().len());
+    }
+    request
+}
+
 fn validate(old: &Request, new: &Request) -> Result<()> {
+    // Bruno takes any text the custom method box upper-cases; the file
+    // keeps one trimmed line, and lower case would read back upper case.
     if old.method != new.method
-        && (new.method.is_empty()
-            || !new
+        && (new.method.trim().is_empty()
+            || new.method.trim() != new.method
+            || new
                 .method
-                .bytes()
-                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-'))
+                .chars()
+                .any(|c| c.is_control() || c.is_ascii_lowercase()))
     {
         return Err(Invalid("use an uppercase HTTP method"));
     }

@@ -21,7 +21,7 @@ Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `comp
 | RS-014 | StopWatch 组件 | StopWatch/index.js | 前 250ms 显示 "Loading..."，之后每 100ms 显示 "{s.s}s" | 已有 | B3：`stopwatch`：<250ms "Loading..."，之后每 100ms "{s.s}s" |
 | RS-015 | 跳过请求视图 SkippedRequest | SkippedRequest/index.js | 被跳过的请求显示禁用图标和 "Request skipped" | 缺失 | Rust 没有"跳过"状态 |
 | RS-016 | 请求错误显示 | QueryResult/index.js | 红色显示错误，去掉 "Error invoking remote method 'send-http-request':" 前缀；有脚本错误时隐藏 | 已有 | B3：`request_error` 去掉 IPC 前缀，红字可选中 |
-| RS-017 | 自签名证书提示 | QueryResult/index.js | 错误含 self signed certificate 时提示 "You can disable SSL verification in the Preferences…" | 部分 | B3：未显示提示——Rust 没有关闭 SSL 校验的偏好，照抄会误导 |
+| RS-017 | 自签名证书提示 | QueryResult/index.js | 错误含 self signed certificate 时提示 "You can disable SSL verification in the Preferences…" | 已有 | B15：错误含 "self signed certificate" 时显示 "You can disable SSL verification in the Preferences. / To open the Preferences, click on the gear icon in the bottom left corner."（B9 已有该偏好，左下角齿轮）；rustls 把自签名证书报为 UnknownIssuer，也显示此提示（JS 对 unable to get local issuer 不显示） |
 | RS-018 | 格式下拉按钮 QueryResultTypeSelector | QueryResultTypeSelector/index.jsx | 右上角显示格式图标 + 名称 + 下拉箭头；不在编辑/预览 tab 时第一次点击只切回编辑器 | 已有 | B3：格式按钮（图标 + 名称 + ▾）弹出菜单；只在 Response tab 显示，故无"先切回编辑器"逻辑 |
 | RS-019 | 格式选项 "JSON" | QueryResult/index.js | 美化 JSON，使用 JSON 高亮 | 已有 | B3：保序美化 + 按 token 的 JSON 高亮 |
 | RS-020 | 格式选项 "HTML" | QueryResult/index.js | 按 HTML/XML 模式显示 | 已有 | B3：HTML 格式化（自闭合 " />"）+ 标签/属性高亮 |

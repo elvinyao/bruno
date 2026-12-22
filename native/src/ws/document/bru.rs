@@ -142,6 +142,7 @@ pub(super) fn parse(source: &str) -> Result<Request> {
         selected: 0,
         timeout: None,
         keep_alive: None,
+        docs: docs(one("docs")?.unwrap_or_default()),
     };
     if let Some(settings) = one("settings")? {
         request.timeout = optional_scalar(settings, "timeout")?.map(str::to_owned);
@@ -301,11 +302,27 @@ fn edit_auth(inner: &str, old: &Request, req: &Request, nl: &str) -> Result<Stri
     Ok(format!("auth:{} {{{nl}{result}}}{nl}", req.auth_type))
 }
 
+/// The docs block's text: empty lines after the brace skipped, then the
+/// two-space indent removed, as Bruno reads `docs`.
+fn docs(inner: &str) -> String {
+    inner
+        .trim_start_matches(['\r', '\n'])
+        .lines()
+        .map(|line| line.strip_prefix("  ").unwrap_or(line))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn script(code: &str, nl: &str) -> String {
+    text_block("script:pre-request", code, nl)
+}
+
+/// A block of indented text, or nothing for empty text.
+fn text_block(key: &str, code: &str, nl: &str) -> String {
     if code.is_empty() {
         return String::new();
     }
-    let mut result = format!("script:pre-request {{{nl}");
+    let mut result = format!("{key} {{{nl}");
     for line in code.split('\n') {
         if !line.is_empty() {
             result.push_str("  ");
@@ -386,6 +403,7 @@ pub(super) fn render(source: &str, old: &Request, request: &Request) -> Result<S
     let old_block = format!("auth:{}", old.auth_type);
     let mut write_auth = switching || old.auth != request.auth;
     let mut write_script = old.pre_script != request.pre_script;
+    let mut write_docs = old.docs != request.docs;
     let mut write_headers = source.is_empty() || old.headers != request.headers;
     let mut write_settings = old.timeout != request.timeout || old.keep_alive != request.keep_alive;
     let replace_bodies =
@@ -424,6 +442,10 @@ pub(super) fn render(source: &str, old: &Request, request: &Request) -> Result<S
             "script:pre-request" if write_script => {
                 out.push_str(&script(&request.pre_script, nl));
                 write_script = false;
+            }
+            "docs" if write_docs => {
+                out.push_str(&text_block("docs", &request.docs, nl));
+                write_docs = false;
             }
             "headers" if write_headers => {
                 rows(block.inner, true)?;
@@ -464,6 +486,10 @@ pub(super) fn render(source: &str, old: &Request, request: &Request) -> Result<S
     if write_settings && (request.timeout.is_some() || request.keep_alive.is_some()) {
         out.push_str(nl);
         out.push_str(&new_settings(request, nl)?);
+    }
+    if write_docs && !request.docs.is_empty() {
+        out.push_str(nl);
+        out.push_str(&text_block("docs", &request.docs, nl));
     }
     Ok(out)
 }

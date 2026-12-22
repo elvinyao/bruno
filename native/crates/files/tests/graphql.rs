@@ -105,7 +105,12 @@ fn graphql_create_and_convert() -> Result<()> {
         assert_eq!(Document::open(&path)?.request, doc.request);
         doc.request = req;
         doc.save()?;
-        assert_eq!(Document::open(&path)?.request, doc.request);
+        // A .bru file keeps the JSON block as the JSON mode's own body.
+        let mut expected = doc.request.clone();
+        if file.ends_with(".bru") {
+            expected.inactive_bodies.insert("json".into(), "{}".into());
+        }
+        assert_eq!(Document::open(&path)?.request, expected);
     }
     Ok(())
 }

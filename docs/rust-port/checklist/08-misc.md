@@ -328,16 +328,16 @@
 | MS-322 | [临时请求 / 新建请求] "Unsaved Transient Requests" 模态框：列表 + "Save" + "Discard All" | SaveTransientRequest/Container | 关闭前处理未保存临时请求 | 部分 | native 统一 "Discard unsaved changes?" |
 | MS-323 | [错误 / 通用交互组件] "Error" 模态框（IPC 错误） | Errors/IpcErrorModal | 显示后端错误 | 部分 | app.rs 底部错误条 + "Dismiss" |
 | MS-324 | [错误 / 通用交互组件] "Save File Error" 模态框 | Errors/SaveFileErrorModal | 保存失败 | 部分 | 同上 / settings.rs "Save failed — …" |
-| MS-325 | [错误 / 通用交互组件] CodeMirror 搜索栏 "Search..." + 正则 / 大小写 / 全词 切换 | CodeMirrorSearch | 编辑器内查找 | 缺失 | egui TextEdit 无查找 |
-| MS-326 | [错误 / 通用交互组件] CodeMirror 搜索栏 "Previous (Shift+Enter)" / "Next (Enter)" / "Close" | CodeMirrorSearch | 跳转匹配 | 缺失 |  |
+| MS-325 | [错误 / 通用交互组件] CodeMirror 搜索栏 "Search..." + 正则 / 大小写 / 全词 切换 | CodeMirrorSearch | 编辑器内查找 | 已有 | B15：见 RQ-145（正则 / 大小写 / 全词；按 CodeMirror 逐行查找、空匹配扩一个字符、无效正则显示 "Invalid regex"，D17） |
+| MS-326 | [错误 / 通用交互组件] CodeMirror 搜索栏 "Previous (Shift+Enter)" / "Next (Enter)" / "Close" | CodeMirrorSearch | 跳转匹配 | 已有 | B15：见 RQ-145 |
 | MS-327 | [错误 / 通用交互组件] CodeMirror 替换 "Show replace"/"Hide replace" + "Replace..." + "Replace" / "Replace all" | CodeMirrorSearch | 替换 | 缺失 |  |
-| MS-328 | [错误 / 通用交互组件] BulkEditor 切换 "Key/Value Edit"（与表格 "Bulk Edit" 互切） | BulkEditor | 文本批量编辑键值 | 部分 | editor.rs "Bulk Edit" 链接 + 对话框 Cancel/Apply（非原地切换） |
+| MS-328 | [错误 / 通用交互组件] BulkEditor 切换 "Key/Value Edit"（与表格 "Bulk Edit" 互切） | BulkEditor | 文本批量编辑键值 | 已有 | B15：请求 Params/Headers、集合/文件夹 Headers 均为原位 `Bulk Edit` ↔ `Key/Value Edit`（见 RQ-062）；文本模式下行在别处被改时文本随之更新 |
 | MS-329 | [错误 / 通用交互组件] BodyModeSelector 分组菜单 Form(Multipart Form / Form URL Encoded) / Raw(JSON / XML / TEXT / SPARQL) / Other(File / Binary / No Body) | BodyModeSelector | 选择正文模式 | 部分 | editor.rs "FORMAT" ComboBox 显示原始 id（json/multipartForm…），无分组和图标 |
 | MS-330 | [错误 / 通用交互组件] DataTypeSelector 变量类型下拉 + 错误 tooltip | DataTypeSelector | 变量数据类型 | 缺失 |  |
 | MS-331 | [错误 / 通用交互组件] MultipartFileChipsCell 文件 chip + 溢出下拉 + "Add files" | MultipartFileChipsCell | multipart 多文件展示 | 部分 | uploads/editor.rs Files 行 + pick_files |
 | MS-332 | [错误 / 通用交互组件] SetAsVariableMenu 右键 "Set as variable" | SetAsVariableMenu | 选中文本设为变量 | 缺失 |  |
 | MS-333 | [错误 / 通用交互组件] SetAsVariablePopover：值预览、"Variable name"、"Copy name"、"Add to" 作用域列表、"Secret" 复选、"Cancel"/保存 | SetAsVariablePopover | 创建变量 | 缺失 |  |
-| MS-334 | [错误 / 通用交互组件] SensitiveFieldWarning 警告图标 + tooltip 动作 | SensitiveFieldWarning | 明文敏感值提示 | 缺失 |  |
+| MS-334 | [错误 / 通用交互组件] SensitiveFieldWarning 警告图标 + tooltip 动作 | SensitiveFieldWarning | 明文敏感值提示 | 部分 | B15：警告图标 + 悬停文案已有（RQ-116）；浮层动作未做（D10，见 RQ-117） |
 | MS-335 | [错误 / 通用交互组件] "Save as a secret variable" 表单（Name、Value、"Save to"、Close） | SensitiveWarningPopover/SecretVariableForm | 转存为秘密变量 | 缺失 |  |
 | MS-336 | [错误 / 通用交互组件] ColorPicker "Change color" / "No color" / 预设色 / "Custom color" | ColorPicker | 选择颜色 | 缺失 |  |
 | MS-337 | [错误 / 通用交互组件] IncludeExcludeTags "Include Tags" / "Exclude Tags"（"e.g. Production ready"/"e.g. Work in progress"） | IncludeExcludeTags | 标签过滤（Runner、文档生成） | 缺失 |  |

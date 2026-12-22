@@ -370,6 +370,7 @@ const SWITCH_TO_TAB: [&str; 8] = [
 
 impl App {
     pub fn new(ctx: &egui::Context) -> Result<Self> {
+        crate::theme::set_sensitive_hint(crate::sensitive::icon);
         crate::devtools::mark_start();
         crate::response::timeline::set_sink(crate::devtools::requests);
         let (tx, rx) = mpsc::channel();

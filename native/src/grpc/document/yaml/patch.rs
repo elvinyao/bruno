@@ -95,7 +95,12 @@ impl Patch<'_> {
             let indent = " ".repeat(node.start_position().column);
             let sep = format!("\n{indent}");
             let block = serde_yaml_ng::to_string(&extra)?;
-            let body = block.trim_end_matches('\n').replace('\n', &sep);
+            // Only the final line break: a `|+` scalar's trailing blank
+            // lines are part of its value.
+            let body = block
+                .strip_suffix('\n')
+                .unwrap_or(&block)
+                .replace('\n', &sep);
             let pos = if sequence {
                 self.after_line(self.span(node).end)
             } else {

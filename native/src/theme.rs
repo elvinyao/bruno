@@ -482,6 +482,37 @@ pub fn secret_edit_with(
     width: f32,
     revealable: bool,
 ) -> Response {
+    secret_field(ui, id, value, hint, width, revealable, true)
+}
+
+/// Draws the sensitive field warning after a secret field's value.
+static SENSITIVE_HINT: std::sync::OnceLock<fn(&mut Ui, &str)> = std::sync::OnceLock::new();
+
+/// Set what secret fields draw after their value (once, at start).
+pub fn set_sensitive_hint(hint: fn(&mut Ui, &str)) {
+    let _ = SENSITIVE_HINT.set(hint);
+}
+
+/// A masked field that Bruno does not count as sensitive (no warning).
+pub fn masked_edit(
+    ui: &mut Ui,
+    id: impl std::hash::Hash,
+    value: &mut String,
+    hint: &str,
+    width: f32,
+) -> Response {
+    secret_field(ui, id, value, hint, width, true, false)
+}
+
+fn secret_field(
+    ui: &mut Ui,
+    id: impl std::hash::Hash,
+    value: &mut String,
+    hint: &str,
+    width: f32,
+    revealable: bool,
+    sensitive: bool,
+) -> Response {
     let id = ui.id().with(("secret", id));
     let mut shown = revealable && ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
     let response = ui
@@ -505,6 +536,10 @@ pub fn secret_edit_with(
                 }
             } else {
                 ui.add_space(24.);
+            }
+            // Bruno's SensitiveFieldWarning beside a secret field.
+            if let Some(hint) = SENSITIVE_HINT.get().filter(|_| sensitive) {
+                hint(ui, value);
             }
             response
         })

@@ -883,9 +883,14 @@ fn substitute_path(url: &str, fields: &[Field], vars: Option<&BTreeMap<String, S
             output.push('/');
         }
         let param = segment.strip_prefix(':').and_then(|name| {
-            fields
-                .iter()
-                .find(|field| field.enabled && !name.is_empty() && field.name == name)
+            // Rows are named as the URL's pathname spells the segment, so a
+            // non-ASCII name is matched in its encoded form too.
+            let encoded = crate::query::pathname_segment(name);
+            fields.iter().find(|field| {
+                field.enabled
+                    && !name.is_empty()
+                    && (field.name == name || encoded.as_deref() == Some(field.name.as_str()))
+            })
         });
         match (param, vars) {
             (Some(field), Some(vars)) => output.push_str(&bruno_http::encode_component(
@@ -916,6 +921,23 @@ mod tests {
             .into_iter()
             .flatten()
             .any(|row| row.name == name && row.passed)
+    }
+
+    #[test]
+    fn b15_encoded_path_rows_fill_raw_segments() {
+        // Rows named from the pathname (`%E5…`) fill the raw `:名前`.
+        let fields = [Field {
+            name: "%E5%90%8D%E5%89%8D".into(),
+            value: "v".into(),
+            enabled: true,
+            ..Default::default()
+        }];
+        assert_eq!(substitute_path("/日本/:名前", &fields, None), "/日本/v");
+        let raw = [Field {
+            name: "名前".into(),
+            ..fields[0].clone()
+        }];
+        assert_eq!(substitute_path("/:名前?x", &raw, None), "/v?x");
     }
 
     #[test]

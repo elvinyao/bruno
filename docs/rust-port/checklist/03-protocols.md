@@ -119,7 +119,7 @@ JS 来源路径均相对 `packages/bruno-app/src/components/`（Docs Explorer �
 | PR-111 | gRPC › 请求页签 `Metadata`（启用条数） | GrpcRequestPane | 元数据表 | 已有 | B13：`Metadata` 显示启用条数 |
 | PR-112 | gRPC › 请求页签 `Auth`（有效认证圆点） | GrpcRequestPane | 认证 | 已有 | B13：`Auth` 非 none 时圆点（不解析继承来源） |
 | PR-113 | gRPC › 请求页签 `Script`（有脚本圆点，脚本错误红点） | GrpcRequestPane | 生命周期脚本 | 部分 | B13：页签改名 `Script`，有脚本时圆点；无脚本错误红点 |
-| PR-114 | gRPC › 请求页签 `Docs` | GrpcRequestPane | 请求文档 | 缺失 | — |
+| PR-114 | gRPC › 请求页签 `Docs` | GrpcRequestPane | 请求文档 | 已有 | B15：gRPC 页签 `Docs`（有文档时圆点），Markdown 预览/编辑（双击或 Edit/Preview 切换，同 HTTP Docs）；调用进行中也可编辑；.bru `docs {}` 块（跳过花括号后的空行）与 .yml `docs`（字符串或 {type, content}）读写，清空时删除 |
 | PR-115 | gRPC › 消息工具栏标签 `Message N` | RequestPane/GrpcBody MessageToolbar | 每条消息标题 | 已有 | B13：每条消息标题 `Message N`；名称不再显示/编辑（仍随文件保存） |
 | PR-116 | gRPC › 消息按钮 `Format JSON` | GrpcBody | 格式化该消息 JSON；失败 `Unable to prettify. Invalid JSON format.` | 已有 | B13：`Format JSON`（保留 {{变量}}），失败 toast `Unable to prettify. Invalid JSON format.` |
 | PR-117 | gRPC › 消息按钮 `Generate sample` | GrpcBody onRegenerateMessage | 依据方法描述生成示例消息，toast `Sample message generated` | 已有 | B13：刷新图标 `Generate sample`：按方法输入类型生成（grpc/sample.rs，数值/布尔/字符串/bytes/枚举/嵌套/repeated/map，递归 6 层截止且全部最多约 2000 个值，oneof 只取第一个成员；Timestamp、Duration、包装类型、Any、FieldMask、Struct 等按 proto3 JSON 形式生成，可直接发送），toast `Sample message generated`；未加载方法时 `Method path not found in request`。差异：随机值不是 faker；JS 把 Timestamp 等写成普通字段对象 |
@@ -177,7 +177,7 @@ JS 来源路径均相对 `packages/bruno-app/src/components/`（Docs Explorer �
 | PR-169 | WebSocket › 请求页签 `Headers`（启用条数） | WSRequestPane | 握手请求头 | 已有 | `Headers · n`（总数而非启用数） |
 | PR-170 | WebSocket › 请求页签 `Auth`（圆点） | WSRequestPane | 认证 | 已有 | `Auth · {type}` |
 | PR-171 | WebSocket › 请求页签 `Settings` | WSRequestPane | 连接设置 | 已有 | B13：ws/mod.rs `Settings` 页签（Message、Headers、Auth、Settings、Pre-request） |
-| PR-172 | WebSocket › 请求页签 `Docs` | WSRequestPane | 请求文档 | 缺失 | — |
+| PR-172 | WebSocket › 请求页签 `Docs` | WSRequestPane | 请求文档 | 已有 | B15：WebSocket 页签 `Docs`，同 PR-114（.bru/.yml 读写、连接中也可编辑）；页签标题无圆点（WS 页签沿用文字计数样式） |
 | PR-173 | WebSocket › 额外 `Pre-request` 页签 | （JS 无） | — | 已有 | ws/mod.rs Tab::PreRequest（native 额外，需确认） |
 | PR-174 | WebSocket › 连接时锁定握手编辑 | （JS 无） | — | 已有 | `Disconnect to edit the handshake.`（native 额外） |
 | PR-175 | WebSocket › Message 工具栏 `Prettify All` | WSRequestPane onPrettifyAll | 格式化所有 JSON 消息 | 已有 | B13：Message 工具栏 `Prettify All`：格式化全部 JSON/XML 消息（JSON 可含 // 与 /* */ 注释，注释留在原处，同 jsonc-parser），无变化 toast `Nothing to prettify` |

@@ -160,10 +160,20 @@ impl Selection {
             .filter(|name| Path::new(name).file_name() == Some(name.as_ref()))
             .and_then(|name| {
                 let path = root.join("environments").join(name);
-                let fields = bruno_files::read_environment(&path).ok()?;
+                let (fields, secrets) = bruno_files::read_environment_with_secrets(&path).ok()?;
                 let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned());
-                Some((stem, fields))
+                Some(((stem, fields), secrets))
             });
+        let (environment, environment_secrets) = match environment {
+            Some((env, secrets)) => (Some(env), secrets),
+            None => (None, Vec::new()),
+        };
+        let global_secrets = self
+            .global
+            .as_deref()
+            .and_then(|path| bruno_files::read_environment_with_secrets(path).ok())
+            .map(|(_, secrets)| secrets)
+            .unwrap_or_default();
         let mut process_env = BTreeMap::new();
         for name in &self.system_keys {
             if let Ok(value) = std::env::var(name) {
@@ -181,6 +191,8 @@ impl Selection {
             global: self.global_fields().unwrap_or_default(),
             collection,
             environment,
+            global_secrets,
+            environment_secrets,
             folders,
             process_env,
         }
@@ -224,6 +236,10 @@ struct EditorLayers<'s> {
     collection: &'s [bruno_files::Scope],
     /// The environment's name and fields.
     environment: Option<(Option<String>, Vec<bruno_files::Field>)>,
+    /// The names of the secret variables of the global and the collection
+    /// environment (no values, D10).
+    global_secrets: Vec<String>,
+    environment_secrets: Vec<String>,
     folders: &'s [bruno_files::Scope],
     process_env: BTreeMap<String, String>,
 }
@@ -258,11 +274,19 @@ impl EditorLayers<'_> {
         use crate::codeedit::Scope;
         let mut known = crate::codeedit::Known::default();
         known.add_fields(Scope::Global, &self.global);
+        known.add_secret_names(
+            Scope::Global,
+            self.global_secrets.iter().map(String::as_str),
+        );
         for scope in self.collection {
             known.add_fields(Scope::Collection, &scope.vars);
         }
         if let Some((name, fields)) = &self.environment {
             known.add_fields(Scope::Environment, fields);
+            known.add_secret_names(
+                Scope::Environment,
+                self.environment_secrets.iter().map(String::as_str),
+            );
             known.set_environment(name.clone());
         }
         for scope in self.folders {
@@ -857,6 +881,44 @@ mod tests {
         assert!(state.scopes.global_env.is_empty());
         Ok(())
     }
+    #[test]
+    fn secret_environment_names_are_known_without_values() -> Result<()> {
+        use crate::codeedit::Scope;
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().join("api");
+        fs::create_dir_all(root.join("environments"))?;
+        fs::write(
+            root.join("collection.bru"),
+            "vars:pre-request {\n  token: plain\n  other: plain\n  shared: plain\n}\n",
+        )?;
+        fs::write(
+            root.join("environments/Local.bru"),
+            "vars {\n  host: h\n}\nvars:secret [\n  token\n]\n",
+        )?;
+        let global = dir.path().join("ws/environments");
+        fs::create_dir_all(&global)?;
+        fs::write(
+            global.join("Shared.yml"),
+            "name: Shared\nvariables:\n  - name: g\n    value: ''\n    secret: true\n  - name: shared\n    value: ''\n    secret: true\n",
+        )?;
+        let selection = Selection {
+            environment: Some("Local.bru".into()),
+            global: Some(global.join("Shared.yml")),
+            ..Default::default()
+        };
+        let scopes = vec![bruno_files::read_collection(&root)?];
+        let (_, known) = selection.editor_surroundings(&root, &scopes);
+        // The secret wins over the collection row: no warning (D10: no value).
+        assert_eq!(known.saved_scope("token"), None);
+        assert!(crate::sensitive::classify("{{token}}", Some(&known)).is_none());
+        assert_eq!(known.saved_scope("g"), None);
+        assert_eq!(known.saved_scope("other"), Some(Scope::Collection));
+        // A collection row beats a global secret, as getVariableScope reads.
+        assert_eq!(known.saved_scope("shared"), Some(Scope::Collection));
+        assert_eq!(known.saved_scope("host"), Some(Scope::Environment));
+        Ok(())
+    }
+
     #[test]
     fn process_environment_respects_workspace_membership_and_active_file() -> Result<()> {
         let dir = tempfile::tempdir()?;

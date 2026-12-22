@@ -10,6 +10,8 @@ use tempfile::NamedTempFile;
 mod bru;
 mod yaml;
 
+pub(crate) use yaml::{docs as yaml_docs, set_docs as set_yaml_docs};
+
 #[derive(Clone, PartialEq, Debug)]
 pub(super) struct Payload {
     pub name: String,
@@ -43,6 +45,8 @@ pub(super) struct Request {
     pub timeout: Option<String>,
     /// `settings.keepAliveInterval` in milliseconds as typed; 0 is off.
     pub keep_alive: Option<String>,
+    /// The Docs tab's Markdown.
+    pub docs: String,
 }
 
 impl Default for Request {
@@ -59,6 +63,7 @@ impl Default for Request {
             selected: 0,
             timeout: None,
             keep_alive: None,
+            docs: String::new(),
         }
     }
 }
@@ -171,6 +176,10 @@ impl Document {
             } else {
                 value.trim().to_owned()
             };
+        }
+        // Bruno's docs block skips empty lines after its brace.
+        if !yaml {
+            normal.docs = normal.docs.trim_start_matches(['\r', '\n']).to_owned();
         }
         let req = &normal;
         ensure!(!req.name.trim().is_empty(), "Enter a request name");

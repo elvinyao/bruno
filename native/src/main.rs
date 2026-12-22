@@ -1,6 +1,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+#[cfg(test)]
+mod b15_qa_tests;
 mod cachefs;
 mod codeedit;
 mod codegen;
@@ -28,6 +30,7 @@ mod prettify;
 mod query;
 mod response;
 mod runner;
+mod sensitive;
 mod sidebar;
 mod sse;
 mod theme;

@@ -819,6 +819,12 @@ fn request_tab(
     let close = closable
         && (response.middle_clicked()
             || response.clicked() && response.interact_pointer_pos().is_some_and(|p| p.x > end));
+    // Bruno's tab `title`: the full name on hover.
+    let response = if title.is_empty() {
+        response
+    } else {
+        response.on_hover_text(title)
+    };
     (response.clicked() && !close, close, response)
 }
 

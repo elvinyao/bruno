@@ -954,6 +954,13 @@ pub(super) fn request(text: &str) -> Result<Request> {
     } else {
         String::new()
     };
+    let mut inactive_bodies = std::collections::BTreeMap::new();
+    for mode in RAW_BODY_MODES.into_iter().filter(|m| *m != body_type) {
+        let block = file.body_block(mode)?;
+        if file.block(&block)?.is_some() {
+            inactive_bodies.insert(mode.to_owned(), file.content(&block)?);
+        }
+    }
     let auth_type = file.scalar(http, "auth", "none")?;
     Ok(Request {
         settings: Settings::read(file.block("settings")?.is_some(), |key| {
@@ -978,6 +985,7 @@ pub(super) fn request(text: &str) -> Result<Request> {
         binary,
         body_type,
         body,
+        inactive_bodies,
         auth: file.auth(&auth_type)?,
         auth_type,
         vars: file.fields("vars:pre-request")?,
@@ -1303,13 +1311,24 @@ pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
     }
     if raw(&new.body_type) && (old.body_type != new.body_type || old.body != new.body) {
         let block = file.body_block(&new.body_type)?;
+        // A block the editor did not show (not read as an inactive body).
         if old.body_type != new.body_type
+            && !old.inactive_bodies.contains_key(&new.body_type)
             && file.block(&block)?.is_some()
             && file.content(&block)? != new.body
         {
             return Err(Unsupported("would overwrite a stored inactive body"));
         }
         file.set_text(&mut edits, &block, &new.body)?;
+    }
+    // The other raw modes' own text, kept apart as Bruno's body.json,
+    // body.xml… are.
+    for mode in RAW_BODY_MODES.into_iter().filter(|m| *m != new.body_type) {
+        if let Some(text) = new.inactive_bodies.get(mode) {
+            if old.raw_body(mode) != Some(text.as_str()) {
+                file.set_text(&mut edits, &file.body_block(mode)?, text)?;
+            }
+        }
     }
     set_auth(&file, &mut edits, old, new)?;
     apply(text, edits)

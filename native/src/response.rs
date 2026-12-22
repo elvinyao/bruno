@@ -2269,7 +2269,20 @@ pub fn request_error(ui: &mut Ui, error: &str) {
         ui.add(
             Label::new(RichText::new(format::error_message(error)).color(red())).selectable(true),
         );
+        if let Some(hint) = certificate_hint(error) {
+            ui.add_space(18.);
+            ui.label(RichText::new(hint).size(11.).color(muted()));
+        }
     });
+}
+
+/// Bruno's hint under a self-signed certificate error. rustls reports a
+/// self-signed certificate as an unknown issuer, so that counts too.
+pub fn certificate_hint(error: &str) -> Option<&'static str> {
+    let lower = error.to_lowercase();
+    (lower.contains("self signed certificate") || lower.contains("unknownissuer")).then_some(
+        "You can disable SSL verification in the Preferences.\nTo open the Preferences, click on the gear icon in the bottom left corner.",
+    )
 }
 
 #[cfg(test)]
@@ -2459,6 +2472,19 @@ mod tests {
                 request_error(ui, "self signed certificate in certificate chain");
             });
         });
+    }
+
+    #[test]
+    fn b15_certificate_errors_get_the_preferences_hint() {
+        assert!(certificate_hint("self signed certificate in certificate chain").is_some());
+        assert!(certificate_hint("Self Signed Certificate").is_some());
+        assert!(
+            certificate_hint("error sending request: invalid peer certificate: UnknownIssuer")
+                .is_some()
+        );
+        assert!(certificate_hint("connection refused").is_none());
+        assert!(certificate_hint("invalid peer certificate: Expired").is_none());
+        assert!(certificate_hint("").is_none());
     }
 
     #[test]

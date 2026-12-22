@@ -44,6 +44,8 @@ pub(super) struct Request {
     pub auth: String,
     pub auth_fields: Vec<bruno_files::Field>,
     pub scripts: BTreeMap<String, String>,
+    /// The Docs tab's Markdown.
+    pub docs: String,
 }
 
 pub(super) const PHASES: [(&str, &str); 5] = [
@@ -222,6 +224,10 @@ impl Document {
         };
         let mut desired = self.request.clone();
         desired.scripts.retain(|_, code| !code.trim().is_empty());
+        if bru {
+            // Bruno's docs block skips empty lines after its brace.
+            desired.docs = desired.docs.trim_start_matches(['\r', '\n']).to_owned();
+        }
         desired.sort_auth();
         let mut output = if bru {
             bru::edit(source, &original, &desired)?

@@ -462,9 +462,12 @@ pub enum Problem {
 /// Bruno's `hasResolvablePathParamValue`: an enabled `name` with a value
 /// that is not blank.
 fn resolvable<'a>(params: &'a [bruno_files::Field], name: &str) -> Option<&'a bruno_files::Field> {
+    // Rows are named as the URL's pathname spells the segment, so a
+    // non-ASCII name also matches its encoded form.
+    let encoded = crate::query::pathname_segment(name);
     params
         .iter()
-        .find(|p| p.name == name)
+        .find(|p| p.name == name || encoded.as_deref() == Some(p.name.as_str()))
         .filter(|p| p.enabled && !p.value.trim().is_empty())
 }
 

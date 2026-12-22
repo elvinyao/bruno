@@ -94,7 +94,7 @@ Rust 侧对应：集合设置页 = `app/collection.rs` + `app/collection/setting
 | ST-087 | Auth/OAuth2 / Grant Type "Client Credentials" | GrantTypeSelector | 同上 | 已有 | |
 | ST-088 | Auth/OAuth2 / 各授权类型详细表单（复用请求级组件） | RequestPane/Auth/OAuth2/* | 详见请求 Auth 清单 | 部分 | B5：复用请求级 OAuth2 表单，缺 Implicit |
 | ST-089 | Auth/OAuth1 / 表单（复用请求级组件） | RequestPane/Auth/OAuth1 | 详见请求 Auth 清单 | 部分 | B5：复用请求级 OAuth1 面板 |
-| ST-090 | Auth / 密钥字段 SensitiveFieldWarning | components/SensitiveFieldWarning | 明文密钥时提示改用 secret 变量 | 部分 | B5：仅 Proxy/证书明文密钥提示（dotenv 引用策略），无一键替换 |
+| ST-090 | Auth / 密钥字段 SensitiveFieldWarning | components/SensitiveFieldWarning | 明文密钥时提示改用 secret 变量 | 已有 | B15：集合/文件夹 Auth 的密钥字段与请求同用 SensitiveFieldWarning（RQ-116）；一键替换见 RQ-117 |
 | ST-091 | Auth / "Save" | CollectionSettings/Auth | 保存 | 已有 | auth_editor.rs "Save" + "Reload"/"Discard and reload" |
 | ST-092 | Script / 说明 "Write pre and post-request scripts that will run before and after any request in this collection is sent." | CollectionSettings/Script | 说明 | 已有 | B5：JS 说明文字 |
 | ST-093 | Script / 子页签 "Pre Request"（有内容/错误时圆点） | CollectionSettings/Script | 切换编辑器 | 已有 | B5：有内容时圆点 |
@@ -131,7 +131,7 @@ Rust 侧对应：集合设置页 = `app/collection.rs` + `app/collection/setting
 | ST-124 | 集合 Proxy / "Port" + 校验 toast "Port must be a valid number"/"…between 1 and 65535" | ProxySettings | | 已有 | B5：输入时校验（同 JS onChange），非法输入被拒并 toast 同 JS 文案；保存时按 Number(value) 写为数字（1e3→1000） |
 | ST-125 | 集合 Proxy / "Proxy authentication" 复选框 | ProxySettings | 启用认证 | 已有 | |
 | ST-126 | 集合 Proxy / "Username" | ProxySettings | | 已有 | |
-| ST-127 | 集合 Proxy / "Password"（secret 编辑器 + SensitiveFieldWarning） | ProxySettings | | 部分 | B5：明文密码只提示不发送，需 {{process.env.X}}（Rust 策略）；明文值始终遮罩、不可显示（同网络模块规则），只有 dotenv 引用可点眼睛显示，并显示 dotenv 警告 |
+| ST-127 | 集合 Proxy / "Password"（secret 编辑器 + SensitiveFieldWarning） | ProxySettings | | 部分 | B15：另显示 SensitiveFieldWarning（RQ-116）；B5：明文密码只提示不发送，需 {{process.env.X}}（Rust 策略）；明文值始终遮罩、不可显示（同网络模块规则），只有 dotenv 引用可点眼睛显示，并显示 dotenv 警告 |
 | ST-128 | 集合 Proxy / "Proxy bypass" + 说明 "Separate hosts with commas. Wildcards are supported." | ProxySettings | | 已有 | "Bypass" 字段；同 JS shouldUseProxy：无法识别的条目（192.168.*、<local>、CIDR、host:*）不匹配也不导致请求失败 |
 | ST-129 | 集合 Proxy / "Save" | ProxySettings | 保存 bruno.json | 已有 | B5：写 bruno.json proxy / opencollection.yml config.proxy，兼容旧格式 |
 | ST-130 | 集合证书 / 标题 "Client Certificates" + 说明 | CollectionSettings/ClientCertSettings | | 已有 | B5 |
@@ -145,7 +145,7 @@ Rust 侧对应：集合设置页 = `app/collection.rs` + `app/collection/setting
 | ST-138 | 集合证书 / 弹窗 "Domain"（https:// grpcs:// wss:// 前缀轮播，placeholder "example.org"） | ClientCertSettings | | 已有 | B5：前缀轮播；匹配同 cert-utils：可选 https/grpcs/wss 前缀限定协议，* 匹配任意文本（api-*.x），可选端口；Rust 要求整个主机匹配（JS 正则无尾锚）；无法使用的域名跳过该证书并在请求报告中警告，不影响其他请求；gRPC/WebSocket 连接同样按域名使用客户端证书 |
 | ST-139 | 集合证书 / 弹窗 "Type" 单选 "Cert & Key" / "PFX" | ClientCertSettings | | 已有 | "PEM"/"PKCS#12" |
 | ST-140 | 集合证书 / 弹窗 "Cert file"、"Key file"、"PFX file" 选择 + "Remove file" | ClientCertSettings CertFileInput | | 已有 | B5：Choose file + Remove file，存相对路径（同 JS path.relative，两侧先解析真实路径）；文件在集合外时显示警告：引擎只在本机网络覆盖中使用集合外的密钥 |
-| ST-141 | 集合证书 / 弹窗 "Passphrase"（secret + SensitiveFieldWarning） | ClientCertSettings | | 部分 | B5：明文口令只提示不发送（dotenv 策略）；明文不可显示，dotenv 引用可显示 |
+| ST-141 | 集合证书 / 弹窗 "Passphrase"（secret + SensitiveFieldWarning） | ClientCertSettings | | 部分 | B15：另显示 SensitiveFieldWarning（RQ-116）；B5：明文口令只提示不发送（dotenv 策略）；明文不可显示，dotenv 引用可显示 |
 | ST-142 | 集合证书 / 弹窗 "Add" / Cancel + 表单校验 | ClientCertSettings | 确认添加 | 已有 | B5：提交后显示校验错误 |
 | ST-143 | 集合证书 / "Save" | ClientCertSettings | 保存 bruno.json | 已有 | B5 |
 | ST-144 | 集合 HTTP / 标题 "HTTP Settings" + "HTTP Version"(Beta) 下拉 Inherit (X) / Auto / HTTP/1.1 / HTTP/2 + "Save" | CollectionSettings/HttpSettings | 集合级 HTTP 版本 | 已有 | B5：同 resolveHttpVersion：Inherit 取应用偏好；引擎按请求应用，每种版本的客户端随会话缓存（共享 cookie）；B9：Inherit 显示并采用 Preferences > General 的 HTTP 版本 |
@@ -226,7 +226,7 @@ Rust 侧对应：集合设置页 = `app/collection.rs` + `app/collection/setting
 | ST-219 | Keybindings / 只读 "Reserved shortcut"（锁图标）+ 空态 "No key bindings available" | Keybindings |  | 已有 | B9：只读行悬停显示锁；本 OS 无可列行时显示空态 "No key bindings available"（存空值的行不列出，同 JS） |
 | ST-220 | 快捷键/Tabs：Close Tab ⌘W, Close All Tabs ⌘⇧W, Save ⌘S, Save All Tabs ⌘⇧S, Save All in Workspace ⌥⇧S, Reopen Last Closed Tab ⌘⇧T, Switch to Tab at Position ⌘1–⌘8, Switch to Last Tab ⌘9, Previous/Next Tab ⌘⇧[ / ⌘⇧], Move Tab Left/Right ⌘[ / ⌘] | providers/Hotkeys/keyMappings.js | 默认绑定 | 部分 | B9：除 Save All in Workspace（无工作区）外全部按键位表生效 |
 | ST-221 | 快捷键/Sidebar：Search Sidebar ⌘F, Copy Item ⌘C, Paste Item ⌘V, Clone Item ⌘D, Rename Item ⌘R, Collapse Sidebar ⌘\ | keyMappings.js |  | 部分 | B9：Copy/Paste（系统剪贴板事件）、Clone/Rename、Collapse Sidebar 生效；Search Sidebar 未接（与编辑器查找冲突） |
-| ST-222 | 快捷键/Requests：Send Request ⌘↵, Change Orientation ⌘J, Prettify ⌥⇧F | keyMappings.js |  | 部分 | B9：Send Request、Change Orientation 生效；Prettify 未做 |
+| ST-222 | 快捷键/Requests：Send Request ⌘↵, Change Orientation ⌘J, Prettify ⌥⇧F | keyMappings.js |  | 已有 | B15：Prettify 快捷键已生效（见 RQ-077）；Send Request、Change Orientation 同 B9 |
 | ST-223 | 快捷键/Editor：Trigger Autocomplete ⌥Space | keyMappings.js |  | 部分 | B9：补全仍为 B7 的固定 Ctrl/Alt+Space，不读键位表 |
 | ST-224 | 快捷键/Collections & Environment：Import Collection ⌘O, Open Collection Folder ⌘⇧O, Edit Environment ⌘E, New Request ⌘N | keyMappings.js |  | 部分 | B9：Edit Environment、New Request、Open Collection Folder 生效；Import Collection 暂同打开目录（B12） |
 | ST-225 | 快捷键/Search：Global Search ⌘K | keyMappings.js | | 缺失 | |
@@ -258,7 +258,7 @@ Rust 侧对应：集合设置页 = `app/collection.rs` + `app/collection/setting
 | ST-251 | CheckboxSetting / SettingsGroup / SettingsField / FormField / SegmentedControl / SettingsHeader 布局 | Preferences/SettingsLayout 等 | 统一表单样式（标签、描述、错误） | 已有 | B9：偏好设置页的分组/字段/提示/错误布局 |
 | ST-252 | RadioButton（设置区未使用；用于 GenerateDocumentation / ResponseExample） | components/RadioButton | 单选 | 部分 | egui 原生 radio 可替代；消费方不在本区 |
 | ST-253 | Accordion（设置区未使用；用于 Cookies） | components/Accordion | 折叠面板 | 部分 | egui CollapsingHeader 可替代；消费方不在本区 |
-| ST-254 | SensitiveFieldWarning（Auth/Proxy/证书密钥字段） | components/SensitiveFieldWarning | 明文密钥警告并可一键替换为 secret 变量 | 缺失 | |
+| ST-254 | SensitiveFieldWarning（Auth/Proxy/证书密钥字段） | components/SensitiveFieldWarning | 明文密钥警告并可一键替换为 secret 变量 | 部分 | B15：Auth/Proxy/证书密钥字段的警告图标与文案已有（RQ-116）；一键替换为 secret 变量未做（D10，见 RQ-117） |
 
 ## Notes
 

@@ -134,6 +134,149 @@ pub fn find_matches(
     out
 }
 
+/// The search bar's regular expression, as Bruno's `new RegExp(text, 'g'
+/// or 'gi')` reads it where the engines agree: `^`/`$` per line (before
+/// `\r\n` too), and the ASCII-only `\w`, `\d`, `\b` of a JS RegExp without
+/// the `u` flag (`\s` as JS's whitespace). Syntax this engine lacks
+/// (lookaround, backreferences) is an error (D17).
+pub fn search_regex(pattern: &str, case_sensitive: bool) -> Result<regex::Regex, regex::Error> {
+    regex::RegexBuilder::new(&js_classes(pattern))
+        .multi_line(true)
+        .crlf(true)
+        .case_insensitive(!case_sensitive)
+        .build()
+}
+
+/// `pattern` with JS's ASCII escapes spelled for the regex crate.
+fn js_classes(pattern: &str) -> String {
+    // JS `\s`: Unicode spaces and U+FEFF, but not U+0085.
+    const SPACE: &str = r"\s\x{FEFF}--\x{85}";
+    let mut out = String::with_capacity(pattern.len() + 16);
+    let mut chars = pattern.chars();
+    let mut in_class = false;
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                let Some(next) = chars.next() else {
+                    out.push('\\');
+                    continue;
+                };
+                let spelled = match (next, in_class) {
+                    ('w', false) => "(?-u:\\w)".to_owned(),
+                    ('d', false) => "(?-u:\\d)".to_owned(),
+                    ('b' | 'B', false) => format!("(?-u:\\{next})"),
+                    ('w', true) => "0-9A-Za-z_".to_owned(),
+                    ('d', true) => "0-9".to_owned(),
+                    ('W', _) => "[^0-9A-Za-z_]".to_owned(),
+                    ('D', _) => "[^0-9]".to_owned(),
+                    ('s', _) => format!("[{SPACE}]"),
+                    ('S', _) => format!("[^{SPACE}]"),
+                    _ => format!("\\{next}"),
+                };
+                out.push_str(&spelled);
+            }
+            '[' if !in_class => {
+                in_class = true;
+                out.push(c);
+            }
+            ']' if in_class => {
+                in_class = false;
+                out.push(c);
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// CodeMirror's `maybeMultiline`: a pattern that may span lines is run on
+/// the whole text, any other one line by line.
+fn maybe_multiline(pattern: &str) -> bool {
+    ["\\s", "\\n", "\n", "\\W", "\\D", "[^"]
+        .iter()
+        .any(|needle| pattern.contains(needle))
+}
+
+/// Where the regular expression `pattern` matches in `text`, like
+/// CodeMirror 5's search cursor in Bruno's search bar: line by line unless
+/// the pattern may span lines, and an empty match grown by one character
+/// (at a line's end the search goes on from the next line, and stops at
+/// the last). An invalid (or, for this engine, unsupported) pattern finds
+/// nothing. The replacement stays literal, as in Bruno. At most `limit`
+/// matches.
+pub fn find_regex_matches(
+    text: &str,
+    pattern: &str,
+    case_sensitive: bool,
+    limit: usize,
+) -> Vec<Range<usize>> {
+    if pattern.is_empty() {
+        return Vec::new();
+    }
+    let Ok(re) = search_regex(pattern, case_sensitive) else {
+        return Vec::new();
+    };
+    // Each line's content, without its `\n` or `\r\n`.
+    let mut lines = Vec::new();
+    let mut from = 0;
+    for piece in text.split('\n') {
+        let end = from + piece.strip_suffix('\r').unwrap_or(piece).len();
+        lines.push(from..end);
+        from += piece.len() + 1;
+    }
+    let multiline = maybe_multiline(pattern);
+    let line_of = |at: usize| lines.partition_point(|l| l.end < at).min(lines.len() - 1);
+    let find_from = |at: usize| -> Option<Range<usize>> {
+        if multiline {
+            return re.find_at(text, at).map(|m| m.range());
+        }
+        let first = line_of(at);
+        lines[first..].iter().find_map(|line| {
+            let start = at.max(line.start) - line.start;
+            re.find_at(&text[line.clone()], start)
+                .map(|m| line.start + m.start()..line.start + m.end())
+        })
+    };
+    let mut out = Vec::new();
+    let mut at = 0;
+    while out.len() < limit {
+        let mut found = find_from(at);
+        // CodeMirror's "auto-growing behavior on null-matches".
+        while let Some(m) = found.clone().filter(|m| m.is_empty()) {
+            let line = line_of(m.end);
+            if m.end < lines[line].end {
+                let next = text[m.end..].chars().next().map_or(1, char::len_utf8);
+                found = Some(m.start..m.end + next);
+            } else if line + 1 == lines.len() {
+                found = None;
+            } else {
+                found = find_from(lines[line + 1].start);
+            }
+        }
+        let Some(m) = found else { break };
+        at = m.end;
+        out.push(m);
+    }
+    out
+}
+
+/// The search bar's matches for its options: a regex search ignores whole
+/// word, as Bruno's does.
+pub fn search(
+    text: &str,
+    query: &str,
+    regex: bool,
+    case_sensitive: bool,
+    whole_word: bool,
+    limit: usize,
+) -> Vec<Range<usize>> {
+    if regex {
+        find_regex_matches(text, query, case_sensitive, limit)
+    } else {
+        find_matches(text, query, case_sensitive, whole_word, limit)
+    }
+}
+
 /// Replace every range (sorted, not overlapping) with `with`.
 pub fn replace_ranges(text: &mut String, ranges: &[Range<usize>], with: &str) {
     for range in ranges.iter().rev() {

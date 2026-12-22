@@ -8,6 +8,8 @@ use bruno_files::Field;
 pub struct Bulk {
     pub text: String,
     original: Vec<Field>,
+    /// The rows as the text last left them.
+    synced: Vec<Field>,
 }
 
 impl Bulk {
@@ -15,12 +17,29 @@ impl Bulk {
         Self {
             text: serialize(rows),
             original: rows.to_vec(),
+            synced: rows.to_vec(),
         }
     }
 
     /// The rows the current text stands for.
     pub fn rows(&self) -> Vec<Field> {
         parse(&self.text, &self.original)
+    }
+
+    /// Start over from `rows` when they changed other than through the
+    /// text (a URL edit, a reload), so the text shows them.
+    pub fn follow(&mut self, rows: &[Field]) {
+        if self.synced != rows {
+            *self = Self::enter(rows);
+        }
+    }
+
+    /// The text was edited: the rows it now stands for, if they differ
+    /// from `rows`.
+    pub fn edited(&mut self, rows: &[Field]) -> Option<Vec<Field>> {
+        let parsed = self.rows();
+        self.synced.clone_from(&parsed);
+        (parsed != rows).then_some(parsed)
     }
 }
 
@@ -147,5 +166,32 @@ mod bulk_state_tests {
         assert_eq!(state.rows(), vec![row("B", "b")]);
         state.text = "A:1\nB:1".into();
         assert_eq!(state.rows(), vec![row("A", "a"), row("B", "b")]);
+    }
+
+    /// Rows changed outside the text (a URL edit, a reload) show in it;
+    /// rows the text itself made do not reset it.
+    #[test]
+    fn the_text_follows_rows_changed_elsewhere() {
+        let row = |name: &str| Field {
+            name: name.into(),
+            value: "1".into(),
+            enabled: true,
+            ..Default::default()
+        };
+        let mut rows = vec![row("a")];
+        let mut state = Bulk::enter(&rows);
+        state.text = "a:1\nb".into();
+        // `b` has no colon yet: the rows stay, the text is kept.
+        assert_eq!(state.edited(&rows), None);
+        state.follow(&rows);
+        assert_eq!(state.text, "a:1\nb");
+        state.text = "a:1\nb:1".into();
+        rows = state.edited(&rows).unwrap();
+        state.follow(&rows);
+        assert_eq!(state.text, "a:1\nb:1");
+        // The URL drops `a`.
+        rows.remove(0);
+        state.follow(&rows);
+        assert_eq!(state.text, "b:1");
     }
 }

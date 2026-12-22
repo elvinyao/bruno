@@ -100,6 +100,8 @@ pub struct Workspace {
     auto_load: bool,
     tab: editor::Tab,
     script_phase: usize,
+    /// The Docs tab shows its editor rather than the preview.
+    docs_editing: bool,
     job: Option<Job>,
     response: Response,
     error: String,
@@ -130,6 +132,7 @@ impl Default for Workspace {
             url_enter: false,
             tab: editor::Tab::Messages,
             script_phase: 0,
+            docs_editing: false,
             job: None,
             response: Response::default(),
             error: String::new(),
@@ -984,6 +987,10 @@ mod b13_qa_tests;
 mod b13_tests;
 #[cfg(test)]
 mod b13b_tests;
+#[cfg(test)]
+mod b15_qa_tests;
+#[cfg(test)]
+mod b15_tests;
 #[cfg(test)]
 mod cache_qa_tests;
 

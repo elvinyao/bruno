@@ -368,10 +368,18 @@ pub(super) fn request(text: &str) -> Result<Request> {
     for row in list(&runtime["assertions"])? {
         let operator = scalar(&row["operator"], "")?;
         let expected = scalar(&row["value"], "")?;
+        // `toBrunoAssertions`: a description string, or a rich one's
+        // content, when it has text.
+        let description = row["description"]
+            .as_str()
+            .or_else(|| row["description"]["content"].as_str())
+            .filter(|d| !d.trim().is_empty())
+            .unwrap_or_default();
         assertions.push(Field {
             name: scalar(&row["expression"], "")?,
             value: format!("{operator} {expected}").trim_end().into(),
             enabled: row["disabled"] != true,
+            description: description.to_owned(),
             ..Field::default()
         });
     }
@@ -418,6 +426,7 @@ pub(super) fn request(text: &str) -> Result<Request> {
         graphql,
         body_type,
         body,
+        inactive_bodies: Default::default(),
         auth_type,
         auth,
         vars: variables(&runtime["variables"])?,
@@ -536,12 +545,45 @@ fn new_field(f: &Field, kind: Option<&str>) -> Result<Value> {
     Ok(row)
 }
 
+/// Bruno's unary assertion operators, written with no `value`.
+const UNARY_ASSERTIONS: [&str; 12] = [
+    "isEmpty",
+    "isNotEmpty",
+    "isNull",
+    "isUndefined",
+    "isDefined",
+    "isTruthy",
+    "isFalsy",
+    "isJson",
+    "isNumber",
+    "isString",
+    "isBoolean",
+    "isArray",
+];
+
 fn set_assertion(row: &mut Value, field: &Field) -> Result<()> {
     let (operator, expected) = field.value.split_once(' ').unwrap_or((&field.value, ""));
     row["expression"] = field.name.clone().into();
     row["operator"] = operator.into();
-    if scalar(&row["value"], "")? != expected || row["value"].is_null() {
+    if UNARY_ASSERTIONS.contains(&operator) && expected.is_empty() {
+        if let Some(map) = row.as_mapping_mut() {
+            map.remove("value");
+        }
+    } else if scalar(&row["value"], "")? != expected || row["value"].is_null() {
         row["value"] = expected.into();
+    }
+    let before = row["description"]
+        .as_str()
+        .or_else(|| row["description"]["content"].as_str())
+        .unwrap_or_default();
+    if before.trim().is_empty() && field.description.trim().is_empty() {
+        // Nothing to show either way: leave an empty key as it was.
+    } else if field.description.trim().is_empty() {
+        if let Some(map) = row.as_mapping_mut() {
+            map.remove("description");
+        }
+    } else if before != field.description {
+        set_description(row, &field.description)?;
     }
     let enabled = row["disabled"] != true;
     if enabled != field.enabled {
@@ -559,7 +601,10 @@ fn set_assertions(node: &mut Value, old: &[Field], new: &[Field]) -> Result<()> 
             continue;
         }
         if field.is_none_or(|f| row["expression"] != f.name)
-            && !simple(row, &["expression", "operator", "value", "disabled"])
+            && !simple(
+                row,
+                &["expression", "operator", "value", "disabled", "description"],
+            )
         {
             return Err(Unsupported(
                 "deleting or renaming an assertion with metadata",

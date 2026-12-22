@@ -132,6 +132,15 @@ pub(super) fn parse(text: &str) -> Result<Request> {
                     .join("\n");
                 req.add_script(script_phase(name).unwrap(), &source)
             }
+            "docs" => {
+                req.docs = block
+                    .body
+                    .trim_start_matches(['\r', '\n'])
+                    .lines()
+                    .map(|line| line.strip_prefix("  ").unwrap_or(line))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+            }
             "metadata" => req.metadata.extend(rows(block.body)?),
             "body:grpc" => {
                 let mut message = Row::message(req.messages.len() + 1);
@@ -165,6 +174,20 @@ fn script_phase(name: &str) -> Option<&str> {
         name.strip_prefix("script:")
             .filter(|p| p.starts_with("grpc:"))
     }
+}
+
+/// The docs block, written as Bruno does: each non-empty line indented.
+fn docs_block(docs: &str) -> String {
+    let mut out = String::from("docs {\n");
+    for line in docs.split('\n') {
+        if !line.is_empty() {
+            out.push_str("  ");
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out.push_str("}\n");
+    out
 }
 
 fn script_block(phase: &str, code: &str) -> String {
@@ -269,6 +292,7 @@ pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
     let mut metadata = old.metadata != new.metadata;
     let mut messages = old.messages != new.messages;
     let mut scripts = new.scripts.clone();
+    let mut docs = old.docs != new.docs;
     let auth_changed = old.auth != new.auth || old.auth_fields != new.auth_fields;
     let mut append_auth = auth_changed && !new.auth_fields.is_empty();
     let write_metadata = |out: &mut String| -> Result<()> {
@@ -357,6 +381,12 @@ pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
                 }
                 scripts.remove(phase);
             }
+            "docs" if old.docs != new.docs => {
+                if docs && !new.docs.is_empty() {
+                    output.push_str(&docs_block(&new.docs));
+                }
+                docs = false;
+            }
             "metadata" if old.metadata != new.metadata => {
                 if metadata {
                     write_metadata(&mut output)?;
@@ -393,6 +423,13 @@ pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
     for (phase, code) in scripts {
         output.push('\n');
         output.push_str(&script_block(&phase, &code));
+    }
+    if docs && !new.docs.is_empty() {
+        if !output.ends_with('\n') {
+            output.push('\n');
+        }
+        output.push('\n');
+        output.push_str(&docs_block(&new.docs));
     }
     Ok(output.replace('\n', nl))
 }

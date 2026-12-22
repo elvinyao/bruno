@@ -11,14 +11,16 @@ pub(super) enum Tab {
     Metadata,
     Auth,
     Scripts,
+    Docs,
 }
 
 /// Bruno's `GrpcRequestPane` tabs.
-pub(super) const TABS: [(Tab, &str); 4] = [
+pub(super) const TABS: [(Tab, &str); 5] = [
     (Tab::Messages, "Message"),
     (Tab::Metadata, "Metadata"),
     (Tab::Auth, "Auth"),
     (Tab::Scripts, "Script"),
+    (Tab::Docs, "Docs"),
 ];
 
 impl Workspace {
@@ -38,11 +40,18 @@ impl Workspace {
                     }
                     Tab::Auth if !matches!(request.auth.as_str(), "" | "none") => Mark::Dot,
                     Tab::Scripts if !request.scripts.is_empty() => Mark::Dot,
+                    Tab::Docs if !request.docs.is_empty() => Mark::Dot,
                     _ => Mark::None,
                 };
                 if theme::tab_marked(ui, label, self.tab == tab, mark).clicked() {
                     self.tab = tab;
                 }
+            }
+            if self.tab == Tab::Docs {
+                ui.with_layout(
+                    eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
+                    |ui| crate::editor::docs_toggle(ui, &mut self.docs_editing),
+                );
             }
         });
         ui.separator();
@@ -50,10 +59,24 @@ impl Workspace {
             self.edit_messages(ui);
             return;
         }
+        if self.tab == Tab::Docs {
+            // Docs do not touch the call: editable while it runs.
+            ScrollArea::vertical()
+                .id_salt("grpc-docs")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    crate::editor::docs_editor(
+                        ui,
+                        &mut self.doc.request.docs,
+                        &mut self.docs_editing,
+                    );
+                });
+            return;
+        }
         let calling = self.job_is(super::JobKind::Call);
         let request = &mut self.doc.request;
         ui.add_enabled_ui(!calling, |ui| match self.tab {
-            Tab::Messages => {}
+            Tab::Messages | Tab::Docs => {}
             Tab::Metadata => edit_metadata(ui, &mut request.metadata),
             Tab::Auth => auth(ui, request),
             Tab::Scripts => scripts(ui, request, &mut self.script_phase),

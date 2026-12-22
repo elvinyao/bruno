@@ -81,9 +81,22 @@ fn edit(ui: &mut Ui, name: &str, value: &mut String) -> bool {
             ) && !(name == "privateKey"
                 && (value.starts_with("{{") || value.starts_with("@file(")));
             if name == "privateKey" {
-                let input = TextEdit::multiline(value).desired_rows(2);
-                ui.add(input.hint_text(hint).password(mask).desired_width(350.))
-                    .changed()
+                ui.horizontal(|ui| {
+                    let input = TextEdit::multiline(value).desired_rows(2);
+                    let changed = ui
+                        .add(input.hint_text(hint).password(mask).desired_width(350.))
+                        .changed();
+                    // A file reference (Bruno's privateKeyType 'file') shows
+                    // no SensitiveFieldWarning.
+                    if !is_file_reference(value) {
+                        crate::sensitive::icon(ui, value);
+                    }
+                    changed
+                })
+                .inner
+            } else if matches!(name, "accessToken" | "verifier") {
+                // Masked, but not among Bruno's sensitive OAuth 1 fields.
+                crate::theme::masked_edit(ui, name, value, hint, 350.).changed()
             } else if mask {
                 crate::theme::secret_edit(ui, name, value, hint, 350.).changed()
             } else {
@@ -96,4 +109,9 @@ fn edit(ui: &mut Ui, name: &str, value: &mut String) -> bool {
             }
         }
     }
+}
+
+/// `@file(path)`, as bru-lang reads a private key file reference.
+fn is_file_reference(value: &str) -> bool {
+    value.starts_with("@file(") && value.ends_with(')')
 }

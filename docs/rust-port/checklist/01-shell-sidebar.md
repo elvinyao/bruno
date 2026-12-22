@@ -221,7 +221,7 @@
 | SH-213 | 快捷键 Collapse Sidebar（Cmd/Ctrl+\） | Hotkeys | 折叠侧栏 | 已有 | B9：Cmd/Ctrl+\ 折叠/展开侧栏 |
 | SH-214 | 快捷键 Send Request（Cmd/Ctrl+Enter） | RequestTabPanel | 发送请求 | 已有 | app.rs `shortcuts()`；空响应区占位提示亦列出 |
 | SH-215 | 快捷键 Change Orientation（Cmd/Ctrl+J） | Hotkeys | 切换响应布局 | 已有 | B9：Cmd/Ctrl+J（B3）改由键位表驱动，方向写入 layout.responsePaneOrientation |
-| SH-216 | 快捷键 Prettify（Alt+Shift+F） | RequestBodyMode 等 | 格式化正文 | 缺失 | 归编辑器清单 |
+| SH-216 | 快捷键 Prettify（Alt+Shift+F） | RequestBodyMode 等 | 格式化正文 | 已有 | B15：HTTP 正文（JSON/XML，编辑器获焦时）、GraphQL、gRPC、WebSocket 均响应 Prettify 快捷键（见 RQ-077、PR-036、PR-124、PR-185） |
 | SH-217 | 快捷键 Trigger Autocomplete（Alt+Space / Ctrl+Space） | Hotkeys | 编辑器补全 | 部分 | B7：codeedit 编辑器获焦时 Ctrl+Space / Alt+Space 弹出变量补全（仅精确组合键，不输入空格/macOS 不换行空格）；B7b：WebSocket/gRPC 的 URL、消息与脚本编辑器已接入，脚本编辑器无单词时列出 bru/req/res 全局（同 JS showRootHints）；参数 Bulk Edit 对话框仍为纯文本框（B7c）（同 RQ-150） |
 | SH-218 | 快捷键 Import Collection（Cmd/Ctrl+O） | CollectionsSection；OpenCollectionModal | 打开导入页 | 已有 | B12：Cmd/Ctrl+O 打开 Import 页 |
 | SH-219 | 快捷键 Open Collection Folder（Cmd/Ctrl+Shift+O） | CollectionsSection；OpenCollectionModal | 打开选目录页 | 已有 | B9：Cmd/Ctrl+Shift+O 打开集合目录（默认起始目录取 Default Location） |

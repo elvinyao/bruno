@@ -5,14 +5,23 @@ use eframe::egui::*;
 
 mod oauth1;
 
+mod assert;
 #[cfg(test)]
 #[path = "editor/b13_tests.rs"]
 mod b13_tests;
 #[cfg(test)]
+#[path = "editor/b15_qa_tests.rs"]
+mod b15_qa_tests;
+#[cfg(test)]
+#[path = "editor/b15_tests.rs"]
+mod b15_tests;
+#[cfg(test)]
 #[path = "editor/b8_tests.rs"]
 mod b8_tests;
+mod body;
 pub(crate) mod bulk;
 mod logic;
+mod method;
 mod settings;
 
 pub(crate) use logic::{auth_mode_label, AUTH_MODES, COLLECTION_AUTH_MODES};
@@ -69,6 +78,10 @@ impl Default for Context {
 #[derive(Default)]
 pub struct Pane {
     pub docs_editing: bool,
+    /// Bruno's in-place Bulk Edit text of the query parameters and of the
+    /// headers, while in bulk mode.
+    pub bulk_params: Option<bulk::Bulk>,
+    pub bulk_headers: Option<bulk::Bulk>,
     /// Name column sort of the Pre Request and Post Response tables.
     pub vars_sort: [Sort; 2],
 }
@@ -102,6 +115,9 @@ struct Columns<'a> {
     resolvable: Vec<&'a crate::vartype::Resolvable>,
     /// Bruno's per-cell row check (`getRowError`).
     row_error: Option<fn(&Field, Cell) -> Option<&'static str>>,
+    /// Assertions: an `Expr` name column and an operator menu before the
+    /// value, over the stored `"op value"` text.
+    assert: bool,
 }
 
 impl Columns<'_> {
@@ -115,6 +131,7 @@ impl Columns<'_> {
             sort: None,
             resolvable: vec![],
             row_error: None,
+            assert: false,
         }
     }
 }
@@ -261,7 +278,7 @@ fn table_with(ui: &mut Ui, rows: &mut Vec<Field>, mut columns: Columns<'_>) -> T
             }
         }
         let headings = [
-            (key_x, "Name"),
+            (key_x, if columns.assert { "Expr" } else { "Name" }),
             (value_x, columns.value),
             (description_x, "Description"),
         ];
@@ -366,7 +383,40 @@ fn table_with(ui: &mut Ui, rows: &mut Vec<Field>, mut columns: Columns<'_>) -> T
                     continue;
                 }
                 let reserve = if typed && x == value_x { 66. } else { 0. };
-                let cell = Rect::from_x_y_ranges(x + 5. ..=end - 5. - reserve, rect.y_range());
+                let lead = if columns.assert && x == value_x {
+                    assert::OPERATOR_WIDTH
+                } else {
+                    0.
+                };
+                let cell =
+                    Rect::from_x_y_ranges(x + 5. + lead..=end - 5. - reserve, rect.y_range());
+                if lead > 0. {
+                    let menu = Rect::from_x_y_ranges(x + 4. ..=x + lead, rect.y_range());
+                    if i == count {
+                        // The blank row takes its expression first, so an
+                        // operator or value alone adds no row without one.
+                        assert::blank_operator(ui, menu);
+                        continue;
+                    }
+                    edit_result.data |= assert::operator_menu(ui, menu, value, i);
+                    let (operator, current) = assert::parse(value);
+                    if assert::is_unary(operator) {
+                        continue;
+                    }
+                    let mut text = current.to_owned();
+                    let hint_text = RichText::new("Value").color(placeholder());
+                    let response = ui.put(
+                        cell,
+                        VarText::new(&mut text)
+                            .id(ui.id().with(("Value", i)))
+                            .hint(hint_text),
+                    );
+                    if response.changed() {
+                        *value = assert::with_value(value, &text);
+                        edit_result.data = true;
+                    }
+                    continue;
+                }
                 if columns.fixed && hint == "Name" {
                     ui.put(
                         cell,
@@ -375,6 +425,11 @@ fn table_with(ui: &mut Ui, rows: &mut Vec<Field>, mut columns: Columns<'_>) -> T
                     continue;
                 }
                 let id = ui.id().with((hint, i));
+                let hint = if columns.assert && hint == "Name" {
+                    "Expr"
+                } else {
+                    hint
+                };
                 let hint_text = RichText::new(hint).color(placeholder());
                 let response = if hint == "Name" {
                     let edit = TextEdit::singleline(value)
@@ -494,6 +549,7 @@ fn sorted_variables(
                 sort: Some(sort),
                 resolvable: [Some(&local), scopes].into_iter().flatten().collect(),
                 row_error: Some(logic::variable_error),
+                assert: false,
             };
             changed |= table_with(ui, fields, columns).changed();
         });
@@ -509,11 +565,6 @@ fn header_columns() -> Columns<'static> {
     }
 }
 
-pub(crate) fn headers(ui: &mut Ui, rows: &mut Vec<Field>) -> bool {
-    let edited = table_with(ui, rows, header_columns()).changed();
-    bulk(ui, rows) || edited
-}
-
 /// Headers with Bruno's in-place Bulk Edit: the table, or a text editor of
 /// `name:value` lines, switched by the link under it. `bulk` holds the text
 /// while in bulk mode.
@@ -522,9 +573,22 @@ pub(crate) fn headers_inline(
     rows: &mut Vec<Field>,
     bulk: &mut Option<bulk::Bulk>,
 ) -> bool {
-    let mut changed = false;
+    inline_bulk(ui, rows, bulk, header_columns()).changed()
+}
+
+/// A key/value table with Bruno's in-place Bulk Edit: the table, or a text
+/// editor of `name:value` lines (`//` before a disabled row), switched by
+/// the link under it. `bulk` holds the text while in bulk mode.
+fn inline_bulk(
+    ui: &mut Ui,
+    rows: &mut Vec<Field>,
+    bulk: &mut Option<bulk::Bulk>,
+    columns: Columns<'_>,
+) -> TableEdit {
+    let mut edits = TableEdit::default();
     let toggle;
     if let Some(state) = bulk {
+        state.follow(rows);
         ui.push_id("bulk-text", |ui| {
             let frame = Frame::new()
                 .stroke(Stroke::new(1_f32, edge()))
@@ -533,17 +597,16 @@ pub(crate) fn headers_inline(
             frame.show(ui, |ui| {
                 ui.set_min_height(190.);
                 if code(ui, &mut state.text, "name:value", Mode::Plain) {
-                    let parsed = state.rows();
-                    if parsed != *rows {
+                    if let Some(parsed) = state.edited(rows) {
                         *rows = parsed;
-                        changed = true;
+                        edits.data = true;
                     }
                 }
             });
         });
         toggle = "Key/Value Edit";
     } else {
-        changed |= table_with(ui, rows, header_columns()).changed();
+        edits = table_with(ui, rows, columns);
         toggle = "Bulk Edit";
     }
     ui.allocate_ui_with_layout(
@@ -561,102 +624,7 @@ pub(crate) fn headers_inline(
             }
         },
     );
-    changed
-}
-
-fn bulk(ui: &mut Ui, rows: &mut Vec<Field>) -> bool {
-    let id = ui.id().with("bulk");
-    let mut changed = false;
-    ui.allocate_ui_with_layout(
-        vec2(ui.available_width(), 24.),
-        Layout::right_to_left(Align::Center),
-        |ui| {
-            if ui
-                .link(RichText::new("Bulk Edit").size(12.).color(blue()))
-                .clicked()
-            {
-                let text = rows
-                    .iter()
-                    .filter(|f| f.enabled)
-                    .map(|f| format!("{}: {}", f.name, f.value))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                ui.data_mut(|d| d.insert_temp(id, text));
-            }
-        },
-    );
-    let Some(mut text) = ui.data(|d| d.get_temp::<String>(id)) else {
-        return false;
-    };
-    let mut close = false;
-    let dialog = Modal::new(id).show(ui.ctx(), |ui| {
-        ui.set_width(435.);
-        ui.heading("Bulk Edit");
-        ui.weak("One enabled parameter per line. Disabled rows are kept.");
-        ui.add(
-            TextEdit::multiline(&mut text)
-                .code_editor()
-                .desired_width(f32::INFINITY)
-                .desired_rows(10)
-                .hint_text("name: value"),
-        );
-        let parsed: Option<Vec<Field>> = text
-            .lines()
-            .filter(|l| !l.trim().is_empty())
-            .map(|l| {
-                let (name, value) = l.split_once(':')?;
-                if name.trim().is_empty() {
-                    return None;
-                }
-                Some(Field {
-                    data_type: String::new(),
-                    description: String::new(),
-                    name: name.trim().into(),
-                    value: value.strip_prefix(' ').unwrap_or(value).into(),
-                    enabled: true,
-                })
-            })
-            .collect();
-        if parsed.is_none() {
-            ui.colored_label(red(), "Enter a name and colon on each line.");
-        }
-        ui.horizontal(|ui| {
-            if ui.button("Cancel").clicked() {
-                close = true;
-            }
-            if ui
-                .add_enabled(parsed.is_some(), Button::new("Apply"))
-                .clicked()
-            {
-                if let Some(mut fields) = parsed {
-                    crate::query::preserve_descriptions(rows, &mut fields);
-                    let mut enabled = fields.into_iter();
-                    rows.retain_mut(|row| {
-                        if !row.enabled {
-                            return true;
-                        }
-                        if let Some(next) = enabled.next() {
-                            *row = next;
-                            true
-                        } else {
-                            false
-                        }
-                    });
-                    rows.extend(enabled);
-                    changed = true;
-                    close = true;
-                }
-            }
-        });
-    });
-    ui.data_mut(|d| {
-        if close || dialog.should_close() {
-            d.remove::<String>(id);
-        } else {
-            d.insert_temp(id, text);
-        }
-    });
-    changed
+    edits
 }
 
 /// Bruno's code editor (see [`crate::codeedit::code`]).
@@ -847,10 +815,12 @@ pub(crate) fn auth_form(
                         350.,
                     )
                 } else {
-                    ui.add(
-                        TextEdit::singleline(&mut field.value)
-                            .hint_text("Value or {{variable}}")
-                            .desired_width(350.),
+                    crate::codeedit::var_field(
+                        ui,
+                        VarText::new(&mut field.value)
+                            .id(ui.id().with(("auth", field.name.as_str())))
+                            .hint("Value or {{variable}}"),
+                        350.,
                     )
                 };
                 changed |= response.changed();
@@ -943,20 +913,37 @@ fn signed_auth_panel(ui: &mut Ui, req: &mut Request, form: &[logic::AuthField]) 
 /// The Docs sub-tab: a Markdown editor, or its preview where a double
 /// click starts editing.
 fn docs(ui: &mut Ui, req: &mut Request, pane: &mut Pane) -> bool {
-    if pane.docs_editing {
-        return code(ui, &mut req.docs, "", Mode::Plain);
+    docs_editor(ui, &mut req.docs, &mut pane.docs_editing)
+}
+
+/// Bruno's Docs tab: a Markdown editor while `editing`, else its preview,
+/// where a double click starts editing. Returns whether the text changed.
+pub(crate) fn docs_editor(ui: &mut Ui, docs: &mut String, editing: &mut bool) -> bool {
+    if *editing {
+        return code(ui, docs, "", Mode::Plain);
     }
     let area = ui.available_rect_before_wrap();
-    crate::markdown::view(ui, &req.docs);
+    crate::markdown::view(ui, docs);
     ui.allocate_space(vec2(ui.available_width(), ui.available_height().max(40.)));
     let double = ui.input(|i| {
         i.pointer.button_double_clicked(PointerButton::Primary)
             && i.pointer.interact_pos().is_some_and(|p| area.contains(p))
     });
     if double && ui.ui_contains_pointer() {
-        pane.docs_editing = true;
+        *editing = true;
     }
     false
+}
+
+/// The Docs tab's `Edit` / `Preview` switch.
+pub(crate) fn docs_toggle(ui: &mut Ui, editing: &mut bool) {
+    let label = if *editing { "Preview" } else { "Edit" };
+    if ui
+        .add(Button::new(RichText::new(label).size(12.).color(muted())).frame(false))
+        .clicked()
+    {
+        *editing = !*editing;
+    }
 }
 
 const PATH_TIP: &str = "Path variables are automatically added whenever the :name template is used in the URL.\nFor example: https://example.com/v1/users/:id";
@@ -993,9 +980,14 @@ pub fn editor(
         (Docs, "Docs"),
         (Settings, "Settings"),
     ];
+    let mut edited = false;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 18.;
-        let docs_action = if *selected == Docs { 74. } else { 0. };
+        let docs_action = match *selected {
+            Docs => 74.,
+            Body => 190.,
+            _ => 0.,
+        };
         let width = ui.available_width() - docs_action;
         let shown = if width >= 640. {
             10
@@ -1024,15 +1016,22 @@ pub fn editor(
                 ui.label(RichText::new(*title).color(accent()).size(12.));
             }
         }
+        if *selected == Body {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.;
+                if body::can_prettify(&req.body_type)
+                    && ui
+                        .add(Button::new(RichText::new("Prettify").size(12.)).frame(false))
+                        .clicked()
+                {
+                    edited |= prettify(ui, req);
+                }
+                edited |= body_mode_menu(ui, req);
+            });
+        }
         if *selected == Docs {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let label = if pane.docs_editing { "Preview" } else { "Edit" };
-                if ui
-                    .add(Button::new(RichText::new(label).size(12.).color(muted())).frame(false))
-                    .clicked()
-                {
-                    pane.docs_editing = !pane.docs_editing;
-                }
+                docs_toggle(ui, &mut pane.docs_editing);
             });
         }
     });
@@ -1043,32 +1042,9 @@ pub fn editor(
             ui.selectable_value(selected, Post, "Post Response");
         });
     }
-    let mut edited = false;
-    if *selected == Body {
+    if *selected == Body && req.body_type == "graphql" {
         ui.horizontal_wrapped(|ui| {
-            section(ui, "FORMAT");
-            ComboBox::from_id_salt("format")
-                .selected_text(&req.body_type)
-                .show_ui(ui, |ui| {
-                    for kind in [
-                        "none",
-                        "json",
-                        "text",
-                        "xml",
-                        "formUrlEncoded",
-                        "multipartForm",
-                        "file",
-                        "sparql",
-                    ] {
-                        edited |= ui
-                            .selectable_value(&mut req.body_type, kind.into(), kind)
-                            .changed();
-                    }
-                    edited |= graphql_choice(ui, req);
-                });
-            if req.body_type == "graphql" {
-                edited |= graphql.toolbar(ui, req, running);
-            }
+            edited |= graphql.toolbar(ui, req, running);
         });
         if req.body_type == "graphql" {
             return graphql.show(ui, req) || edited;
@@ -1084,9 +1060,12 @@ pub fn editor(
                         ui.add_space(5.);
                         let query = ui
                             .push_id("query", |ui| {
-                                let mut edits = table(ui, &mut req.params, true);
-                                edits.data |= bulk(ui, &mut req.params);
-                                edits
+                                inline_bulk(
+                                    ui,
+                                    &mut req.params,
+                                    &mut pane.bulk_params,
+                                    Columns::plain(true),
+                                )
                             })
                             .inner;
                         if query.data {
@@ -1109,7 +1088,7 @@ pub fn editor(
                                 .inner;
                         query.changed() || path_changed
                     }
-                    Headers => headers(ui, &mut req.headers),
+                    Headers => headers_inline(ui, &mut req.headers, &mut pane.bulk_headers),
                     Auth => auth_panel(ui, req, oauth, false),
                     Vars => sorted_variables(
                         ui,
@@ -1122,22 +1101,35 @@ pub fn editor(
                     Settings => settings::panel(ui, req, context),
                     Docs => docs(ui, req, pane),
                     Assertions => {
-                        ui.weak("Enter a response expression and condition, e.g. res.status and eq 200.");
-                        table(ui, &mut req.assertions, false).changed()
+                        let columns = Columns {
+                            assert: true,
+                            ..Columns::plain(true)
+                        };
+                        table_with(ui, &mut req.assertions, columns).changed()
                     }
                     Body if req.body_type == "none" => {
                         ui.weak("Select a format to add a request body.");
                         false
                     }
-                    Body if req.body_type == "formUrlEncoded" => table(ui, &mut req.form, false).changed(),
-                    Body if matches!(req.body_type.as_str(), "multipartForm" | "file") => uploads.editor(ui, req, oauth.root),
+                    Body if req.body_type == "formUrlEncoded" => {
+                        table(ui, &mut req.form, false).changed()
+                    }
+                    Body if matches!(req.body_type.as_str(), "multipartForm" | "file") => {
+                        uploads.editor(ui, req, oauth.root)
+                    }
                     Body => {
                         let mode = match req.body_type.as_str() {
                             "json" => Mode::Json,
                             "xml" => Mode::Xml,
                             _ => Mode::Plain,
                         };
-                        code(ui, &mut req.body, "Request body", mode)
+                        // Bruno's prettify key works while the body editor
+                        // has the focus.
+                        let pretty = body::can_prettify(&req.body_type)
+                            && ui.memory(|m| m.has_focus(ui.id().with("code")))
+                            && ui.input_mut(|i| crate::prefs::keymap::consume(i, "prettify"))
+                            && prettify(ui, req);
+                        code(ui, &mut req.body, "Request body", mode) || pretty
                     }
                     Pre => crate::codeedit::script(
                         ui,
@@ -1163,6 +1155,39 @@ pub fn editor(
     edited
 }
 
+/// Bruno's body mode selector: grouped modes under their labels.
+fn body_mode_menu(ui: &mut Ui, req: &mut Request) -> bool {
+    let mut edited = false;
+    ComboBox::from_id_salt("format")
+        .selected_text(body::body_mode_label(&req.body_type))
+        .show_ui(ui, |ui| {
+            for (group, modes) in body::BODY_MODE_GROUPS {
+                ui.label(RichText::new(group).size(11.).color(muted()));
+                for &(kind, label) in modes {
+                    if ui.selectable_label(req.body_type == kind, label).clicked() {
+                        // Each raw mode shows its own stored body.
+                        edited |= req.switch_body_mode(kind);
+                    }
+                }
+                if group == "Raw" {
+                    edited |= graphql_choice(ui, req);
+                }
+            }
+        });
+    edited
+}
+
+/// Prettify the body, or toast why not. Returns whether it changed.
+fn prettify(ui: &Ui, req: &mut Request) -> bool {
+    match body::prettify_body(req) {
+        Ok(changed) => changed,
+        Err(message) => {
+            crate::toast::post(ui.ctx(), crate::toast::Kind::Error, message);
+            false
+        }
+    }
+}
+
 fn graphql_choice(ui: &mut Ui, req: &mut Request) -> bool {
     let active = req.body_type == "graphql";
     if ui.selectable_label(active, "GraphQL").clicked() && !active {
@@ -1171,6 +1196,33 @@ fn graphql_choice(ui: &mut Ui, req: &mut Request) -> bool {
         return true;
     }
     false
+}
+
+/// Bruno's tooltip on the request bar's save button.
+pub fn save_tip() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Save (Cmd + S)"
+    } else {
+        "Save (Ctrl + S)"
+    }
+}
+
+/// The save button: the floppy icon in the draft colour while the request
+/// has unsaved changes.
+fn save_button(ui: &mut Ui, changed: bool) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(22., 22.), Sense::click());
+    if response.hovered() && changed {
+        ui.painter().rect_filled(rect, 4, edge());
+    }
+    let color = if changed { accent() } else { muted() };
+    Icon::DeviceFloppy.paint(ui, rect.center(), 18., color);
+    let response = if changed {
+        response.on_hover_cursor(CursorIcon::PointingHand)
+    } else {
+        response
+    };
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), save_tip()));
+    response.on_hover_text(save_tip())
 }
 
 /// HTTP methods in Bruno's method dropdown order.
@@ -1257,49 +1309,28 @@ pub fn request_bar(ui: &mut Ui, req: &mut Request, running: bool, dirty: bool) -
         ui.painter()
             .rect_stroke(area, 6, Stroke::new(1_f32, edge()), StrokeKind::Inside);
         ui.add_space(10.);
-        let method = ui.add(
-            Label::new(
-                RichText::new(&req.method)
-                    .size(12.)
-                    .color(method_color(&req.method)),
-            )
-            .sense(Sense::click())
-            .selectable(false),
-        );
-        Popup::menu(&method).show(|ui| {
-            for method in METHODS {
-                if req.body_type == "graphql" && !matches!(method, "GET" | "POST") {
-                    continue;
-                }
-                edited |= ui
-                    .selectable_value(
-                        &mut req.method,
-                        method.into(),
-                        RichText::new(method).color(method_color(method)),
-                    )
-                    .changed();
-            }
-            if req.body_type != "graphql" {
-                ui.separator();
-                edited |= graphql_choice(ui, req);
-            }
-        });
+        let custom_id = ui.id().with("custom-method");
+        if let Some(custom) = ui.data(|d| d.get_temp::<method::Custom>(custom_id)) {
+            edited |= method::custom_box(ui, custom_id, custom, req);
+        } else {
+            edited |= method::menu(ui, custom_id, req);
+        }
         let width = ui.available_width() - 134.;
         edited |= paste_curl(ui, ui.id().with("url"), req);
         let url = ui.add_sized(
             [width, 31.],
             VarText::new(&mut req.url)
                 .id(ui.id().with("url"))
-                .hint("https://api.example.com/users")
+                .hint("Enter URL or paste a cURL request")
                 .url(),
         );
         edited |= url.changed();
         if url.changed() {
             crate::query::from_url(req);
+            crate::query::path_from_url(req);
         }
         generate = code_button(ui, "Generate Code").clicked();
-        let button = Icon::DeviceFloppy.button(ui, "Save request");
-        save = button.clicked() && (dirty || edited);
+        save = save_button(ui, dirty || edited).clicked() && (dirty || edited);
         send = primary(ui, if running { "Cancel" } else { "Send" })
             .on_hover_text("Ctrl / Cmd + Enter")
             .clicked()
