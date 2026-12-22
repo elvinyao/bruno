@@ -12,15 +12,15 @@
 
 | 分区 | 文件 | 行数 | 已有 | 部分 | 缺失 |
 |---|---|---|---|---|---|
-| 外壳、侧栏、菜单、快捷键 | [checklist/01-shell-sidebar.md](checklist/01-shell-sidebar.md) | 228 | 73 | 43 | 112 |
+| 外壳、侧栏、菜单、快捷键 | [checklist/01-shell-sidebar.md](checklist/01-shell-sidebar.md) | 228 | 76 | 44 | 105 |
 | HTTP 请求编辑 | [checklist/02-http-request.md](checklist/02-http-request.md) | 162 | 82 | 47 | 33 |
 | GraphQL / gRPC / WebSocket / SSE | [checklist/03-protocols.md](checklist/03-protocols.md) | 213 | 181 | 26 | 6 |
 | 响应面板、Runner、Devtools、Cookies | [checklist/04-response-runner.md](checklist/04-response-runner.md) | 212 | 134 | 40 | 38 |
 | 环境、变量、.env | [checklist/05-environments.md](checklist/05-environments.md) | 180 | 129 | 23 | 28 |
 | 集合设置、文件夹设置、偏好设置 | [checklist/06-settings.md](checklist/06-settings.md) | 254 | 177 | 37 | 40 |
-| Git | [checklist/07-git.md](checklist/07-git.md) | 151 | 75 | 44 | 32 |
+| Git | [checklist/07-git.md](checklist/07-git.md) | 151 | 77 | 42 | 32 |
 | 其他（导入导出、API Spec、Mock、AI 等） | [checklist/08-misc.md](checklist/08-misc.md) | 340 | 44 | 40 | 256 |
-| **合计** | | **1740** | **895** | **300** | **545** |
+| **合计** | | **1740** | **900** | **299** | **538** |
 
 各分区文件末尾的 Notes 记录了 egui 难点和需要取舍的地方。
 
@@ -56,13 +56,13 @@
 | B11 | 工具类 | Generate Code、Cookies 管理、Devtools 控制台/网络日志 | 完成（Cookies 只在本次运行中保留，是否存盘待用户决定；Terminal 页未做） |
 | B12 | 导入导出 | Bruno/Postman/Insomnia/OpenAPI 导入，导出 | 完成（批量导入、Postman v3、cURL 导入留待后续） |
 | B13 | 协议补齐 | GraphQL Docs/Query Builder、gRPC proto 管理、WS Settings 等 | 完成（gRPC/WS 的 Docs 页、OAuth2、多标签等少数项留待后续） |
-| B14 | 多集合 / 工作区模型 | 侧栏同时挂多个集合、工作区管理、开始页 | 待做（用户选定要做，D16） |
+| B14 | 多集合 / 工作区模型 | 侧栏同时挂多个集合、工作区管理、开始页 | B14a 完成（多集合）；B14b（工作区管理、开始页）待做 |
 
 ## 待用户决定
 
 | # | 问题 | 当前默认做法 |
 |---|---|---|
-| D1 | Rust 一次只开一个集合，JS 侧栏同时挂多个集合和工作区（约 50 项依赖此） | 先按单集合推进，B14 再改模型 |
+| D1 | Rust 一次只开一个集合，JS 侧栏同时挂多个集合和工作区（约 50 项依赖此） | 已被 D16 取代：B14a 起侧栏同时打开多个集合（每个集合各自的标签页、环境、Runner、Git、会话），工作区与开始页在 B14b |
 | D2 | AI 助手、AI 侧栏、通知、GoldenEdition 依赖云端服务 | 暂不移植，清单保留并标注 |
 | D3 | 需要网页内核的功能：集合 App、Swagger 预览、HTML/PDF 响应预览 | 改为用系统浏览器/默认程序打开 |
 | D4 | 新增 Rust 依赖（如 JSONPath、语法高亮、表格组件） | 每批用到时先列出再加 |
@@ -79,6 +79,7 @@
 | D15 | gRPC 请求未指定 proto 文件时使用服务器反射（与 JS 一致），不再编译集合内全部 proto | 与 JS 一致 |
 | D16 | 侧栏同时打开多个集合、工作区与开始页（B14） | 用户 2026-12-21 选定要做 |
 | D17 | 正则查找用 Rust regex，不支持前瞻和反向引用（JS 支持） | Rust regex 不支持，保留 |
+| D18 | Cookies 按集合分开保存（JS 所有集合共用一个 Cookie 罐） | 保留 Rust 的做法，用户可要求改为共用 |
 
 ## 进度记录
 
@@ -102,3 +103,4 @@
 | 2026-12-21 | B13a | 7ce8b8c | GraphQL：内省加载（沿用请求的认证/代理/证书）与从文件加载、Docs 浏览与搜索、Prettify（对照 prettier 3.8）；gRPC：方法搜索（fast-fuzzy 风格）、反射/proto 选择、示例消息（proto3 JSON 形式）、响应视图、复制 grpcurl；WS：Settings 页（超时、Keep Alive）与 .bru/.yml 读写；ZIP 导出不再打包 .env（D14）；D15；77 项改为已有 | 1443 通过、0 失败、16 忽略；clippy 0 警告；QA 新增 38 个测试，评审 6 条应修与 QA 19 处差异全部修复 |
 | 2026-12-21 | B13b | 44b80c7 | cURL 粘贴与导入（移植 Bruno 解析，182 条真实命令对照）、GraphQL Query Builder、按 Schema 的补全/校验/悬停跳转、Schema 与 gRPC 方法缓存（按环境区分）、WS 消息展开与十六进制视图、SSE 事件展开、gRPC/WS Timeline、发送时自动连接、URL 变化时断开；46 项改为已有 | 1556 通过、0 失败、17 忽略；clippy 0 警告；QA 新增 50 个测试，评审 5 条应修（含长 cURL 粘贴卡死界面）与 QA 17 处差异修复，1 处因无法核对 hexy 保留忽略 |
 | 2026-12-22 | B15a | 30d6e02 | 剩余小项：查找栏正则（按行匹配，同 CodeMirror）、明文密码提示（SensitiveFieldWarning）、断言运算符列与 .yml 描述读写、Body Prettify 与模式菜单（各模式保留各自正文）、从 URL 解析路径参数、自定义方法、Params 批量编辑、gRPC/WS Docs 页、自签名证书提示；D16、D17；26 项改为已有 | 1638 通过、0 失败、18 忽略；clippy 0 警告；QA 新增 40 个测试，评审 3 条应修与 QA 14 处差异修复，1 处按 D17 保留 |
+| 2026-12-22 | B14a | (待填) | 多集合：侧栏同时打开多个集合（展开/收起、搜索、排序、拖动排序、移除时处理未保存草稿、打开失败的集合可重试或移除），每个集合的标签、环境与 .env、运行时变量、Cookies、Runner、Git、设置页、WS/gRPC 互不干扰；后台集合继续接收响应、文件变化和自动保存；重启后恢复打开的集合，兼容旧的单集合配置；Git Clone 可一次打开多个集合；D1 由 D16 取代；D18 |  1690 通过、0 失败、18 忽略；clippy 0 警告；QA 新增 22 个测试（含随机切换测试），评审 7 条应修与 QA 6 处问题全部修复；每集合状态收进一个结构体，切换只需一次交换 |

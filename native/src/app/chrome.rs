@@ -5,19 +5,19 @@ use super::{
 
 impl App {
     fn network_settings(&mut self) {
-        match crate::network::Editor::new(self.root.as_deref()) {
+        match crate::network::Editor::new(self.c.root.as_deref()) {
             Ok(editor) => self.network = Some(editor),
             Err(error) => self.error = Some(error.to_string()),
         }
     }
 
     pub(super) fn show_git(&mut self) {
-        if let Some(root) = &self.root {
-            self.page = Page::Git;
-            if let Some(panel) = &mut self.git {
+        if let Some(root) = &self.c.root {
+            self.c.page = Page::Git;
+            if let Some(panel) = &mut self.c.git {
                 panel.refresh();
             } else {
-                self.git = Some(GitPanel::new(root.clone()));
+                self.c.git = Some(GitPanel::new(root.clone()));
             }
         }
     }
@@ -47,9 +47,11 @@ impl App {
                 }
             }
             Some(bruno_git::CloneEvent::Close) => self.git_clone = None,
-            Some(bruno_git::CloneEvent::Open(path)) => {
+            Some(bruno_git::CloneEvent::Open(paths)) => {
                 self.git_clone = None;
-                self.confirm(ctx, Confirm::Switch(path));
+                // Every ticked collection joins the sidebar; the first
+                // comes up.
+                self.request_open_several(ctx, paths);
             }
             None => {}
         }
@@ -58,12 +60,13 @@ impl App {
     // Preserve each scope's commit message and selection. A workspace stays
     // reachable while resolving a conflict in its own workspace.yml.
     pub(super) fn git_scope(&mut self, ui: &mut Ui) {
-        let (Some(root), Some(panel)) = (&self.root, &self.git) else {
+        let (Some(root), Some(panel)) = (&self.c.root, &self.c.git) else {
             return;
         };
         let at_collection = root == panel.root();
         let workspace = if at_collection {
-            self.other_git
+            self.c
+                .other_git
                 .as_ref()
                 .map(GitPanel::root)
                 .or_else(|| self.workspace_root())
@@ -92,7 +95,7 @@ impl App {
         });
         if switch {
             let workspace = workspace.to_owned();
-            let next = match self.other_git.take() {
+            let next = match self.c.other_git.take() {
                 Some(mut saved) => {
                     saved.refresh();
                     saved
@@ -100,24 +103,25 @@ impl App {
                 None if at_collection => GitPanel::new(workspace),
                 None => GitPanel::new(root.clone()),
             };
-            self.other_git = self.git.replace(next);
+            self.c.other_git = self.c.git.replace(next);
         }
     }
 
     /// The open collection's runner, made on first use.
     fn runner(&mut self) -> Option<&mut Runner> {
-        let root = self.root.as_ref()?;
+        let root = self.c.root.as_ref()?;
         Some(
-            self.runner
-                .get_or_insert_with(|| Runner::new(root, &self.sidebar.tree)),
+            self.c
+                .runner
+                .get_or_insert_with(|| Runner::new(root, &self.c.sidebar.tree)),
         )
     }
 
     /// Open the Runner tab, as Bruno's collection "Run".
     pub(super) fn run_collection(&mut self, _ctx: &egui::Context) {
         if self.runner().is_some() {
-            self.runner_tab = true;
-            self.page = Page::Runner;
+            self.c.runner_tab = true;
+            self.c.page = Page::Runner;
         }
     }
 
@@ -134,9 +138,9 @@ impl App {
     }
 
     pub(super) fn close_runner_tab(&mut self) {
-        self.runner_tab = false;
-        if self.page == Page::Runner {
-            self.page = if self.tabs[self.active].empty() {
+        self.c.runner_tab = false;
+        if self.c.page == Page::Runner {
+            self.c.page = if self.c.tabs[self.c.active].empty() {
                 Page::Overview
             } else {
                 Page::Requests
@@ -148,23 +152,31 @@ impl App {
     /// one's, as Bruno keeps a runner per collection for the session. The
     /// last few keep their results; older ones keep only their settings.
     pub(super) fn switch_runner(&mut self, next: &Path) {
-        const KEEP_RESULTS: usize = 3;
-        if let (Some(root), Some(mut runner)) = (self.root.clone(), self.runner.take()) {
-            runner.cancel();
-            self.runners.push((root, runner));
+        if let (Some(root), Some(runner)) = (self.c.root.clone(), self.c.runner.take()) {
+            self.park_runner(root, runner);
         }
-        let older = self.runners.len().saturating_sub(KEEP_RESULTS);
-        for (_, runner) in &mut self.runners[..older] {
-            runner.forget_results();
-        }
-        self.runner = self
+        self.c.runner = self
             .runners
             .iter()
             .position(|(root, _)| root == next)
             .map(|i| self.runners.remove(i).1);
-        self.runner_tab = false;
-        if self.page == Page::Runner {
-            self.page = Page::Overview;
+        self.c.runner_tab = false;
+        if self.c.page == Page::Runner {
+            self.c.page = Page::Overview;
+        }
+    }
+
+    /// Keep the runner of a collection that is closing (or switched
+    /// away from) for its next open. The last few keep their results;
+    /// older ones keep only their settings.
+    pub(super) fn park_runner(&mut self, root: PathBuf, mut runner: Runner) {
+        const KEEP_RESULTS: usize = 3;
+        runner.cancel();
+        self.runners.retain(|(parked, _)| *parked != root);
+        self.runners.push((root, runner));
+        let older = self.runners.len().saturating_sub(KEEP_RESULTS);
+        for (_, runner) in &mut self.runners[..older] {
+            runner.forget_results();
         }
     }
 
@@ -193,12 +205,12 @@ impl App {
             (Page::WebSocket, "WebSocket"),
             (Page::Grpc, "gRPC"),
         ] {
-            if ui.selectable_label(self.page == page, label).clicked() {
-                self.page = page;
+            if ui.selectable_label(self.c.page == page, label).clicked() {
+                self.c.page = page;
             }
         }
         ui.separator();
-        if self.root.is_some() {
+        if self.c.root.is_some() {
             if ui.button("Run collection").clicked() {
                 self.run_collection(ui.ctx());
             }
@@ -206,7 +218,7 @@ impl App {
                 self.show_git();
             }
             if ui.button("Refresh collection").clicked() {
-                self.scan(ui.ctx(), self.root.clone().unwrap());
+                self.scan(ui.ctx(), self.c.root.clone().unwrap());
             }
         }
         if ui.button("Network").clicked() {
@@ -224,7 +236,7 @@ impl App {
             let menu = Icon::Menu.button(ui, "Menu");
             Popup::menu(&menu).width(180.).show(|ui| self.menu(ui));
             if Icon::Home.button(ui, "Workspace").clicked() {
-                self.page = Page::Overview;
+                self.c.page = Page::Overview;
             }
             let workspace =
                 ui.add(Button::new(RichText::new("My Workspace").size(13.)).frame(false));
@@ -237,11 +249,11 @@ impl App {
                 for path in self.prefs.selections.keys().cloned().collect::<Vec<_>>() {
                     let name = path.file_name().unwrap_or_default().to_string_lossy();
                     if ui
-                        .selectable_label(self.root.as_ref() == Some(&path), name)
+                        .selectable_label(self.c.root.as_ref() == Some(&path), name)
                         .on_hover_text(path.display().to_string())
                         .clicked()
                     {
-                        self.confirm(ui.ctx(), Confirm::Switch(path));
+                        self.request_open(ui.ctx(), path);
                     }
                 }
             });
@@ -286,12 +298,12 @@ impl App {
                 self.open_preferences(crate::prefs::Tab::General);
             }
             self.theme_dropdown(ui);
-            if self.root.is_some() {
+            if self.c.root.is_some() {
                 if Icon::GitBranch.button(ui, "Git").clicked() {
                     self.show_git();
                 }
                 if Icon::Refresh.button(ui, "Refresh collection").clicked() {
-                    self.scan(ui.ctx(), self.root.clone().unwrap());
+                    self.scan(ui.ctx(), self.c.root.clone().unwrap());
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -308,7 +320,7 @@ impl App {
                 }
                 let pos = ui.allocate_space(vec2(12., 14.)).1.center();
                 Icon::World.paint(ui, pos, 15., muted());
-                if self.root.is_some() {
+                if self.c.root.is_some() {
                     if flat(ui, "Git").clicked() {
                         self.show_git();
                     }
@@ -317,10 +329,10 @@ impl App {
                 }
                 if flat(ui, "Search").clicked() {
                     self.hide_sidebar = false;
-                    if self.page == Page::Git {
-                        self.page = Page::Overview;
+                    if self.c.page == Page::Git {
+                        self.c.page = Page::Overview;
                     }
-                    self.sidebar.search();
+                    self.shell.search();
                 }
                 let pos = ui.allocate_space(vec2(12., 14.)).1.center();
                 Icon::Search.paint(ui, pos, 15., muted());
@@ -334,8 +346,8 @@ impl App {
             ui.add_space(20.);
             let pos = ui.allocate_space(vec2(18., 18.)).1.center();
             Icon::Box.paint(ui, pos, 18., ink());
-            let name = if self.root.is_some() {
-                &self.sidebar.tree.title
+            let name = if self.c.root.is_some() {
+                &self.c.sidebar.tree.title
             } else {
                 "My Workspace"
             };
@@ -352,13 +364,13 @@ impl App {
                 })
                 .inner;
             if name.clicked() {
-                self.page = Page::Overview;
+                self.c.page = Page::Overview;
             }
             let trigger = Icon::ChevronDown.button(ui, "Collection menu");
             Popup::menu(&trigger).show(|ui| self.menu(ui));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(10.);
-                if self.root.is_none() {
+                if self.c.root.is_none() {
                     if ui.button("Open collection").clicked() {
                         self.choose(ui.ctx());
                     }
@@ -368,14 +380,14 @@ impl App {
                 self.select_environment(ui);
                 let more = Icon::Dots.button(ui, "More actions");
                 Popup::menu(&more).width(180.).show(|ui| self.menu(ui));
-                let shield = if self.selection.modules {
+                let shield = if self.c.selection.modules {
                     Icon::ShieldOff
                 } else {
                     Icon::ShieldCheck
                 };
                 let mode = shield.button(ui, "Script permissions");
                 Popup::menu(&mode).width(220.).show(|ui| {
-                    ui.checkbox(&mut self.selection.modules, "Collection modules")
+                    ui.checkbox(&mut self.c.selection.modules, "Collection modules")
                         .on_hover_text("Allow local CommonJS and JSON modules for this session");
                 });
                 if Icon::Run.button(ui, "Run collection").clicked() {
@@ -391,8 +403,8 @@ impl App {
     /// The request tab context menu (Bruno's RequestTabMenu).
     fn tab_menu(&mut self, ui: &mut Ui, index: usize, menu: &mut Option<TabCommand>) {
         ui.set_min_width(200.);
-        let count = self.tabs.len();
-        let tab = &self.tabs[index];
+        let count = self.c.tabs.len();
+        let tab = &self.c.tabs[index];
         let shortcut = |key, shift: bool| {
             let modifiers = if shift {
                 Modifiers::COMMAND | Modifiers::SHIFT
@@ -402,7 +414,7 @@ impl App {
             ui.ctx()
                 .format_shortcut(&KeyboardShortcut::new(modifiers, key))
         };
-        let active = self.page == Page::Requests && self.active == index;
+        let active = self.c.page == Page::Requests && self.c.active == index;
         let items = [
             (
                 "New Request",
@@ -413,7 +425,7 @@ impl App {
             (
                 "Clone Request",
                 TabCommand::Clone,
-                tab.file.is_some() && self.root.is_some(),
+                tab.file.is_some() && self.c.root.is_some(),
                 None,
             ),
             ("Revert Changes", TabCommand::Revert, tab.dirty, None),
@@ -453,20 +465,20 @@ impl App {
     fn tab_command(&mut self, ctx: &egui::Context, index: usize, command: TabCommand) {
         let scope = match command {
             TabCommand::NewRequest => {
-                let dir = self.tabs[index]
+                let dir = self.c.tabs[index]
                     .path()
                     .and_then(Path::parent)
                     .map(Path::to_owned)
-                    .or_else(|| self.root.clone());
+                    .or_else(|| self.c.root.clone());
                 match dir {
-                    Some(dir) if self.root.is_some() => self.new_request_dialog(dir),
+                    Some(dir) if self.c.root.is_some() => self.new_request_dialog(dir),
                     _ => self.new_tab(),
                 }
                 return;
             }
             TabCommand::Clone => {
                 // The clone takes the tab's unsaved edits, like Bruno.
-                if let Some(path) = self.tabs[index].path().map(Path::to_owned) {
+                if let Some(path) = self.c.tabs[index].path().map(Path::to_owned) {
                     self.clone_dialog(path, false);
                 }
                 return;
@@ -479,10 +491,10 @@ impl App {
             TabCommand::CloseSaved => CloseScope::Saved,
             TabCommand::CloseAll => CloseScope::All,
         };
-        let dirty: Vec<bool> = self.tabs.iter().map(|tab| tab.dirty).collect();
+        let dirty: Vec<bool> = self.c.tabs.iter().map(|tab| tab.dirty).collect();
         let ids = tab_close::tabs_to_close(scope, index, &dirty)
             .into_iter()
-            .map(|i| self.tabs[i].id)
+            .map(|i| self.c.tabs[i].id)
             .collect();
         self.close_tabs(ctx, ids)
     }
@@ -494,6 +506,7 @@ impl App {
         };
         let ids = ids.clone();
         let unsaved: Vec<(u64, String, String)> = self
+            .c
             .tabs
             .iter()
             .filter(|tab| tab.dirty && ids.contains(&tab.id))
@@ -571,9 +584,9 @@ impl App {
             Unsaved::Cancel => {}
             Unsaved::DontSave => self.close_now(&ids, true),
             Unsaved::Inspect(id) => {
-                if let Some(i) = self.tabs.iter().position(|tab| tab.id == id) {
-                    self.active = i;
-                    self.page = Page::Requests;
+                if let Some(i) = self.c.tabs.iter().position(|tab| tab.id == id) {
+                    self.c.active = i;
+                    self.c.page = Page::Requests;
                 }
             }
             Unsaved::Save => {
@@ -596,7 +609,7 @@ impl App {
                 }
                 self.close_now(&close, true);
                 if saved {
-                    if let Some(root) = self.root.clone() {
+                    if let Some(root) = self.c.root.clone() {
                         self.scan(ctx, root);
                     }
                 }
@@ -615,21 +628,21 @@ impl App {
                     ui.set_height(36.);
                     ui.spacing_mut().item_spacing.x = 4.;
                     ui.add_space(12.);
-                    if self.root.is_some()
-                        && request_tab(ui, "", "Collection", self.page == Page::Overview, false).0
+                    if self.c.root.is_some()
+                        && request_tab(ui, "", "Collection", self.c.page == Page::Overview, false).0
                     {
-                        self.page = Page::Overview;
+                        self.c.page = Page::Overview;
                     }
-                    for i in 0..self.tabs.len() {
-                        let t = &self.tabs[i];
-                        if t.empty() && self.page != Page::Requests && self.tabs.len() == 1 {
+                    for i in 0..self.c.tabs.len() {
+                        let t = &self.c.tabs[i];
+                        if t.empty() && self.c.page != Page::Requests && self.c.tabs.len() == 1 {
                             continue;
                         }
                         let (clicked, closed, response) = request_tab(
                             ui,
                             &t.request.method,
                             &t.request.name,
-                            self.page == Page::Requests && self.active == i,
+                            self.c.page == Page::Requests && self.c.active == i,
                             t.dirty,
                         );
                         let mut command = None;
@@ -638,67 +651,67 @@ impl App {
                             menu = Some((i, command));
                         }
                         if clicked {
-                            self.active = i;
-                            self.page = Page::Requests;
+                            self.c.active = i;
+                            self.c.page = Page::Requests;
                         }
                         if closed {
                             close = Some(i);
                         }
                     }
                     for (page, label, path) in [
-                        (Page::WebSocket, "WebSocket", &self.ws.doc.path),
-                        (Page::Grpc, "gRPC", &self.grpc.doc.path),
+                        (Page::WebSocket, "WebSocket", &self.c.ws.doc.path),
+                        (Page::Grpc, "gRPC", &self.c.grpc.doc.path),
                     ] {
-                        if self.page == page || path.is_some() {
+                        if self.c.page == page || path.is_some() {
                             let title = path
                                 .as_ref()
                                 .and_then(|p| p.file_stem())
                                 .and_then(|s| s.to_str())
                                 .unwrap_or(label);
-                            if request_tab(ui, label, title, self.page == page, false).0 {
-                                self.page = page;
+                            if request_tab(ui, label, title, self.c.page == page, false).0 {
+                                self.c.page = page;
                             }
                         }
                     }
-                    if let Some(folder) = &self.folder {
+                    if let Some(folder) = &self.c.folder {
                         let title = self.folder_title(&folder.dir);
-                        let active = self.page == Page::Folder;
+                        let active = self.c.page == Page::Folder;
                         let (clicked, closed, response) =
                             request_tab(ui, "", &title, active, folder.dirty());
                         response.on_hover_text(format!("{title} Settings"));
                         if closed {
                             self.close_folder_settings();
                         } else if clicked {
-                            self.page = Page::Folder;
+                            self.c.page = Page::Folder;
                         }
                     }
                     if self.prefs_tab {
-                        let active = self.page == Page::Preferences;
+                        let active = self.c.page == Page::Preferences;
                         let (clicked, closed, _) =
                             request_tab(ui, "", "Preferences", active, false);
                         if closed {
                             self.close_preferences();
                         } else if clicked {
-                            self.page = Page::Preferences;
+                            self.c.page = Page::Preferences;
                         }
                     }
-                    if self.runner_tab && self.runner.is_some() {
-                        let active = self.page == Page::Runner;
+                    if self.c.runner_tab && self.c.runner.is_some() {
+                        let active = self.c.page == Page::Runner;
                         let (clicked, closed, _) = request_tab(ui, "", "Runner", active, false);
                         if closed {
                             self.close_runner_tab();
                         } else if clicked {
-                            self.page = Page::Runner;
+                            self.c.page = Page::Runner;
                         }
                     }
-                    if let Some(panel) = &self.git {
-                        let active = self.page == Page::Git;
+                    if let Some(panel) = &self.c.git {
+                        let active = self.c.page == Page::Git;
                         let (clicked, closed, _) = request_tab(ui, "", "Git", active, false);
                         if closed && !panel.busy() && !panel.dialog_open() {
-                            self.git = None;
-                            self.other_git = None;
+                            self.c.git = None;
+                            self.c.other_git = None;
                             if active {
-                                self.page = if self.tabs[self.active].empty() {
+                                self.c.page = if self.c.tabs[self.c.active].empty() {
                                     Page::Overview
                                 } else {
                                     Page::Requests
@@ -716,7 +729,7 @@ impl App {
             });
         rule(ui, strip.inner_rect);
         if let Some(i) = close {
-            self.close_tabs(ui.ctx(), vec![self.tabs[i].id]);
+            self.close_tabs(ui.ctx(), vec![self.c.tabs[i].id]);
         }
         if let Some((i, command)) = menu {
             self.tab_command(ui.ctx(), i, command);
@@ -856,8 +869,8 @@ mod tests {
     }
 
     fn runner_for(app: &mut App, root: &Path) -> Result<()> {
-        app.root = Some(root.to_owned());
-        app.runner = Some(Runner::new(root, &Tree::scan(root)?));
+        app.c.root = Some(root.to_owned());
+        app.c.runner = Some(Runner::new(root, &Tree::scan(root)?));
         Ok(())
     }
 
@@ -866,22 +879,26 @@ mod tests {
         let mut app = App::new(&egui::Context::default())?;
         let (_dir, root) = hanging(&app)?;
         runner_for(&mut app, &root)?;
-        let engine = app.engine.clone();
-        app.runner.as_mut().unwrap().run_all(&app.runtime, &engine);
+        let engine = app.c.engine.clone();
+        app.c
+            .runner
+            .as_mut()
+            .unwrap()
+            .run_all(&app.runtime, &engine);
         // An environment, .env, network or folder auth change resets the
         // session; the run goes on.
         app.reset_session()?;
         app.reset_session()?;
-        assert!(app.runner.as_ref().unwrap().running());
+        assert!(app.c.runner.as_ref().unwrap().running());
         let other = tempfile::tempdir()?;
         app.switch_runner(other.path());
-        assert!(app.runner.is_none());
+        assert!(app.c.runner.is_none());
         let (_, parked) = app.runners.last().unwrap();
         assert!(!parked.running() && parked.has_results());
         // Coming back finds the cancelled run.
-        app.root = Some(other.path().to_owned());
+        app.c.root = Some(other.path().to_owned());
         app.switch_runner(&root);
-        assert!(app.runner.as_ref().unwrap().has_results());
+        assert!(app.c.runner.as_ref().unwrap().has_results());
         Ok(())
     }
 
@@ -896,12 +913,12 @@ mod tests {
             roots.push(root);
         }
         for root in &roots {
-            if app.root.is_some() {
+            if app.c.root.is_some() {
                 app.switch_runner(root);
             }
             runner_for(&mut app, root)?;
-            let engine = app.engine.clone();
-            let runner = app.runner.as_mut().unwrap();
+            let engine = app.c.engine.clone();
+            let runner = app.c.runner.as_mut().unwrap();
             runner.run_all(&app.runtime, &engine);
             runner.cancel();
         }

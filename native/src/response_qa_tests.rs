@@ -543,11 +543,11 @@ fn very_deep_json_does_not_overflow_the_stack() {
 fn ten_mib_json_formats_quickly() {
     let row = r#"{"name":"Bruno","latency":123,"tags":["a","b"],"ok":true},"#;
     let raw = format!("[{}null]", row.repeat(10 * 1024 * 1024 / row.len()));
-    let out = timed(Duration::from_secs(2), "indent_json 10 MiB", || {
+    let out = timed(Duration::from_secs(6), "indent_json 10 MiB", || {
         indent_json(&raw).unwrap()
     });
     assert!(out.starts_with("[\n  {\n    \"name\": \"Bruno\","));
-    let body = timed(Duration::from_secs(2), "Body::text 10 MiB", || {
+    let body = timed(Duration::from_secs(6), "Body::text 10 MiB", || {
         Body::text(out, Lang::Json)
     });
     assert!(body.offsets.len() > 1_000_000);

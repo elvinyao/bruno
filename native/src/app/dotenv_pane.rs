@@ -98,16 +98,16 @@ fn view_toggle(ui: &mut Ui, raw: bool) -> Option<bool> {
 
 impl App {
     fn dotenv_in_use(&self) -> &str {
-        self.selection.dotenv.as_deref().unwrap_or(".env")
+        self.c.selection.dotenv.as_deref().unwrap_or(".env")
     }
 
     /// The section in the list column. `width` is the column's width.
     pub(super) fn dotenv_section(&mut self, ui: &mut Ui, width: f32) -> Option<DotAction> {
         let mut action = None;
-        let files = self.sidebar.tree.dotenv.clone();
+        let files = self.c.sidebar.tree.dotenv.clone();
         let collection = self.env_space == Space::Collection;
         let in_use = self.dotenv_in_use().to_owned();
-        let pane = &mut self.dotenv_pane;
+        let pane = &mut self.c.dotenv_pane;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.;
             let (rect, header) = ui.allocate_exact_size(vec2(width - 24., 24.), Sense::click());
@@ -258,10 +258,10 @@ impl App {
         let Some(root) = self.dotenv_root() else {
             return;
         };
-        let busy = self.env_editor.dirty() || self.dotenv_pane.dirty();
+        let busy = self.c.env_editor.dirty() || self.c.dotenv_pane.dirty();
         match action {
             DotAction::Open(name) => {
-                if self.dotenv_pane.open_name() == Some(name.as_str()) {
+                if self.c.dotenv_pane.open_name() == Some(name.as_str()) {
                     return;
                 }
                 if busy {
@@ -269,25 +269,25 @@ impl App {
                     return;
                 }
                 match crate::dotenv::read_file(&root, &name) {
-                    Ok(text) => self.dotenv_pane.open(&name, Some(text)),
+                    Ok(text) => self.c.dotenv_pane.open(&name, Some(text)),
                     Err(error) => self.toasts.error(format!("{error:#}")),
                 }
             }
             DotAction::Use(name) => {
-                self.selection.dotenv = (name != ".env").then_some(name);
+                self.c.selection.dotenv = (name != ".env").then_some(name);
             }
             DotAction::StartCreate => {
                 if busy {
                     self.open_env_dialog(EnvDialog::ConfirmSwitch);
                 } else {
-                    self.dotenv_pane.expanded = true;
-                    self.dotenv_pane.creating = Some((".env".into(), true, None));
+                    self.c.dotenv_pane.expanded = true;
+                    self.c.dotenv_pane.creating = Some((".env".into(), true, None));
                 }
             }
             DotAction::Create(name) => {
-                let files = &self.sidebar.tree.dotenv;
+                let files = &self.c.sidebar.tree.dotenv;
                 if let Some(error) = dotenvrows::file_name_error(&name, files) {
-                    if let Some(creating) = &mut self.dotenv_pane.creating {
+                    if let Some(creating) = &mut self.c.dotenv_pane.creating {
                         creating.2 = Some(error.into());
                     }
                     return;
@@ -295,9 +295,9 @@ impl App {
                 match crate::dotenv::write_file(&root, &name, None, "") {
                     Ok(text) => {
                         self.toasts.success(format!("{name} file created!"));
-                        self.dotenv_pane.creating = None;
+                        self.c.dotenv_pane.creating = None;
                         self.dotenv_listed(&name, true);
-                        self.dotenv_pane.open(&name, Some(text));
+                        self.c.dotenv_pane.open(&name, Some(text));
                     }
                     Err(error) => self.toasts.error(format!("{error:#}")),
                 }
@@ -307,7 +307,7 @@ impl App {
 
     /// Keep the file list current after a create or delete here.
     fn dotenv_listed(&mut self, name: &str, present: bool) {
-        let files = &mut self.sidebar.tree.dotenv;
+        let files = &mut self.c.sidebar.tree.dotenv;
         match (files.binary_search(&name.to_owned()), present) {
             (Err(i), true) => files.insert(i, name.to_owned()),
             (Ok(i), false) => {
@@ -315,7 +315,7 @@ impl App {
             }
             _ => {}
         }
-        self.monitor.last = None;
+        self.c.monitor.last = None;
         self.global.rescan();
     }
 
@@ -327,11 +327,11 @@ impl App {
             Ok(()) => {
                 self.toasts.success(format!("{name} file deleted!"));
                 self.dotenv_listed(name, false);
-                if self.dotenv_pane.open_name() == Some(name) {
-                    self.dotenv_pane.close();
-                    if let Some(next) = self.sidebar.tree.dotenv.first().cloned() {
+                if self.c.dotenv_pane.open_name() == Some(name) {
+                    self.c.dotenv_pane.close();
+                    if let Some(next) = self.c.sidebar.tree.dotenv.first().cloned() {
                         if let Ok(text) = crate::dotenv::read_file(&root, &next) {
-                            self.dotenv_pane.open(&next, Some(text));
+                            self.c.dotenv_pane.open(&next, Some(text));
                         }
                     }
                 }
@@ -343,18 +343,18 @@ impl App {
     /// Bruno's "Manage .env files": the settings page with the file in use
     /// open, or a new `.env` to fill in when there is none.
     pub(super) fn manage_dotenv(&mut self) {
-        let Some(root) = self.root.clone() else {
+        let Some(root) = self.c.root.clone() else {
             return;
         };
-        self.page = Page::Overview;
-        self.collection_section = collection::Section::Environments;
-        let pane = &mut self.dotenv_pane;
+        self.c.page = Page::Overview;
+        self.c.collection_section = collection::Section::Environments;
+        let pane = &mut self.c.dotenv_pane;
         pane.expanded = true;
-        if pane.dirty() || self.env_editor.dirty() {
+        if pane.dirty() || self.c.env_editor.dirty() {
             return;
         }
-        let files = &self.sidebar.tree.dotenv;
-        let in_use = self.selection.dotenv.as_deref().unwrap_or(".env");
+        let files = &self.c.sidebar.tree.dotenv;
+        let in_use = self.c.selection.dotenv.as_deref().unwrap_or(".env");
         let name = files
             .iter()
             .find(|f| *f == in_use)
@@ -369,11 +369,11 @@ impl App {
         }
     }
 
-    fn save_dotenv(&mut self) {
+    pub(super) fn save_dotenv(&mut self) {
         let Some(root) = self.dotenv_root() else {
             return;
         };
-        let pane = &mut self.dotenv_pane;
+        let pane = &mut self.c.dotenv_pane;
         let Some(doc) = &mut pane.doc else {
             return;
         };
@@ -421,7 +421,7 @@ impl App {
 
     /// Reread the open file when it changed on disk and has no edits.
     fn reload_dotenv(&mut self, root: &Path) {
-        let pane = &mut self.dotenv_pane;
+        let pane = &mut self.c.dotenv_pane;
         if pane.dirty() || !pane.exists {
             return;
         }
@@ -452,7 +452,7 @@ impl App {
         };
         self.reload_dotenv(&root);
         ui.ctx().request_repaint_after(Duration::from_secs(1));
-        let pane = &mut self.dotenv_pane;
+        let pane = &mut self.c.dotenv_pane;
         let exists = pane.exists;
         let revision = pane.revision;
         let Some(doc) = &mut pane.doc else {

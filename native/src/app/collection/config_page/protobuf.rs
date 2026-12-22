@@ -133,7 +133,7 @@ fn add_link(ui: &mut Ui, label: &str) -> bool {
 
 impl App {
     pub(in crate::app::collection) fn protobuf_tab(&mut self, ui: &mut Ui, root: &Path) {
-        let page = &mut self.config_page;
+        let page = &mut self.c.config_page;
         page.load(root);
         if let Some(error) = &page.error {
             ui.colored_label(red(), error);

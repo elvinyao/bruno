@@ -1,5 +1,4 @@
 use anyhow::{bail, Context, Result};
-use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -11,7 +10,12 @@ use std::{
 
 #[derive(Default, Serialize)]
 pub struct Preferences {
+    /// The active collection at the last exit.
     pub last: Option<PathBuf>,
+    /// The open collections in the sidebar's order (B14). Files written
+    /// before B14 have only `last`, which then is the one open collection.
+    #[serde(default)]
+    pub open: Vec<PathBuf>,
     #[serde(default)]
     pub selections: BTreeMap<PathBuf, Selection>,
     #[serde(default)]
@@ -43,15 +47,23 @@ impl<'de> Deserialize<'de> for Preferences {
                 .filter_map(|(key, value)| Some((key.into(), serde_json::from_value(value).ok()?)))
                 .collect()
         }
-        let last = map
+        let last: Option<PathBuf> = map
             .remove("last")
             .and_then(|value| serde_json::from_value(value).ok());
+        let open = match map.remove("open") {
+            Some(serde_json::Value::Array(items)) => items
+                .into_iter()
+                .filter_map(|item| serde_json::from_value(item).ok())
+                .collect(),
+            _ => last.iter().cloned().collect(),
+        };
         let selections = entries(map.remove("selections"));
         let tabs = entries(map.remove("tabs"));
         let global_environments = entries(map.remove("global_environments"));
         let app = crate::prefs::AppPrefs::lenient(&serde_json::Value::Object(map));
         Ok(Self {
             last,
+            open,
             selections,
             tabs,
             global_environments,
@@ -332,13 +344,54 @@ pub fn workspace_dir(root: &Path) -> Option<PathBuf> {
     })
 }
 
+/// The preference folders of earlier test runs whose process has ended
+/// (where the system lists processes in /proc).
+#[cfg(test)]
+fn remove_stale_test_folders() {
+    let proc = Path::new("/proc");
+    if !proc.join("self").exists() {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(std::env::temp_dir()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(pid) = name
+            .to_str()
+            .and_then(|name| name.strip_prefix("bruno-native-tests-"))
+            .and_then(|pid| pid.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        if pid != std::process::id() && !proc.join(pid.to_string()).exists() {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 impl Preferences {
     pub(crate) fn path() -> Option<PathBuf> {
-        Some(
-            ProjectDirs::from("com", "Bruno", "Bruno Native")?
-                .config_dir()
-                .join("preferences.json"),
-        )
+        // Tests keep their preferences out of the user's, in a folder of
+        // the test process.
+        #[cfg(test)]
+        {
+            static CLEAN: std::sync::Once = std::sync::Once::new();
+            CLEAN.call_once(remove_stale_test_folders);
+            Some(
+                std::env::temp_dir()
+                    .join(format!("bruno-native-tests-{}", std::process::id()))
+                    .join("preferences.json"),
+            )
+        }
+        #[cfg(not(test))]
+        {
+            Some(
+                directories::ProjectDirs::from("com", "Bruno", "Bruno Native")?
+                    .config_dir()
+                    .join("preferences.json"),
+            )
+        }
     }
     pub fn load() -> Self {
         Self::path()

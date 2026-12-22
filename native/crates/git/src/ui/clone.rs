@@ -9,7 +9,8 @@ use std::{
 };
 
 use egui::{
-    vec2, Align, Button, Context, Label, Layout, Modal, RichText, ScrollArea, TextEdit, Ui,
+    vec2, Align, Button, Checkbox, Context, Label, Layout, Modal, RichText, ScrollArea, TextEdit,
+    Ui,
 };
 
 use super::{ACCENT, MUTED, ON_ACCENT, RED};
@@ -22,8 +23,8 @@ pub enum CloneEvent {
     Browse,
     /// The dialog closed.
     Close,
-    /// Open this collection and close the dialog.
-    Open(PathBuf),
+    /// Open these collections, in the list's order, and close the dialog.
+    Open(Vec<PathBuf>),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -637,12 +638,39 @@ impl CloneDialog {
             });
         } else {
             ui.strong("Collections");
-            ui.add(
-                TextEdit::singleline(&mut self.search)
-                    .desired_width(f32::INFINITY)
-                    .hint_text("Search Collections"),
-            );
             let filter = self.search.to_lowercase();
+            let shown: Vec<PathBuf> = self
+                .found
+                .iter()
+                .filter(|f| {
+                    f.name.to_lowercase().contains(&filter)
+                        || f.path.to_string_lossy().to_lowercase().contains(&filter)
+                })
+                .map(|f| f.path.clone())
+                .collect();
+            ui.horizontal(|ui| {
+                ui.add(
+                    TextEdit::singleline(&mut self.search)
+                        .desired_width(ui.available_width() - 96.)
+                        .hint_text("Search Collections"),
+                );
+                // Bruno's SelectionList: Select all acts on the rows shown.
+                let ticked = shown.iter().filter(|p| self.selected.contains(*p)).count();
+                let mut all = !shown.is_empty() && ticked == shown.len();
+                let some = ticked > 0 && !all;
+                if ui
+                    .add(Checkbox::new(&mut all, "Select all").indeterminate(some))
+                    .changed()
+                {
+                    for path in &shown {
+                        if all {
+                            self.selected.insert(path.clone());
+                        } else {
+                            self.selected.remove(path);
+                        }
+                    }
+                }
+            });
             let base = PathBuf::from(self.location.trim());
             ScrollArea::vertical()
                 .id_salt("clone-collections")
@@ -661,10 +689,10 @@ impl CloneDialog {
                             .to_string();
                         ui.horizontal(|ui| {
                             if ui.checkbox(&mut checked, "").changed() {
-                                // One collection opens at a time here (D1).
-                                self.selected.clear();
                                 if checked {
                                     self.selected.insert(found.path.clone());
+                                } else {
+                                    self.selected.remove(&found.path);
                                 }
                             }
                             ui.vertical(|ui| {
@@ -699,6 +727,15 @@ impl CloneDialog {
         }
     }
 
+    /// The ticked collections in the list's order.
+    fn selected_in_order(&self) -> Vec<PathBuf> {
+        self.found
+            .iter()
+            .filter(|found| self.selected.contains(&found.path))
+            .map(|found| found.path.clone())
+            .collect()
+    }
+
     fn footer(&mut self, ui: &mut Ui) -> Option<CloneEvent> {
         let mut event = None;
         let failed = self.failed();
@@ -727,7 +764,7 @@ impl CloneDialog {
                     match text {
                         "Clone" => self.start_clone(),
                         "Open" => {
-                            event = self.selected.first().cloned().map(CloneEvent::Open);
+                            event = Some(CloneEvent::Open(self.selected_in_order()));
                         }
                         _ => event = Some(CloneEvent::Close),
                     }
@@ -794,6 +831,11 @@ impl CloneDialog {
 
     pub(crate) fn test_select(&mut self, path: &Path) {
         self.selected.insert(path.to_owned());
+    }
+
+    /// What Open would hand over: every ticked collection, in order.
+    pub(crate) fn test_selected(&self) -> Vec<PathBuf> {
+        self.selected_in_order()
     }
 
     pub(crate) fn test_submitted_errors(&self) -> (Option<&'static str>, Option<&'static str>) {

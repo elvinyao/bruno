@@ -60,13 +60,13 @@ impl GlobalEnvs {
 impl App {
     fn swap_global(&mut self) {
         let g = &mut self.global;
-        std::mem::swap(&mut self.env_editor, &mut g.editor);
-        std::mem::swap(&mut self.env_list, &mut g.list);
-        std::mem::swap(&mut self.env_colors, &mut g.colors);
-        std::mem::swap(&mut self.viewed_environment, &mut g.viewed);
-        std::mem::swap(&mut self.sidebar.tree.environments, &mut g.files);
-        std::mem::swap(&mut self.sidebar.tree.dotenv, &mut g.dotenv_files);
-        std::mem::swap(&mut self.dotenv_pane, &mut g.dotenv);
+        std::mem::swap(&mut self.c.env_editor, &mut g.editor);
+        std::mem::swap(&mut self.c.env_list, &mut g.list);
+        std::mem::swap(&mut self.c.env_colors, &mut g.colors);
+        std::mem::swap(&mut self.c.viewed_environment, &mut g.viewed);
+        std::mem::swap(&mut self.c.sidebar.tree.environments, &mut g.files);
+        std::mem::swap(&mut self.c.sidebar.tree.dotenv, &mut g.dotenv_files);
+        std::mem::swap(&mut self.c.dotenv_pane, &mut g.dotenv);
     }
 
     /// Run `f` with `space`'s environments in the shared slots.
@@ -87,7 +87,7 @@ impl App {
     /// The folder holding the `environments` folder of the current space.
     pub(super) fn env_root(&self) -> Option<PathBuf> {
         match self.env_space {
-            Space::Collection => self.root.clone(),
+            Space::Collection => self.c.root.clone(),
             Space::Global => self.global.root.clone(),
         }
     }
@@ -95,7 +95,7 @@ impl App {
     /// The folder holding the current space's .env files.
     pub(super) fn dotenv_root(&self) -> Option<PathBuf> {
         match self.env_space {
-            Space::Collection => self.root.clone(),
+            Space::Collection => self.c.root.clone(),
             Space::Global => self
                 .global
                 .has_workspace()
@@ -107,7 +107,7 @@ impl App {
     /// The active environment file of the current space.
     pub(super) fn active_environment(&self) -> Option<String> {
         match self.env_space {
-            Space::Collection => self.selection.environment.clone(),
+            Space::Collection => self.c.selection.environment.clone(),
             Space::Global => self.global.active.clone(),
         }
     }
@@ -115,9 +115,9 @@ impl App {
     /// Activate a file of the current space; `apply_selection` then resets
     /// the session and shows the toast.
     pub(super) fn activate_environment(&mut self, file: Option<String>, toast: (String, String)) {
-        self.env_toast = Some(toast);
+        self.c.env_toast = Some(toast);
         match self.env_space {
-            Space::Collection => self.selection.environment = file,
+            Space::Collection => self.c.selection.environment = file,
             Space::Global => self.set_global_active(file),
         }
     }
@@ -127,7 +127,7 @@ impl App {
         let Some(root) = self.global.root.clone() else {
             return;
         };
-        self.selection.global = file
+        self.c.selection.global = file
             .as_deref()
             .and_then(|f| globalenv::active_path(&root, f));
         match &file {
@@ -146,24 +146,35 @@ impl App {
     /// and otherwise every half minute. Call outside `with_space`.
     pub(super) fn sync_global(&mut self, ctx: &egui::Context) {
         debug_assert_eq!(self.env_space, Space::Collection);
-        if self.global.key.as_ref() != Some(&self.root) {
-            let root = globalenv::root_for(self.root.as_deref());
+        if self.global.key.as_ref() != Some(&self.c.root) {
+            let root = globalenv::root_for(self.c.root.as_deref());
             if root != self.global.root {
-                if self.global.dirty() {
-                    self.toasts
-                        .info("Unsaved global environment changes were discarded");
-                }
+                // Each workspace keeps its global environment page and
+                // drafts while a collection of another workspace is active.
                 let active = root
                     .as_ref()
                     .and_then(|r| self.prefs.global_environments.get(r).cloned());
-                self.global = GlobalEnvs {
-                    root,
-                    active,
-                    ..Default::default()
+                let next = match root.as_ref().and_then(|r| self.parked_globals.remove(r)) {
+                    Some(mut parked) => {
+                        parked.active = active;
+                        parked.rescan();
+                        parked
+                    }
+                    None => GlobalEnvs {
+                        root,
+                        active,
+                        ..Default::default()
+                    },
                 };
+                let previous = std::mem::replace(&mut self.global, next);
+                if previous.dirty() {
+                    if let Some(root) = previous.root.clone() {
+                        self.parked_globals.insert(root, previous);
+                    }
+                }
             }
-            self.global.key = Some(self.root.clone());
-            self.selection.global = match (&self.global.root, &self.global.active) {
+            self.global.key = Some(self.c.root.clone());
+            self.c.selection.global = match (&self.global.root, &self.global.active) {
                 (Some(root), Some(file)) => globalenv::active_path(root, file),
                 _ => None,
             };

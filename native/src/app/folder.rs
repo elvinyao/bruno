@@ -57,6 +57,32 @@ impl FolderPage {
         self.doc.as_ref().is_some_and(FolderSettings::is_dirty)
     }
 
+    /// Save All and Remove: write the draft without the page.
+    pub(super) fn save_draft(&mut self) -> bool {
+        let Some(doc) = &mut self.doc else {
+            return true;
+        };
+        match doc.save() {
+            Ok(()) => {
+                self.error = None;
+                true
+            }
+            Err(error) => {
+                self.error = Some(format!("Save failed — {error}"));
+                false
+            }
+        }
+    }
+
+    /// Load the folder's settings and change its docs, as typing would.
+    #[cfg(test)]
+    pub(super) fn draft_docs(&mut self, root: &Path, docs: &str) {
+        self.load(root);
+        if let Some(doc) = &mut self.doc {
+            doc.scope_mut().docs = docs.into();
+        }
+    }
+
     /// Reload after a rescan unless there are unsaved changes.
     pub(super) fn scanned(&mut self) {
         self.inherited = None;
@@ -107,7 +133,8 @@ fn description(ui: &mut Ui, text: &str) {
 impl App {
     /// The folder's display name: its `meta`/`info` name, or its directory.
     pub(super) fn folder_title(&self, dir: &Path) -> String {
-        self.sidebar
+        self.c
+            .sidebar
             .tree
             .rows
             .iter()
@@ -124,37 +151,37 @@ impl App {
     /// Open the Folder Settings tab of `dir`, on `tab` or the tab last used
     /// for that folder. Unsaved changes of another folder keep their tab.
     pub(super) fn open_folder_settings(&mut self, dir: PathBuf, tab: Option<FolderTab>) {
-        if let Some(open) = &mut self.folder {
+        if let Some(open) = &mut self.c.folder {
             if open.dir != dir && open.dirty() {
                 open.leave = Some(Leave::Open(dir, tab));
-                self.page = Page::Folder;
+                self.c.page = Page::Folder;
                 return;
             }
             if open.dir == dir {
                 if let Some(tab) = tab {
                     open.tab = tab;
                 }
-                self.page = Page::Folder;
+                self.c.page = Page::Folder;
                 return;
             }
         }
         let tab = tab
-            .or_else(|| self.folder_tabs.get(&dir).copied())
+            .or_else(|| self.c.folder_tabs.get(&dir).copied())
             .unwrap_or_default();
-        self.folder = Some(FolderPage::new(dir, tab));
-        self.page = Page::Folder;
+        self.c.folder = Some(FolderPage::new(dir, tab));
+        self.c.page = Page::Folder;
     }
 
     /// Close the Folder Settings tab; with unsaved changes, ask first.
     pub(super) fn close_folder_settings(&mut self) {
-        if let Some(page) = self.folder.as_mut().filter(|page| page.dirty()) {
+        if let Some(page) = self.c.folder.as_mut().filter(|page| page.dirty()) {
             page.leave = Some(Leave::Close);
-            self.page = Page::Folder;
+            self.c.page = Page::Folder;
             return;
         }
-        self.folder = None;
-        if self.page == Page::Folder {
-            self.page = if self.tabs[self.active].empty() {
+        self.c.folder = None;
+        if self.c.page == Page::Folder {
+            self.c.page = if self.c.tabs[self.c.active].empty() {
                 Page::Overview
             } else {
                 Page::Requests
@@ -181,13 +208,15 @@ impl App {
                 }
             })
             .collect();
-        folderconfig::inherited_auth(&self.sidebar.tree.scope.auth_type, &ancestors)
+        folderconfig::inherited_auth(&self.c.sidebar.tree.scope.auth_type, &ancestors)
     }
 
     /// Bruno's ConfirmFolderClose: Save, Don't Save or Cancel before the
     /// tab closes or another folder's settings open.
     fn folder_leave_dialog(&mut self, ctx: &egui::Context) {
-        let Some(page) = &mut self.folder else { return };
+        let Some(page) = &mut self.c.folder else {
+            return;
+        };
         let Some(leave) = page.leave.clone() else {
             return;
         };
@@ -248,7 +277,9 @@ impl App {
             }
         });
         let Some(choice) = choice else { return };
-        let Some(page) = &mut self.folder else { return };
+        let Some(page) = &mut self.c.folder else {
+            return;
+        };
         page.leave = None;
         match choice {
             LeaveChoice::Cancel => {}
@@ -292,7 +323,7 @@ impl App {
         self.folder_leave_dialog(ui.ctx());
         // The editors colour the variables in scope in this folder, its
         // own as edited (as they stood last frame).
-        if let Some(page) = &self.folder {
+        if let Some(page) = &self.c.folder {
             let file = page.dir.join("folder.bru");
             let own = page
                 .doc
@@ -301,20 +332,22 @@ impl App {
                 .unwrap_or_default();
             self.settings_known(ui.ctx(), file, &own);
         }
-        let (Some(root), Some(page)) = (self.root.clone(), self.folder.as_ref()) else {
-            self.page = Page::Overview;
+        let (Some(root), Some(page)) = (self.c.root.clone(), self.c.folder.as_ref()) else {
+            self.c.page = Page::Overview;
             return;
         };
         if page.inherited.is_none() {
             let inherited = self.folder_inherited(&root, &page.dir.clone());
-            if let Some(page) = &mut self.folder {
+            if let Some(page) = &mut self.c.folder {
                 page.inherited = Some(inherited);
             }
         }
         let bru = crate::fsops::Format::of(&root) == crate::fsops::Format::Bru;
-        let all_tags = self.sidebar.tree.all_tags();
-        let Some(page) = &mut self.folder else { return };
-        let inherited_tags = self.sidebar.tree.inherited_tags(&page.dir);
+        let all_tags = self.c.sidebar.tree.all_tags();
+        let Some(page) = &mut self.c.folder else {
+            return;
+        };
+        let inherited_tags = self.c.sidebar.tree.inherited_tags(&page.dir);
         page.load(&root);
         let inherited = page.inherited.clone().expect("read above");
 
@@ -357,7 +390,7 @@ impl App {
                 });
             }
         });
-        self.folder_tabs.insert(page.dir.clone(), page.tab);
+        self.c.folder_tabs.insert(page.dir.clone(), page.tab);
         ui.add_space(12.);
 
         if let Some(error) = &page.error {
@@ -475,10 +508,10 @@ impl App {
                         let mut controls = crate::oauth2::Controls {
                             panel: &mut page.oauth,
                             runtime: &self.runtime,
-                            engine: &self.engine,
+                            engine: &self.c.engine,
                             root: Some(&root),
                             path: Some(&path),
-                            selection: &self.selection,
+                            selection: &self.c.selection,
                         };
                         // The form may fill in omitted fields for display; keep the
                         // result only when the user changes something.
@@ -597,8 +630,8 @@ impl App {
                 self.after_save(ui.ctx(), Ok(()));
             }
             Some(After::OpenCollectionAuth) => {
-                self.page = Page::Overview;
-                self.collection_section = collection::Section::Auth;
+                self.c.page = Page::Overview;
+                self.c.collection_section = collection::Section::Auth;
             }
             Some(After::OpenFolderAuth(dir)) => {
                 self.open_folder_settings(dir, Some(FolderTab::Auth));

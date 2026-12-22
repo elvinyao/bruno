@@ -605,6 +605,12 @@ pub enum Glyph {
     Upload,
     /// A megaphone: report issues.
     Speaker,
+    /// A to Z beside a down arrow: Sort A-Z.
+    SortAscending,
+    /// Z to A beside a down arrow: Sort Z-A.
+    SortDescending,
+    /// An up and a down arrow: clear the sort.
+    ArrowsSort,
 }
 
 pub fn paint_glyph(ui: &Ui, glyph: Glyph, center: Pos2, size: f32, color: Color32) {
@@ -687,6 +693,42 @@ pub fn paint_glyph(ui: &Ui, glyph: Glyph, center: Pos2, size: f32, color: Color3
             painter.line_segment([root + vec2(0., s * 0.22), fork], stroke);
             painter.line_segment([fork, left - vec2(0., s * 0.22)], stroke);
             painter.line_segment([fork, right - vec2(0., s * 0.22)], stroke);
+        }
+        Glyph::SortAscending | Glyph::SortDescending => {
+            let (top, bottom) = if glyph == Glyph::SortAscending {
+                ("A", "Z")
+            } else {
+                ("Z", "A")
+            };
+            let font = FontId::proportional(size * 0.5);
+            let x = center.x - s * 0.35;
+            painter.text(
+                pos2(x, center.y - s * 0.45),
+                Align2::CENTER_CENTER,
+                top,
+                font.clone(),
+                color,
+            );
+            painter.text(
+                pos2(x, center.y + s * 0.45),
+                Align2::CENTER_CENTER,
+                bottom,
+                font,
+                color,
+            );
+            let ax = center.x + s * 0.45;
+            let tip = pos2(ax, center.y + s * 0.8);
+            painter.line_segment([pos2(ax, center.y - s * 0.8), tip], stroke);
+            painter.line_segment([tip, tip + vec2(-s * 0.3, -s * 0.3)], stroke);
+            painter.line_segment([tip, tip + vec2(s * 0.3, -s * 0.3)], stroke);
+        }
+        Glyph::ArrowsSort => {
+            for (x, dir) in [(center.x - s * 0.35, -1.), (center.x + s * 0.35, 1.)] {
+                let tip = pos2(x, center.y + s * 0.7 * dir);
+                painter.line_segment([pos2(x, center.y - s * 0.7 * dir), tip], stroke);
+                painter.line_segment([tip, tip + vec2(-s * 0.3, -s * 0.3 * dir)], stroke);
+                painter.line_segment([tip, tip + vec2(s * 0.3, -s * 0.3 * dir)], stroke);
+            }
         }
         Glyph::ArrowUp | Glyph::ArrowDown => {
             let dir = if glyph == Glyph::ArrowUp { -1. } else { 1. };

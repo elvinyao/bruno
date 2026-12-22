@@ -1,5 +1,9 @@
 mod auth_editor;
 #[cfg(test)]
+mod b14_qa_tests;
+#[cfg(test)]
+mod b14_tests;
+#[cfg(test)]
 mod b6b_qa_tests;
 #[cfg(test)]
 mod b9_qa_tests;
@@ -15,6 +19,7 @@ mod environment;
 mod folder;
 mod items;
 mod preferences;
+mod slots;
 mod snapshot;
 mod tab_close;
 mod tools;
@@ -24,7 +29,7 @@ use crate::{
     graphql::{Panel as GraphqlPanel, Schema},
     response::{Reply, Viewer},
     runner::Runner,
-    sidebar::{Action, Sidebar},
+    sidebar::{Action, Shell, Sidebar},
     sse::Stream,
     theme::*,
     workspace::{Preferences, Selection, Tree},
@@ -237,8 +242,9 @@ enum Event {
     Surroundings(SurroundingsKey, Surroundings),
 }
 
-/// The request path (empty for an unsaved tab) and the selected environment.
-type SurroundingsKey = (PathBuf, Option<String>);
+/// The collection root, the request path (empty for an unsaved tab) and
+/// the selected environment.
+type SurroundingsKey = (PathBuf, PathBuf, Option<String>);
 
 /// What the request editor shows from files around the request.
 #[derive(Clone, Default)]
@@ -255,71 +261,34 @@ enum Confirm {
     Quit,
     /// Close these request tabs; some have unsaved changes.
     CloseTabs(Vec<u64>),
-    Switch(PathBuf),
+    /// Open these collections (the first comes up), discarding unsaved
+    /// work that belongs to no collection.
+    Switch(Vec<PathBuf>),
 }
 
 pub struct App {
     logo: TextureHandle,
     hide_sidebar: bool,
     stacked: bool,
-    collection_section: collection::Section,
-    /// The Settings tab's section, remembered per collection.
-    settings_section: crate::collconfig::SettingsSection,
-    settings: collection::Editor,
-    config_page: collection::ConfigPage,
-    collection_auth: auth_editor::Editor,
-    /// The open Folder Settings tab.
-    folder: Option<folder::FolderPage>,
-    /// The Folder Settings tab last shown for each folder.
-    folder_tabs: HashMap<PathBuf, crate::folderconfig::FolderTab>,
-    env_editor: env_editor::Editor,
-    viewed_environment: Option<String>,
-    env_list: env_dialogs::EnvList,
-    env_dialog: Option<env_dialogs::EnvDialog>,
-    /// The environments `env_dialog` acts on.
-    env_dialog_space: env_space::Space,
+    /// The active collection's state; the other open collections' are
+    /// parked in `collections` and swapped in whole (B14).
+    c: Box<slots::CollectionState>,
     /// The environments the shared settings code acts on right now.
     env_space: env_space::Space,
     global: env_space::GlobalEnvs,
-    env_io: Option<env_io::EnvIo>,
-    dotenv_pane: dotenv_pane::Pane,
-    /// The environment selector's tab.
-    selector_tab: env_space::Space,
-    /// Saved environment colors by file name.
-    env_colors: HashMap<String, String>,
-    /// Success and failure toasts of the next environment selection.
-    env_toast: Option<(String, String)>,
-    /// The environment selector's search.
-    env_search: String,
-    system_key: String,
-    monitor: environment::Monitor,
-    manager: Option<crate::dotenv::Manager>,
+    /// Global environments with unsaved changes of workspaces other than
+    /// the active collection's, by workspace root.
+    parked_globals: HashMap<PathBuf, env_space::GlobalEnvs>,
     runtime: Runtime,
-    engine: Engine,
     tx: Sender<Event>,
     rx: Receiver<Event>,
     sequence: u64,
-    tabs: Vec<Tab>,
-    active: usize,
-    root: Option<PathBuf>,
     prefs: Preferences,
-    selection: Selection,
-    sidebar: Sidebar,
-    git: Option<GitPanel>,
-    other_git: Option<GitPanel>,
-    page: Page,
-    ws: crate::ws::Workspace,
-    grpc: crate::grpc::Workspace,
-    /// The open collection's runner, made when first used.
-    runner: Option<Runner>,
     /// The runners of collections opened before, most recent last.
     runners: Vec<(PathBuf, Runner)>,
-    /// Whether the Runner tab is open.
-    runner_tab: bool,
     network: Option<crate::network::Editor>,
     /// Bruno's "Clone Git Repository" dialog, while open.
     git_clone: Option<bruno_git::CloneDialog>,
-    scan: Option<u64>,
     file_pending: bool,
     error: Option<String>,
     confirm: Option<Confirm>,
@@ -354,6 +323,28 @@ pub struct App {
     /// once when it opens rather than locked out of the engine every frame.
     cookies: Option<(crate::cookies::Manager, bruno_http::Client)>,
     devtools: crate::devtools::Panel,
+    /// The open collections in the sidebar's own order (B14).
+    collections: Vec<slots::Open>,
+    /// The active collection's index in `collections`.
+    current: Option<usize>,
+    /// The collection shown before the active one, by root.
+    previous: Option<PathBuf>,
+    /// Collections of the last session whose folder could not be opened;
+    /// they stay in the preferences until removed (Bruno's "Failed to
+    /// open").
+    missing: Vec<PathBuf>,
+    /// Counts changes of the active collection, so that a frame that
+    /// switched does not read the new collection's choices as edits.
+    switches: u64,
+    /// Whether a parked collection's state is in the fields right now.
+    background: bool,
+    /// The Remove Collection dialog, while open.
+    removal: Option<slots::Removal>,
+    /// Bruno's collection sort order for the session.
+    collection_sort: slots::SortOrder,
+    /// The sidebar's search, row focus and drag state, shared by every
+    /// collection's tree.
+    shell: Shell,
 }
 
 /// Bruno's "Switch to tab N" actions, by position.
@@ -386,51 +377,18 @@ impl App {
             ),
             hide_sidebar: false,
             stacked: false,
-            collection_section: Default::default(),
-            settings_section: Default::default(),
-            settings: Default::default(),
-            config_page: Default::default(),
-            collection_auth: Default::default(),
-            folder: None,
-            folder_tabs: HashMap::new(),
-            env_editor: Default::default(),
-            viewed_environment: None,
-            env_list: Default::default(),
-            env_dialog: None,
-            env_dialog_space: Default::default(),
+            c: Box::new(slots::CollectionState::new(1)?),
             env_space: Default::default(),
             global: Default::default(),
-            env_io: None,
-            dotenv_pane: Default::default(),
-            selector_tab: Default::default(),
-            env_colors: HashMap::new(),
-            env_toast: None,
-            env_search: String::new(),
-            system_key: String::new(),
-            monitor: Default::default(),
-            manager: None,
+            parked_globals: HashMap::new(),
             runtime,
-            engine: Engine::new()?,
             tx,
             rx,
             sequence: 1,
-            tabs: vec![Tab::new(1)],
-            active: 0,
-            root: None,
             prefs: Preferences::load(),
-            selection: Selection::default(),
-            sidebar: Sidebar::default(),
-            git: None,
-            other_git: None,
-            page: Page::Requests,
-            ws: Default::default(),
-            grpc: Default::default(),
-            runner: None,
             runners: Vec::new(),
-            runner_tab: false,
             network: None,
             git_clone: None,
-            scan: None,
             file_pending: false,
             error: None,
             confirm: None,
@@ -451,27 +409,56 @@ impl App {
             transfer: Default::default(),
             cookies: None,
             devtools: Default::default(),
+            collections: Vec::new(),
+            current: None,
+            previous: None,
+            missing: Vec::new(),
+            switches: 0,
+            background: false,
+            removal: None,
+            collection_sort: Default::default(),
+            shell: Default::default(),
         };
-        if let Some(path) = std::env::args_os()
-            .nth(1)
-            .map(PathBuf::from)
-            .map(|path| path.canonicalize().unwrap_or(path))
-            .or_else(|| app.prefs.last.clone())
-        {
-            if path.is_file() {
+        // Tests start empty, whatever an earlier test left in the
+        // preferences or passed on the command line.
+        if !cfg!(test) {
+            let argument = std::env::args_os()
+                .nth(1)
+                .map(PathBuf::from)
+                .map(|path| path.canonicalize().unwrap_or(path));
+            app.start_with(ctx, argument);
+        }
+        Ok(app)
+    }
+
+    /// Open the collections of the last session, and a collection or
+    /// request file given on the command line (which comes up active).
+    fn start_with(&mut self, ctx: &egui::Context, argument: Option<PathBuf>) {
+        let mut paths = self.prefs.open.clone();
+        let mut active = self.prefs.last.clone();
+        let mut requested = None;
+        if let Some(path) = argument {
+            let root = if path.is_file() {
                 let root = path
                     .ancestors()
                     .skip(1)
                     .find(|p| p.join("bruno.json").is_file() || is_yaml_collection(p))
-                    .or_else(|| path.parent());
-                if let Some(root) = root {
-                    app.scan_with_tabs(ctx, root.to_owned(), Some(path));
-                }
+                    .or_else(|| path.parent())
+                    .map(Path::to_owned);
+                requested = Some(path);
+                root
             } else {
-                app.scan(ctx, path);
+                Some(path)
+            };
+            if let Some(root) = root {
+                let root = root.canonicalize().unwrap_or(root);
+                if !paths.contains(&root) {
+                    paths.push(root.clone());
+                }
+                active = Some(root);
             }
         }
-        Ok(app)
+        self.restore_collections(ctx, paths, active, requested);
     }
     fn next(&mut self) -> u64 {
         self.sequence += 1;
@@ -479,7 +466,7 @@ impl App {
     }
 
     fn scan(&mut self, ctx: &egui::Context, path: PathBuf) {
-        let snapshot = (self.root.as_ref() != Some(&path))
+        let snapshot = (self.c.root.as_ref() != Some(&path))
             .then(|| self.prefs.tabs.get(&path).cloned())
             .flatten();
         self.start_scan(ctx, path, snapshot, None);
@@ -496,7 +483,7 @@ impl App {
         requested: Option<PathBuf>,
     ) {
         let id = self.next();
-        self.scan = Some(id);
+        self.c.scan = Some(id);
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         self.runtime.spawn_blocking(move || {
@@ -511,50 +498,82 @@ impl App {
         });
     }
     fn store(&mut self) {
-        if let Some(root) = &self.root {
-            self.prefs.last = Some(root.clone());
+        if let Some(root) = &self.c.root {
             self.prefs.selections.insert(
                 root.clone(),
                 Selection {
                     modules: false,
-                    ..self.selection.clone()
+                    ..self.c.selection.clone()
                 },
             );
-            if let Err(e) = self.prefs.save() {
-                self.error = Some(format!("Could not save preferences: {e}"));
-            }
         }
+        self.prefs.last = match self.current_root() {
+            Some(root) => Some(root.to_owned()),
+            None if !self.background => self.c.root.clone(),
+            None => self.prefs.last.clone(),
+        };
+        self.prefs.open = self.open_paths();
+        if let Err(e) = self.prefs.save() {
+            self.error = Some(format!("Could not save preferences: {e}"));
+        }
+    }
+    /// The parked collection an event belongs to; `None` for the active
+    /// one and for events of the app as a whole.
+    fn event_owner(&self, event: &Event) -> Option<usize> {
+        let owns = |slot: &slots::CollectionState| match event {
+            Event::Files(id, _) => slot.checking(*id),
+            Event::Scan(id, ..) => slot.scanning(*id),
+            Event::Saved(id, _) | Event::Response(id, ..) | Event::Schema(id, ..) => {
+                slot.has_tab(*id)
+            }
+            _ => false,
+        };
+        self.collections
+            .iter()
+            .position(|open| open.parked.as_deref().is_some_and(owns))
     }
     fn receive(&mut self, ctx: &egui::Context) {
         while let Ok(event) = self.rx.try_recv() {
+            match self.event_owner(&event) {
+                Some(i) => self.with_parked(i, |app| app.handle(ctx, event)),
+                None => self.handle(ctx, event),
+            }
+        }
+        self.drop_unopened();
+    }
+    fn handle(&mut self, ctx: &egui::Context, event: Event) {
+        {
             match event {
                 Event::Files(id, result) => self.files_changed(id, result),
-                Event::Scan(id, path, result, tabs) if self.scan == Some(id) => {
-                    self.scan = None;
+                Event::Scan(id, path, result, tabs) if self.c.scan == Some(id) => {
+                    self.c.scan = None;
                     match result {
                         Ok(tree) => {
-                            self.collection_auth.scanned(&path);
-                            self.settings.scanned(&path);
-                            self.config_page.scanned(&path);
-                            if let Some(folder) = &mut self.folder {
+                            self.c.collection_auth.scanned(&path);
+                            self.c.settings.scanned(&path);
+                            self.c.config_page.scanned(&path);
+                            if let Some(folder) = &mut self.c.folder {
                                 folder.scanned();
                                 if !folder.dir.is_dir() && !folder.dirty() {
-                                    self.folder = None;
-                                    if self.page == Page::Folder {
-                                        self.page = Page::Overview;
+                                    self.c.folder = None;
+                                    if self.c.page == Page::Folder {
+                                        self.c.page = Page::Overview;
                                     }
                                 }
                             }
-                            if self.root.as_ref() != Some(&path) {
+                            let first = self.c.root.as_ref() != Some(&path);
+                            if first {
                                 if let Err(e) = self.reset_session() {
                                     self.error = Some(e.to_string());
-                                    continue;
+                                    return;
                                 }
-                                if self.root.is_some() || self.has_drafts() {
+                                // A global draft is not this collection's: a
+                                // new collection's first scan keeps its state.
+                                if self.c.root.is_some() || self.has_collection_drafts() {
                                     self.clear_tabs();
                                 }
-                                self.sidebar = Sidebar::default();
-                                self.selection = match self.prefs.selections.get(&path) {
+                                self.c.sidebar = Sidebar::default();
+                                self.c.selection = match self.prefs.selections.get(&path) {
                                     Some(selection) => selection.clone(),
                                     // First open: the presets' Default Environment.
                                     None => crate::workspace::Selection {
@@ -566,27 +585,36 @@ impl App {
                                     },
                                 };
                                 self.switch_runner(&path);
-                                self.root = Some(path);
-                                self.git = None;
-                                self.other_git = None;
-                                if self.page == Page::Git {
-                                    self.page = Page::Overview;
+                                self.c.root = Some(path);
+                                self.c.git = None;
+                                self.c.other_git = None;
+                                if self.c.page == Page::Git {
+                                    self.c.page = Page::Overview;
                                 }
-                                self.collection_section = Default::default();
-                                self.settings_section = Default::default();
-                                if self.tabs.len() == 1
-                                    && self.tabs[0].empty()
-                                    && self.page == Page::Requests
+                                self.c.collection_section = Default::default();
+                                self.c.settings_section = Default::default();
+                                if self.c.tabs.len() == 1
+                                    && self.c.tabs[0].empty()
+                                    && self.c.page == Page::Requests
                                 {
-                                    self.page = Page::Overview;
+                                    self.c.page = Page::Overview;
                                 }
-                                self.monitor = Default::default();
+                                self.c.monitor = Default::default();
                                 self.store();
                             }
-                            self.monitor.last = None;
-                            self.sidebar.replace(tree);
-                            if let Some(runner) = &mut self.runner {
-                                runner.refresh(&self.sidebar.tree);
+                            self.c.monitor.last = None;
+                            self.c.sidebar.replace(tree);
+                            if first {
+                                // Bruno's createCollection collapses the new
+                                // collection and its folders; the one that
+                                // comes up is expanded (expandCollection).
+                                self.c.sidebar.collapse_all();
+                                if std::mem::take(&mut self.c.expand) {
+                                    self.c.sidebar.expand_collection();
+                                }
+                            }
+                            if let Some(runner) = &mut self.c.runner {
+                                runner.refresh(&self.c.sidebar.tree);
                             }
                             if let Some(tabs) = tabs {
                                 self.restore_tabs(*tabs);
@@ -599,31 +627,31 @@ impl App {
                     self.file_pending = false;
                     match result {
                         Ok(Opened::Request(doc)) => {
-                            self.page = Page::Requests;
+                            self.c.page = Page::Requests;
                             self.open_document(path, *doc);
                         }
                         Ok(Opened::WebSocket(doc)) => {
-                            self.page = Page::WebSocket;
-                            self.ws.open(doc);
+                            self.c.page = Page::WebSocket;
+                            self.c.ws.open(doc);
                         }
                         Ok(Opened::Grpc(doc)) => {
-                            self.page = Page::Grpc;
-                            self.grpc.open(*doc);
+                            self.c.page = Page::Grpc;
+                            self.c.grpc.open(*doc);
                         }
                         Err(error) => self.error = Some(format!("{} — {error:#}", path.display())),
                     }
                 }
                 Event::SocketSaved(result) => {
-                    let saved = result.map(|doc| self.ws.doc = *doc);
+                    let saved = result.map(|doc| self.c.ws.doc = *doc);
                     self.after_save(ctx, saved);
                 }
                 Event::GrpcSaved(result) => {
-                    let saved = result.map(|doc| self.grpc.doc = *doc);
+                    let saved = result.map(|doc| self.c.grpc.doc = *doc);
                     self.after_save(ctx, saved);
                 }
                 Event::Saved(id, result) => {
                     let saved = result.map(|doc| {
-                        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
+                        if let Some(tab) = self.c.tabs.iter_mut().find(|tab| tab.id == id) {
                             tab.request.name.clone_from(&doc.request.name);
                             tab.file = Some((doc.path().to_owned(), *doc));
                             tab.dirty = false;
@@ -640,7 +668,7 @@ impl App {
                         .insert(key, (std::time::Instant::now(), value));
                 }
                 Event::Schema(tab_id, job, url, result) => {
-                    if let Some(tab) = self.tabs.iter_mut().find(|tab| {
+                    if let Some(tab) = self.c.tabs.iter_mut().find(|tab| {
                         tab.id == tab_id && tab.running.as_ref().is_some_and(|(id, _)| *id == job)
                     }) {
                         tab.running = None;
@@ -652,7 +680,7 @@ impl App {
                     }
                 }
                 Event::Response(tab_id, job, result, outcome) => {
-                    if let Some(tab) = self.tabs.iter_mut().find(|tab| {
+                    if let Some(tab) = self.c.tabs.iter_mut().find(|tab| {
                         tab.id == tab_id && tab.running.as_ref().is_some_and(|(id, _)| *id == job)
                     }) {
                         match &result {
@@ -678,10 +706,10 @@ impl App {
             self.error = Some(format!("Save failed — {error:#}"));
             return;
         }
-        if let Some(root) = self.root.clone() {
+        if let Some(root) = self.c.root.clone() {
             self.scan(ctx, root);
         }
-        if let Some(git) = &mut self.git {
+        if let Some(git) = &mut self.c.git {
             git.refresh();
         }
     }
@@ -698,13 +726,13 @@ impl App {
             let _ = tx.send(event);
             ctx.request_repaint();
         };
-        if self.page == Page::WebSocket {
-            let mut doc = self.ws.doc.clone();
+        if self.c.page == Page::WebSocket {
+            let mut doc = self.c.ws.doc.clone();
             self.runtime.spawn_blocking(move || {
                 finish(Event::SocketSaved(doc.save(&path).map(|_| Box::new(doc))));
             });
         } else {
-            let mut doc = self.grpc.doc.clone();
+            let mut doc = self.c.grpc.doc.clone();
             self.runtime.spawn_blocking(move || {
                 finish(Event::GrpcSaved(doc.save(&path).map(|_| Box::new(doc))));
             });
@@ -712,61 +740,93 @@ impl App {
     }
 
     fn has_drafts(&self) -> bool {
-        self.manager
+        self.has_collection_drafts() || self.global.dirty()
+    }
+
+    /// Unsaved work of the collection in `c`, the global environments
+    /// left out.
+    fn has_collection_drafts(&self) -> bool {
+        self.c
+            .manager
             .as_ref()
             .is_some_and(crate::dotenv::Manager::dirty)
-            || self.settings.dirty()
-            || self.config_page.dirty()
-            || self.collection_auth.dirty()
-            || self.folder.as_ref().is_some_and(folder::FolderPage::dirty)
-            || self.env_editor.dirty()
-            || self.dotenv_pane.dirty()
-            || self.global.dirty()
-            || self.ws.is_dirty()
-            || self.grpc.dirty()
-            || self.tabs.iter().any(|tab| tab.dirty)
+            || self.c.settings.dirty()
+            || self.c.config_page.dirty()
+            || self.c.collection_auth.dirty()
+            || self
+                .c
+                .folder
+                .as_ref()
+                .is_some_and(folder::FolderPage::dirty)
+            || self.c.env_editor.dirty()
+            || self.c.dotenv_pane.dirty()
+            || self.c.ws.is_dirty()
+            || self.c.grpc.dirty()
+            || self.c.tabs.iter().any(|tab| tab.dirty)
     }
 
     fn clear_tabs(&mut self) {
-        self.settings = Default::default();
-        self.collection_auth = Default::default();
-        self.folder = None;
-        self.folder_tabs.clear();
-        if self.page == Page::Folder {
-            self.page = Page::Overview;
+        self.c.settings = Default::default();
+        self.c.collection_auth = Default::default();
+        self.c.folder = None;
+        self.c.folder_tabs.clear();
+        if self.c.page == Page::Folder {
+            self.c.page = Page::Overview;
         }
-        self.env_editor = Default::default();
-        self.viewed_environment = None;
-        self.env_list = Default::default();
-        self.env_dialog = None;
-        self.env_io = None;
-        self.dotenv_pane = Default::default();
-        self.env_colors.clear();
-        self.env_toast = None;
-        self.env_search.clear();
-        self.system_key.clear();
-        self.ws = Default::default();
-        self.grpc = Default::default();
-        self.tabs.clear();
-        self.closed_tabs.clear();
-        self.clipboard = None;
-        self.dialog = None;
+        self.c.env_editor = Default::default();
+        self.c.viewed_environment = None;
+        self.c.env_list = Default::default();
+        self.c.env_dialog = None;
+        self.c.env_io = None;
+        self.c.dotenv_pane = Default::default();
+        self.c.env_colors.clear();
+        self.c.env_toast = None;
+        self.c.env_search.clear();
+        self.c.system_key.clear();
+        self.c.ws = Default::default();
+        self.c.grpc = Default::default();
+        self.c.tabs.clear();
+        // Reopen history and the clipboard are app-wide: only this
+        // collection's own files leave them.
+        let mine = |app: &Self, path: &Path| match app.c.root.as_deref() {
+            Some(root) => match app.collection_index(root) {
+                Some(i) => app.owner_of_path(path) == Some(i),
+                None => path.starts_with(root),
+            },
+            None => false,
+        };
+        let closed = std::mem::take(&mut self.closed_tabs);
+        self.closed_tabs = closed
+            .into_iter()
+            .filter(|path| !mine(self, path))
+            .collect();
+        if self
+            .clipboard
+            .as_deref()
+            .is_some_and(|path| mine(self, path))
+        {
+            self.clipboard = None;
+        }
+        if !self.background {
+            self.dialog = None;
+        }
         self.new_tab();
     }
 
     // A different dotenv may identify another account on the same host.
     fn reset_session(&mut self) -> Result<()> {
-        self.engine = Engine::new()?;
-        // An open Cookies manager moves to the new session's jar.
-        if let Some((_, client)) = &mut self.cookies {
-            *client = self.engine.cookie_client();
+        self.c.engine = Engine::new()?;
+        // An open Cookies manager moves to the new session's jar; a parked
+        // collection's new session is not the one it shows.
+        if let Some((_, client)) = self.cookies.as_mut().filter(|_| !self.background) {
+            *client = self.c.engine.cookie_client();
         }
-        self.collection_auth.reset_session();
+        self.c.collection_auth.reset_session();
         // A run keeps going with the engine it started with, as Bruno's
         // runner does; only switching collections cancels it.
-        self.ws.reset_session();
-        self.grpc.reset_call();
-        for tab in &mut self.tabs {
+        self.c.ws.reset_session();
+        self.c.grpc.reset_call();
+        for tab in &mut self.c.tabs {
             if let Some((_, task)) = tab.running.take() {
                 task.abort();
             }
@@ -780,9 +840,9 @@ impl App {
     }
     fn new_tab(&mut self) {
         let id = self.next();
-        self.tabs.push(Tab::new(id));
-        self.active = self.tabs.len() - 1;
-        self.page = Page::Requests;
+        self.c.tabs.push(Tab::new(id));
+        self.c.active = self.c.tabs.len() - 1;
+        self.c.page = Page::Requests;
     }
     /// A new unsaved tab holding `request` (New Request › From cURL).
     fn new_tab_with(&mut self, request: Request) {
@@ -795,23 +855,29 @@ impl App {
         };
         tab.request = request;
         tab.dirty = true;
-        self.tabs.push(tab);
-        self.active = self.tabs.len() - 1;
-        self.page = Page::Requests;
+        self.c.tabs.push(tab);
+        self.c.active = self.c.tabs.len() - 1;
+        self.c.page = Page::Requests;
     }
     fn open(&mut self, ctx: &egui::Context, path: &Path) {
         let path = path.canonicalize().unwrap_or_else(|_| path.to_owned());
-        if self.ws.doc.path.as_ref() == Some(&path) {
-            self.page = Page::WebSocket;
+        // A request of another open collection opens there (B14).
+        if !self.background {
+            if let Some(i) = self.owner_of_path(&path) {
+                self.activate(i);
+            }
+        }
+        if self.c.ws.doc.path.as_ref() == Some(&path) {
+            self.c.page = Page::WebSocket;
             return;
         }
-        if self.grpc.doc.path.as_ref() == Some(&path) {
-            self.page = Page::Grpc;
+        if self.c.grpc.doc.path.as_ref() == Some(&path) {
+            self.c.page = Page::Grpc;
             return;
         }
-        if let Some(i) = self.tabs.iter().position(|t| t.path() == Some(&path)) {
-            self.page = Page::Requests;
-            self.active = i;
+        if let Some(i) = self.c.tabs.iter().position(|t| t.path() == Some(&path)) {
+            self.c.page = Page::Requests;
+            self.c.active = i;
             return;
         }
         self.file_pending = true;
@@ -824,10 +890,10 @@ impl App {
         });
     }
     fn open_document(&mut self, path: PathBuf, doc: Document) {
-        if !self.tabs[self.active].empty() {
+        if !self.c.tabs[self.c.active].empty() {
             self.new_tab();
         }
-        let tab = &mut self.tabs[self.active];
+        let tab = &mut self.c.tabs[self.c.active];
         tab.request = doc.request.clone();
         tab.uploads = Default::default();
         crate::query::on_open(&mut tab.request);
@@ -863,7 +929,7 @@ impl App {
 
     /// Ask where to save an untitled request. None when cancelled.
     fn untitled_path(&self) -> Result<Option<PathBuf>> {
-        let extension = if self.root.as_deref().is_some_and(is_yaml_collection) {
+        let extension = if self.c.root.as_deref().is_some_and(is_yaml_collection) {
             "yml"
         } else {
             "bru"
@@ -871,7 +937,7 @@ impl App {
         let mut dialog = rfd::FileDialog::new()
             .set_file_name(format!("request.{extension}"))
             .add_filter("Bruno", &[extension]);
-        if let Some(root) = &self.root {
+        if let Some(root) = &self.c.root {
             dialog = dialog.set_directory(root);
         }
         let Some(mut path) = dialog.save_file() else {
@@ -880,6 +946,7 @@ impl App {
         path.set_extension(extension);
         let parent = path.parent().context("No parent folder")?.canonicalize()?;
         if self
+            .c
             .root
             .as_ref()
             .is_some_and(|root| !parent.starts_with(root))
@@ -892,7 +959,7 @@ impl App {
     }
 
     fn save(&mut self, ctx: &egui::Context) -> Result<()> {
-        let tab = &self.tabs[self.active];
+        let tab = &self.c.tabs[self.c.active];
         let id = tab.id;
         let mut request = Self::prepared(tab);
         let (path, existing) = if let Some((path, doc)) = &tab.file {
@@ -925,7 +992,7 @@ impl App {
     }
     fn send(&mut self, ctx: &egui::Context, resend: bool, introspect: bool) {
         let job = self.next();
-        let tab = &mut self.tabs[self.active];
+        let tab = &mut self.c.tabs[self.c.active];
         if let Some((_, handle)) = tab.running.take() {
             handle.abort();
             // Bruno keeps a cancelled send in the timeline as
@@ -940,7 +1007,7 @@ impl App {
         }
         let tx = self.tx.clone();
         let ctx = ctx.clone();
-        let mut engine = self.engine.clone();
+        let mut engine = self.c.engine.clone();
         tab.stream = Stream::default();
         tab.reply = None;
         tab.sent_at = Some(std::time::Instant::now());
@@ -948,8 +1015,8 @@ impl App {
         engine.uploads = tab.uploads.clone();
         let req = tab.request.clone();
         let path = tab.path().map(Path::to_owned);
-        let selection = self.selection.clone();
-        let root = self.root.clone();
+        let selection = self.c.selection.clone();
+        let root = self.c.root.clone();
         let id = tab.id;
         let recorder = crate::response::timeline::Recorder::default();
         if !introspect {
@@ -984,16 +1051,17 @@ impl App {
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
             Confirm::CloseTabs(ids) => self.close_now(&ids, true),
-            Confirm::Switch(path) => self.scan(ctx, path.canonicalize().unwrap_or(path)),
+            Confirm::Switch(paths) => self.open_several_now(ctx, paths),
         }
     }
     fn confirm(&mut self, ctx: &egui::Context, action: Confirm) {
         let dirty = match &action {
             Confirm::CloseTabs(ids) => self
+                .c
                 .tabs
                 .iter()
                 .any(|tab| tab.dirty && ids.contains(&tab.id)),
-            _ => self.has_drafts() || self.git.as_ref().is_some_and(GitPanel::editing_conflict),
+            _ => self.has_drafts() || self.c.git.as_ref().is_some_and(GitPanel::editing_conflict),
         };
         if dirty {
             self.confirm = Some(action)
@@ -1012,6 +1080,7 @@ impl App {
     /// remaining tab becomes active, like Bruno.
     fn close_now(&mut self, ids: &[u64], remember: bool) {
         let closed: Vec<usize> = self
+            .c
             .tabs
             .iter()
             .enumerate()
@@ -1021,14 +1090,14 @@ impl App {
         if remember {
             let paths: Vec<PathBuf> = closed
                 .iter()
-                .filter_map(|&i| self.tabs[i].path().map(Path::to_owned))
+                .filter_map(|&i| self.c.tabs[i].path().map(Path::to_owned))
                 .collect();
             tab_close::remember_closed(&mut self.closed_tabs, paths.iter().map(PathBuf::as_path));
         }
-        let active = tab_close::active_after_close(self.tabs.len(), self.active, &closed);
-        self.tabs.retain(|tab| !ids.contains(&tab.id));
+        let active = tab_close::active_after_close(self.c.tabs.len(), self.c.active, &closed);
+        self.c.tabs.retain(|tab| !ids.contains(&tab.id));
         match active {
-            Some(active) => self.active = active,
+            Some(active) => self.c.active = active,
             None => self.new_tab(),
         }
     }
@@ -1046,10 +1115,10 @@ impl App {
     /// Save a request tab synchronously. Ok(false) when the user cancelled
     /// choosing a path for an untitled request.
     fn save_now(&mut self, id: u64) -> Result<bool> {
-        let Some(index) = self.tabs.iter().position(|tab| tab.id == id) else {
+        let Some(index) = self.c.tabs.iter().position(|tab| tab.id == id) else {
             return Ok(true);
         };
-        let tab = &self.tabs[index];
+        let tab = &self.c.tabs[index];
         let mut request = Self::prepared(tab);
         let doc = if let Some((_, doc)) = &tab.file {
             let mut doc = doc.clone();
@@ -1067,7 +1136,7 @@ impl App {
                 .into_owned();
             engine::create(&path, &request)?
         };
-        let tab = &mut self.tabs[index];
+        let tab = &mut self.c.tabs[index];
         tab.request.name.clone_from(&doc.request.name);
         tab.file = Some((doc.path().to_owned(), doc));
         tab.dirty = false;
@@ -1076,7 +1145,7 @@ impl App {
 
     /// Discard a request tab's unsaved changes.
     fn revert(&mut self, index: usize) {
-        let tab = &mut self.tabs[index];
+        let tab = &mut self.c.tabs[index];
         match &tab.file {
             Some((_, doc)) => {
                 tab.request = doc.request.clone();
@@ -1100,102 +1169,202 @@ impl App {
             dialog = dialog.set_directory(location);
         }
         if let Some(path) = dialog.pick_folder() {
-            self.confirm(ctx, Confirm::Switch(path));
+            self.request_open(ctx, path);
         }
     }
     fn side(&mut self, ui: &mut Ui) {
-        let current = match self.page {
-            Page::WebSocket => self.ws.doc.path.as_deref(),
-            Page::Grpc => self.grpc.doc.path.as_deref(),
-            Page::Requests => self.tabs[self.active].path(),
+        self.adopt_current();
+        let current: Option<PathBuf> = match self.c.page {
+            Page::WebSocket => self.c.ws.doc.path.clone(),
+            Page::Grpc => self.c.grpc.doc.path.clone(),
+            Page::Requests => self.c.tabs[self.c.active].path().map(Path::to_owned),
             _ => None,
         };
-        self.sidebar.can_paste = self.clipboard.is_some();
-        match self.sidebar.draw(ui, self.root.as_deref(), current) {
-            Some(Action::Open(path)) => self.open(ui.ctx(), &path),
-            Some(Action::Root(command)) => self.root_command(ui.ctx(), command),
-            Some(Action::Item(command, path, directory)) => {
-                self.item_command(ui.ctx(), command, path, directory)
+        self.shell.can_paste = self.clipboard.is_some();
+        self.shell.has_drafts = self
+            .c
+            .tabs
+            .iter()
+            .any(|tab| tab.dirty && tab.file.is_some())
+            || self.collections.iter().any(|open| {
+                open.parked
+                    .as_deref()
+                    .is_some_and(slots::CollectionState::has_saved_drafts)
+            });
+        let order = self.sidebar_order();
+        let fallbacks: Vec<String> = self
+            .collections
+            .iter()
+            .map(|open| {
+                open.root
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        let sort = (
+            self.collection_sort.next().label(),
+            self.collection_sort.glyph(),
+        );
+        let refresh = self.c.root.is_some();
+        let action = {
+            let mut own = Some(&mut self.c.sidebar);
+            let mut views: Vec<Option<(&Path, &mut Sidebar, bool)>> = self
+                .collections
+                .iter_mut()
+                .map(|open| {
+                    let root = open.root.as_path();
+                    match open.parked.as_deref_mut() {
+                        Some(slot) => Some((root, slot.sidebar_mut(), false)),
+                        None => own.take().map(|view| (root, view, true)),
+                    }
+                })
+                .collect();
+            let mut entries: Vec<crate::sidebar::Entry> = order
+                .iter()
+                .filter_map(|&index| {
+                    let (root, view, active) = views[index].take()?;
+                    Some(crate::sidebar::Entry {
+                        index,
+                        root,
+                        view,
+                        active,
+                        current: current.as_deref(),
+                        fallback: &fallbacks[index],
+                    })
+                })
+                .collect();
+            self.shell
+                .draw(ui, &mut entries, &self.missing, sort, refresh)
+        };
+        let ctx = ui.ctx().clone();
+        match action {
+            Some(Action::Open(i, path)) => {
+                self.activate(i);
+                self.open(&ctx, &path);
+            }
+            Some(Action::Root(i, crate::sidebar::Command::Remove)) => {
+                // The active collection stays active while another one is
+                // removed; this also works before its first scan finishes.
+                let root = self.collections[i].root.clone();
+                self.request_remove(vec![root]);
+            }
+            Some(Action::Root(i, command)) => {
+                self.activate(i);
+                self.root_command(&ctx, command);
+            }
+            Some(Action::Item(i, command, path, directory)) => {
+                self.activate(i);
+                self.item_command(&ctx, command, path, directory)
             }
             Some(Action::New) => self.new_tab(),
             Some(Action::Refresh) => {
-                if let Some(root) = &self.root {
-                    self.scan(ui.ctx(), root.clone());
+                if let Some(root) = &self.c.root {
+                    self.scan(&ctx, root.clone());
                 }
             }
-            Some(Action::Choose) => self.choose(ui.ctx()),
+            Some(Action::Choose) => self.choose(&ctx),
             Some(Action::Import) => self.transfer.open_import(),
+            Some(Action::Sort) => self.collection_sort = self.collection_sort.next(),
+            Some(Action::CloseAll) => {
+                let roots = order
+                    .iter()
+                    .map(|&i| self.collections[i].root.clone())
+                    .collect();
+                self.request_remove(roots);
+            }
+            Some(Action::SaveAll) => self.save_all_collections(&ctx),
+            Some(Action::Retry(path)) => {
+                self.missing.retain(|p| *p != path);
+                self.open_collection(&ctx, path, None);
+            }
+            Some(Action::Forget(path)) => {
+                self.missing.retain(|p| *p != path);
+                self.store();
+            }
+            Some(Action::Move(from, to)) => {
+                if let Some(from) = self.collection_index(&from) {
+                    self.move_collection(from, to);
+                }
+            }
             None => {}
         }
     }
     fn content(&mut self, ui: &mut Ui) {
-        if self.page == Page::Preferences {
+        if self.c.page == Page::Preferences {
             if self.prefs_tab {
                 self.preferences_page(ui);
             } else {
-                self.page = Page::Requests;
+                self.c.page = Page::Requests;
             }
             return;
         }
-        if self.page == Page::Overview {
+        if self.c.page == Page::Overview {
             self.overview(ui);
             return;
         }
-        if self.page == Page::Folder {
+        if self.c.page == Page::Folder {
             self.folder_settings(ui);
             return;
         }
-        if self.page == Page::Runner {
-            let loading = self.scan.is_some();
-            match &mut self.runner {
-                Some(runner) => {
-                    runner.show(ui, &self.runtime, &self.engine, &self.selection, loading)
-                }
-                None => self.page = Page::Overview,
+        if self.c.page == Page::Runner {
+            let loading = self.c.scan.is_some();
+            match &mut self.c.runner {
+                Some(runner) => runner.show(
+                    ui,
+                    &self.runtime,
+                    &self.c.engine,
+                    &self.c.selection,
+                    loading,
+                ),
+                None => self.c.page = Page::Overview,
             }
             return;
         }
-        if self.page == Page::WebSocket {
-            let path = self.ws.doc.path.clone();
-            let vars = self.ws.doc.variables();
+        if self.c.page == Page::WebSocket {
+            let path = self.c.ws.doc.path.clone();
+            let vars = self.c.ws.doc.variables();
             self.protocol_known(ui.ctx(), path, &vars);
-            self.ws
-                .show(ui, &self.runtime, self.root.as_deref(), &self.selection);
-            if let Some(action) = self.ws.file_action.take() {
+            self.c
+                .ws
+                .show(ui, &self.runtime, self.c.root.as_deref(), &self.c.selection);
+            if let Some(action) = self.c.ws.file_action.take() {
                 self.protocol_file(ui.ctx(), action);
             }
             return;
         }
-        if self.page == Page::Grpc {
-            let path = self.grpc.doc.path.clone();
-            let vars = self.grpc.doc.variables();
+        if self.c.page == Page::Grpc {
+            let path = self.c.grpc.doc.path.clone();
+            let vars = self.c.grpc.doc.variables();
             self.protocol_known(ui.ctx(), path, &vars);
-            self.grpc
-                .show(ui, &self.runtime, self.root.as_deref(), &self.selection);
-            if let Some(action) = self.grpc.file_action.take() {
+            self.c
+                .grpc
+                .show(ui, &self.runtime, self.c.root.as_deref(), &self.c.selection);
+            if let Some(action) = self.c.grpc.file_action.take() {
                 self.protocol_file(ui.ctx(), action);
             }
-            if std::mem::take(&mut self.grpc.open_protobuf_settings) && self.root.is_some() {
-                self.page = Page::Overview;
-                self.collection_section = collection::Section::Protobuf;
+            if std::mem::take(&mut self.c.grpc.open_protobuf_settings) && self.c.root.is_some() {
+                self.c.page = Page::Overview;
+                self.c.collection_section = collection::Section::Protobuf;
             }
             return;
         }
-        if self.page == Page::Git {
+        if self.c.page == Page::Git {
             self.git_scope(ui);
             let dirty = self.has_drafts();
-            if let Some(git) = &mut self.git {
+            if let Some(git) = &mut self.c.git {
                 git.has_drafts = dirty;
                 if git.show(ui) {
                     self.remember_tabs();
-                    self.selection.modules = false;
-                    self.monitor = Default::default();
+                    self.c.selection.modules = false;
+                    self.c.monitor = Default::default();
                     self.clear_tabs();
-                    self.page = Page::Git;
+                    self.c.page = Page::Git;
                     if let Err(error) = self.reset_session() {
                         self.error = Some(error.to_string());
                     }
-                    if let Some(root) = self.root.clone() {
+                    if let Some(root) = self.c.root.clone() {
                         self.scan_with_tabs(ui.ctx(), root, None);
                     }
                 }
@@ -1204,7 +1373,7 @@ impl App {
         }
 
         let context = self.editor_context(ui.ctx());
-        let tab = &mut self.tabs[self.active];
+        let tab = &mut self.c.tabs[self.c.active];
         let mut save = false;
         let mut generate = false;
         let mut reply_action = None;
@@ -1251,10 +1420,10 @@ impl App {
                         let mut oauth = crate::oauth2::Controls {
                             panel: &mut tab.oauth,
                             runtime: &self.runtime,
-                            engine: &self.engine,
-                            root: self.root.as_deref(),
+                            engine: &self.c.engine,
+                            root: self.c.root.as_deref(),
                             path: tab.file.as_ref().map(|(path, _)| path.as_path()),
-                            selection: &self.selection,
+                            selection: &self.c.selection,
                         };
                         let changed = editor::editor(
                             ui,
@@ -1280,7 +1449,7 @@ impl App {
             // Cancel stops a running request; with none running (it ended
             // this frame) it must not start a new one.
             Some(ReplyAction::Cancel) => {
-                if self.tabs[self.active].running.is_some() {
+                if self.c.tabs[self.c.active].running.is_some() {
                     self.send(ui.ctx(), false, false);
                 }
             }
@@ -1301,9 +1470,9 @@ impl App {
     /// The collection facts the active request editor shows: tag
     /// suggestions, folder tags, the file format and inherited auth.
     fn editor_context(&mut self, ctx: &egui::Context) -> editor::Context {
-        let tab = &self.tabs[self.active];
+        let tab = &self.c.tabs[self.c.active];
         let path = tab.path().map(Path::to_path_buf);
-        let tree = &self.sidebar.tree;
+        let tree = &self.c.sidebar.tree;
         let mut context = editor::Context {
             all_tags: tree.all_tags(),
             inherited_tags: path
@@ -1338,8 +1507,9 @@ impl App {
         path: Option<PathBuf>,
     ) -> Option<Surroundings> {
         let key = (
+            self.c.root.clone().unwrap_or_default(),
             path.clone().unwrap_or_default(),
-            self.selection.environment.clone(),
+            self.c.selection.environment.clone(),
         );
         let known = self.surroundings.get(&key).cloned();
         // Folder, collection and environment files are read on a worker
@@ -1348,9 +1518,9 @@ impl App {
             .as_ref()
             .is_none_or(|(at, _)| at.elapsed() >= std::time::Duration::from_secs(3));
         if stale && !self.surroundings_pending.contains(&key) {
-            if let Some(root) = self.root.clone() {
+            if let Some(root) = self.c.root.clone() {
                 self.surroundings_pending.insert(key.clone());
-                let selection = self.selection.clone();
+                let selection = self.c.selection.clone();
                 let tx = self.tx.clone();
                 let ctx = ctx.clone();
                 self.runtime.spawn_blocking(move || {
@@ -1422,7 +1592,7 @@ impl App {
     ) {
         use crate::codeedit::Scope;
         use std::hash::{Hash, Hasher};
-        let runtime = self.engine.runtime_vars();
+        let runtime = self.c.engine.runtime_vars();
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         (std::sync::Arc::as_ptr(&base) as usize).hash(&mut hasher);
         scope.hash(&mut hasher);
@@ -1449,7 +1619,7 @@ impl App {
         use crate::response::Action;
         match action {
             Action::Clear => {
-                let tab = &mut self.tabs[self.active];
+                let tab = &mut self.c.tabs[self.c.active];
                 tab.reply = None;
                 tab.stream = Stream::default();
                 tab.viewer.clear();
@@ -1478,8 +1648,8 @@ impl App {
         } else if fired("reopenLastClosedTab") {
             self.reopen_closed(ctx);
         } else if fired("closeAllTabs") {
-            if self.page == Page::Requests {
-                let ids = self.tabs.iter().map(|tab| tab.id).collect();
+            if self.c.page == Page::Requests {
+                let ids = self.c.tabs.iter().map(|tab| tab.id).collect();
                 self.close_tabs(ctx, ids);
             }
         } else if fired("openCollection") {
@@ -1487,47 +1657,59 @@ impl App {
         } else if fired("importCollection") {
             self.transfer.open_import();
         } else if fired("editEnvironment") {
-            if self.root.is_some() {
-                self.page = Page::Overview;
-                self.collection_section = collection::Section::Environments;
+            if self.c.root.is_some() {
+                self.c.page = Page::Overview;
+                self.c.collection_section = collection::Section::Environments;
             }
         } else if fired("newRequest") {
             // On a focused sidebar folder, Bruno creates the request there.
-            match self.sidebar.focused(ctx) {
-                Some((path, true)) if self.root.is_some() => self.new_request_dialog(path),
+            match self.shell.focused(ctx) {
+                Some((path, true)) => {
+                    // The focused row may be in another open collection.
+                    if let Some(i) = self.owner_of_path(&path) {
+                        self.activate(i);
+                    }
+                    if self.c.root.is_some() {
+                        self.new_request_dialog(path)
+                    } else {
+                        self.new_tab()
+                    }
+                }
                 _ => self.new_tab(),
             }
         } else if fired("saveAllTabs") {
             self.save_all_tabs();
+        } else if fired("saveAllWorkspace") {
+            self.save_all_collections(ctx);
         } else if let Some(position) = (1..=8).find(|&n| fired(SWITCH_TO_TAB[n - 1])) {
             self.switch_to_tab(position - 1);
         } else if fired("switchToLastTab") {
-            self.switch_to_tab(self.tabs.len().saturating_sub(1));
+            self.switch_to_tab(self.c.tabs.len().saturating_sub(1));
         } else if fired("switchToPreviousTab") {
             self.cycle_tab(-1);
         } else if fired("switchToNextTab") {
             self.cycle_tab(1);
-        } else if self.page == Page::Preferences {
+        } else if self.c.page == Page::Preferences {
             if fired("closeTab") {
                 self.close_preferences();
             }
-        } else if self.page == Page::Folder {
+        } else if self.c.page == Page::Folder {
             if fired("closeTab") {
                 self.close_folder_settings();
             }
-        } else if self.page == Page::Runner {
+        } else if self.c.page == Page::Runner {
             if fired("closeTab") {
                 self.close_runner_tab();
             }
-        } else if self.page == Page::Requests {
-            if fired("save") && self.tabs[self.active].dirty {
+        } else if self.c.page == Page::Requests {
+            if fired("save") && self.c.tabs[self.c.active].dirty {
                 if let Err(e) = self.save(ctx) {
                     self.error = Some(format!("{e:#}"));
                 }
             } else if fired("sendRequest") {
-                self.send(ctx, self.tabs[self.active].stream.started(), false);
+                self.send(ctx, self.c.tabs[self.c.active].stream.started(), false);
             } else if fired("closeTab") {
-                self.close_tabs(ctx, vec![self.tabs[self.active].id]);
+                self.close_tabs(ctx, vec![self.c.tabs[self.c.active].id]);
             } else if fired("changeLayout") {
                 self.stacked = !self.stacked;
             } else if fired("moveTabLeft") {
@@ -1540,33 +1722,34 @@ impl App {
 
     /// Bruno's Switch to Tab at Position: the n-th request tab.
     fn switch_to_tab(&mut self, index: usize) {
-        if index < self.tabs.len() {
-            self.active = index;
-            self.page = Page::Requests;
+        if index < self.c.tabs.len() {
+            self.c.active = index;
+            self.c.page = Page::Requests;
         }
     }
 
     /// Bruno's Previous / Next Tab, wrapping around.
     fn cycle_tab(&mut self, step: isize) {
-        let count = self.tabs.len() as isize;
+        let count = self.c.tabs.len() as isize;
         if count > 1 {
-            self.active = (self.active as isize + step).rem_euclid(count) as usize;
-            self.page = Page::Requests;
+            self.c.active = (self.c.active as isize + step).rem_euclid(count) as usize;
+            self.c.page = Page::Requests;
         }
     }
 
     /// Bruno's Move Tab Left / Right.
     fn move_tab(&mut self, step: isize) {
-        let target = self.active as isize + step;
-        if target >= 0 && (target as usize) < self.tabs.len() {
-            self.tabs.swap(self.active, target as usize);
-            self.active = target as usize;
+        let target = self.c.active as isize + step;
+        if target >= 0 && (target as usize) < self.c.tabs.len() {
+            self.c.tabs.swap(self.c.active, target as usize);
+            self.c.active = target as usize;
         }
     }
 
     /// Bruno's Save All Tabs: every request tab with changes and a file.
     fn save_all_tabs(&mut self) {
         let ids: Vec<u64> = self
+            .c
             .tabs
             .iter()
             .filter(|tab| tab.dirty && tab.file.is_some())
@@ -1589,10 +1772,21 @@ impl eframe::App for App {
         self.apply_preferences(ctx);
         self.receive(ctx);
         self.check_files(ctx);
+        // Idle parked collections stay parked: only one whose file check
+        // is due is swapped in.
+        for i in self.parked_indices() {
+            let due = self.collections[i]
+                .parked
+                .as_ref()
+                .is_some_and(|slot| slot.file_check_due(ctx));
+            if due {
+                self.with_parked(i, |app| app.check_files(ctx));
+            }
+        }
         self.sync_global(ctx);
         self.toasts.show(ctx);
-        let switching = self.git.as_ref().is_some_and(GitPanel::switching);
-        let git_dialog = self.git.as_ref().is_some_and(GitPanel::dialog_open);
+        let switching = self.c.git.as_ref().is_some_and(GitPanel::switching);
+        let git_dialog = self.c.git.as_ref().is_some_and(GitPanel::dialog_open);
         if (self.file_pending || switching) && ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         }
@@ -1600,32 +1794,42 @@ impl eframe::App for App {
             && !self.quitting
             && !self.file_pending
             && !switching
-            && (self.has_drafts() || self.git.as_ref().is_some_and(GitPanel::editing_conflict))
+            && self.any_drafts()
         {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.confirm = Some(Confirm::Quit);
         }
         if !switching
             && !git_dialog
-            && self.manager.is_none()
-            && !self.runner.as_ref().is_some_and(Runner::dialog_open)
+            && self.c.manager.is_none()
+            && !self.c.runner.as_ref().is_some_and(Runner::dialog_open)
             && self.network.is_none()
             && self.git_clone.is_none()
             && self.confirm.is_none()
+            && self.removal.is_none()
             && self.dialog.is_none()
             && !self.curl.open
-            && self.env_dialog.is_none()
-            && self.env_io.is_none()
+            && self.c.env_dialog.is_none()
+            && self.c.env_io.is_none()
             && !self.file_pending
-            && self.scan.is_none()
+            && self.c.scan.is_none()
             && !self.tool_open()
-            && !(self.page == Page::Preferences && self.preferences.recording())
+            && !(self.c.page == Page::Preferences && self.preferences.recording())
         {
             self.shortcuts(ctx);
         }
         self.open_requested_preferences(ctx);
         self.auto_save(ctx);
-        if (self.file_pending || self.scan.is_some()) && self.confirm.is_none() {
+        for i in self.parked_indices() {
+            let due = self.collections[i]
+                .parked
+                .as_ref()
+                .is_some_and(|slot| slot.auto_save_pending());
+            if due {
+                self.with_parked(i, |app| app.auto_save(ctx));
+            }
+        }
+        if (self.file_pending || self.c.scan.is_some()) && self.confirm.is_none() {
             CentralPanel::default().show(ctx, |ui| {
                 ui.centered_and_justified(|ui| {
                     ui.spinner();
@@ -1659,7 +1863,7 @@ impl eframe::App for App {
         if self.file_pending {
             return;
         }
-        if !self.hide_sidebar && self.page != Page::Git {
+        if !self.hide_sidebar && self.c.page != Page::Git {
             SidePanel::left("files")
                 .resizable(true)
                 .default_width(249.)
@@ -1670,7 +1874,8 @@ impl eframe::App for App {
         if self.file_pending {
             return;
         }
-        let previous = self.selection.clone();
+        let previous = self.c.selection.clone();
+        let switches = self.switches;
         CentralPanel::default()
             .frame(Frame::new().fill(bg()))
             .show(ctx, |ui| {
@@ -1679,28 +1884,36 @@ impl eframe::App for App {
                     self.collection_bar(ui);
                     self.strip(ui);
                 });
-                self.apply_selection(previous);
+                // A collection opened from the menu brings its own choices.
+                if self.switches == switches {
+                    self.apply_selection(previous);
+                }
                 ui.spacing_mut().item_spacing.y = 6.;
                 Frame::new()
                     .inner_margin(Margin::symmetric(16, 12))
                     .show(ui, |ui| self.content(ui));
             });
-        if let Some(manager) = &mut self.manager {
-            let previous = self.selection.clone();
-            if manager.show(ctx, &mut self.selection) {
-                self.manager = None;
-                self.monitor.last = None;
+        if let Some(manager) = &mut self.c.manager {
+            let previous = self.c.selection.clone();
+            if manager.show(ctx, &mut self.c.selection) {
+                self.c.manager = None;
+                self.c.monitor.last = None;
             }
             self.apply_selection(previous);
         }
         if self.confirm.is_none() {
-            if let Some(runner) = self.runner.as_mut().filter(|r| r.dialog_open()) {
-                let loading = self.scan.is_some();
-                let outcome =
-                    runner.show_dialog(ctx, &self.runtime, &self.engine, &self.selection, loading);
+            if let Some(runner) = self.c.runner.as_mut().filter(|r| r.dialog_open()) {
+                let loading = self.c.scan.is_some();
+                let outcome = runner.show_dialog(
+                    ctx,
+                    &self.runtime,
+                    &self.c.engine,
+                    &self.c.selection,
+                    loading,
+                );
                 if outcome == crate::runner::ModalOutcome::ShowRunner {
-                    self.runner_tab = true;
-                    self.page = Page::Runner;
+                    self.c.runner_tab = true;
+                    self.c.page = Page::Runner;
                 }
             }
         }
@@ -1718,6 +1931,7 @@ impl eframe::App for App {
             self.toasts.success("New request created!");
         }
         if self.confirm.is_none() {
+            self.removal_dialog(ctx);
             self.dialogs(ctx);
             self.env_dialogs(ctx);
             self.env_io(ctx);
@@ -1744,15 +1958,17 @@ impl eframe::App for App {
                 self.confirm = None;
             }
         }
-        if self.scan.is_none() && !self.file_pending {
+        if self.c.scan.is_none() && !self.file_pending {
             self.remember_tabs();
         }
     }
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         // Files written for "Open in browser" / "Open in default app".
-        for tab in &mut self.tabs {
-            tab.viewer.clear();
-        }
+        self.each_collection(|app| {
+            for tab in &mut app.c.tabs {
+                tab.viewer.clear();
+            }
+        });
         crate::response::remove_temp_files();
     }
 }

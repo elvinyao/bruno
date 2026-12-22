@@ -118,7 +118,7 @@ impl App {
             // Global environments are YAML only.
             return "yml";
         }
-        match &self.root {
+        match &self.c.root {
             Some(root) if is_yaml_collection(root) => "yml",
             _ => "bru",
         }
@@ -126,14 +126,14 @@ impl App {
 
     /// A new file was written: list it and show it unless a draft is open.
     pub(super) fn environment_added(&mut self, file: String) {
-        self.monitor.invalidate_pending();
+        self.c.monitor.invalidate_pending();
         self.global.rescan();
-        let files = &mut self.sidebar.tree.environments;
+        let files = &mut self.c.sidebar.tree.environments;
         crate::envmodel::insert_file(files, &file);
-        if self.env_editor.can_browse() && !self.dotenv_pane.dirty() {
-            self.dotenv_pane.close();
-            self.viewed_environment = Some(file);
-            self.env_editor.refresh();
+        if self.c.env_editor.can_browse() && !self.c.dotenv_pane.dirty() {
+            self.c.dotenv_pane.close();
+            self.c.viewed_environment = Some(file);
+            self.c.env_editor.refresh();
         }
     }
 
@@ -200,26 +200,26 @@ impl App {
         let Some(root) = self.env_root() else {
             return;
         };
-        let parents = parents(&root, &self.sidebar.tree.environments);
+        let parents = parents(&root, &self.c.sidebar.tree.environments);
         let mut deleted = 0;
         for file in envmodel::deletion_order(files, &parents) {
             let name = envmodel::stem(&file).to_owned();
             match EnvironmentDocument::open(&root, &file).and_then(|doc| doc.delete()) {
                 Ok(()) => {
                     deleted += 1;
-                    self.sidebar.tree.environments.retain(|f| *f != file);
-                    self.env_list.selection.clear();
-                    self.env_colors.remove(&file);
-                    if self.env_editor.viewing() == Some(file.as_str()) {
-                        self.env_editor = Default::default();
+                    self.c.sidebar.tree.environments.retain(|f| *f != file);
+                    self.c.env_list.selection.clear();
+                    self.c.env_colors.remove(&file);
+                    if self.c.env_editor.viewing() == Some(file.as_str()) {
+                        self.c.env_editor = Default::default();
                     }
-                    if self.viewed_environment.as_ref() == Some(&file) {
-                        self.viewed_environment = None;
+                    if self.c.viewed_environment.as_ref() == Some(&file) {
+                        self.c.viewed_environment = None;
                     }
                     if self.active_environment().as_ref() == Some(&file) {
-                        let previous = self.selection.clone();
+                        let previous = self.c.selection.clone();
                         match self.env_space {
-                            Space::Collection => self.selection.environment = None,
+                            Space::Collection => self.c.selection.environment = None,
                             Space::Global => self.set_global_active(None),
                         }
                         self.apply_selection(previous);
@@ -237,7 +237,7 @@ impl App {
                 "environments"
             };
             self.toasts.success(format!("{deleted} {noun} deleted"));
-            self.monitor.invalidate_pending();
+            self.c.monitor.invalidate_pending();
             self.global.rescan();
             self.after_save(ctx, Ok(()));
         }
@@ -245,36 +245,36 @@ impl App {
 
     /// Show `file` in the details pane, or warn about the open draft.
     pub(super) fn open_environment(&mut self, file: &str) {
-        if self.env_editor.viewing() == Some(file) && self.dotenv_pane.doc.is_none() {
+        if self.c.env_editor.viewing() == Some(file) && self.c.dotenv_pane.doc.is_none() {
             return;
         }
-        if self.env_editor.dirty() || self.dotenv_pane.dirty() {
+        if self.c.env_editor.dirty() || self.c.dotenv_pane.dirty() {
             self.open_env_dialog(EnvDialog::ConfirmSwitch);
         } else {
-            self.dotenv_pane.close();
-            self.viewed_environment = Some(file.to_owned());
+            self.c.dotenv_pane.close();
+            self.c.viewed_environment = Some(file.to_owned());
         }
     }
 
     /// Show `dialog` for the environments of the current space.
     pub(super) fn open_env_dialog(&mut self, dialog: EnvDialog) {
-        self.env_dialog = Some(dialog);
-        self.env_dialog_space = self.env_space;
+        self.c.env_dialog = Some(dialog);
+        self.c.env_dialog_space = self.env_space;
     }
 
     pub(super) fn env_dialogs(&mut self, ctx: &egui::Context) {
-        if self.env_dialog.is_some() {
-            self.with_space(self.env_dialog_space, |app| app.env_dialog(ctx));
+        if self.c.env_dialog.is_some() {
+            self.with_space(self.c.env_dialog_space, |app| app.env_dialog(ctx));
         }
     }
 
     fn env_dialog(&mut self, ctx: &egui::Context) {
-        let Some(mut dialog) = self.env_dialog.take() else {
+        let Some(mut dialog) = self.c.env_dialog.take() else {
             return;
         };
         let mut keep = true;
         let global = self.env_space == Space::Global;
-        let files = self.sidebar.tree.environments.clone();
+        let files = self.c.sidebar.tree.environments.clone();
         let active = self.active_environment();
         let modal = Modal::new(Id::new("env-dialog")).show(ctx, |ui| {
             ui.set_width(420.);
@@ -313,8 +313,8 @@ impl App {
                                 "Environment created in collection"
                             };
                             if self.create_environment(&name, toast) {
-                                self.page = Page::Overview;
-                                self.collection_section = if global {
+                                self.c.page = Page::Overview;
+                                self.c.collection_section = if global {
                                     collection::Section::GlobalEnvironments
                                 } else {
                                     collection::Section::Environments
@@ -436,8 +436,8 @@ impl App {
         if modal.should_close() {
             keep = false;
         }
-        if keep && self.env_dialog.is_none() {
-            self.env_dialog = Some(dialog);
+        if keep && self.c.env_dialog.is_none() {
+            self.c.env_dialog = Some(dialog);
         }
     }
 }

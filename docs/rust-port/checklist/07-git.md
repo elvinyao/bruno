@@ -5,7 +5,7 @@ Rust 现状：已有 = 行为与文案基本一致；部分 = 有对应功能但
 
 | ID | 区域/元素 | JS 来源 | 行为 | Rust 现状 | Rust 位置/备注 |
 |---|---|---|---|---|---|
-| GT-001 | 入口 / 集合右键菜单 "Git" | Sidebar/Collections/Collection/CollectionRow/index.jsx (id `git`) | 确保集合已挂载，打开该集合的单例 Git tab | 部分 | src/app/chrome.rs `show_git`：入口是主菜单 Menu→"Git" 和顶栏 "Git" 按钮；单集合应用，无集合右键菜单 |
+| GT-001 | 入口 / 集合右键菜单 "Git" | Sidebar/Collections/Collection/CollectionRow/index.jsx (id `git`) | 确保集合已挂载，打开该集合的单例 Git tab | 已有 | B14：任一集合右键/… 菜单 "Git" 先切到该集合，再打开它自己的 Git 页（每个集合一个，切换集合时各自保留）；另有主菜单与顶栏 "Git" 入口 |
 | GT-002 | 入口 / 集合区标题栏菜单 "Git (workspace)" | Sidebar/Sections/CollectionsSection/index.js (id `workspace-git`) | 非默认 workspace 且有路径时显示；打开 workspace 所在仓库的 Git tab | 部分 | src/app/chrome.rs `git_scope`：Git 页顶部 "Collection" / "Workspace" 两个切换 tab，保留各自状态 |
 | GT-003 | 入口 / Git 特殊 tab（图标 + "Git"） | RequestTabs/RequestTab/SpecialTab.js；utils/tabs/git-panel.js | 每集合一个 tab（uid `${uid}-git`），可关闭 | 已有 | src/app/chrome.rs `strip`：`request_tab(ui, "", "Git", …)`，忙碌或弹窗时不可关闭 |
 | GT-004 | 入口 / Git tab 重启后恢复 | utils/snapshot/index.js（`git` 单例类型） | 重启后恢复 Git tab 且沿用同一 uid | 缺失 | Page::Git 不进入快照 |
@@ -133,10 +133,10 @@ Rust 现状：已有 = 行为与文案基本一致；部分 = 有对应功能但
 | GT-126 | 进度步骤 "Cloning repository" / "Cloning failed"、"Scanning for Bruno files" / "Scan failed"（转圈/错误图标，进度信息框） | Sidebar/CloneGitRespository | 显示 clone 与扫描进度 | 已有 | B10：步骤 "Cloning repository" / "Cloning failed"、"Scanning for Bruno files" / "Scan failed"，转圈/错误图标，进度信息框显示 git --progress 最后一行；服务器 60 秒无响应（`http.lowSpeedLimit/Time` + 无输出计时，ssh `ConnectTimeout=30`）时以 "Cloning failed" 结束（JS 无此超时） |
 | GT-127 | toast "Repository cloned successfully" / "Repository scanned successfully"；失败时 IpcErrorModal | Sidebar/CloneGitRespository | — | 部分 | B10：成功 toast 文案一致；失败时在进度区红字显示 git 的 fatal 文本（非 IpcErrorModal toast） |
 | GT-128 | 扫描结果为空 "No Bruno collections were found in this repository." | Sidebar/CloneGitRespository | — | 已有 | B10：文案一致 |
-| GT-129 | 集合选择列表 "Collections"（搜索框 "Search Collections"/"Search collections"、全选、逐项勾选、相对路径） | Sidebar/CloneGitRespository（SelectionList） | 选择要打开的集合 | 部分 | B10："Collections" 列表 + "Search Collections" + 勾选 + 相对路径；按 D1 一次只能选一个集合，无全选 |
+| GT-129 | 集合选择列表 "Collections"（搜索框 "Search Collections"/"Search collections"、全选、逐项勾选、相对路径） | Sidebar/CloneGitRespository（SelectionList） | 选择要打开的集合 | 已有 | B10："Collections" 列表 + "Search Collections" + 勾选 + 相对路径；B14：可多选，"Select all"（只作用于搜索后显示的行，部分勾选时显示半选） |
 | GT-130 | 跳过路径警告 | Sidebar/CloneGitRespository（SkippedPathsWarning） | 列出被跳过的集合路径 | 部分 | B10：无法读取的 bruno.json/opencollection.yml 路径列在列表下方，文案为 Rust 自拟 |
 | GT-131 | 底栏 "{n} of {m} selected" | Sidebar/CloneGitRespository | 扫描完成后显示 | 已有 | B10："{n} of {m} selected" |
-| GT-132 | 底栏确认按钮 "Clone" / "Close" / "Open" + "Cancel" + 错误时 "Back" | Sidebar/CloneGitRespository | 按阶段切换文案；Open 打开所选集合 | 已有 | B10：按阶段 "Clone" / "Close" / "Open"、"Cancel"、失败时 "Back"；Open 打开所选集合（经切换集合确认）；进行中底栏只有 "Cancel"，它和标题栏 × 都会关闭弹窗并终止 git（含其子进程），删除半成品目录 |
+| GT-132 | 底栏确认按钮 "Clone" / "Close" / "Open" + "Cancel" + 错误时 "Back" | Sidebar/CloneGitRespository | 按阶段切换文案；Open 打开所选集合 | 已有 | B10：按阶段 "Clone" / "Close" / "Open"、"Cancel"、失败时 "Back"；B14：Open 把所选集合全部加入侧栏，第一个成为当前集合（需先确认丢弃未属于集合的改动时，一次确认后全部打开）；进行中底栏只有 "Cancel"，它和标题栏 × 都会关闭弹窗并终止 git（含其子进程），删除半成品目录 |
 | GT-133 | SSH 回退：标题 "Use your SSH credentials instead?" + 说明 + "Show details" / "Hide details" 原始错误 | Sidebar/CloneGitRespository/SshFallbackPanel | HTTPS 缺凭据且本机有 SSH key 时出现 | 缺失 | — |
 | GT-134 | SSH 回退："SSH account" 下拉 + "{n} key(s) found in ~/.ssh" | Sidebar/CloneGitRespository/SshFallbackPanel | 选择 SSH key | 缺失 | — |
 | GT-135 | SSH 回退："Repository URL" 输入框（转换后的 SSH 地址） | Sidebar/CloneGitRespository/SshFallbackPanel | 可修改后再 Clone | 缺失 | — |

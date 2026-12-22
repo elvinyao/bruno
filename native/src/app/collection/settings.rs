@@ -64,6 +64,20 @@ impl Editor {
         }
     }
 
+    /// Load the collection's settings and change its docs, as typing would.
+    #[cfg(test)]
+    pub(in crate::app) fn draft_docs(&mut self, root: &Path, docs: &str) {
+        self.load(root);
+        if let Some(doc) = &mut self.doc {
+            doc.scope_mut().docs = docs.into();
+        }
+    }
+
+    /// Save All and Remove: write the draft without the page.
+    pub(in crate::app) fn save_draft(&mut self) -> bool {
+        self.save()
+    }
+
     fn save(&mut self) -> bool {
         let Some(doc) = &mut self.doc else {
             return false;

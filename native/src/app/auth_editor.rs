@@ -15,6 +15,23 @@ impl Editor {
         self.oauth = Default::default();
     }
 
+    /// Save All and Remove: write the draft without the page.
+    pub(super) fn save_draft(&mut self) -> bool {
+        let Some(doc) = &mut self.doc else {
+            return true;
+        };
+        match doc.save() {
+            Ok(()) => {
+                self.error = None;
+                true
+            }
+            Err(err) => {
+                self.error = Some(format!("Save failed — {err}"));
+                false
+            }
+        }
+    }
+
     pub(super) fn dirty(&self) -> bool {
         self.doc.as_ref().is_some_and(CollectionAuth::is_dirty)
     }
@@ -150,12 +167,13 @@ impl Editor {
 
 impl App {
     pub(super) fn collection_auth_ui(&mut self, ui: &mut Ui) {
-        let Some(root) = &self.root else { return };
+        let Some(root) = &self.c.root else { return };
         if self
+            .c
             .collection_auth
-            .show(ui, root, &self.runtime, &self.engine, &self.selection)
+            .show(ui, root, &self.runtime, &self.c.engine, &self.c.selection)
         {
-            self.settings.scanned(root);
+            self.c.settings.scanned(root);
             if let Err(err) = self.reset_session() {
                 self.error = Some(err.to_string());
             }

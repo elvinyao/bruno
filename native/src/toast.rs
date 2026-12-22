@@ -77,6 +77,11 @@ impl Toasts {
     fn texts(&self) -> Vec<&str> {
         self.items.iter().map(|t| t.text.as_str()).collect()
     }
+    /// Whether a toast with this text is up, for tests elsewhere.
+    #[cfg(test)]
+    pub fn contains(&self, text: &str) -> bool {
+        self.texts().contains(&text)
+    }
 
     pub fn show(&mut self, ctx: &Context) {
         for (kind, text) in ctx

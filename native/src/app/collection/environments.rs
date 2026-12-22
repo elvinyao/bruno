@@ -97,16 +97,17 @@ fn inline_buttons(ui: &mut Ui) -> (bool, bool, bool) {
 impl App {
     fn environment_list(&mut self, ui: &mut Ui, width: f32) -> Option<ListAction> {
         let mut action = None;
-        let files = self.sidebar.tree.environments.clone();
+        let files = self.c.sidebar.tree.environments.clone();
         let open = self
+            .c
             .env_editor
             .viewing()
             .map(str::to_owned)
-            .or_else(|| self.viewed_environment.clone())
-            .filter(|_| self.dotenv_pane.doc.is_none());
+            .or_else(|| self.c.viewed_environment.clone())
+            .filter(|_| self.c.dotenv_pane.doc.is_none());
         let active = self.active_environment();
-        let colors = &self.env_colors;
-        let list = &mut self.env_list;
+        let colors = &self.c.env_colors;
+        let list = &mut self.c.env_list;
         let top = ui.cursor().min;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.;
@@ -394,7 +395,7 @@ impl App {
         let Some(root) = self.env_root() else {
             return;
         };
-        let files = self.sidebar.tree.environments.clone();
+        let files = self.c.sidebar.tree.environments.clone();
         match action {
             ListAction::Open(file) => self.open_environment(&file),
             ListAction::Activate(file) => {
@@ -408,17 +409,17 @@ impl App {
             ListAction::Import => self.open_import(),
             ListAction::Export(files) => self.open_export(&files),
             ListAction::StartCreate => {
-                if self.env_editor.dirty() || self.dotenv_pane.dirty() {
+                if self.c.env_editor.dirty() || self.c.dotenv_pane.dirty() {
                     self.open_env_dialog(EnvDialog::ConfirmSwitch);
                 } else {
-                    self.env_list.creating = Some((String::new(), true, None));
+                    self.c.env_list.creating = Some((String::new(), true, None));
                 }
             }
             ListAction::Create(name, inline) => {
                 if let Some(error) = envmodel::name_error(&name, &files, None) {
-                    match &mut self.env_list.creating {
+                    match &mut self.c.env_list.creating {
                         Some((_, _, slot)) if inline => *slot = Some(error),
-                        _ => self.env_list.search_error = Some((name, error)),
+                        _ => self.c.env_list.search_error = Some((name, error)),
                     }
                 } else if self.create_environment(
                     &name,
@@ -429,37 +430,37 @@ impl App {
                     },
                 ) {
                     if inline {
-                        self.env_list.creating = None;
+                        self.c.env_list.creating = None;
                     } else {
-                        self.env_list.search.clear();
+                        self.c.env_list.search.clear();
                     }
                 }
             }
             ListAction::Rename(file, name) => {
                 if name == envmodel::stem(&file) {
-                    self.env_list.renaming = None;
+                    self.c.env_list.renaming = None;
                     return;
                 }
                 if let Some(error) = envmodel::rename_error(&name, &files, Some(&file)) {
-                    if let Some(renaming) = &mut self.env_list.renaming {
+                    if let Some(renaming) = &mut self.c.env_list.renaming {
                         renaming.3 = Some(error);
                     }
                     return;
                 }
-                if let Some(blocker) = self.env_editor.rename_blocker(&root, &file) {
+                if let Some(blocker) = self.c.env_editor.rename_blocker(&root, &file) {
                     self.toasts.error(blocker);
                     return;
                 }
-                match self.env_editor.rename(&root, &file, &name) {
+                match self.c.env_editor.rename(&root, &file, &name) {
                     Ok((target, failed)) => {
                         crate::app::env_editor::rename_toast(&mut self.toasts, &failed);
-                        self.env_list.renaming = None;
+                        self.c.env_list.renaming = None;
                         self.environment_renamed(&file, &target);
                     }
                     Err(error) => {
                         self.toasts
                             .error("An error occurred while renaming the environment");
-                        if let Some(renaming) = &mut self.env_list.renaming {
+                        if let Some(renaming) = &mut self.c.env_list.renaming {
                             renaming.3 = Some(format!("{error:#}"));
                         }
                     }
@@ -471,24 +472,24 @@ impl App {
     }
 
     fn environment_renamed(&mut self, from: &str, to: &str) {
-        self.monitor.invalidate_pending();
-        let files = &mut self.sidebar.tree.environments;
+        self.c.monitor.invalidate_pending();
+        let files = &mut self.c.sidebar.tree.environments;
         files.retain(|file| file != from);
         envmodel::insert_file(files, to);
         if self.active_environment().as_deref() == Some(from) {
             match self.env_space {
-                Space::Collection => self.selection.environment = Some(to.to_owned()),
+                Space::Collection => self.c.selection.environment = Some(to.to_owned()),
                 Space::Global => self.set_global_active(Some(to.to_owned())),
             }
         }
         self.global.rescan();
-        if self.viewed_environment.as_deref() == Some(from) {
-            self.viewed_environment = Some(to.to_owned());
+        if self.c.viewed_environment.as_deref() == Some(from) {
+            self.c.viewed_environment = Some(to.to_owned());
         }
-        if let Some(color) = self.env_colors.remove(from) {
-            self.env_colors.insert(to.to_owned(), color);
+        if let Some(color) = self.c.env_colors.remove(from) {
+            self.c.env_colors.insert(to.to_owned(), color);
         }
-        self.env_list.selection.rename(from, to);
+        self.c.env_list.selection.rename(from, to);
     }
 
     fn environment_outcome(&mut self, ctx: &egui::Context, outcome: Outcome) {
@@ -497,8 +498,8 @@ impl App {
         }
         if let Some((file, color)) = outcome.color {
             match color {
-                Some(color) => self.env_colors.insert(file, color),
-                None => self.env_colors.remove(&file),
+                Some(color) => self.c.env_colors.insert(file, color),
+                None => self.c.env_colors.remove(&file),
             };
         }
         match outcome.request {
@@ -512,18 +513,18 @@ impl App {
         if outcome.wrote {
             // Keep the file selected even if a poll that started before the
             // write completes before the collection rescan.
-            self.monitor.invalidate_pending();
+            self.c.monitor.invalidate_pending();
             // Saving a different environment should keep the active session,
             // unless it was a parent of the current one.
-            let uses = match (self.active_environment(), self.env_editor.viewing()) {
+            let uses = match (self.active_environment(), self.c.env_editor.viewing()) {
                 // A global environment may be a parent of the active one.
                 (Some(_), Some(_)) if self.env_space == Space::Global => true,
-                (Some(active), Some(file)) => self.monitor.uses_environment(&active, file),
+                (Some(active), Some(file)) => self.c.monitor.uses_environment(&active, file),
                 _ => false,
             };
             self.global.rescan();
             if uses && outcome.renamed.is_none() {
-                self.monitor = Default::default();
+                self.c.monitor = Default::default();
                 if let Err(error) = self.reset_session() {
                     self.error = Some(error.to_string());
                 }
@@ -541,20 +542,20 @@ impl App {
             ui.weak("Global environments are unavailable: no settings folder was found.");
             return;
         };
-        let previous = self.selection.clone();
+        let previous = self.c.selection.clone();
         let workspace = self.workspace_root().map(Path::to_owned);
         let active = self.active_environment();
-        if self.env_editor.can_browse() {
-            self.viewed_environment = viewed_file(
-                &self.sidebar.tree.environments,
-                self.viewed_environment.as_ref(),
+        if self.c.env_editor.can_browse() {
+            self.c.viewed_environment = viewed_file(
+                &self.c.sidebar.tree.environments,
+                self.c.viewed_environment.as_ref(),
                 active.as_ref(),
             )
             .cloned();
         }
         let dotenv = self.dotenv_root().is_some();
         if !dotenv {
-            self.dotenv_pane.close();
+            self.c.dotenv_pane.close();
         }
         let mut action = None;
         let mut dot_action = None;
@@ -592,18 +593,18 @@ impl App {
             ui.separator();
             ui.add_space(6.);
             ui.vertical(|ui| {
-                if self.dotenv_pane.doc.is_some() {
+                if self.c.dotenv_pane.doc.is_some() {
                     self.dotenv_details(ui);
                     return;
                 }
                 ScrollArea::vertical().id_salt("env-details").show(ui, |ui| {
-                    let files = self.sidebar.tree.environments.clone();
-                    outcome = Some(self.env_editor.show(
+                    let files = self.c.sidebar.tree.environments.clone();
+                    outcome = Some(self.c.env_editor.show(
                         ui,
                         &root,
-                        &self.viewed_environment,
+                        &self.c.viewed_environment,
                         &files,
-                        &self.env_colors,
+                        &self.c.env_colors,
                         &mut self.toasts,
                     ));
                     if !global {
@@ -612,7 +613,7 @@ impl App {
                         ui.add_space(8.);
                         heading(ui, Icon::Terminal, "System variables");
                         ui.weak("Share names with this collection. Collection and workspace .env values take precedence.");
-                        system_variables(ui, &mut self.system_key, &mut self.selection.system_keys);
+                        system_variables(ui, &mut self.c.system_key, &mut self.c.selection.system_keys);
                     }
                 });
             });
@@ -628,9 +629,9 @@ impl App {
         }
         self.apply_selection(previous);
         if manage_workspace {
-            if let Some(root) = self.root.clone() {
+            if let Some(root) = self.c.root.clone() {
                 match crate::dotenv::Manager::workspace(&root) {
-                    Ok(manager) => self.manager = Some(manager),
+                    Ok(manager) => self.c.manager = Some(manager),
                     Err(err) => self.error = Some(err.to_string()),
                 }
             }

@@ -189,6 +189,11 @@ impl Document {
         })
     }
 
+    /// The request's name.
+    pub fn name(&self) -> &str {
+        &self.request.name
+    }
+
     pub fn dirty(&self) -> bool {
         self.request != self.original
     }

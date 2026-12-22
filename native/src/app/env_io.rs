@@ -127,7 +127,8 @@ fn read_paths(
 
 impl App {
     fn env_names(&self) -> Vec<String> {
-        self.sidebar
+        self.c
+            .sidebar
             .tree
             .environments
             .iter()
@@ -143,7 +144,7 @@ impl App {
         };
         let mut envs = Vec::new();
         let mut chosen = Vec::new();
-        for file in &self.sidebar.tree.environments {
+        for file in &self.c.sidebar.tree.environments {
             let Ok(doc) = EnvironmentDocument::open(&root, file) else {
                 continue;
             };
@@ -183,7 +184,7 @@ impl App {
             .map(|i| visible.contains(&i) && (chosen.is_empty() || chosen.contains(&i)))
             .collect::<Vec<_>>();
         let n = selected.iter().filter(|s| **s).count();
-        self.env_io = Some(EnvIo::Export(Export {
+        self.c.env_io = Some(EnvIo::Export(Export {
             space: self.env_space,
             envs,
             visible,
@@ -196,22 +197,22 @@ impl App {
     /// Open the import modal, unless an environment or .env draft is open:
     /// an import may replace the file under it.
     pub(super) fn open_import(&mut self) {
-        if self.env_editor.dirty() || self.dotenv_pane.dirty() {
+        if self.c.env_editor.dirty() || self.c.dotenv_pane.dirty() {
             self.open_env_dialog(EnvDialog::ConfirmSwitch);
             return;
         }
-        self.env_io = Some(EnvIo::Import(Import {
+        self.c.env_io = Some(EnvIo::Import(Import {
             space: self.env_space,
             ..Default::default()
         }));
     }
 
     pub(super) fn env_io(&mut self, ctx: &egui::Context) {
-        let Some(space) = self.env_io.as_ref().map(EnvIo::space) else {
+        let Some(space) = self.c.env_io.as_ref().map(EnvIo::space) else {
             return;
         };
         self.with_space(space, |app| {
-            let Some(io) = app.env_io.take() else {
+            let Some(io) = app.c.env_io.take() else {
                 return;
             };
             let keep = match io {
@@ -224,8 +225,8 @@ impl App {
                     keep.then_some(EnvIo::Import(import))
                 }
             };
-            if app.env_io.is_none() {
-                app.env_io = keep;
+            if app.c.env_io.is_none() {
+                app.c.env_io = keep;
             }
         });
     }
@@ -768,7 +769,7 @@ impl App {
                 return;
             }
         }
-        let files = self.sidebar.tree.environments.clone();
+        let files = self.c.sidebar.tree.environments.clone();
         let existing = self.env_names();
         let ext = self.environment_format();
         let mut chosen: Vec<_> = import.selected.iter().copied().collect();
@@ -798,7 +799,9 @@ impl App {
                         .find(|f| envmodel::stem(f) == existing)
                         .cloned()
                         .unwrap_or_default();
-                    if self.env_editor.viewing() == Some(file.as_str()) && self.env_editor.dirty() {
+                    if self.c.env_editor.viewing() == Some(file.as_str())
+                        && self.c.env_editor.dirty()
+                    {
                         // Never replace the file under an unsaved draft.
                         Err(anyhow::anyhow!(
                             "{existing}: save or discard its unsaved changes first"
@@ -815,14 +818,14 @@ impl App {
                 Ok((file, color)) => {
                     imported += 1;
                     match color {
-                        Some(color) => self.env_colors.insert(file.clone(), color),
-                        None => self.env_colors.remove(&file),
+                        Some(color) => self.c.env_colors.insert(file.clone(), color),
+                        None => self.c.env_colors.remove(&file),
                     };
                     if matches!(step, Step::Replace { .. }) {
-                        if self.env_editor.viewing() == Some(file.as_str()) {
-                            self.env_editor.refresh();
+                        if self.c.env_editor.viewing() == Some(file.as_str()) {
+                            self.c.env_editor.refresh();
                         }
-                        self.monitor.invalidate_pending();
+                        self.c.monitor.invalidate_pending();
                     } else {
                         self.environment_added(file);
                     }
@@ -848,7 +851,7 @@ impl App {
             // A replaced file may be the active environment or its parent.
             // The file monitor picks that up on its next look and resets
             // the session then; requests that are running keep running.
-            self.monitor.invalidate_pending();
+            self.c.monitor.invalidate_pending();
             self.global.rescan();
         }
     }

@@ -40,7 +40,7 @@ fn serve(app: &App) -> Result<String> {
 
 fn wait_for_reply(app: &mut App, ctx: &egui::Context) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(10);
-    while app.tabs[app.active].running.is_some() {
+    while app.c.tabs[app.c.active].running.is_some() {
         anyhow::ensure!(Instant::now() < deadline, "the send did not end");
         std::thread::sleep(Duration::from_millis(10));
         app.receive(ctx);
@@ -53,15 +53,15 @@ fn sends_add_entries_and_a_failure_keeps_the_pane() -> Result<()> {
     let ctx = egui::Context::default();
     let mut app = App::new(&ctx)?;
     let base = serve(&app)?;
-    app.tabs[app.active].request.url = format!("{base}/ok");
+    app.c.tabs[app.c.active].request.url = format!("{base}/ok");
     app.send(&ctx, false, false);
     wait_for_reply(&mut app, &ctx)?;
-    assert!(matches!(app.tabs[app.active].reply, Some(Ok(_))));
+    assert!(matches!(app.c.tabs[app.c.active].reply, Some(Ok(_))));
     // A refused send adds its own entry; the pane keeps the timeline.
-    app.tabs[app.active].request.url = "http://127.0.0.1:1/refused".into();
+    app.c.tabs[app.c.active].request.url = "http://127.0.0.1:1/refused".into();
     app.send(&ctx, false, false);
     wait_for_reply(&mut app, &ctx)?;
-    let tab = &app.tabs[app.active];
+    let tab = &app.c.tabs[app.c.active];
     assert!(matches!(tab.reply, Some(Err(_))));
     assert!(tab.viewer.has_timeline());
     Ok(())
@@ -72,17 +72,17 @@ fn a_cancelled_send_is_kept_in_the_timeline() -> Result<()> {
     let ctx = egui::Context::default();
     let mut app = App::new(&ctx)?;
     let base = serve(&app)?;
-    app.tabs[app.active].request.url = format!("{base}/hang");
+    app.c.tabs[app.c.active].request.url = format!("{base}/hang");
     app.send(&ctx, false, false);
     std::thread::sleep(Duration::from_millis(300));
     app.receive(&ctx);
     // The Cancel button: send() again while running stops the send.
     app.send(&ctx, false, false);
     let deadline = Instant::now() + Duration::from_secs(2);
-    while Instant::now() < deadline && !app.tabs[app.active].viewer.has_timeline() {
+    while Instant::now() < deadline && !app.c.tabs[app.c.active].viewer.has_timeline() {
         std::thread::sleep(Duration::from_millis(20));
         app.receive(&ctx);
     }
-    assert!(app.tabs[app.active].viewer.has_timeline());
+    assert!(app.c.tabs[app.c.active].viewer.has_timeline());
     Ok(())
 }

@@ -21,7 +21,7 @@ impl App {
     pub(super) fn open_preferences(&mut self, tab: PrefsTab) {
         self.preferences.open(tab);
         self.prefs_tab = true;
-        self.page = Page::Preferences;
+        self.c.page = Page::Preferences;
     }
 
     /// Opens the tab a link elsewhere asked for (see `prefs::request_open`).
@@ -33,8 +33,8 @@ impl App {
 
     pub(super) fn close_preferences(&mut self) {
         self.prefs_tab = false;
-        if self.page == Page::Preferences {
-            self.page = if self.tabs[self.active].empty() && self.root.is_some() {
+        if self.c.page == Page::Preferences {
+            self.c.page = if self.c.tabs[self.c.active].empty() && self.c.root.is_some() {
                 Page::Overview
             } else {
                 Page::Requests
@@ -159,29 +159,33 @@ impl App {
     pub(super) fn auto_save(&mut self, ctx: &egui::Context) {
         let settings = &self.prefs.app.auto_save;
         if !settings.enabled || self.file_pending {
-            for tab in &mut self.tabs {
+            for tab in &mut self.c.tabs {
                 tab.edited_at = None;
             }
             return;
         }
         let delay = Duration::from_millis(settings.interval.max(500));
-        let typing = ctx.input(|i| {
-            i.events.iter().any(|e| {
-                matches!(
-                    e,
-                    egui::Event::Text(_) | egui::Event::Key { .. } | egui::Event::Paste(_)
-                )
-            }) || i.pointer.any_released()
-        });
+        // Typing and clicks belong to the active collection: they never
+        // hold back a parked collection's auto-save.
+        let typing = !self.background
+            && ctx.input(|i| {
+                i.events.iter().any(|e| {
+                    matches!(
+                        e,
+                        egui::Event::Text(_) | egui::Event::Key { .. } | egui::Event::Paste(_)
+                    )
+                }) || i.pointer.any_released()
+            });
         let now = Instant::now();
-        let active = self.active;
+        let active = self.c.active;
         let mut due = Vec::new();
-        for (index, tab) in self.tabs.iter_mut().enumerate() {
+        for (index, tab) in self.c.tabs.iter_mut().enumerate() {
             if !tab.dirty || tab.file.is_none() {
                 tab.edited_at = None;
                 continue;
             }
-            if tab.edited_at.is_none() || typing && index == active && self.page == Page::Requests {
+            if tab.edited_at.is_none() || typing && index == active && self.c.page == Page::Requests
+            {
                 tab.edited_at = Some(now);
             }
             match tab.edited_at {
@@ -200,7 +204,7 @@ impl App {
                     );
                 }
             }
-            if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
+            if let Some(tab) = self.c.tabs.iter_mut().find(|tab| tab.id == id) {
                 tab.edited_at = None;
             }
         }
@@ -404,14 +408,14 @@ mod tests {
         let mut app = app(&ctx)?;
         app.apply_preferences(&ctx);
         let _ = ctx.run(press(Key::Comma, primary()), |ctx| app.shortcuts(ctx));
-        assert!(app.page == Page::Preferences && app.prefs_tab);
+        assert!(app.c.page == Page::Preferences && app.prefs_tab);
         let _ = ctx.run(press(Key::Equals, primary()), |ctx| app.shortcuts(ctx));
         assert_eq!(app.prefs.app.display.zoom_percentage, 110);
         let _ = ctx.run(press(Key::Num0, primary()), |ctx| app.shortcuts(ctx));
         assert_eq!(app.prefs.app.display.zoom_percentage, 100);
         // Close Tab closes the Preferences tab.
         let _ = ctx.run(press(Key::W, primary()), |ctx| app.shortcuts(ctx));
-        assert!(app.page != Page::Preferences && !app.prefs_tab);
+        assert!(app.c.page != Page::Preferences && !app.prefs_tab);
         // With keybindings switched off nothing fires.
         app.prefs.app.keybindings_enabled = false;
         app.apply_preferences(&ctx);
@@ -425,7 +429,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = app(&ctx)?;
         app.reply_action(crate::response::Action::OpenPreferences);
-        assert!(app.page == Page::Preferences);
+        assert!(app.c.page == Page::Preferences);
         assert_eq!(app.preferences.tab, PrefsTab::General);
         Ok(())
     }
@@ -437,31 +441,32 @@ mod tests {
         app.apply_preferences(&ctx);
         for name in ["a", "b", "c"] {
             app.new_tab();
-            let id = app.tabs[app.active].id;
-            app.tabs[app.active].request.name = name.into();
-            app.tabs[app.active].dirty = id > 0;
+            let id = app.c.tabs[app.c.active].id;
+            app.c.tabs[app.c.active].request.name = name.into();
+            app.c.tabs[app.c.active].dirty = id > 0;
         }
         let names = |app: &App| {
-            app.tabs
+            app.c
+                .tabs
                 .iter()
                 .map(|t| t.request.name.clone())
                 .collect::<Vec<_>>()
         };
-        let start = app.tabs.len();
+        let start = app.c.tabs.len();
         let _ = ctx.run(press(Key::Num1, primary()), |ctx| app.shortcuts(ctx));
-        assert_eq!(app.active, 0);
+        assert_eq!(app.c.active, 0);
         let _ = ctx.run(press(Key::Num9, primary()), |ctx| app.shortcuts(ctx));
-        assert_eq!(app.active, start - 1);
+        assert_eq!(app.c.active, start - 1);
         let _ = ctx.run(
             press(Key::CloseBracket, primary() | Modifiers::SHIFT),
             |ctx| app.shortcuts(ctx),
         );
-        assert_eq!(app.active, 0, "Next Tab wraps around");
-        app.active = start - 1;
-        app.page = Page::Requests;
+        assert_eq!(app.c.active, 0, "Next Tab wraps around");
+        app.c.active = start - 1;
+        app.c.page = Page::Requests;
         let before = names(&app);
         let _ = ctx.run(press(Key::OpenBracket, primary()), |ctx| app.shortcuts(ctx));
-        assert_eq!(app.active, start - 2);
+        assert_eq!(app.c.active, start - 2);
         let mut moved = before.clone();
         moved.swap(start - 1, start - 2);
         assert_eq!(names(&app), moved);
@@ -480,20 +485,20 @@ mod tests {
         )?;
         let doc = Document::open(&path)?;
         app.open_document(path.clone(), doc);
-        app.tabs[app.active].request.url = "https://example.com/changed".into();
-        app.tabs[app.active].dirty = true;
+        app.c.tabs[app.c.active].request.url = "https://example.com/changed".into();
+        app.c.tabs[app.c.active].dirty = true;
         // Off: nothing is saved.
         app.auto_save(&ctx);
-        assert!(app.tabs[app.active].dirty);
+        assert!(app.c.tabs[app.c.active].dirty);
         app.prefs.app.auto_save = prefs::AutoSave {
             enabled: true,
             interval: 500,
         };
         app.auto_save(&ctx);
-        assert!(app.tabs[app.active].dirty, "waits for the delay");
-        app.tabs[app.active].edited_at = Some(Instant::now() - Duration::from_millis(600));
+        assert!(app.c.tabs[app.c.active].dirty, "waits for the delay");
+        app.c.tabs[app.c.active].edited_at = Some(Instant::now() - Duration::from_millis(600));
         app.auto_save(&ctx);
-        assert!(!app.tabs[app.active].dirty);
+        assert!(!app.c.tabs[app.c.active].dirty);
         assert!(std::fs::read_to_string(&path)?.contains("https://example.com/changed"));
         Ok(())
     }
@@ -514,7 +519,7 @@ mod tests {
                 app.footer(ui);
             });
         });
-        assert!(app.page == Page::Preferences);
+        assert!(app.c.page == Page::Preferences);
         Ok(())
     }
 
@@ -523,10 +528,10 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = app(&ctx)?;
         app.open_requested_preferences(&ctx);
-        assert!(app.page != Page::Preferences);
+        assert!(app.c.page != Page::Preferences);
         prefs::request_open(&ctx, PrefsTab::General);
         app.open_requested_preferences(&ctx);
-        assert!(app.page == Page::Preferences && app.prefs_tab);
+        assert!(app.c.page == Page::Preferences && app.prefs_tab);
         assert_eq!(app.preferences.tab, PrefsTab::General);
         Ok(())
     }

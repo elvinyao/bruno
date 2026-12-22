@@ -68,7 +68,7 @@ impl Page {
         self.file.as_ref().map(|file| &file.config)
     }
 
-    fn save(&mut self, toasts: &mut crate::toast::Toasts) {
+    pub(in crate::app) fn save(&mut self, toasts: &mut crate::toast::Toasts) {
         let Some(file) = &mut self.file else { return };
         match file.save() {
             Ok(()) => toasts.success("Collection Settings saved successfully"),
@@ -194,7 +194,8 @@ fn checked_text(
 impl App {
     /// The Settings tab's dot: presets, proxy, certificates or an HTTP version.
     pub(super) fn settings_indicators(&mut self, root: &Path) -> collconfig::Indicators {
-        self.config_page
+        self.c
+            .config_page
             .config(root)
             .map(Config::indicators)
             .unwrap_or_default()
@@ -202,7 +203,7 @@ impl App {
 
     pub(super) fn settings_tab(&mut self, ui: &mut Ui, root: &Path) {
         let flags = self.settings_indicators(root);
-        let page = &mut self.config_page;
+        let page = &mut self.c.config_page;
         if let Some(error) = &page.error {
             ui.colored_label(red(), error);
             if ui.link("Reload").clicked() {
@@ -231,8 +232,8 @@ impl App {
             ui.vertical(|ui| {
                 ui.set_max_width(560.);
                 ScrollArea::vertical()
-                    .id_salt(("collection-settings", self.settings_section))
-                    .show(ui, |ui| match self.settings_section {
+                    .id_salt(("collection-settings", self.c.settings_section))
+                    .show(ui, |ui| match self.c.settings_section {
                         SettingsSection::Presets => self.presets_page(ui),
                         SettingsSection::Proxy => self.proxy_page(ui, root),
                         SettingsSection::ClientCert => self.certs_page(ui, root),
@@ -251,7 +252,7 @@ impl App {
             ui.label(RichText::new(group).color(muted()).size(11.).strong());
             ui.add_space(4.);
             for &(section, label) in items {
-                let active = self.settings_section == section;
+                let active = self.c.settings_section == section;
                 let id = Id::new(("settings-section", root, section));
                 let (rect, response) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 30.), Sense::click());
@@ -295,7 +296,7 @@ impl App {
                     WidgetInfo::selected(WidgetType::SelectableLabel, true, active, label)
                 });
                 if response.clicked() {
-                    self.settings_section = section;
+                    self.c.settings_section = section;
                     response.request_focus();
                 }
                 if response.has_focus() {
@@ -314,7 +315,7 @@ impl App {
                         focus_to = Some(section.step(nav));
                     }
                     if ui.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::Space)) {
-                        self.settings_section = section;
+                        self.c.settings_section = section;
                     }
                 }
             }
@@ -328,6 +329,7 @@ impl App {
 
     fn presets_page(&mut self, ui: &mut Ui) {
         let environments: Vec<String> = self
+            .c
             .sidebar
             .tree
             .environments
@@ -338,7 +340,7 @@ impl App {
                     .map(|s| s.to_string_lossy().into_owned())
             })
             .collect();
-        let page = &mut self.config_page;
+        let page = &mut self.c.config_page;
         let Some(file) = &mut page.file else { return };
         let presets = &mut file.config.presets;
         settings_header(
@@ -392,7 +394,7 @@ impl App {
     }
 
     fn proxy_page(&mut self, ui: &mut Ui, root: &Path) {
-        let page = &mut self.config_page;
+        let page = &mut self.c.config_page;
         let local = *page
             .local_override
             .get_or_insert_with(|| crate::network::has_local_override(root));
@@ -514,7 +516,7 @@ impl App {
     }
 
     fn certs_page(&mut self, ui: &mut Ui, root: &Path) {
-        let page = &mut self.config_page;
+        let page = &mut self.c.config_page;
         let Some(file) = &mut page.file else { return };
         settings_header(
             ui,
@@ -685,7 +687,7 @@ impl App {
     }
 
     fn add_cert_dialog(&mut self, ctx: &egui::Context, root: &Path) {
-        let page = &mut self.config_page;
+        let page = &mut self.c.config_page;
         let Some(add) = &mut page.add else { return };
         let mut close = false;
         let mut confirm = false;
@@ -821,7 +823,7 @@ impl App {
     }
 
     fn version_page(&mut self, ui: &mut Ui, graphql: bool) {
-        let page = &mut self.config_page;
+        let page = &mut self.c.config_page;
         let Some(file) = &mut page.file else { return };
         let (title, description, about) = if graphql {
             (
@@ -874,7 +876,7 @@ impl App {
 
     /// The Overview's Change Collection Version dialog.
     pub(super) fn version_dialog(&mut self, ctx: &egui::Context, root: &Path, name: &str) {
-        let page = &mut self.config_page;
+        let page = &mut self.c.config_page;
         let Some(input) = &mut page.version else {
             return;
         };
@@ -998,7 +1000,7 @@ impl App {
     }
 
     pub(super) fn open_version_dialog(&mut self) {
-        self.config_page.version = Some(String::new());
+        self.c.config_page.version = Some(String::new());
     }
 }
 

@@ -5,7 +5,7 @@
 | ID | 区域/元素 | JS 来源 | 行为 | Rust 现状 | Rust 位置/备注 |
 |---|---|---|---|---|---|
 | MS-001 | [打开集合模态框] Open collection 模态框 + 左侧菜单标题 "Open collection" | OpenCollectionModal/components/ModalShell, sidebar/ModalMenu | 统一入口：菜单分页面（Recents/Choose folder/Import file or URL/My computer/Git），Esc/背景点击关闭，记住上次页面 | 部分 | app.rs choose() 仅弹 rfd 原生选目录 "Open Bruno collection"；无模态框/分页 |
-| MS-002 | [打开集合模态框] 菜单项 "Recents" | sidebar/pages.js, RecentsPage | 列出最近在工作区添加/移除的集合，可勾选后打开 | 部分 | app/chrome.rs "My Workspace" 下拉列出 prefs.selections 中打开过的集合；无多选/时间 |
+| MS-002 | [打开集合模态框] 菜单项 "Recents" | sidebar/pages.js, RecentsPage | 列出最近在工作区添加/移除的集合，可勾选后打开 | 部分 | app/chrome.rs "My Workspace" 下拉列出 prefs.selections 中打开过的集合；B14：点击加入侧栏；无多选/时间 |
 | MS-003 | [打开集合模态框] Recents 主按钮 "Open a collection folder…" | RecentsPage, ChooseFolderHint | 跳到 Choose folder 并直接弹系统选目录 | 部分 | 等价于 "Open collection…"（rfd pick_folder） |
 | MS-004 | [打开集合模态框] Recents 空状态 "No Recent collections here.." + "Choose folder" + "Start with a sample collection" | RecentsPage | 无最近记录时提示，提供选目录/示例集合 | 缺失 |  |
 | MS-005 | [打开集合模态框] Recents 错误态 "Recents isn’t available" + "Try again" | RecentsPage | 读取失败时重试 | 缺失 |  |
@@ -37,7 +37,7 @@
 | MS-031 | [打开集合模态框] 复选框 "Select all" + 每行复选框 "Select {name}" | CollectionList, CollectionListRow | 多选集合 | 缺失 |  |
 | MS-032 | [打开集合模态框] 行按钮 "Open"（aria "Open {name}"） | CollectionListRow | 直接打开单个集合 | 缺失 |  |
 | MS-033 | [打开集合模态框] 列表内 "Choose folder" 按钮 | CollectionList | 列表头/空态再选目录 | 部分 | rfd |
-| MS-034 | [打开集合模态框] 底栏 "Cancel" / "Open {n} collection(s)" | CollectionList | 批量打开所选集合 | 缺失 | native 一次只能打开一个集合 |
+| MS-034 | [打开集合模态框] 底栏 "Cancel" / "Open {n} collection(s)" | CollectionList | 批量打开所选集合 | 缺失 | B14：可同时打开多个集合，但 Open Collection 仍是系统选目录对话框，一次选一个；批量列表未做 |
 | MS-035 | [打开集合模态框] 提示条 Note 动作 "Import it" / "Open workspace" / "Open as workspace" / "Add to search locations" + Dismiss | components/Note, ModalShell | 拖入的是导出文件/工作区/新目录时给出对应动作 | 缺失 |  |
 | MS-036 | [打开集合模态框] 页头 "Back" / "Close" 图标按钮 | components/PageHeader | 子页返回、关闭模态框 | 缺失 |  |
 | MS-037 | [打开集合模态框] 忙碌遮罩 "Opening…" + "Cancel" | components/BusyOverlay | 打开中可取消 | 部分 | native 扫描中禁用 UI（file_pending/scan），无取消按钮 |

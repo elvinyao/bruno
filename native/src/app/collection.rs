@@ -26,7 +26,7 @@ pub(super) enum Section {
 impl App {
     pub(super) fn overview(&mut self, ui: &mut Ui) {
         use self::Section::*;
-        let Some(root) = &self.root else {
+        let Some(root) = &self.c.root else {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 18.;
                 for (section, title) in [
@@ -34,14 +34,14 @@ impl App {
                     (GlobalEnvironments, "Global Environments"),
                 ] {
                     let selected = (section == GlobalEnvironments)
-                        == (self.collection_section == GlobalEnvironments);
+                        == (self.c.collection_section == GlobalEnvironments);
                     if tab(ui, title, selected).clicked() {
-                        self.collection_section = section;
+                        self.c.collection_section = section;
                     }
                 }
             });
             ui.add_space(12.);
-            if self.collection_section == GlobalEnvironments {
+            if self.c.collection_section == GlobalEnvironments {
                 self.with_space(Space::Global, |app| app.environments(ui));
                 return;
             }
@@ -62,7 +62,11 @@ impl App {
         };
 
         let root = root.clone();
-        let scope = self.settings.scope().unwrap_or(&self.sidebar.tree.scope);
+        let scope = self
+            .c
+            .settings
+            .scope()
+            .unwrap_or(&self.c.sidebar.tree.scope);
         let count = |rows: &[bruno_files::Field]| rows.iter().filter(|f| f.enabled).count();
         let marks = [
             Mark::None,
@@ -74,6 +78,7 @@ impl App {
         ];
         let settings_dot = dot(self.settings_indicators(&root).any());
         let protobuf_dot = dot(self
+            .c
             .config_page
             .config(&root)
             .is_some_and(|config| !config.protobuf.proto_files.is_empty()));
@@ -100,12 +105,12 @@ impl App {
                     Protobuf => protobuf_dot,
                     _ => marks.get(i).copied().unwrap_or(Mark::None),
                 };
-                if tab_marked(ui, title, section == self.collection_section, mark).clicked() {
-                    self.collection_section = section;
+                if tab_marked(ui, title, section == self.c.collection_section, mark).clicked() {
+                    self.c.collection_section = section;
                 }
             }
             // Bruno's DocsAction: Edit the documentation from the Overview.
-            if self.collection_section == Overview && !self.settings.editing_docs() {
+            if self.c.collection_section == Overview && !self.c.settings.editing_docs() {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let response = ui.add(
                         Button::new(RichText::new("Edit").color(muted()))
@@ -122,12 +127,12 @@ impl App {
             }
         });
         if edit_docs {
-            self.settings.edit_docs(&root);
+            self.c.settings.edit_docs(&root);
         }
         ui.add_space(12.);
-        match self.collection_section {
+        match self.c.collection_section {
             Auth => {
-                if self.settings.dirty() {
+                if self.c.settings.dirty() {
                     ui.colored_label(
                         accent(),
                         "Save or discard the collection draft before editing authentication.",
@@ -138,7 +143,7 @@ impl App {
                 return;
             }
             Headers | Vars | Script | Tests => {
-                if self.collection_auth.dirty() {
+                if self.c.collection_auth.dirty() {
                     ui.colored_label(
                         accent(),
                         "Save or discard authentication changes in Auth first.",
@@ -146,7 +151,7 @@ impl App {
                     return;
                 }
                 self.settings_known(ui.ctx(), root.join("collection.bru"), &[]);
-                if self.settings.panel(ui, &root, self.collection_section) {
+                if self.c.settings.panel(ui, &root, self.c.collection_section) {
                     self.settings_saved(ui.ctx(), &root);
                 }
                 return;
@@ -172,23 +177,24 @@ impl App {
         let mut manage = false;
         let mut open_version = false;
         let version = self
+            .c
             .config_page
             .config(&root)
             .map(|config| config.version.clone());
         let global_count = self.global.files.len();
-        let editing = self.settings.editing_docs();
+        let editing = self.c.settings.editing_docs();
         let mut saved = false;
-        if let Some(message) = &self.sidebar.tree.scope_error {
+        if let Some(message) = &self.c.sidebar.tree.scope_error {
             ui.colored_label(red(), message);
         }
         ScrollArea::vertical()
-            .id_salt(("collection", self.collection_section))
+            .id_salt(("collection", self.c.collection_section))
             .show(ui, |ui| {
                 let left = (ui.available_width() * 0.37).max(240.);
                 ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
                         ui.set_width(left);
-                        let tree = &self.sidebar.tree;
+                        let tree = &self.c.sidebar.tree;
                         heading(ui, Icon::Box, &tree.title);
                         info(ui, Icon::Folder, blue(), "Location", |ui| {
                             ui.weak(root.display().to_string());
@@ -222,13 +228,13 @@ impl App {
                         info(ui, Icon::World, green(), "Environments", |ui| {
                             let count = tree.environments.len();
                             if ui.link(plural(count, "collection environment")).clicked() {
-                                self.collection_section = Environments;
+                                self.c.collection_section = Environments;
                             }
                             if ui
                                 .link(plural(global_count, "global environment"))
                                 .clicked()
                             {
-                                self.collection_section = GlobalEnvironments;
+                                self.c.collection_section = GlobalEnvironments;
                             }
                             if ui.link("Manage .env files").clicked() {
                                 manage = true;
@@ -242,11 +248,11 @@ impl App {
                     ui.add_space(20.);
                     ui.vertical(|ui| {
                         if editing {
-                            saved = self.settings.docs(ui, &root);
+                            saved = self.c.settings.docs(ui, &root);
                             return;
                         }
                         heading(ui, Icon::Terminal, "Documentation");
-                        let docs = &self.sidebar.tree.scope.docs;
+                        let docs = &self.c.sidebar.tree.scope.docs;
                         let area = ui.available_rect_before_wrap();
                         if docs.trim().is_empty() {
                             documentation(ui, DOCS_PLACEHOLDER);
@@ -265,7 +271,7 @@ impl App {
                 });
             });
         if edit_docs {
-            self.settings.edit_docs(&root);
+            self.c.settings.edit_docs(&root);
         }
         if saved {
             self.settings_saved(ui.ctx(), &root);
@@ -273,7 +279,7 @@ impl App {
         if open_version {
             self.open_version_dialog();
         }
-        let title = self.sidebar.tree.title.clone();
+        let title = self.c.sidebar.tree.title.clone();
         self.version_dialog(ui.ctx(), &root, &title);
         if manage {
             self.manage_env();
@@ -281,7 +287,7 @@ impl App {
     }
 
     fn settings_saved(&mut self, ctx: &egui::Context, root: &Path) {
-        self.collection_auth.scanned(root);
+        self.c.collection_auth.scanned(root);
         if let Err(err) = self.reset_session() {
             self.error = Some(err.to_string());
         }

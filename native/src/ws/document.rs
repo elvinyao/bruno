@@ -150,6 +150,17 @@ impl Document {
         })
     }
 
+    /// Change the URL, as typing in the URL bar would.
+    #[cfg(test)]
+    pub(crate) fn edit_url(&mut self, url: &str) {
+        self.request.url = url.into();
+    }
+
+    /// The request's name.
+    pub fn name(&self) -> &str {
+        &self.request.name
+    }
+
     pub fn dirty(&self) -> bool {
         self.original != self.request
     }

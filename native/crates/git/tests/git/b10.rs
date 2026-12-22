@@ -605,6 +605,7 @@ fn clone_dialog_flow_and_drawing() {
     assert_eq!(steps, ["Cloning successful", "Scan successful"]);
     assert_eq!(found.len(), 2);
     let users = found[1].path.clone();
+    let first = found[0].path.clone();
     assert_eq!(
         dialog.take_toasts(),
         [
@@ -619,6 +620,12 @@ fn clone_dialog_flow_and_drawing() {
     dialog.test_select(&users);
     let shown = draw(&mut dialog);
     assert!(shown.iter().any(|t| t == "1 of 2 selected"));
+    // B14: several collections open at once, in the list's order.
+    assert!(shown.iter().any(|t| t == "Select all"));
+    dialog.test_select(&first);
+    let shown = draw(&mut dialog);
+    assert!(shown.iter().any(|t| t == "2 of 2 selected"));
+    assert_eq!(dialog.test_selected(), [first, users]);
 
     // Cloning again into the same folder fails and offers Back.
     let mut again = CloneDialog::new(dir.path().to_string_lossy());

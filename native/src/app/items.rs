@@ -285,7 +285,8 @@ fn footer(ui: &mut Ui, form: Option<&mut NameForm>, confirm: &str) -> (bool, boo
 
 impl App {
     fn title_of(&self, path: &Path) -> String {
-        self.sidebar
+        self.c
+            .sidebar
             .tree
             .rows
             .iter()
@@ -301,7 +302,8 @@ impl App {
 
     /// Display names of the items directly inside `dir`.
     fn sibling_titles(&self, dir: &Path) -> Vec<String> {
-        self.sidebar
+        self.c
+            .sidebar
             .tree
             .rows
             .iter()
@@ -311,10 +313,10 @@ impl App {
     }
 
     fn rescan(&mut self, ctx: &egui::Context) {
-        if let Some(root) = self.root.clone() {
+        if let Some(root) = self.c.root.clone() {
             self.scan(ctx, root);
         }
-        if let Some(git) = &mut self.git {
+        if let Some(git) = &mut self.c.git {
             git.refresh();
         }
     }
@@ -322,6 +324,7 @@ impl App {
     pub(super) fn new_request_dialog(&mut self, dir: PathBuf) {
         // The collection's presets choose the type and pre-fill the URL.
         let (kind, url) = self
+            .c
             .root
             .as_deref()
             .map(crate::collconfig::new_request_preset)
@@ -353,7 +356,7 @@ impl App {
     }
 
     pub(super) fn root_command(&mut self, ctx: &egui::Context, command: Command) {
-        let Some(root) = self.root.clone() else {
+        let Some(root) = self.c.root.clone() else {
             return;
         };
         match command {
@@ -369,14 +372,14 @@ impl App {
             Command::Paste => self.paste(ctx, root),
             Command::Rename => {
                 self.dialog = Some(Dialog::RenameCollection {
-                    name: self.sidebar.tree.title.clone(),
+                    name: self.c.sidebar.tree.title.clone(),
                     touched: false,
                     focus: true,
                 })
             }
             Command::Reveal => self.reveal(&root),
-            Command::Settings => self.page = Page::Overview,
-            Command::Collapse => self.sidebar.collapse_all(),
+            Command::Settings => self.c.page = Page::Overview,
+            Command::Collapse => self.c.sidebar.collapse_all(),
             Command::Share => self.open_share(),
             Command::GenerateDocs => self.open_docs(),
             Command::Clone
@@ -384,6 +387,7 @@ impl App {
             | Command::Info
             | Command::Delete
             | Command::GenerateCode => {}
+            Command::Remove => self.request_remove(vec![root]),
         }
     }
 
@@ -394,7 +398,7 @@ impl App {
         path: PathBuf,
         directory: bool,
     ) {
-        if self.root.is_none() {
+        if self.c.root.is_none() {
             return;
         }
         let parent = path.parent().map(Path::to_owned).unwrap_or_default();
@@ -471,7 +475,8 @@ impl App {
             | Command::Settings
             | Command::Collapse
             | Command::Share
-            | Command::GenerateDocs => {}
+            | Command::GenerateDocs
+            | Command::Remove => {}
         }
     }
 
@@ -508,7 +513,7 @@ impl App {
         target: Target,
         cloned: &str,
     ) -> bool {
-        let Some(root) = self.root.clone() else {
+        let Some(root) = self.c.root.clone() else {
             return false;
         };
         let directory = source.is_dir();
@@ -536,7 +541,7 @@ impl App {
                     self.toasts
                         .success(format!("{} {cloned}", type_label(directory)));
                 }
-                self.sidebar.reveal(&path);
+                self.c.sidebar.reveal(&path);
                 self.rescan(ctx);
                 if !directory {
                     self.open(ctx, &path);
@@ -562,6 +567,7 @@ impl App {
     /// tab with changes.
     fn draft_text(&self, path: &Path) -> Result<Option<String>> {
         let Some(tab) = self
+            .c
             .tabs
             .iter()
             .find(|tab| tab.dirty && tab.path() == Some(path))
@@ -587,7 +593,7 @@ impl App {
             })
         };
         let mut failed = None;
-        for tab in &mut self.tabs {
+        for tab in &mut self.c.tabs {
             let Some((path, doc)) = &tab.file else {
                 continue;
             };
@@ -607,11 +613,11 @@ impl App {
                 Err(error) => failed = Some(format!("{} — {error:#}", target.display())),
             }
         }
-        if let Some(path) = self.ws.doc.path.as_deref().and_then(moved) {
-            self.ws.doc.path = Some(path);
+        if let Some(path) = self.c.ws.doc.path.as_deref().and_then(moved) {
+            self.c.ws.doc.path = Some(path);
         }
-        if let Some(path) = self.grpc.doc.path.as_deref().and_then(moved) {
-            self.grpc.doc.path = Some(path);
+        if let Some(path) = self.c.grpc.doc.path.as_deref().and_then(moved) {
+            self.c.grpc.doc.path = Some(path);
         }
         if let Some(path) = self.clipboard.as_deref().and_then(moved) {
             self.clipboard = Some(path);
@@ -629,6 +635,7 @@ impl App {
     /// Close tabs of a deleted item without asking: their files are gone.
     fn forget(&mut self, deleted: &Path) {
         let ids: Vec<u64> = self
+            .c
             .tabs
             .iter()
             .filter(|tab| tab.path().is_some_and(|p| p.starts_with(deleted)))
@@ -638,27 +645,29 @@ impl App {
             self.close_now(&ids, false);
         }
         if self
+            .c
             .ws
             .doc
             .path
             .as_deref()
             .is_some_and(|p| p.starts_with(deleted))
         {
-            self.ws = Default::default();
-            if self.page == Page::WebSocket {
-                self.page = Page::Overview;
+            self.c.ws = Default::default();
+            if self.c.page == Page::WebSocket {
+                self.c.page = Page::Overview;
             }
         }
         if self
+            .c
             .grpc
             .doc
             .path
             .as_deref()
             .is_some_and(|p| p.starts_with(deleted))
         {
-            self.grpc = Default::default();
-            if self.page == Page::Grpc {
-                self.page = Page::Overview;
+            self.c.grpc = Default::default();
+            if self.c.page == Page::Grpc {
+                self.c.page = Page::Overview;
             }
         }
         if self
@@ -676,7 +685,7 @@ impl App {
             return;
         };
         let mut keep = true;
-        let root = self.root.clone().unwrap_or_default();
+        let root = self.c.root.clone().unwrap_or_default();
         let extension = fsops::Format::of(&root).extension();
         let modal = Modal::new(Id::new("item-dialog")).show(ctx, |ui| {
             ui.set_width(440.);
@@ -838,7 +847,7 @@ impl App {
                         match created {
                             Some(Ok(path)) => {
                                 self.toasts.success("New request created!");
-                                self.sidebar.reveal(&path);
+                                self.c.sidebar.reveal(&path);
                                 self.rescan(ctx);
                                 self.open(ctx, &path);
                                 keep = false;
@@ -859,8 +868,8 @@ impl App {
                         match fsops::create_folder(&root, parent, &form.name, &form.filename) {
                             Ok(path) => {
                                 self.toasts.success("New folder created!");
-                                self.sidebar.expand(parent);
-                                self.sidebar.reveal(&path);
+                                self.c.sidebar.expand(parent);
+                                self.c.sidebar.reveal(&path);
                                 self.rescan(ctx);
                                 keep = false;
                             }

@@ -124,7 +124,7 @@ Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `comp
 | RS-117 | 运行配置 · 名称 + 文件夹路径 | RunConfigurationPanel/index.jsx | 请求名，右侧灰色显示所在文件夹 | 已有 | B6：请求名 + 右侧灰色文件夹路径（/ 分隔），超宽裁剪 |
 | RS-118 | 运行配置 · 不可运行项置灰 | RunConfigurationPanel/index.jsx | WS/gRPC 及被标签排除的请求禁用 | 已有 | B6：WS/gRPC 与被标签过滤的请求 40% 透明且不可选；标签变化时自动取消/恢复勾选（pendingReselect 同 JS） |
 | RS-119 | 运行配置 · 加载/空状态 | RunConfigurationPanel/index.jsx | "Loading requests..." / "No requests found in this collection" | 已有 | B6："Loading requests..."（扫描中且无请求）/ "No requests found in this collection" |
-| RS-120 | 运行配置持久化 | RunnerResults/index.jsx `updateRunnerConfiguration` | 按集合保存选中项、顺序和延迟，"Run Again" 复用 | 已有 | B6：JS 只存于 redux（不落盘），Rust 同样按集合保存在会话内存（App.runners，最近 3 个集合保留结果，更早的只保留配置），切换集合后可恢复；"Run Again" 复用；重新打开 Runner 页保留选择（D11） |
+| RS-120 | 运行配置持久化 | RunnerResults/index.jsx `updateRunnerConfiguration` | 按集合保存选中项、顺序和延迟，"Run Again" 复用 | 已有 | B6：JS 只存于 redux（不落盘），Rust 同样按集合保存在会话内存；B14：每个已打开集合各有 Runner，切换集合不取消运行；移除的集合的 Runner 放入 App.runners（最近 3 个保留结果，更早的只保留配置），重新打开后恢复；"Run Again" 复用；重新打开 Runner 页保留选择（D11） |
 | RS-121 | 结果 · "Filter by:" 按钮组 | RunnerFilter/index.jsx | "All"/"Passed"/"Failed"/"Skipped" 带计数，同时过滤条目和条目内的测试行 | 已有 | B6："Filter by:" 分段按钮 All/Passed/Failed/Skipped + 计数；同时过滤条目与条目内测试行（Passed 只显示通过行，Failed 只显示失败行）；post-response/tests 脚本抛错的请求计入 Failed；等待中的请求不计入 Passed（D11） |
 | RS-122 | 结果 · 窄宽度过滤下拉 | RunnerFilter/index.jsx | 折叠为下拉（勾选标记 + 计数） | 已有 | B6：工具栏宽度 < 560px 时改为下拉（勾选标记 + 计数） |
 | RS-123 | 结果 · "Cancel Execution" | RunnerResults/index.jsx | 运行中显示红色停止按钮，取消执行 | 已有 | B6：运行中红色 "Cancel Execution"（停止方块图标）；立即中止任务，进行中请求记为 error "canceled"，等待延迟的记为 skipped "Runner execution cancelled"；取消后不再接收任务的消息 |

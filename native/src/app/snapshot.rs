@@ -106,22 +106,23 @@ impl Snapshot {
 
 impl App {
     pub(super) fn remember_tabs(&mut self) {
-        let Some(root) = &self.root else { return };
+        let Some(root) = &self.c.root else { return };
         let relative = |p: &Path| p.strip_prefix(root).ok().map(Path::to_owned);
         let view = Snapshot {
             requests: self
+                .c
                 .tabs
                 .iter()
                 .filter_map(|tab| Some((relative(tab.path()?)?, tab.section)))
                 .collect(),
-            active: self.tabs[self.active].path().and_then(relative),
-            websocket: self.ws.doc.path.as_deref().and_then(relative),
-            grpc: self.grpc.doc.path.as_deref().and_then(relative),
-            git_workspace: self.git.as_ref().map(|panel| panel.root() != root),
-            page: self.page,
-            collection: self.collection_section,
-            settings_section: self.settings_section,
-            viewed_environment: self.viewed_environment.clone(),
+            active: self.c.tabs[self.c.active].path().and_then(relative),
+            websocket: self.c.ws.doc.path.as_deref().and_then(relative),
+            grpc: self.c.grpc.doc.path.as_deref().and_then(relative),
+            git_workspace: self.c.git.as_ref().map(|panel| panel.root() != root),
+            page: self.c.page,
+            collection: self.c.collection_section,
+            settings_section: self.c.settings_section,
+            viewed_environment: self.c.viewed_environment.clone(),
             stacked: self.stacked,
             hide_sidebar: self.hide_sidebar,
         };
@@ -133,38 +134,41 @@ impl App {
 
     pub(super) fn restore_tabs(&mut self, loaded: Loaded) {
         let view = loaded.view;
-        self.stacked = view.stacked;
-        self.hide_sidebar = view.hide_sidebar;
-        self.collection_section = view.collection;
-        self.settings_section = view.settings_section;
-        self.viewed_environment = view.viewed_environment;
-        if self.git.is_none() {
-            self.git = loaded.git_root.map(GitPanel::new);
+        // The window's layout follows the collection that comes up active.
+        if !self.background {
+            self.stacked = view.stacked;
+            self.hide_sidebar = view.hide_sidebar;
+        }
+        self.c.collection_section = view.collection;
+        self.c.settings_section = view.settings_section;
+        self.c.viewed_environment = view.viewed_environment;
+        if self.c.git.is_none() {
+            self.c.git = loaded.git_root.map(GitPanel::new);
         }
         for (path, doc, section) in loaded.documents {
             match doc {
                 Opened::Request(doc) => {
                     self.open_document(path, *doc);
                     if let Some(section) = section {
-                        self.tabs[self.active].section = section;
+                        self.c.tabs[self.c.active].section = section;
                     }
                 }
-                Opened::WebSocket(doc) => self.ws.open(doc),
-                Opened::Grpc(doc) => self.grpc.open(*doc),
+                Opened::WebSocket(doc) => self.c.ws.open(doc),
+                Opened::Grpc(doc) => self.c.grpc.open(*doc),
             }
         }
-        if let (Some(root), Some(active)) = (&self.root, view.active) {
+        if let (Some(root), Some(active)) = (&self.c.root, view.active) {
             let path = root.join(active);
-            if let Some(i) = self.tabs.iter().position(|tab| tab.path() == Some(&path)) {
-                self.active = i;
+            if let Some(i) = self.c.tabs.iter().position(|tab| tab.path() == Some(&path)) {
+                self.c.active = i;
             }
         }
-        self.page = match view.page {
+        self.c.page = match view.page {
             Page::Overview => Page::Overview,
-            Page::Git if self.git.is_some() => Page::Git,
-            Page::WebSocket if self.ws.doc.path.is_some() => Page::WebSocket,
-            Page::Grpc if self.grpc.doc.path.is_some() => Page::Grpc,
-            _ if !self.tabs[self.active].empty() => Page::Requests,
+            Page::Git if self.c.git.is_some() => Page::Git,
+            Page::WebSocket if self.c.ws.doc.path.is_some() => Page::WebSocket,
+            Page::Grpc if self.c.grpc.doc.path.is_some() => Page::Grpc,
+            _ if !self.c.tabs[self.c.active].empty() => Page::Requests,
             _ => Page::Overview,
         };
         if loaded.error.is_some() {

@@ -86,21 +86,21 @@ impl App {
             self.toasts.error("URL is required");
             return;
         }
-        let scopes: Vec<Scope> = match (&self.root, path) {
+        let scopes: Vec<Scope> = match (&self.c.root, path) {
             (Some(root), Some(path)) => {
                 bruno_files::read_inheritance(root, path).unwrap_or_default()
             }
             (Some(root), None) => bruno_files::read_collection(root).into_iter().collect(),
             _ => Vec::new(),
         };
-        let mut known = match &self.root {
-            Some(root) => self.selection.editor_surroundings(root, &scopes).1,
+        let mut known = match &self.c.root {
+            Some(root) => self.c.selection.editor_surroundings(root, &scopes).1,
             None => crate::codeedit::known(ctx)
                 .map(|k| (*k).clone())
                 .unwrap_or_default(),
         };
         known.add_fields(crate::codeedit::Scope::Request, &req.vars);
-        let runtime = self.engine.runtime_vars();
+        let runtime = self.c.engine.runtime_vars();
         known.add(
             crate::codeedit::Scope::Runtime,
             runtime
@@ -118,7 +118,7 @@ impl App {
 
     /// The URL bar's Generate Code button on the active tab.
     pub(super) fn generate_code_active(&mut self, ctx: &egui::Context) {
-        let tab = &self.tabs[self.active];
+        let tab = &self.c.tabs[self.c.active];
         let request = tab.request.clone();
         let path = tab.path().map(Path::to_path_buf);
         self.open_generate_code(ctx, &request, path.as_deref());
@@ -128,6 +128,7 @@ impl App {
     /// or the file.
     pub(super) fn generate_code_for(&mut self, ctx: &egui::Context, path: &Path) {
         let open = self
+            .c
             .tabs
             .iter()
             .find(|t| t.path() == Some(path))
@@ -197,7 +198,7 @@ impl App {
                         let text = format!("{text}\n{}: {}", first.path, first.message);
                         self.toasts.info(text);
                     }
-                    self.confirm(ctx, super::Confirm::Switch(written.root));
+                    self.request_open(ctx, written.root);
                 }
             }
         }
@@ -205,16 +206,16 @@ impl App {
 
     /// Open Share Collection on the open collection.
     pub(super) fn open_share(&mut self) {
-        if let Some(root) = self.root.clone() {
-            let name = self.sidebar.tree.title.clone();
+        if let Some(root) = self.c.root.clone() {
+            let name = self.c.sidebar.tree.title.clone();
             self.transfer.open_share(&root, &name);
         }
     }
 
     /// Open Generate Documentation on the open collection.
     pub(super) fn open_docs(&mut self) {
-        if let Some(root) = self.root.clone() {
-            let tree = &self.sidebar.tree;
+        if let Some(root) = self.c.root.clone() {
+            let tree = &self.c.sidebar.tree;
             let name = tree.title.clone();
             let environments = tree.environments.clone();
             let tags = tree.all_tags().to_vec();
@@ -226,7 +227,7 @@ impl App {
     /// new network settings keeps that jar, so the one taken here stays
     /// current while the manager is open.
     pub(super) fn open_cookies(&mut self) {
-        self.cookies = Some((Default::default(), self.engine.cookie_client()));
+        self.cookies = Some((Default::default(), self.c.engine.cookie_client()));
     }
 
     /// The title bar's devtools toggle.
@@ -319,11 +320,11 @@ mod tests {
         let mut app = App::new(&ctx)?;
         app.open_cookies();
         let taken = app.cookies.as_ref().unwrap().1.clone();
-        assert!(taken.shares_cookies_with(&app.engine.cookie_client()));
+        assert!(taken.shares_cookies_with(&app.c.engine.cookie_client()));
         app.reset_session()?;
         let (_, client) = app.cookies.as_ref().unwrap();
         assert!(!client.shares_cookies_with(&taken));
-        assert!(client.shares_cookies_with(&app.engine.cookie_client()));
+        assert!(client.shares_cookies_with(&app.c.engine.cookie_client()));
         Ok(())
     }
 }

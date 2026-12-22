@@ -138,7 +138,7 @@ fn every_theme_paints_the_whole_window_and_every_preferences_tab() -> Result<()>
         app.apply_preferences(&ctx);
         assert_eq!(crate::theme::palette(), theme.palette, "{}", theme.id);
         app.close_preferences();
-        app.page = Page::Requests;
+        app.c.page = Page::Requests;
         frame(&mut app, &ctx);
         for tab in [
             PrefsTab::General,
@@ -188,23 +188,23 @@ fn system_mode_follows_the_window_appearance() -> Result<()> {
 fn rebound_shortcuts_reach_new_request_close_tab_and_save() -> Result<()> {
     let ctx = egui::Context::default();
     let mut app = app(&ctx)?;
-    app.page = Page::Requests;
+    app.c.page = Page::Requests;
     let alt_shift = Modifiers::ALT | Modifiers::SHIFT;
     // New Request moved: the new combination opens a tab, the old one no
     // longer does (getMergedKeyBindings replaces the default).
     bind(&mut app, &ctx, "newRequest", "alt+bind+shift+bind+n");
-    let before = app.tabs.len();
+    let before = app.c.tabs.len();
     press(&mut app, &ctx, Key::N, alt_shift);
-    assert_eq!(app.tabs.len(), before + 1);
+    assert_eq!(app.c.tabs.len(), before + 1);
     press(&mut app, &ctx, Key::N, primary());
-    assert_eq!(app.tabs.len(), before + 1);
+    assert_eq!(app.c.tabs.len(), before + 1);
     // Close Tab moved.
     bind(&mut app, &ctx, "closeTab", "alt+bind+shift+bind+x");
-    app.page = Page::Requests;
+    app.c.page = Page::Requests;
     press(&mut app, &ctx, Key::W, primary());
-    assert_eq!(app.tabs.len(), before + 1, "the default no longer closes");
+    assert_eq!(app.c.tabs.len(), before + 1, "the default no longer closes");
     press(&mut app, &ctx, Key::X, alt_shift);
-    assert_eq!(app.tabs.len(), before);
+    assert_eq!(app.c.tabs.len(), before);
     // Save moved: a dirty request with a file is written.
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("a.bru");
@@ -214,16 +214,19 @@ fn rebound_shortcuts_reach_new_request_close_tab_and_save() -> Result<()> {
     )?;
     let doc = Document::open(&path)?;
     app.open_document(path.clone(), doc);
-    app.page = Page::Requests;
-    app.tabs[app.active].request.url = "https://example.com/rebound".into();
-    app.tabs[app.active].dirty = true;
+    app.c.page = Page::Requests;
+    app.c.tabs[app.c.active].request.url = "https://example.com/rebound".into();
+    app.c.tabs[app.c.active].dirty = true;
     bind(&mut app, &ctx, "save", "alt+bind+shift+bind+y");
     press(&mut app, &ctx, Key::S, primary());
-    assert!(app.tabs[app.active].dirty, "the default no longer saves");
+    assert!(
+        app.c.tabs[app.c.active].dirty,
+        "the default no longer saves"
+    );
     press(&mut app, &ctx, Key::Y, alt_shift);
     // The write runs on a worker; wait for its reply.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while app.file_pending || app.tabs[app.active].dirty {
+    while app.file_pending || app.c.tabs[app.c.active].dirty {
         anyhow::ensure!(std::time::Instant::now() < deadline, "the save did not end");
         std::thread::sleep(std::time::Duration::from_millis(10));
         app.receive(&ctx);
@@ -232,14 +235,14 @@ fn rebound_shortcuts_reach_new_request_close_tab_and_save() -> Result<()> {
     // Reset to default: the original combination works again.
     app.prefs.app.key_bindings.clear();
     app.apply_preferences(&ctx);
-    let before = app.tabs.len();
+    let before = app.c.tabs.len();
     press(&mut app, &ctx, Key::N, primary());
-    assert_eq!(app.tabs.len(), before + 1);
+    assert_eq!(app.c.tabs.len(), before + 1);
     // Switched off: nothing fires.
     app.prefs.app.keybindings_enabled = false;
     app.apply_preferences(&ctx);
     press(&mut app, &ctx, Key::N, primary());
-    assert_eq!(app.tabs.len(), before + 1);
+    assert_eq!(app.c.tabs.len(), before + 1);
     Ok(())
 }
 

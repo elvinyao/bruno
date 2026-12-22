@@ -108,6 +108,16 @@ pub(super) struct Monitor {
 }
 
 impl Monitor {
+    /// Whether the file check `id` is this monitor's.
+    pub(super) fn pending_is(&self, id: u64) -> bool {
+        self.pending == Some(id)
+    }
+
+    /// Whether a file check is running.
+    pub(super) fn busy(&self) -> bool {
+        self.pending.is_some()
+    }
+
     pub(super) fn invalidate_pending(&mut self) {
         self.pending = None;
         self.last = None;
@@ -126,19 +136,20 @@ impl Monitor {
 
 impl App {
     pub(super) fn workspace_root(&self) -> Option<&Path> {
-        let (path, _) = self.monitor.active.as_ref()?.workspace.as_ref()?;
+        let (path, _) = self.c.monitor.active.as_ref()?.workspace.as_ref()?;
         Some(path)
     }
 
     pub(super) fn check_files(&mut self, ctx: &egui::Context) {
-        let Some(root) = self.root.clone() else {
+        let Some(root) = self.c.root.clone() else {
             return;
         };
-        if self.monitor.pending.is_some() {
+        if self.c.monitor.pending.is_some() {
             return;
         }
         let interval = Duration::from_secs(1);
         if let Some(elapsed) = self
+            .c
             .monitor
             .last
             .map(|at| at.elapsed())
@@ -148,21 +159,23 @@ impl App {
             return;
         }
         let name = self
+            .c
             .selection
             .dotenv
             .clone()
             .unwrap_or_else(|| ".env".into());
-        let environment = self.selection.environment.clone();
-        let viewed = self.viewed_environment.clone();
-        let previous_view = self.monitor.viewed.clone();
+        let environment = self.c.selection.environment.clone();
+        let viewed = self.c.viewed_environment.clone();
+        let previous_view = self.c.monitor.viewed.clone();
         let previous = self
+            .c
             .monitor
             .active
             .as_ref()
             .map(|f| f.environment.clone())
             .unwrap_or_default();
         let id = self.next();
-        self.monitor.pending = Some(id);
+        self.c.monitor.pending = Some(id);
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         self.runtime.spawn_blocking(move || {
@@ -182,31 +195,34 @@ impl App {
     }
 
     pub(super) fn files_changed(&mut self, id: u64, result: std::io::Result<Files>) {
-        if self.monitor.pending != Some(id) {
+        if self.c.monitor.pending != Some(id) {
             return;
         }
-        self.monitor.pending = None;
-        self.monitor.last = Some(Instant::now());
+        self.c.monitor.pending = None;
+        self.c.monitor.last = Some(Instant::now());
         if let Ok(files) = result {
-            self.sidebar.tree.dotenv = files.names;
-            if self.sidebar.tree.environments != files.envs || self.monitor.viewed != files.viewed {
-                self.env_editor.refresh();
+            self.c.sidebar.tree.dotenv = files.names;
+            if self.c.sidebar.tree.environments != files.envs
+                || self.c.monitor.viewed != files.viewed
+            {
+                self.c.env_editor.refresh();
             }
-            self.monitor.viewed = files.viewed;
-            self.env_colors = files.colors.into_iter().collect();
-            self.sidebar.tree.environments = files.envs;
+            self.c.monitor.viewed = files.viewed;
+            self.c.env_colors = files.colors.into_iter().collect();
+            self.c.sidebar.tree.environments = files.envs;
             if self
+                .c
                 .monitor
                 .active
                 .as_ref()
                 .is_some_and(|prev| *prev != files.active)
             {
-                self.env_editor.refresh();
+                self.c.env_editor.refresh();
                 if let Err(err) = self.reset_session() {
                     self.error = Some(err.to_string());
                 }
             }
-            self.monitor.active = Some(files.active);
+            self.c.monitor.active = Some(files.active);
         }
     }
 
@@ -216,17 +232,17 @@ impl App {
     }
 
     pub(super) fn apply_selection(&mut self, previous: Selection) {
-        let toast = self.env_toast.take();
-        if self.selection == previous {
+        let toast = self.c.env_toast.take();
+        if self.c.selection == previous {
             return;
         }
         let toast = toast.filter(|_| {
-            previous.environment != self.selection.environment
-                || previous.global != self.selection.global
+            previous.environment != self.c.selection.environment
+                || previous.global != self.c.selection.global
         });
-        if previous.dotenv != self.selection.dotenv {
-            if let Some(root) = &self.root {
-                let name = self.selection.dotenv.as_deref().unwrap_or(".env");
+        if previous.dotenv != self.c.selection.dotenv {
+            if let Some(root) = &self.c.root {
+                let name = self.c.selection.dotenv.as_deref().unwrap_or(".env");
                 if !bruno_files::valid_dotenv_name(name)
                     || !root
                         .join(name)
@@ -236,21 +252,21 @@ impl App {
                     self.error = Some(format!(
                         "Could not select {name}. Choose an existing .env file in the collection."
                     ));
-                    self.selection = previous;
+                    self.c.selection = previous;
                     return;
                 }
             }
         }
         match self.reset_session() {
             Ok(()) => {
-                self.monitor = Default::default();
+                self.c.monitor = Default::default();
                 self.store();
                 if let Some((success, _)) = toast {
                     self.toasts.success(success);
                 }
             }
             Err(error) => {
-                if previous.global != self.selection.global {
+                if previous.global != self.c.selection.global {
                     // Put back the global choice and its stored preference.
                     let file = previous
                         .global
@@ -260,7 +276,7 @@ impl App {
                         .map(str::to_owned);
                     self.set_global_active(file);
                 }
-                self.selection = previous;
+                self.c.selection = previous;
                 self.error = Some(error.to_string());
                 if let Some((_, failure)) = toast {
                     self.toasts.error(failure);
@@ -271,8 +287,9 @@ impl App {
 
     pub(super) fn select_environment(&mut self, ui: &mut Ui) {
         self.environment_selector(ui);
-        let tree = &self.sidebar.tree;
+        let tree = &self.c.sidebar.tree;
         let active = self
+            .c
             .selection
             .dotenv
             .clone()
@@ -321,7 +338,7 @@ impl App {
                         );
                     }
                     if row.clicked() {
-                        self.selection.dotenv = (name != ".env").then(|| name.clone());
+                        self.c.selection.dotenv = (name != ".env").then(|| name.clone());
                     }
                 }
             });
@@ -496,12 +513,12 @@ fn trigger(ui: &mut Ui, segments: &[Segment]) -> Response {
 impl App {
     /// Bruno's EnvironmentSelector: collection and global environments.
     pub(super) fn environment_selector(&mut self, ui: &mut Ui) {
-        let workspace = self.root.is_none();
+        let workspace = self.c.root.is_none();
         if workspace {
-            self.selector_tab = Space::Global;
+            self.c.selector_tab = Space::Global;
         }
-        let collection_files = self.sidebar.tree.environments.clone();
-        let collection_active = self.selection.environment.clone().filter(|_| !workspace);
+        let collection_files = self.c.sidebar.tree.environments.clone();
+        let collection_active = self.c.selection.environment.clone().filter(|_| !workspace);
         let global_files = self.global.files.clone();
         let global_active = self.global.active.clone();
         let mut segments = Vec::new();
@@ -509,7 +526,7 @@ impl App {
             segments.push(Segment {
                 global: false,
                 label: display_name(file),
-                color: env_color(self.env_colors.get(file).map(String::as_str)),
+                color: env_color(self.c.env_colors.get(file).map(String::as_str)),
                 invalid: !collection_files.contains(file),
             });
         }
@@ -541,21 +558,21 @@ impl App {
         };
         let popup = Popup::default_response_id(&trigger);
         let open = Popup::is_id_open(ui.ctx(), popup);
-        if open && self.selector_tab == Space::Global {
+        if open && self.c.selector_tab == Space::Global {
             self.global.watch();
         }
         // Escape clears the search and leaves the field but keeps the list
         // open, as in Bruno (its dropdown does not close on Escape).
         let escape = open && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
         if !open || escape {
-            self.env_search.clear();
+            self.c.env_search.clear();
         }
-        let tab = self.selector_tab;
+        let tab = self.c.selector_tab;
         let (files, active, colors) = match tab {
-            Space::Collection => (&collection_files, &collection_active, &self.env_colors),
+            Space::Collection => (&collection_files, &collection_active, &self.c.env_colors),
             Space::Global => (&global_files, &global_active, &self.global.colors),
         };
-        let search = &mut self.env_search;
+        let search = &mut self.c.env_search;
         let mut switch = None;
         let mut choice: Option<Option<String>> = None;
         let mut configure = false;
@@ -676,8 +693,8 @@ impl App {
                 }
             });
         if let Some(space) = switch {
-            self.selector_tab = space;
-            self.env_search.clear();
+            self.c.selector_tab = space;
+            self.c.env_search.clear();
         }
         let active = active.clone();
         if let Some(choice) = choice.filter(|c| *c != active) {
@@ -691,8 +708,8 @@ impl App {
             self.with_space(tab, |app| app.activate_environment(choice, toast));
         }
         if configure {
-            self.page = Page::Overview;
-            self.collection_section = match tab {
+            self.c.page = Page::Overview;
+            self.c.collection_section = match tab {
                 Space::Collection => collection::Section::Environments,
                 Space::Global => collection::Section::GlobalEnvironments,
             };

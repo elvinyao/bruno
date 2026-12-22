@@ -8,19 +8,47 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// One open collection's tree in the sidebar (B14: one per collection).
 #[derive(Default)]
 pub struct Sidebar {
     pub tree: Tree,
-    /// Whether the internal item clipboard holds something to paste.
-    pub can_paste: bool,
     closed: HashSet<PathBuf>,
     collapsed: bool,
+    /// The search the visible rows were picked for.
+    filter: String,
+    /// Collapsed by its chevron while searching; cleared when the search
+    /// text changes, like Bruno.
+    search_collapsed: bool,
+    indices: Vec<usize>,
+}
+
+/// What the sidebar shares across collections: the search, the row with
+/// keyboard focus and the clipboard state.
+#[derive(Default)]
+pub struct Shell {
+    /// Whether the internal item clipboard holds something to paste.
+    pub can_paste: bool,
+    /// Whether any open collection has unsaved request changes (Save all).
+    pub has_drafts: bool,
     filter: String,
     searching: bool,
     focus: bool,
-    indices: Vec<usize>,
     /// The row that last took keyboard focus, for the row shortcuts.
     focused: Option<(Id, PathBuf, bool)>,
+}
+
+/// One collection of the sidebar for a draw.
+pub struct Entry<'a> {
+    /// The collection's index in the app's list.
+    pub index: usize,
+    pub root: &'a Path,
+    pub view: &'a mut Sidebar,
+    /// Whether it is the active collection.
+    pub active: bool,
+    /// The open request of the active collection.
+    pub current: Option<&'a Path>,
+    /// The title until the first scan.
+    pub fallback: &'a str,
 }
 
 /// Commands of the collection and item context menus.
@@ -45,20 +73,41 @@ pub enum Command {
     Share,
     /// The collection's Generate Docs dialog (B12).
     GenerateDocs,
+    /// Bruno's "Remove": close the collection (B14).
+    Remove,
 }
 
 pub enum Action {
-    Open(PathBuf),
+    /// Open a request of collection `usize`.
+    Open(usize, PathBuf),
     Refresh,
     New,
     Choose,
     /// Bruno's Import collection page (B12).
     Import,
-    /// A menu command or row shortcut on the collection root.
-    Root(Command),
+    /// A menu command or row shortcut on collection `usize`'s root.
+    Root(usize, Command),
     /// A menu command or row shortcut on a request (`false`) or folder.
-    Item(Command, PathBuf, bool),
+    Item(usize, Command, PathBuf, bool),
+    /// More actions › Sort A-Z / Sort Z-A / Clear sort.
+    Sort,
+    /// More actions › Close all.
+    CloseAll,
+    /// More actions › Save all.
+    SaveAll,
+    /// A collection dragged onto another: the dragged one's root (which
+    /// stays right if the list changes during the drag) and the target's
+    /// index.
+    Move(PathBuf, usize),
+    /// A collection of the last session whose folder could not be opened:
+    /// try again.
+    Retry(PathBuf),
+    /// Take such a collection off the list.
+    Forget(PathBuf),
 }
+
+/// The payload of a dragged collection row: its root.
+struct DraggedCollection(PathBuf);
 
 fn shortcut(ui: &Ui, key: Key) -> String {
     ui.ctx()
@@ -95,6 +144,7 @@ fn root_menu(ui: &mut Ui, can_paste: bool) -> Option<Command> {
     add(ui, crate::fsops::reveal_label(), None, Command::Reveal);
     ui.separator();
     add(ui, "Settings", None, Command::Settings);
+    add(ui, "Remove", None, Command::Remove);
     chosen
 }
 
@@ -182,6 +232,14 @@ impl Sidebar {
     fn refilter(&mut self) {
         self.indices = self.tree.visible(&self.filter, &self.closed);
     }
+    /// Follow the shared search text.
+    fn follow(&mut self, filter: &str) {
+        if self.filter != filter {
+            self.filter = filter.to_owned();
+            self.search_collapsed = false;
+            self.refilter();
+        }
+    }
     /// Expand every folder above `path` so that it is visible.
     pub fn reveal(&mut self, path: &Path) {
         self.collapsed = false;
@@ -199,6 +257,10 @@ impl Sidebar {
             self.refilter();
         }
     }
+    /// Expand the collection's own row; its folders stay as they are.
+    pub fn expand_collection(&mut self) {
+        self.collapsed = false;
+    }
     /// Collapse the collection and every folder in it.
     pub fn collapse_all(&mut self) {
         self.collapsed = true;
@@ -211,6 +273,34 @@ impl Sidebar {
             .collect();
         self.refilter();
     }
+    /// Whether a search hides the whole collection: neither its name
+    /// (`fallback` before the first scan) nor anything in it matches, as
+    /// Bruno's doesCollectionHaveItemsMatchingSearchText.
+    fn hidden_by_search(&self, fallback: &str) -> bool {
+        let name = if self.tree.title.is_empty() {
+            fallback
+        } else {
+            &self.tree.title
+        };
+        !self.filter.is_empty()
+            && self.indices.is_empty()
+            && !name
+                .to_lowercase()
+                .contains(&self.filter.trim().to_lowercase())
+    }
+    /// The rows a draw shows, as indices into the tree's rows.
+    pub fn shown_rows(&self) -> &[usize] {
+        if self.filter.is_empty() && self.collapsed
+            || !self.filter.is_empty() && self.search_collapsed
+        {
+            &[]
+        } else {
+            &self.indices
+        }
+    }
+}
+
+impl Shell {
     /// The row with keyboard focus: (path, is a folder or the root).
     pub fn focused(&self, ctx: &Context) -> Option<(PathBuf, bool)> {
         let (id, path, directory) = self.focused.as_ref()?;
@@ -221,10 +311,15 @@ impl Sidebar {
         self.searching = true;
         self.focus = true;
     }
+    /// Search for `text`, as typed in the search box.
+    #[cfg(test)]
+    pub fn set_filter(&mut self, text: &str) {
+        self.searching = true;
+        self.filter = text.into();
+    }
     fn clear_search(&mut self) {
         self.searching = false;
         self.filter.clear();
-        self.refilter();
     }
     /// Cmd/Ctrl + C, V, D and R on the focused row (Cmd/Ctrl + N is handled
     /// by the app through `focused`). On a request row, Paste goes into the
@@ -251,11 +346,16 @@ impl Sidebar {
             }
         })
     }
+
+    /// The Collections section: its header, the search and every open
+    /// collection in `entries` (in the sidebar's order).
     pub fn draw(
         &mut self,
         ui: &mut Ui,
-        root: Option<&Path>,
-        active: Option<&Path>,
+        entries: &mut [Entry],
+        missing: &[PathBuf],
+        sort: (&str, Glyph),
+        refresh: bool,
     ) -> Option<Action> {
         let mut action = None;
         ui.spacing_mut().item_spacing = vec2(2., 0.);
@@ -268,15 +368,33 @@ impl Sidebar {
             ui.label(RichText::new("Collections").font(bold(12.)));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(5.);
-                let more = Icon::Dots.button(ui, "Collection actions");
-                Popup::menu(&more).show(|ui| {
+                let more = Icon::Dots.button(ui, "More actions");
+                Popup::menu(&more).width(190.).show(|ui| {
+                    let some = !entries.is_empty();
+                    // Bruno's sort entry carries the icon of the next order.
+                    let (label, glyph) = sort;
+                    let entry = ui.add_enabled(some, Button::new(format!("      {label}")));
+                    let color = if some { ink() } else { muted() };
+                    glyph.paint_in(ui, entry.rect.left_center() + vec2(11., 0.), 14., color);
+                    if entry.clicked() {
+                        action = Some(Action::Sort);
+                    }
+                    if ui.add_enabled(some, Button::new("Close all")).clicked() {
+                        action = Some(Action::CloseAll);
+                    }
+                    let save = Button::new("Save all")
+                        .shortcut_text(crate::prefs::keymap::shortcut_text("saveAllWorkspace"));
+                    if ui.add_enabled(self.has_drafts, save).clicked() {
+                        action = Some(Action::SaveAll);
+                    }
+                    ui.separator();
                     if ui.button("Open collection…").clicked() {
                         action = Some(Action::Choose);
                     }
                     if ui.button("Import collection…").clicked() {
                         action = Some(Action::Import);
                     }
-                    if root.is_some() && ui.button("Refresh").clicked() {
+                    if refresh && ui.button("Refresh").clicked() {
                         action = Some(Action::Refresh);
                     }
                 });
@@ -297,7 +415,7 @@ impl Sidebar {
         });
         rule(ui, bar.response.rect);
         ui.add_space(8.);
-        let Some(root) = root else {
+        if entries.is_empty() {
             ui.vertical_centered(|ui| {
                 if ui.button("Open collection").clicked() {
                     action = Some(Action::Choose);
@@ -306,8 +424,10 @@ impl Sidebar {
                     action = Some(Action::Import);
                 }
             });
+            ui.add_space(8.);
+            failed_rows(ui, missing, &mut action);
             return action;
-        };
+        }
         if self.searching {
             ui.horizontal(|ui| {
                 ui.add_space(8.);
@@ -319,9 +439,6 @@ impl Sidebar {
                 if std::mem::take(&mut self.focus) {
                     input.request_focus();
                 }
-                if input.changed() {
-                    self.refilter();
-                }
                 if Icon::X.button(ui, "Close search").clicked()
                     || ui.input(|i| i.key_pressed(Key::Escape))
                 {
@@ -330,112 +447,257 @@ impl Sidebar {
             });
             ui.add_space(6.);
         }
+        for entry in entries.iter_mut() {
+            entry.view.follow(&self.filter);
+        }
+        let mut focus = None;
+        ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for entry in entries.iter_mut() {
+                    if entry.view.hidden_by_search(entry.fallback) {
+                        continue;
+                    }
+                    if let Some(chosen) = self.collection(ui, entry, &mut focus) {
+                        action = Some(chosen);
+                    }
+                }
+                if self.filter.is_empty() {
+                    failed_rows(ui, missing, &mut action);
+                }
+            });
+        if focus.is_some() {
+            self.focused = focus;
+        }
+        action
+    }
+
+    /// One collection: its header row and, unless collapsed, its tree.
+    fn collection(
+        &mut self,
+        ui: &mut Ui,
+        entry: &mut Entry,
+        focus: &mut Option<(Id, PathBuf, bool)>,
+    ) -> Option<Action> {
+        let mut action = None;
+        let index = entry.index;
+        let view = &mut *entry.view;
         let rect = ui.allocate_space(vec2(ui.available_width(), 26.)).1;
-        let root_id = Id::new("collection-root");
-        let r = ui.interact(rect, root_id, Sense::click());
+        let root_id = Id::new(("collection-root", entry.root));
+        let searching = !self.filter.is_empty();
+        let r = ui.interact(rect, root_id, Sense::click_and_drag());
+        let chevron = Rect::from_min_size(rect.min, vec2(28., rect.height()));
+        let on_chevron = r
+            .interact_pointer_pos()
+            .is_some_and(|pos| chevron.contains(pos));
         if r.clicked() {
-            self.collapsed = !self.collapsed;
+            if on_chevron {
+                if searching {
+                    view.search_collapsed = !view.search_collapsed;
+                } else {
+                    view.collapsed = !view.collapsed;
+                }
+            } else {
+                // Bruno's collection row: expand and open its settings.
+                if searching {
+                    view.search_collapsed = false;
+                } else {
+                    view.collapsed = false;
+                }
+                action = Some(Action::Root(index, Command::Settings));
+            }
         }
         if r.clicked() || r.secondary_clicked() {
             r.request_focus();
-            self.focused = Some((root_id, root.to_owned(), true));
+            *focus = Some((root_id, entry.root.to_owned(), true));
         }
         if r.has_focus() && r.clicked_elsewhere() {
             r.surrender_focus();
+        }
+        if !searching {
+            r.dnd_set_drag_payload(DraggedCollection(entry.root.to_owned()));
+            if let Some(dragged) = r.dnd_hover_payload::<DraggedCollection>() {
+                if dragged.0 != entry.root {
+                    ui.painter()
+                        .hline(rect.x_range(), rect.top(), Stroke::new(2_f32, accent()));
+                }
+            }
+            if let Some(dragged) = r.dnd_release_payload::<DraggedCollection>() {
+                if dragged.0 != entry.root {
+                    action = Some(Action::Move(dragged.0.clone(), index));
+                }
+            }
         }
         let focused = r.has_focus();
         if r.contains_pointer() || focused {
             ui.painter().rect_filled(rect, 0, edge());
         }
         let p = rect.left_center();
-        let arrow = if self.collapsed {
+        let closed = if searching {
+            view.search_collapsed
+        } else {
+            view.collapsed
+        };
+        let arrow = if closed {
             Icon::ChevronRight
         } else {
             Icon::ChevronDown
         };
         arrow.paint(ui, p + vec2(16., 0.), 14., muted());
+        let title = if view.tree.title.is_empty() {
+            entry.fallback
+        } else {
+            &view.tree.title
+        };
         ui.painter_at(rect).text(
             p + vec2(28., 0.),
             Align2::LEFT_CENTER,
-            &self.tree.title,
-            FontId::proportional(13.),
+            title,
+            if entry.active {
+                bold(13.)
+            } else {
+                FontId::proportional(13.)
+            },
             ink(),
         );
         let more = more_button(ui, rect, root_id, r.contains_pointer());
         let mut command = None;
         Popup::menu(&more).show(|ui| command = root_menu(ui, self.can_paste));
         r.context_menu(|ui| command = command.or(root_menu(ui, self.can_paste)));
-        r.on_hover_text(root.display().to_string());
+        r.on_hover_text(entry.root.display().to_string());
         match command {
-            Some(Command::Collapse) => self.collapse_all(),
-            Some(command) => action = Some(Action::Root(command)),
+            Some(Command::Collapse) => view.collapse_all(),
+            Some(command) => action = Some(Action::Root(index, command)),
             None => {}
         }
         if let Some(command) = self.shortcut(ui, root_id) {
             if command != Command::Clone && command != Command::Copy {
-                action = Some(Action::Root(command));
+                action = Some(Action::Root(index, command));
             }
         }
-        if self.collapsed && self.filter.is_empty() {
-            return action;
-        }
         let mut toggle = None;
-        let mut focus = None;
         let can_paste = self.can_paste;
-        ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show_rows(ui, 25., self.indices.len(), |ui, range| {
-                for idx in range {
-                    let row = &self.tree.rows[self.indices[idx]];
-                    let r = tree_row(
-                        ui,
-                        row,
-                        self.closed.contains(&row.path),
-                        active == Some(&row.path),
-                        !self.filter.is_empty(),
-                    );
-                    let more = more_button(ui, r.rect, r.id, r.contains_pointer());
-                    let mut command = None;
-                    Popup::menu(&more).show(|ui| command = item_menu(ui, row, can_paste));
-                    r.context_menu(|ui| command = command.or(item_menu(ui, row, can_paste)));
-                    if let Some(command) = command {
-                        action = Some(Action::Item(command, row.path.clone(), row.directory));
-                    }
-                    if r.clicked() || r.secondary_clicked() || more.clicked() {
-                        r.request_focus();
-                        focus = Some((r.id, row.path.clone(), row.directory));
-                    }
-                    if r.clicked() {
-                        if row.directory {
-                            toggle = Some(row.path.clone())
-                        } else {
-                            action = Some(Action::Open(row.path.clone()))
-                        }
-                    }
+        let filtered = searching;
+        // Only the rows in view are laid out (like ScrollArea::show_rows);
+        // the others take their height in one space above and below.
+        let rows = view.shown_rows();
+        let gap = ui.spacing().item_spacing.y;
+        let stride = 25. + gap;
+        let top = ui.cursor().top();
+        let clip = ui.clip_rect();
+        let first = (((clip.top() - top) / stride).floor().max(0.) as usize).min(rows.len());
+        let last = ((((clip.bottom() - top) / stride).ceil().max(0.) as usize) + 1)
+            .clamp(first, rows.len());
+        let skip = |ui: &mut Ui, count: usize| {
+            if count > 0 {
+                ui.allocate_space(vec2(ui.available_width(), count as f32 * stride - gap));
+            }
+        };
+        skip(ui, first);
+        for &row_index in &rows[first..last] {
+            let row = &view.tree.rows[row_index];
+            let rect = ui.allocate_space(vec2(ui.available_width(), 25.)).1;
+            let r = tree_row(
+                ui,
+                rect,
+                row,
+                view.closed.contains(&row.path),
+                entry.active && entry.current == Some(&row.path),
+                filtered,
+            );
+            let more = more_button(ui, r.rect, r.id, r.contains_pointer());
+            let mut command = None;
+            Popup::menu(&more).show(|ui| command = item_menu(ui, row, can_paste));
+            r.context_menu(|ui| command = command.or(item_menu(ui, row, can_paste)));
+            if let Some(command) = command {
+                action = Some(Action::Item(
+                    index,
+                    command,
+                    row.path.clone(),
+                    row.directory,
+                ));
+            }
+            if r.clicked() || r.secondary_clicked() || more.clicked() {
+                r.request_focus();
+                *focus = Some((r.id, row.path.clone(), row.directory));
+            }
+            if r.clicked() {
+                if row.directory {
+                    toggle = Some(row.path.clone())
+                } else {
+                    action = Some(Action::Open(index, row.path.clone()))
                 }
-            });
-        if focus.is_some() {
-            self.focused = focus;
+            }
         }
+        skip(ui, rows.len() - last);
         if let Some((id, path, directory)) = self.focused.clone() {
-            if id != root_id {
+            if id != root_id && path.starts_with(entry.root) {
                 if let Some(command) = self.shortcut(ui, id) {
-                    action = Some(Action::Item(command, path, directory));
+                    action = Some(Action::Item(index, command, path, directory));
                 }
             }
         }
         if let Some(path) = toggle {
-            if !self.closed.remove(&path) {
-                self.closed.insert(path);
+            if !view.closed.remove(&path) {
+                view.closed.insert(path);
             }
-            self.refilter();
+            view.refilter();
         }
         action
     }
 }
 
-fn tree_row(ui: &mut Ui, row: &Row, closed: bool, active: bool, filtered: bool) -> Response {
-    let rect = ui.allocate_space(vec2(ui.available_width(), 25.)).1;
+/// Collections of the last session whose folder is gone, as Bruno's
+/// "Failed to open" badge: a click tries again, the cross removes it.
+fn failed_rows(ui: &mut Ui, missing: &[PathBuf], action: &mut Option<Action>) {
+    for path in missing {
+        let rect = ui.allocate_space(vec2(ui.available_width(), 26.)).1;
+        let id = Id::new(("collection-failed", path));
+        let r = ui.interact(rect, id, Sense::click());
+        if r.contains_pointer() {
+            ui.painter().rect_filled(rect, 0, edge());
+        }
+        let p = rect.left_center();
+        let painter = ui.painter_at(rect);
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let text = painter.text(
+            p + vec2(28., 0.),
+            Align2::LEFT_CENTER,
+            name,
+            FontId::proportional(13.),
+            muted(),
+        );
+        painter.text(
+            pos2(text.right() + 8., p.y),
+            Align2::LEFT_CENTER,
+            "Failed to open",
+            FontId::proportional(11.),
+            red(),
+        );
+        let close = Rect::from_center_size(pos2(rect.right() - 16., p.y), vec2(20., 20.));
+        let x = ui.interact(close, id.with("remove"), Sense::click());
+        Icon::X.paint(
+            ui,
+            close.center(),
+            13.,
+            if x.hovered() { ink() } else { muted() },
+        );
+        if x.on_hover_text("Remove").clicked() {
+            *action = Some(Action::Forget(path.clone()));
+        } else if r.on_hover_text(path.display().to_string()).clicked() {
+            *action = Some(Action::Retry(path.clone()));
+        }
+    }
+}
+
+fn tree_row(
+    ui: &mut Ui,
+    rect: Rect,
+    row: &Row,
+    closed: bool,
+    active: bool,
+    filtered: bool,
+) -> Response {
     // Stable ids keep focus and open menus while rows scroll in and out.
     let r = ui.interact(rect, Id::new(("sidebar-row", &row.path)), Sense::click());
     if r.has_focus() && r.clicked_elsewhere() {
@@ -507,4 +769,57 @@ fn tree_row(ui: &mut Ui, row: &Row, closed: bool, active: bool, filtered: bool) 
         ink(),
     );
     r.on_hover_text(row.path.to_string_lossy())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn view(names: &[&str]) -> (tempfile::TempDir, Sidebar) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("bruno.json"), r#"{"name":"c"}"#).unwrap();
+        for (i, name) in names.iter().enumerate() {
+            std::fs::write(
+                dir.path().join(format!("{name}.bru")),
+                format!(
+                    "meta {{\n  name: {name}\n  seq: {}\n}}\n\nget {{\n  url: x\n}}\n",
+                    i + 1
+                ),
+            )
+            .unwrap();
+        }
+        let mut view = Sidebar::default();
+        view.replace(Tree::scan(dir.path()).unwrap());
+        (dir, view)
+    }
+
+    #[test]
+    fn a_search_hides_collections_without_matches_and_resets_search_collapse() {
+        let (_a, mut a) = view(&["users", "orders"]);
+        let (_b, mut b) = view(&["health"]);
+        a.collapse_all();
+        assert!(a.shown_rows().is_empty());
+        for view in [&mut a, &mut b] {
+            view.follow("user");
+        }
+        // A search shows matches even in a collapsed collection.
+        assert_eq!(a.shown_rows().len(), 1);
+        assert!(!a.hidden_by_search(""));
+        assert!(b.hidden_by_search(""));
+        a.search_collapsed = true;
+        assert!(a.shown_rows().is_empty());
+        a.follow("users");
+        assert!(!a.search_collapsed);
+        assert_eq!(a.shown_rows().len(), 1);
+        // Clearing the search brings back the collapsed state.
+        a.follow("");
+        assert!(a.shown_rows().is_empty());
+        // The collection's own name matches too (its title is "c").
+        b.follow("C");
+        assert!(!b.hidden_by_search(""));
+        assert!(b.shown_rows().is_empty());
+        b.follow("");
+        assert!(!b.hidden_by_search(""));
+        assert_eq!(b.shown_rows().len(), 1);
+    }
 }
