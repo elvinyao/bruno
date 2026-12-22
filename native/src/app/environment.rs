@@ -49,6 +49,7 @@ fn environment_stamps(path: &Path, previous: &EnvironmentStamps) -> EnvironmentS
 impl Files {
     fn read(
         root: &Path,
+        workspace: Option<&Path>,
         active: &str,
         environment: Option<&str>,
         previous: EnvironmentStamps,
@@ -56,7 +57,7 @@ impl Files {
         previous_view: EnvironmentStamps,
     ) -> std::io::Result<Self> {
         let mut files = Self::default();
-        if let Some(dir) = crate::workspace::workspace_dir(root) {
+        if let Some(dir) = workspace.map(Path::to_owned) {
             let stamp = dir
                 .join(".env")
                 .symlink_metadata()
@@ -165,6 +166,7 @@ impl App {
             .clone()
             .unwrap_or_else(|| ".env".into());
         let environment = self.c.selection.environment.clone();
+        let workspace = self.c.selection.workspace.clone();
         let viewed = self.c.viewed_environment.clone();
         let previous_view = self.c.monitor.viewed.clone();
         let previous = self
@@ -183,6 +185,7 @@ impl App {
                 id,
                 Files::read(
                     &root,
+                    workspace.as_deref(),
                     &name,
                     environment.as_deref(),
                     previous,
@@ -740,6 +743,7 @@ mod tests {
         let poll = |previous| {
             Files::read(
                 root.path(),
+                None,
                 ".env",
                 Some("local.bru"),
                 vec![],
@@ -761,8 +765,17 @@ mod tests {
         let envs = root.path().join("environments");
         fs::create_dir(&envs)?;
         fs::write(envs.join("qa.bru"), "extends: base\nvars {\n}\n")?;
-        let poll =
-            |previous| Files::read(root.path(), ".env", Some("qa.bru"), previous, None, vec![]);
+        let poll = |previous| {
+            Files::read(
+                root.path(),
+                None,
+                ".env",
+                Some("qa.bru"),
+                previous,
+                None,
+                vec![],
+            )
+        };
         let missing = poll(vec![])?.active;
         fs::write(envs.join("base.bru"), "vars {\n  host: test\n}\n")?;
         let repaired = poll(missing.environment.clone())?.active;

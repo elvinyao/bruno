@@ -1477,6 +1477,8 @@ info:
         let selection = Selection {
             environment: Some("qa.yml".into()),
             dotenv: Some(".env.qa".into()),
+            // The active workspace, whose .env a run reads (B14b).
+            workspace: Some(dir.path().to_owned()),
             ..Default::default()
         };
         let reply = Engine::new()?

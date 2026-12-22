@@ -134,6 +134,20 @@ impl CloneDialog {
         }
     }
 
+    /// The dialog for a repository already known, as Bruno opens it from a
+    /// collection listed with a Git remote: the URL is filled in and its
+    /// branches are listed at once.
+    pub fn with_url(mut self, url: &str) -> Self {
+        self.url = url.trim().to_owned();
+        self.edited_at = Instant::now().checked_sub(DEBOUNCE);
+        self
+    }
+
+    /// The repository URL in the form.
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
     /// The folder the user picked after [CloneEvent::Browse].
     pub fn set_location(&mut self, path: &Path) {
         self.location = path.to_string_lossy().into_owned();

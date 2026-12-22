@@ -533,7 +533,7 @@ impl App {
         }
     }
 
-    pub(super) fn environments(&mut self, ui: &mut Ui) {
+    pub(in crate::app) fn environments(&mut self, ui: &mut Ui) {
         let global = self.env_space == Space::Global;
         if global {
             self.global.watch();
@@ -629,8 +629,8 @@ impl App {
         }
         self.apply_selection(previous);
         if manage_workspace {
-            if let Some(root) = self.c.root.clone() {
-                match crate::dotenv::Manager::workspace(&root) {
+            if let Some(dir) = self.c.selection.workspace.clone() {
+                match crate::dotenv::Manager::workspace(&dir) {
                     Ok(manager) => self.c.manager = Some(manager),
                     Err(err) => self.error = Some(err.to_string()),
                 }

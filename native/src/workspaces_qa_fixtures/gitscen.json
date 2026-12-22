@@ -1,0 +1,16 @@
+[
+ {"config":{"opencollection":"1.0.0","info":{"name":"W","type":"workspace"},"collections":[{"name":"api","path":"collections/api"}]},"gitignore":null,"collection":"collections/api","url":"  https://github.com/a/api.git  "},
+ {"config":{"opencollection":"1.0.0","info":{"name":"W","type":"workspace"},"collections":[{"name":"api","path":"collections/api"}]},"gitignore":"","collection":"collections/api","url":"https://h/r"},
+ {"config":{"opencollection":"1.0.0","info":{"name":"W","type":"workspace"},"collections":[{"name":"api","path":"collections/api"}]},"gitignore":"node_modules","collection":"collections/api","url":"https://h/r"},
+ {"config":{"opencollection":"1.0.0","info":{"name":"W","type":"workspace"},"collections":[{"name":"api","path":"collections/api"}]},"gitignore":"node_modules\n","collection":"collections/api","url":"https://h/r"},
+ {"config":{"opencollection":"1.0.0","info":{"name":"W","type":"workspace"},"collections":[{"name":"api","path":"collections/api","remote":"https://old"}]},"gitignore":"x\n# Bruno managed collection remotes\nother/\ncollections/api/\n# End Bruno managed collection remotes\ny\n","collection":"collections/api","url":"https://h/r"},
+ {"config":{"opencollection":"1.0.0","info":{"name":"W","type":"workspace"},"collections":[{"name":"api","path":"collections/api","remote":"https://old"}]},"gitignore":"x\n# Bruno managed collection remotes\ncollections/api/\n# End Bruno managed collection remotes\ny","collection":"collections/api","url":"https://h/r"},
+ {"config":{"opencollection":"1.0.0","info":{"name":"W","type":"workspace"},"collections":[{"name":"api","path":"collections/api"}]},"gitignore":"collections/api/\n","collection":"collections/api","url":"https://h/r"},
+ {"config":{"opencollection":"1.0.0","info":{"name":"W","type":"workspace"},"collections":[{"name":"api","path":"collections/api"}]},"gitignore":"a\r\n# Bruno managed collection remotes\r\n# End Bruno managed collection remotes\r\n","collection":"collections/api","url":"https://h/r"},
+ {"config":{"opencollection":"1.0.0","info":{"name":"W","type":"workspace"},"collections":[{"name":"api","path":"collections/api"}]},"gitignore":"# Bruno managed collection remotes\nfoo/\n","collection":"collections/api","url":"https://h/r"},
+ {"config":{"opencollection":"1.0.0","info":{"name":"W","type":"workspace"},"collections":[{"name":"out","path":"../outside"}]},"gitignore":"keep\n","collection":"../outside","url":"https://h/r"},
+ {"config":{"opencollection":"1.0.0","info":{"name":"W","type":"workspace"},"collections":[{"name":"sp","path":"collections\\a b/c"}]},"gitignore":null,"collection":"collections/a b/c","url":"git@github.com:a/b.git"},
+ {"config":{"opencollection":"1.0.0","info":{"name":"W","type":"workspace"},"collections":[{"name":"api","path":"collections/api"}]},"gitignore":null,"collection":"collections/missing","url":"https://h/r"},
+ {"config":{"opencollection":"1.0.0","info":{"name":"W","type":"workspace"},"collections":[{"name":"api","path":"collections/api"},{"name":"api2","path":"./collections/api"}]},"gitignore":null,"collection":"collections/api","url":"https://h/r"},
+ {"config":{"opencollection":"1.0.0","info":{"name":"W","type":"workspace"},"collections":[{"name":"api","path":"collections/api"}]},"gitignore":null,"collection":"collections/api","url":"   "}
+]

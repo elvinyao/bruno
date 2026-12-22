@@ -192,7 +192,7 @@ Rust 侧对应：集合设置页 = `app/collection.rs` + `app/collection/setting
 | ST-185 | General / "Enable Auto Save" | General | 自动保存开关 | 部分 | B9：自动保存有文件的请求标签；集合/文件夹设置、环境草稿未自动保存 |
 | ST-186 | General / "Auto Save Delay (ms)"（≥500 校验，未启用时禁用） | General | 自动保存间隔 | 已有 | B9：≥500 校验、未启用时禁用，停止编辑满延迟后保存 |
 | ST-187 | General / "Max Preview Size (in MB)" + InfoTip "Higher limits may impact performance and memory usage." | General | 响应预览上限 | 已有 | B9：InfoTip 同 JS，上限 500 MB，留空保持原值 |
-| ST-188 | General / "Default Location" 输入（placeholder "Click to browse for default location"）+ "Browse" | General | 新工作区/集合默认路径 | 部分 | B9：只读输入 + "Browse"；Rust 无新建工作区/集合，用作打开集合目录对话框的起始目录 |
+| ST-188 | General / "Default Location" 输入（placeholder "Click to browse for default location"）+ "Browse" | General | 新工作区/集合默认路径 | 部分 | B9：只读输入 + "Browse"；Rust 无新建工作区/集合，用作打开集合目录对话框的起始目录；B14：也是 Create Workspace 的默认 Location |
 | ST-189 | General / 首选项自动保存（防抖 + Yup 校验错误） | General formik + debounce | 无保存按钮，改动即存 | 已有 | B9：改动即存（无防抖）；任一字段无效时整表不保存（含 Enable Auto Save 与 Default Location），离开字段后显示错误 |
 | ST-190 | Themes / 标题 "Appearance" + 模式按钮 Light / Dark / System | Preferences/Themes | 切换明暗/跟随系统 | 已有 | B9：Light / Dark / System（跟随系统明暗） |
 | ST-191 | Themes / "Light Theme" 变体卡片（light, light-monochrome, light-pastel, catppuccin-latte, gruvbox-light-soft/medium/hard, vscode-light, cyberdream-light） | Themes + themes/index.js | 选择浅色主题 | 已有 | B9：9 套浅色主题卡片（预览按主题配色绘制），调色板由 JS 主题对象生成（palettes.rs） |
@@ -231,7 +231,7 @@ Rust 侧对应：集合设置页 = `app/collection.rs` + `app/collection/setting
 | ST-224 | 快捷键/Collections & Environment：Import Collection ⌘O, Open Collection Folder ⌘⇧O, Edit Environment ⌘E, New Request ⌘N | keyMappings.js |  | 部分 | B9：Edit Environment、New Request、Open Collection Folder 生效；Import Collection 暂同打开目录（B12） |
 | ST-225 | 快捷键/Search：Global Search ⌘K | keyMappings.js | | 缺失 | |
 | ST-226 | 快捷键/View：Zoom In ⌘=, Zoom Out ⌘-, Reset Zoom ⌘0 | keyMappings.js |  | 已有 | B9：键位表驱动并持久化 |
-| ST-227 | 快捷键/Developer Tool：Open in Terminal ⌘T | keyMappings.js | | 缺失 | |
+| ST-227 | 快捷键/Developer Tool：Open in Terminal ⌘T | keyMappings.js | | 已有 | B14：键位表 openTerminal（⌘T / Ctrl+T）打开系统终端，规则见 SH-224（D19） |
 | ST-228 | 快捷键/Others：Open Preferences ⌘, / Close Bruno ⌘Q | keyMappings.js |  | 已有 | B9：Open Preferences、Close Bruno |
 | ST-229 | AI / 标题 "AI" + Beta 徽章 + 子页签 "Configuration" / "Autocomplete" / "Security" | Preferences/AI | | 缺失 | |
 | ST-230 | AI Config / "AI Features" 总开关 + 说明 "Turn on to configure providers and models. Your keys stay local." + 关闭时提示 | Preferences/AI | | 缺失 | |

@@ -4,6 +4,10 @@ mod b14_qa_tests;
 #[cfg(test)]
 mod b14_tests;
 #[cfg(test)]
+mod b14b_qa_tests;
+#[cfg(test)]
+mod b14b_tests;
+#[cfg(test)]
 mod b6b_qa_tests;
 #[cfg(test)]
 mod b9_qa_tests;
@@ -23,6 +27,7 @@ mod slots;
 mod snapshot;
 mod tab_close;
 mod tools;
+mod workspace_ui;
 use crate::{
     editor::{self, Section},
     engine::{self, Engine},
@@ -345,6 +350,18 @@ pub struct App {
     /// The sidebar's search, row focus and drag state, shared by every
     /// collection's tree.
     shell: Shell,
+    /// The active workspace's folder; its collections are the open ones
+    /// (B14b).
+    workspace: PathBuf,
+    /// The default workspace's folder.
+    default_workspace: PathBuf,
+    /// Workspaces switched away from, with their collections as they were.
+    parked_workspaces: Vec<(PathBuf, workspace_ui::ParkedWorkspace)>,
+    /// The active workspace's collections known only by a Git remote.
+    ghosts: Vec<crate::workspaces::Member>,
+    /// Whether a parked workspace's collections are in the fields now.
+    workspace_background: bool,
+    workspace_ui: workspace_ui::WorkspaceUi,
 }
 
 /// Bruno's "Switch to tab N" actions, by position.
@@ -418,14 +435,26 @@ impl App {
             removal: None,
             collection_sort: Default::default(),
             shell: Default::default(),
+            workspace: PathBuf::new(),
+            default_workspace: workspace_ui::default_workspace(),
+            parked_workspaces: Vec::new(),
+            ghosts: Vec::new(),
+            workspace_background: false,
+            workspace_ui: Default::default(),
         };
+        app.workspace = app.default_workspace.clone();
+        // Each test's app starts in its own default workspace, whatever an
+        // earlier test left in the shared preferences.
+        if cfg!(test) {
+            app.prefs.workspaces = Default::default();
+        }
         // Tests start empty, whatever an earlier test left in the
         // preferences or passed on the command line.
         if !cfg!(test) {
             let argument = std::env::args_os()
                 .nth(1)
                 .map(PathBuf::from)
-                .map(|path| path.canonicalize().unwrap_or(path));
+                .map(|path| crate::workspaces::canonical(&path));
             app.start_with(ctx, argument);
         }
         Ok(app)
@@ -434,7 +463,25 @@ impl App {
     /// Open the collections of the last session, and a collection or
     /// request file given on the command line (which comes up active).
     fn start_with(&mut self, ctx: &egui::Context, argument: Option<PathBuf>) {
-        let mut paths = self.prefs.open.clone();
+        // The workspace active at the last exit, while its file is valid;
+        // the default one otherwise. The default one is made on the first
+        // start, listing the collections open before workspaces (B14b).
+        if !cfg!(test) && self.prefs.workspaces.active_workspace_path.is_none() {
+            self.migrate_to_workspaces();
+        }
+        let workspace = self
+            .prefs
+            .workspaces
+            .active_workspace_path
+            .clone()
+            .filter(|ws| {
+                self.prefs.workspaces.last_opened_workspaces.contains(ws)
+                    && crate::workspaces::open(ws).is_ok()
+            })
+            .unwrap_or_else(|| self.default_workspace.clone());
+        self.workspace = workspace.clone();
+        let (mut paths, ghosts) = self.workspace_paths(&workspace);
+        self.ghosts = ghosts;
         let mut active = self.prefs.last.clone();
         let mut requested = None;
         if let Some(path) = argument {
@@ -451,7 +498,7 @@ impl App {
                 Some(path)
             };
             if let Some(root) = root {
-                let root = root.canonicalize().unwrap_or(root);
+                let root = crate::workspaces::canonical(&root);
                 if !paths.contains(&root) {
                     paths.push(root.clone());
                 }
@@ -487,7 +534,7 @@ impl App {
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         self.runtime.spawn_blocking(move || {
-            let root = path.canonicalize().unwrap_or(path);
+            let root = crate::workspaces::canonical(&path);
             let result = Tree::scan(&root);
             let tabs = snapshot.and_then(|snapshot| {
                 let tree = result.as_ref().ok()?;
@@ -507,12 +554,33 @@ impl App {
                 },
             );
         }
-        self.prefs.last = match self.current_root() {
-            Some(root) => Some(root.to_owned()),
-            None if !self.background => self.c.root.clone(),
-            None => self.prefs.last.clone(),
-        };
-        self.prefs.open = self.open_paths();
+        if !self.workspace_background {
+            self.prefs.last = match self.current_root() {
+                Some(root) => Some(root.to_owned()),
+                None if !self.background => self.c.root.clone(),
+                None => self.prefs.last.clone(),
+            };
+            self.prefs.open = self.open_paths();
+            self.prefs.workspaces.active_workspace_path =
+                (!self.default_active()).then(|| self.workspace.clone());
+        }
+        if !self.background {
+            match self.current_root().map(Path::to_owned) {
+                Some(root) => {
+                    self.prefs
+                        .workspaces
+                        .last_active_collections
+                        .insert(self.workspace.clone(), root);
+                }
+                None => {
+                    self.prefs
+                        .workspaces
+                        .last_active_collections
+                        .remove(&self.workspace);
+                }
+            }
+        }
+        self.sync_workspace_file();
         if let Err(e) = self.prefs.save() {
             self.error = Some(format!("Could not save preferences: {e}"));
         }
@@ -520,23 +588,26 @@ impl App {
     /// The parked collection an event belongs to; `None` for the active
     /// one and for events of the app as a whole.
     fn event_owner(&self, event: &Event) -> Option<usize> {
-        let owns = |slot: &slots::CollectionState| match event {
-            Event::Files(id, _) => slot.checking(*id),
-            Event::Scan(id, ..) => slot.scanning(*id),
-            Event::Saved(id, _) | Event::Response(id, ..) | Event::Schema(id, ..) => {
-                slot.has_tab(*id)
-            }
-            _ => false,
-        };
-        self.collections
-            .iter()
-            .position(|open| open.parked.as_deref().is_some_and(owns))
+        self.collections.iter().position(|open| {
+            open.parked
+                .as_deref()
+                .is_some_and(|slot| workspace_ui::owns(slot, event))
+        })
+    }
+    /// Hand an event to the collection of the fields' workspace it
+    /// belongs to.
+    fn route(&mut self, ctx: &egui::Context, event: Event) {
+        match self.event_owner(&event) {
+            Some(i) => self.with_parked(i, |app| app.handle(ctx, event)),
+            None => self.handle(ctx, event),
+        }
     }
     fn receive(&mut self, ctx: &egui::Context) {
         while let Ok(event) = self.rx.try_recv() {
-            match self.event_owner(&event) {
-                Some(i) => self.with_parked(i, |app| app.handle(ctx, event)),
-                None => self.handle(ctx, event),
+            let here = workspace_ui::owns(&self.c, &event) || self.event_owner(&event).is_some();
+            match (here, self.workspace_owner(&event)) {
+                (false, Some(w)) => self.with_workspace(w, |app| app.route(ctx, event)),
+                _ => self.route(ctx, event),
             }
         }
         self.drop_unopened();
@@ -860,7 +931,7 @@ impl App {
         self.c.page = Page::Requests;
     }
     fn open(&mut self, ctx: &egui::Context, path: &Path) {
-        let path = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+        let path = crate::workspaces::canonical(path);
         // A request of another open collection opens there (B14).
         if !self.background {
             if let Some(i) = self.owner_of_path(&path) {
@@ -944,7 +1015,9 @@ impl App {
             return Ok(None);
         };
         path.set_extension(extension);
-        let parent = path.parent().context("No parent folder")?.canonicalize()?;
+        let parent = crate::workspaces::simplified(
+            path.parent().context("No parent folder")?.canonicalize()?,
+        );
         if self
             .c
             .root
@@ -1208,6 +1281,12 @@ impl App {
             self.collection_sort.glyph(),
         );
         let refresh = self.c.root.is_some();
+        let ghosts: Vec<(String, String)> = self
+            .ghosts
+            .iter()
+            .map(|g| (g.name.clone(), g.remote.clone().unwrap_or_default()))
+            .collect();
+        self.shell.workspace_git = !self.default_active();
         let action = {
             let mut own = Some(&mut self.c.sidebar);
             let mut views: Vec<Option<(&Path, &mut Sidebar, bool)>> = self
@@ -1236,9 +1315,16 @@ impl App {
                 })
                 .collect();
             self.shell
-                .draw(ui, &mut entries, &self.missing, sort, refresh)
+                .draw(ui, &mut entries, &self.missing, &ghosts, sort, refresh)
         };
         let ctx = ui.ctx().clone();
+        if matches!(
+            action,
+            Some(Action::Open(..) | Action::Root(..) | Action::Item(..) | Action::New)
+        ) {
+            self.workspace_ui.home = None;
+            self.workspace_ui.manage = false;
+        }
         match action {
             Some(Action::Open(i, path)) => {
                 self.activate(i);
@@ -1265,7 +1351,7 @@ impl App {
                 }
             }
             Some(Action::Choose) => self.choose(&ctx),
-            Some(Action::Import) => self.transfer.open_import(),
+            Some(Action::Import) => self.open_collection_import(),
             Some(Action::Sort) => self.collection_sort = self.collection_sort.next(),
             Some(Action::CloseAll) => {
                 let roots = order
@@ -1282,6 +1368,17 @@ impl App {
             Some(Action::Forget(path)) => {
                 self.missing.retain(|p| *p != path);
                 self.store();
+            }
+            Some(Action::Terminal) => {
+                let ws = self.workspace.clone();
+                self.open_in_terminal(&ws);
+            }
+            Some(Action::WorkspaceGit) => self.show_workspace_git(),
+            Some(Action::OpenModal) => self.open_collection_modal(None),
+            Some(Action::Ghost(i, command)) => {
+                if let Some(member) = self.ghosts.get(i).cloned() {
+                    self.ghost_command(&ctx, &member, command);
+                }
             }
             Some(Action::Move(from, to)) => {
                 if let Some(from) = self.collection_index(&from) {
@@ -1372,6 +1469,11 @@ impl App {
             return;
         }
 
+        // Bruno's start page while nothing is open (B14b).
+        if self.c.root.is_none() && self.c.tabs.len() == 1 && self.c.tabs[0].empty() {
+            self.start_page(ui);
+            return;
+        }
         let context = self.editor_context(ui.ctx());
         let tab = &mut self.c.tabs[self.c.active];
         let mut save = false;
@@ -1653,9 +1755,11 @@ impl App {
                 self.close_tabs(ctx, ids);
             }
         } else if fired("openCollection") {
-            self.choose(ctx);
+            self.open_collection_modal(Some(workspace_ui::OpenPage::ChooseFolder));
+        } else if fired("openTerminal") {
+            self.terminal_shortcut(ctx);
         } else if fired("importCollection") {
-            self.transfer.open_import();
+            self.open_collection_import();
         } else if fired("editEnvironment") {
             if self.c.root.is_some() {
                 self.c.page = Page::Overview;
@@ -1811,6 +1915,8 @@ impl eframe::App for App {
             && !self.curl.open
             && self.c.env_dialog.is_none()
             && self.c.env_io.is_none()
+            && self.workspace_ui.dialog.is_none()
+            && !self.workspace_ui.open_modal
             && !self.file_pending
             && self.c.scan.is_none()
             && !self.tool_open()
@@ -1876,23 +1982,40 @@ impl eframe::App for App {
         }
         let previous = self.c.selection.clone();
         let switches = self.switches;
-        CentralPanel::default()
-            .frame(Frame::new().fill(bg()))
-            .show(ctx, |ui| {
-                ui.spacing_mut().item_spacing.y = 0.;
-                ui.add_enabled_ui(!switching, |ui| {
-                    self.collection_bar(ui);
-                    self.strip(ui);
+        // Manage Workspace and the workspace's own tabs take the main area.
+        if self.workspace_ui.manage || self.workspace_ui.home.is_some() {
+            CentralPanel::default()
+                .frame(
+                    Frame::new()
+                        .fill(bg())
+                        .inner_margin(Margin::symmetric(20, 14)),
+                )
+                .show(ctx, |ui| {
+                    ui.add_enabled_ui(!switching, |ui| match self.workspace_ui.home {
+                        _ if self.workspace_ui.manage => self.manage_page(ui),
+                        Some(home) => self.workspace_home(ui, home),
+                        None => {}
+                    });
                 });
-                // A collection opened from the menu brings its own choices.
-                if self.switches == switches {
-                    self.apply_selection(previous);
-                }
-                ui.spacing_mut().item_spacing.y = 6.;
-                Frame::new()
-                    .inner_margin(Margin::symmetric(16, 12))
-                    .show(ui, |ui| self.content(ui));
-            });
+        } else {
+            CentralPanel::default()
+                .frame(Frame::new().fill(bg()))
+                .show(ctx, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.;
+                    ui.add_enabled_ui(!switching, |ui| {
+                        self.collection_bar(ui);
+                        self.strip(ui);
+                    });
+                    // A collection opened from the menu brings its own choices.
+                    if self.switches == switches {
+                        self.apply_selection(previous);
+                    }
+                    ui.spacing_mut().item_spacing.y = 6.;
+                    Frame::new()
+                        .inner_margin(Margin::symmetric(16, 12))
+                        .show(ui, |ui| self.content(ui));
+                });
+        }
         if let Some(manager) = &mut self.c.manager {
             let previous = self.c.selection.clone();
             if manager.show(ctx, &mut self.c.selection) {
@@ -1931,6 +2054,8 @@ impl eframe::App for App {
             self.toasts.success("New request created!");
         }
         if self.confirm.is_none() {
+            self.workspace_dialogs(ctx);
+            self.open_modal(ctx);
             self.removal_dialog(ctx);
             self.dialogs(ctx);
             self.env_dialogs(ctx);
@@ -1961,14 +2086,21 @@ impl eframe::App for App {
         if self.c.scan.is_none() && !self.file_pending {
             self.remember_tabs();
         }
+        self.follow_view();
     }
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         // Files written for "Open in browser" / "Open in default app".
-        self.each_collection(|app| {
-            for tab in &mut app.c.tabs {
-                tab.viewer.clear();
-            }
-        });
+        let clear = |app: &mut App| {
+            app.each_collection(|app| {
+                for tab in &mut app.c.tabs {
+                    tab.viewer.clear();
+                }
+            })
+        };
+        clear(self);
+        for i in 0..self.parked_workspaces.len() {
+            self.with_workspace(i, clear);
+        }
         crate::response::remove_temp_files();
     }
 }

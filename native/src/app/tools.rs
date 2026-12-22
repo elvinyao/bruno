@@ -198,7 +198,8 @@ impl App {
                         let text = format!("{text}\n{}: {}", first.path, first.message);
                         self.toasts.info(text);
                     }
-                    self.request_open(ctx, written.root);
+                    let origin = self.workspace_ui.import_origin.take();
+                    self.open_in_workspace(ctx, origin, vec![written.root]);
                 }
             }
         }

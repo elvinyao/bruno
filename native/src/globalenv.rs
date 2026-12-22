@@ -1,6 +1,6 @@
 //! Global environments, stored as Bruno stores them: one YAML file each in
-//! the workspace's `environments` folder. A collection that no Bruno
-//! workspace lists uses the default workspace in the app's config folder.
+//! the workspace's `environments` folder. They belong to the active
+//! workspace (B14b), the default one living in the app's config folder.
 //! Which one is active is a local choice per workspace, kept in the
 //! preferences and never written to the workspace.
 use directories::ProjectDirs;
@@ -19,14 +19,8 @@ pub fn default_root() -> Option<PathBuf> {
     )
 }
 
-/// The workspace whose global environments apply to `collection`.
-pub fn root_for(collection: Option<&Path>) -> Option<PathBuf> {
-    collection
-        .and_then(crate::workspace::workspace_dir)
-        .or_else(default_root)
-}
-
 /// Whether `root` is a Bruno workspace rather than the default one.
+#[cfg(test)]
 pub fn is_workspace(root: &Path) -> bool {
     default_root().as_deref() != Some(root)
 }
@@ -71,11 +65,7 @@ pub fn active_path(root: &Path, file: &str) -> Option<PathBuf> {
 
 /// Make the default workspace's folder before its first environment.
 pub fn ensure(root: &Path) -> std::io::Result<()> {
-    if is_workspace(root) {
-        Ok(())
-    } else {
-        fs::create_dir_all(root)
-    }
+    fs::create_dir_all(root)
 }
 
 #[cfg(test)]

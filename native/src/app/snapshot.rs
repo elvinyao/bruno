@@ -190,7 +190,7 @@ mod tests {
         fs::create_dir(&root)?;
         fs::write(
             workspace.join("workspace.yml"),
-            "type: workspace\nname: Demo\ncollections: [{path: api}]",
+            "info: {type: workspace, name: Demo}\ncollections: [{path: api}]",
         )?;
         let path = root.join("list.bru");
         let mut doc = Document::create(

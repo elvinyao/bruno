@@ -443,7 +443,10 @@ impl App {
             !self.background,
             "only the active collection's own code changes the list"
         );
-        let root = path.canonicalize().unwrap_or(path);
+        let root = crate::workspaces::canonical(&path);
+        // Bruno records every open the user starts in Recents.
+        let name = super::workspace_ui::collection_name(&root);
+        self.record_recent(&[(root.clone(), name)]);
         if let Some(i) = self.collection_index(&root) {
             self.activate(i);
             if let Some(file) = requested {
@@ -504,7 +507,7 @@ impl App {
     }
 
     pub(super) fn open_several_now(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>) {
-        let first = paths.first().map(|p| p.canonicalize().unwrap_or(p.clone()));
+        let first = paths.first().map(|p| crate::workspaces::canonical(p));
         for path in paths {
             self.open_collection(ctx, path, None);
         }
@@ -686,8 +689,17 @@ impl App {
             .parked_globals
             .values()
             .any(env_space::GlobalEnvs::dirty);
+        dirty |= self.global.dirty() || self.collection_drafts();
+        // Workspaces switched away from keep their drafts (B14b).
+        dirty || self.parked_workspace_drafts()
+    }
+
+    /// Unsaved work in the open collections of the fields' workspace.
+    pub(super) fn collection_drafts(&mut self) -> bool {
+        let mut dirty = false;
         self.each_collection(|app| {
-            dirty |= app.has_drafts() || app.c.git.as_ref().is_some_and(GitPanel::editing_conflict);
+            dirty |= app.has_collection_drafts()
+                || app.c.git.as_ref().is_some_and(GitPanel::editing_conflict);
         });
         dirty
     }
@@ -857,7 +869,7 @@ impl App {
         }
         let paths: Vec<PathBuf> = paths
             .into_iter()
-            .map(|path| path.canonicalize().unwrap_or(path))
+            .map(|path| crate::workspaces::canonical(&path))
             .fold(Vec::new(), |mut seen, path| {
                 if !seen.contains(&path) {
                     seen.push(path);
@@ -865,7 +877,7 @@ impl App {
                 seen
             });
         let active = active
-            .map(|path| path.canonicalize().unwrap_or(path))
+            .map(|path| crate::workspaces::canonical(&path))
             .filter(|path| paths.contains(path))
             .or_else(|| paths.first().cloned());
         let Some(active) = active else { return };
@@ -1249,6 +1261,17 @@ impl App {
     /// it counts them.
     fn finish_removal(&mut self, roots: &[PathBuf], from_drafts: bool) {
         self.removal = None;
+        // Recents lists closed collections too.
+        let closed: Vec<(PathBuf, String)> = roots
+            .iter()
+            .filter_map(|root| {
+                Some((
+                    root.clone(),
+                    self.collection_title(self.collection_index(root)?),
+                ))
+            })
+            .collect();
+        self.record_recent(&closed);
         for root in roots {
             self.remove_now(root);
         }

@@ -39,6 +39,7 @@ mod transfer;
 mod uploads;
 mod vartype;
 mod workspace;
+mod workspaces;
 mod ws;
 
 use eframe::egui;

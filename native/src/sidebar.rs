@@ -30,6 +30,9 @@ pub struct Shell {
     pub can_paste: bool,
     /// Whether any open collection has unsaved request changes (Save all).
     pub has_drafts: bool,
+    /// Whether More actions offers "Git (workspace)": a workspace other
+    /// than the default one is active (B14b).
+    pub workspace_git: bool,
     filter: String,
     searching: bool,
     focus: bool,
@@ -75,6 +78,17 @@ pub enum Command {
     GenerateDocs,
     /// Bruno's "Remove": close the collection (B14).
     Remove,
+    /// Bruno's "Open in Terminal" (B14b).
+    OpenInTerminal,
+}
+
+/// A ghost row's menu: a collection the workspace lists with a Git remote
+/// that is not cloned here (B14b).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GhostCommand {
+    Clone,
+    CopyUrl,
+    RemoveRemote,
 }
 
 pub enum Action {
@@ -104,6 +118,14 @@ pub enum Action {
     Retry(PathBuf),
     /// Take such a collection off the list.
     Forget(PathBuf),
+    /// More actions › Open in Terminal, at the workspace (B14b).
+    Terminal,
+    /// More actions › Git (workspace).
+    WorkspaceGit,
+    /// The Open collection modal on its last page.
+    OpenModal,
+    /// A ghost row, by its index in the list given to `draw`.
+    Ghost(usize, GhostCommand),
 }
 
 /// The payload of a dragged collection row: its root.
@@ -120,6 +142,15 @@ fn entry(ui: &mut Ui, label: &str, key: Option<Key>) -> bool {
         button = button.shortcut_text(shortcut(ui, key));
     }
     ui.add(button).clicked()
+}
+
+/// "Open in Terminal" with its key binding.
+fn terminal_entry(ui: &mut Ui) -> bool {
+    ui.add(
+        Button::new("Open in Terminal")
+            .shortcut_text(crate::prefs::keymap::shortcut_text("openTerminal")),
+    )
+    .clicked()
 }
 
 fn root_menu(ui: &mut Ui, can_paste: bool) -> Option<Command> {
@@ -142,9 +173,13 @@ fn root_menu(ui: &mut Ui, can_paste: bool) -> Option<Command> {
     add(ui, "Generate Docs", None, Command::GenerateDocs);
     add(ui, "Collapse", None, Command::Collapse);
     add(ui, crate::fsops::reveal_label(), None, Command::Reveal);
+    let terminal = terminal_entry(ui);
     ui.separator();
     add(ui, "Settings", None, Command::Settings);
     add(ui, "Remove", None, Command::Remove);
+    if terminal {
+        chosen = Some(Command::OpenInTerminal);
+    }
     chosen
 }
 
@@ -177,6 +212,7 @@ fn item_menu(ui: &mut Ui, row: &Row, can_paste: bool) -> Option<Command> {
         add(ui, "Generate Code", None, Command::GenerateCode);
     }
     add(ui, crate::fsops::reveal_label(), None, Command::Reveal);
+    let terminal = directory && terminal_entry(ui);
     ui.separator();
     if directory {
         add(ui, "Settings", None, Command::Settings);
@@ -187,6 +223,9 @@ fn item_menu(ui: &mut Ui, row: &Row, can_paste: bool) -> Option<Command> {
         .clicked()
     {
         chosen = Some(Command::Delete);
+    }
+    if terminal {
+        chosen = Some(Command::OpenInTerminal);
     }
     chosen
 }
@@ -354,6 +393,7 @@ impl Shell {
         ui: &mut Ui,
         entries: &mut [Entry],
         missing: &[PathBuf],
+        ghosts: &[(String, String)],
         sort: (&str, Glyph),
         refresh: bool,
     ) -> Option<Action> {
@@ -382,10 +422,16 @@ impl Shell {
                     if ui.add_enabled(some, Button::new("Close all")).clicked() {
                         action = Some(Action::CloseAll);
                     }
+                    if terminal_entry(ui) {
+                        action = Some(Action::Terminal);
+                    }
                     let save = Button::new("Save all")
                         .shortcut_text(crate::prefs::keymap::shortcut_text("saveAllWorkspace"));
                     if ui.add_enabled(self.has_drafts, save).clicked() {
                         action = Some(Action::SaveAll);
+                    }
+                    if self.workspace_git && ui.button("Git (workspace)").clicked() {
+                        action = Some(Action::WorkspaceGit);
                     }
                     ui.separator();
                     if ui.button("Open collection…").clicked() {
@@ -398,8 +444,11 @@ impl Shell {
                         action = Some(Action::Refresh);
                     }
                 });
-                if Icon::FolderPlus.button(ui, "Open collection").clicked() {
-                    action = Some(Action::Choose);
+                if Icon::FolderPlus
+                    .button(ui, "Open or Import collection")
+                    .clicked()
+                {
+                    action = Some(Action::OpenModal);
                 }
                 if Icon::Plus.button(ui, "New request").clicked() {
                     action = Some(Action::New);
@@ -426,6 +475,7 @@ impl Shell {
             });
             ui.add_space(8.);
             failed_rows(ui, missing, &mut action);
+            ghost_rows(ui, ghosts, &mut action);
             return action;
         }
         if self.searching {
@@ -464,6 +514,7 @@ impl Shell {
                 }
                 if self.filter.is_empty() {
                     failed_rows(ui, missing, &mut action);
+                    ghost_rows(ui, ghosts, &mut action);
                 }
             });
         if focus.is_some() {
@@ -649,6 +700,48 @@ impl Shell {
 
 /// Collections of the last session whose folder is gone, as Bruno's
 /// "Failed to open" badge: a click tries again, the cross removes it.
+/// Bruno's GitRemoteCollectionRow: (name, remote) of each collection the
+/// workspace lists with a remote but that is not cloned here.
+fn ghost_rows(ui: &mut Ui, ghosts: &[(String, String)], action: &mut Option<Action>) {
+    for (index, (name, remote)) in ghosts.iter().enumerate() {
+        let rect = ui.allocate_space(vec2(ui.available_width(), 26.)).1;
+        let id = Id::new(("collection-ghost", index, remote));
+        let r = ui.interact(rect, id, Sense::click());
+        if r.contains_pointer() {
+            ui.painter().rect_filled(rect, 0, edge());
+        }
+        let p = rect.left_center();
+        Icon::GitBranch.paint(ui, p + vec2(16., 0.), 13., muted());
+        ui.painter_at(rect).text(
+            p + vec2(28., 0.),
+            Align2::LEFT_CENTER,
+            name,
+            FontId::proportional(13.),
+            muted(),
+        );
+        let more = more_button(ui, rect, id, r.contains_pointer());
+        let mut pick = |ui: &mut Ui| {
+            for (label, command) in [
+                ("Clone from Git", GhostCommand::Clone),
+                ("Copy Git URL", GhostCommand::CopyUrl),
+                ("Remove Git Remote", GhostCommand::RemoveRemote),
+            ] {
+                if ui.button(label).clicked() {
+                    *action = Some(Action::Ghost(index, command));
+                }
+            }
+        };
+        Popup::menu(&more).show(&mut pick);
+        Popup::context_menu(&r).show(&mut pick);
+        if r.on_hover_text(format!("{name} — click to clone from {remote}"))
+            .clicked()
+            && action.is_none()
+        {
+            *action = Some(Action::Ghost(index, GhostCommand::Clone));
+        }
+    }
+}
+
 fn failed_rows(ui: &mut Ui, missing: &[PathBuf], action: &mut Option<Action>) {
     for path in missing {
         let rect = ui.allocate_space(vec2(ui.available_width(), 26.)).1;

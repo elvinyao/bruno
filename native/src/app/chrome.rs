@@ -33,6 +33,10 @@ impl App {
         let Some(dialog) = &mut self.git_clone else {
             return;
         };
+        // What it clones opens in the workspace it was started in.
+        if self.workspace_ui.clone_origin.is_none() {
+            self.workspace_ui.clone_origin = Some(self.workspace.clone());
+        }
         let event = dialog.show(ctx);
         for text in dialog.take_toasts() {
             self.toasts.success(text);
@@ -46,12 +50,16 @@ impl App {
                     dialog.set_location(&dir);
                 }
             }
-            Some(bruno_git::CloneEvent::Close) => self.git_clone = None,
+            Some(bruno_git::CloneEvent::Close) => {
+                self.git_clone = None;
+                self.workspace_ui.clone_origin = None;
+            }
             Some(bruno_git::CloneEvent::Open(paths)) => {
                 self.git_clone = None;
                 // Every ticked collection joins the sidebar; the first
                 // comes up.
-                self.request_open_several(ctx, paths);
+                let origin = self.workspace_ui.clone_origin.take();
+                self.open_in_workspace(ctx, origin, paths);
             }
             None => {}
         }
@@ -185,7 +193,7 @@ impl App {
             self.choose(ui.ctx());
         }
         if ui.button("Import collection…").clicked() {
-            self.transfer.open_import();
+            self.open_collection_import();
         }
         if ui.button("Clone a collection from Git").clicked() {
             self.clone_from_git();
@@ -235,28 +243,26 @@ impl App {
             ui.add_space(3.);
             let menu = Icon::Menu.button(ui, "Menu");
             Popup::menu(&menu).width(180.).show(|ui| self.menu(ui));
-            if Icon::Home.button(ui, "Workspace").clicked() {
-                self.c.page = Page::Overview;
+            if Icon::Home.button(ui, "Home").clicked() {
+                self.workspace_ui.manage = false;
+                self.workspace_ui.home = Some(super::workspace_ui::Home::Overview);
             }
-            let workspace =
-                ui.add(Button::new(RichText::new("My Workspace").size(13.)).frame(false));
+            // Bruno's workspace dropdown (B14b).
+            let active = self.active_workspace();
+            let name = RichText::new(active.display_name()).size(13.);
+            let name = if active.name.as_deref().is_none_or(str::is_empty) {
+                name.italics().color(muted())
+            } else {
+                name
+            };
+            let workspace = ui
+                .add(Button::new(name).frame(false))
+                .on_hover_text(active.path.display().to_string());
             let center = ui.allocate_space(vec2(12., 14.)).1.center();
             Icon::ChevronDown.paint(ui, center, 13., muted());
-            Popup::menu(&workspace).width(185.).show(|ui| {
-                if ui.button("Open collection…").clicked() {
-                    self.choose(ui.ctx());
-                }
-                for path in self.prefs.selections.keys().cloned().collect::<Vec<_>>() {
-                    let name = path.file_name().unwrap_or_default().to_string_lossy();
-                    if ui
-                        .selectable_label(self.c.root.as_ref() == Some(&path), name)
-                        .on_hover_text(path.display().to_string())
-                        .clicked()
-                    {
-                        self.request_open(ui.ctx(), path);
-                    }
-                }
-            });
+            Popup::menu(&workspace)
+                .width(240.)
+                .show(|ui| self.workspace_menu(ui));
             let center = ui.max_rect().center();
             ui.painter().image(
                 self.logo.id(),
@@ -346,10 +352,11 @@ impl App {
             ui.add_space(20.);
             let pos = ui.allocate_space(vec2(18., 18.)).1.center();
             Icon::Box.paint(ui, pos, 18., ink());
+            let workspace_name = self.active_workspace().display_name().to_owned();
             let name = if self.c.root.is_some() {
                 &self.c.sidebar.tree.title
             } else {
-                "My Workspace"
+                &workspace_name
             };
             let w = (ui.available_width() - 492.).clamp(76., 146.);
             let name = ui

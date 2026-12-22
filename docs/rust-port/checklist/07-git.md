@@ -6,7 +6,7 @@ Rust 现状：已有 = 行为与文案基本一致；部分 = 有对应功能但
 | ID | 区域/元素 | JS 来源 | 行为 | Rust 现状 | Rust 位置/备注 |
 |---|---|---|---|---|---|
 | GT-001 | 入口 / 集合右键菜单 "Git" | Sidebar/Collections/Collection/CollectionRow/index.jsx (id `git`) | 确保集合已挂载，打开该集合的单例 Git tab | 已有 | B14：任一集合右键/… 菜单 "Git" 先切到该集合，再打开它自己的 Git 页（每个集合一个，切换集合时各自保留）；另有主菜单与顶栏 "Git" 入口 |
-| GT-002 | 入口 / 集合区标题栏菜单 "Git (workspace)" | Sidebar/Sections/CollectionsSection/index.js (id `workspace-git`) | 非默认 workspace 且有路径时显示；打开 workspace 所在仓库的 Git tab | 部分 | src/app/chrome.rs `git_scope`：Git 页顶部 "Collection" / "Workspace" 两个切换 tab，保留各自状态 |
+| GT-002 | 入口 / 集合区标题栏菜单 "Git (workspace)" | Sidebar/Sections/CollectionsSection/index.js (id `workspace-git`) | 非默认 workspace 且有路径时显示；打开 workspace 所在仓库的 Git tab | 已有 | src/app/chrome.rs `git_scope`：Git 页顶部 "Collection" / "Workspace" 两个切换 tab，保留各自状态；B14：More actions › "Git (workspace)"：非默认工作区时显示，打开工作区文件夹的 Git 页（Collection/Workspace 两个 tab 保留各自状态） |
 | GT-003 | 入口 / Git 特殊 tab（图标 + "Git"） | RequestTabs/RequestTab/SpecialTab.js；utils/tabs/git-panel.js | 每集合一个 tab（uid `${uid}-git`），可关闭 | 已有 | src/app/chrome.rs `strip`：`request_tab(ui, "", "Git", …)`，忙碌或弹窗时不可关闭 |
 | GT-004 | 入口 / Git tab 重启后恢复 | utils/snapshot/index.js（`git` 单例类型） | 重启后恢复 Git tab 且沿用同一 uid | 缺失 | Page::Git 不进入快照 |
 | GT-005 | 入口 / 开始页 "Clone a collection from Git" | StartPage/index.js (id `clone`) | 打开 Clone Git Repository 弹窗 | 已有 | B10：无集合时概览页和主菜单 "Clone a collection from Git" 打开 Clone Git Repository 弹窗（src/app/chrome.rs `clone_from_git`） |
@@ -126,7 +126,7 @@ Rust 现状：已有 = 行为与文案基本一致；部分 = 有对应功能但
 | GT-119 | Clone 弹窗标题 "Clone Git Repository" | Sidebar/CloneGitRespository | 从开始页、侧栏 ghost 行打开 | 已有 | B10：crates/git/src/ui/clone.rs `CloneDialog`，标题 "Clone Git Repository"；入口为开始页/主菜单（无 ghost 行，见 GT-141） |
 | GT-120 | "Repository URL" 输入框（placeholder "https://github.com/org/repo"）+ 提示 "Any git host: GitHub, GitLab, Bitbucket or self-hosted." | Sidebar/CloneGitRespository | 输入/粘贴仓库地址，改动时重置分支 | 部分 | B10：label、placeholder、提示文案一致，改动时重置分支；Rust 接受干净的 HTTPS、git@/ssh:// 和本机绝对路径（file://），拒绝 http://、git:// 以及带用户名密码/token、?、#、% 的 URL（凭据不进参数或界面） |
 | GT-121 | URL 校验错误 "Repository URL is required" / "Please enter a valid git repository URL" | Sidebar/CloneGitRespository | 提交时校验 | 已有 | B10：点 Clone 后校验，文案一致 |
-| GT-122 | 已知仓库头（仓库名 + URL，替代 URL 输入框） | Sidebar/CloneGitRespository（`collectionRepositoryUrl`） | 从 ghost 行打开时显示 | 缺失 | — |
+| GT-122 | 已知仓库头（仓库名 + URL，替代 URL 输入框） | Sidebar/CloneGitRespository（`collectionRepositoryUrl`） | 从 ghost 行打开时显示 | 部分 | B14：从 ghost 行或概览卡片打开 Clone 弹窗时 URL 已填好并立即列出分支；无单独的仓库头（仍是可编辑的 URL 输入框） |
 | GT-123 | "Clone to location" 只读输入框（点击选目录）+ 错误 "Location is required" | Sidebar/CloneGitRespository | 选择克隆位置，默认 workspace 位置 | 已有 | B10：只读输入框点击选目录（rfd），默认 Preferences 默认位置；"Location is required" |
 | GT-124 | "Browse" 链接 | Sidebar/CloneGitRespository | 打开系统目录选择 | 已有 | B10："Browse" 链接 |
 | GT-125 | "Branch" 可搜索下拉（placeholder "Loading branches..." / "Repository default"，"No branches match your search"，失败提示 "Branches could not be listed for this repository. Cloning will use the default branch."） | Sidebar/CloneGitRespository + useBranchListing | ls-remote 列出分支 | 已有 | B10：URL 停 500ms 后 `git ls-remote --symref`（10 秒超时）；可搜索下拉，"Loading branches..." / "Repository default" / "No branches match your search" / 失败提示一致 |
@@ -145,17 +145,17 @@ Rust 现状：已有 = 行为与文案基本一致；部分 = 有对应功能但
 | GT-138 | GitPageFooter："Back"（←）、"Cancel"、确认按钮 | GitPageFooter（经 CloneGitRespository/InlineLayout） | 内嵌 clone 页的底栏 | 缺失 | — |
 | GT-139 | GitRepoHeader：图标块 + 仓库名 + "Cloned to {~/path}" | GitRepoHeader（经 CloneGitRespository） | 内嵌 clone 扫描完成后显示 | 部分 | B10：扫描完成后弹窗内显示仓库名 + "Cloned to {path}"（完整路径，不缩写 ~） |
 | GT-140 | 打开集合弹窗 Git 页 tab "From Git repo URL"（tablist，←/→/Home/End 键切换，忙碌时锁定） | OpenCollectionModal/sidebar/GitPage、GitPageTabs、GitUrlTab | 内嵌 clone 表单；目前只有一个 tab 时不显示 tab 头 | 缺失 | — |
-| GT-141 | 侧栏 ghost 行（Git 徽标 + 名称，tooltip "{name} — click to clone from {remote}"） | Sidebar/Collections/GitRemoteCollectionRow | workspace 中有 remote 但本地不存在的集合；点击打开 clone | 缺失 | — |
-| GT-142 | ghost 行 ⋯ / 右键菜单 "Clone from Git" | Sidebar/Collections/GitRemoteCollectionRow | 打开 clone 弹窗 | 缺失 | — |
-| GT-143 | ghost 行菜单 "Copy Git URL"（toast "Git URL copied" / "Failed to copy URL"） | Sidebar/Collections/GitRemoteCollectionRow | 复制 remote | 缺失 | — |
-| GT-144 | ghost 行菜单 "Remove Git Remote" | Sidebar/Collections/GitRemoteCollectionRow | 打开 RemoveGitRemote 弹窗 | 缺失 | — |
-| GT-145 | Workspace 概览集合卡片：徽标 "Git"、"Not cloned"、remote URL 行 | WorkspaceHome/WorkspaceOverview/CollectionsList | 非默认 workspace 显示 | 缺失 | src/workspace.rs 无 remote 字段 |
-| GT-146 | 概览卡片菜单 "Copy Git URL" | WorkspaceHome/WorkspaceOverview/CollectionsList | 复制 remote，toast "Git URL copied" | 缺失 | — |
-| GT-147 | 概览卡片菜单 "Connect to Git" | WorkspaceHome/WorkspaceOverview/CollectionsList | 打开 ConnectGitRemote；集合不在本地时报错 | 缺失 | — |
-| GT-148 | ConnectGitRemote 弹窗：标题 "Connect to Git" / "Update Git Remote"、说明（"Linking {name} to a remote Git repository." "The URL is saved in workspace.yml only…"）、按钮 "Connect" / "Update" | WorkspaceHome/.../ConnectGitRemote | 写入 workspace.yml 的 remote，toast "Git remote connected" | 缺失 | — |
-| GT-149 | ConnectGitRemote 输入框 "Git Remote URL"（placeholder "https://github.com/owner/repo"，自动聚焦，错误 "Git remote URL is required" / "Enter a valid Git URL"） | WorkspaceHome/.../ConnectGitRemote | — | 缺失 | — |
-| GT-150 | 概览卡片菜单 "Remove Git Remote" + 弹窗（"Disconnect {name} from its Git remote?"、URL、说明、按钮 "Remove"，toast "Git remote removed"） | WorkspaceHome/.../RemoveGitRemote | 只从 workspace.yml 移除 remote | 缺失 | — |
-| GT-151 | 点击未克隆集合 toast "Collection \"{name}\" needs to be cloned first" | WorkspaceHome/WorkspaceOverview/CollectionsList | — | 缺失 | — |
+| GT-141 | 侧栏 ghost 行（Git 徽标 + 名称，tooltip "{name} — click to clone from {remote}"） | Sidebar/Collections/GitRemoteCollectionRow | workspace 中有 remote 但本地不存在的集合；点击打开 clone | 已有 | B14：见 SH-112 |
+| GT-142 | ghost 行 ⋯ / 右键菜单 "Clone from Git" | Sidebar/Collections/GitRemoteCollectionRow | 打开 clone 弹窗 | 已有 | B14：ghost 行 ⋯ / 右键 "Clone from Git" 打开 Clone 弹窗 |
+| GT-143 | ghost 行菜单 "Copy Git URL"（toast "Git URL copied" / "Failed to copy URL"） | Sidebar/Collections/GitRemoteCollectionRow | 复制 remote | 已有 | B14："Copy Git URL" 复制并 toast "Git URL copied" |
+| GT-144 | ghost 行菜单 "Remove Git Remote" | Sidebar/Collections/GitRemoteCollectionRow | 打开 RemoveGitRemote 弹窗 | 已有 | B14："Remove Git Remote" 打开确认弹窗（GT-150） |
+| GT-145 | Workspace 概览集合卡片：徽标 "Git"、"Not cloned"、remote URL 行 | WorkspaceHome/WorkspaceOverview/CollectionsList | 非默认 workspace 显示 | 已有 | src/workspace.rs 无 remote 字段；B14：非默认工作区概览卡片："Git" 徽标、"Not cloned"、remote URL 行；workspace.yml 的 remote 读写见 workspaces.rs；B14b 返修："Git" 徽标与 remote 行按规范化路径（path_key）查找，同一文件夹的多个条目 set/clear remote 时全部更新（同 JS） |
+| GT-146 | 概览卡片菜单 "Copy Git URL" | WorkspaceHome/WorkspaceOverview/CollectionsList | 复制 remote，toast "Git URL copied" | 已有 | B14：卡片 "Copy Git URL"，toast "Git URL copied" |
+| GT-147 | 概览卡片菜单 "Connect to Git" | WorkspaceHome/WorkspaceOverview/CollectionsList | 打开 ConnectGitRemote；集合不在本地时报错 | 已有 | B14：卡片 "Connect to Git" 打开 ConnectGitRemote；集合不在本地时 toast "Cannot connect a Git remote to a collection that is not present locally" |
+| GT-148 | ConnectGitRemote 弹窗：标题 "Connect to Git" / "Update Git Remote"、说明（"Linking {name} to a remote Git repository." "The URL is saved in workspace.yml only…"）、按钮 "Connect" / "Update" | WorkspaceHome/.../ConnectGitRemote | 写入 workspace.yml 的 remote，toast "Git remote connected" | 已有 | B14：标题 "Connect to Git"/"Update Git Remote"，说明 "Linking {name} to a remote Git repository." 与 "The URL is saved in workspace.yml only…"，按钮 "Connect"/"Update"；写入 workspace.yml 的 remote 并在 .gitignore 的 Bruno 管理段加 "<集合>/"，toast "Git remote connected" |
+| GT-149 | ConnectGitRemote 输入框 "Git Remote URL"（placeholder "https://github.com/owner/repo"，自动聚焦，错误 "Git remote URL is required" / "Enter a valid Git URL"） | WorkspaceHome/.../ConnectGitRemote | — | 已有 | B14："Git Remote URL" 输入框，placeholder "https://github.com/owner/repo"，自动聚焦，错误 "Git remote URL is required" / "Enter a valid Git URL"（http(s)://、git@、ssh://、git://） |
+| GT-150 | 概览卡片菜单 "Remove Git Remote" + 弹窗（"Disconnect {name} from its Git remote?"、URL、说明、按钮 "Remove"，toast "Git remote removed"） | WorkspaceHome/.../RemoveGitRemote | 只从 workspace.yml 移除 remote | 已有 | B14："Disconnect {name} from its Git remote?"、URL、说明、"Remove"；只从 workspace.yml 去掉 remote 并清理 .gitignore 管理段，toast "Git remote removed" |
+| GT-151 | 点击未克隆集合 toast "Collection \"{name}\" needs to be cloned first" | WorkspaceHome/WorkspaceOverview/CollectionsList | — | 已有 | B14：点击未克隆集合卡片 toast "Collection \"{name}\" needs to be cloned first" |
 
 ## Notes
 
@@ -166,5 +166,5 @@ Rust 现状：已有 = 行为与文案基本一致；部分 = 有对应功能但
 - 冲突内联代码编辑器（GT-083）：egui TextEdit 没有 CodeMirror 的语法高亮和冲突标记高亮，需要 egui_extras syntect 或自己写 layouter。
 - 窗口焦点刷新（GT-016）可用 `ctx.input(|i| i.focused)` 的变化检测实现。
 - Clone 整套流程（GT-119~140）在 Rust 中完全没有，需新建模块：clone 进度流、ls-remote 分支列表、SSH key 枚举、集合扫描、多选列表。开始页、ghost 行、Open collection 弹窗这几个入口都依赖它。
-- Workspace remote（GT-141~151）依赖 workspace.yml 的 `remote` 字段读写，src/workspace.rs 目前不支持。
+- Workspace remote（GT-141~151）依赖 workspace.yml 的 `remote` 字段读写，src/workspace.rs 目前不支持。 B14：src/workspaces.rs 按 JS 读写 remote 与 .gitignore 管理段，ghost 行与概览卡片已做。
 - toast 体系：Rust 用面板底栏 notice 代替 toast，所有成功/失败文案都不同（GT-014）；是否引入全局 toast 需要统一决定（其他区域也会遇到）。

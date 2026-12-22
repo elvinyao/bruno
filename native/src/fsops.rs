@@ -295,7 +295,10 @@ pub fn truncate_base<'a>(base: &'a str, extension: &str) -> &'a str {
 
 /// The names Bruno tries for `<base>` in turn: `<base>`, `<base> 1`, … with
 /// the base shortened to leave room for the suffix.
-fn candidates<'a>(base: &'a str, extension: &'a str) -> impl Iterator<Item = String> + 'a {
+pub(crate) fn candidates<'a>(
+    base: &'a str,
+    extension: &'a str,
+) -> impl Iterator<Item = String> + 'a {
     let base = truncate_base(base, extension);
     (0..MAX_DUPLICATE_NAMES).map(move |n| suffixed(base, extension, n))
 }

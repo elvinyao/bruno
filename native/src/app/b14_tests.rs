@@ -655,38 +655,39 @@ fn workspace(parent: &Path, name: &str) -> Result<PathBuf> {
 
 #[test]
 fn global_environment_drafts_stay_with_their_workspace() -> Result<()> {
+    // B14b: global environments belong to the active workspace, so a
+    // workspace's draft waits while another workspace is active.
     let ctx = egui::Context::default();
     let dir = tempfile::tempdir()?;
     let one = workspace(dir.path(), "one")?;
     let two = workspace(dir.path(), "two")?;
+    let ws_one = one.parent().unwrap().to_owned();
+    let ws_two = two.parent().unwrap().to_owned();
     let mut app = app(&ctx)?;
-    app.open_collection(&ctx, one.clone(), None);
+    app.open_workspace(&ctx, &ws_one)?;
     pump(&mut app, &ctx, scanned);
     app.sync_global(&ctx);
-    let ws_one = app.global.root.clone();
-    assert!(ws_one.as_deref().is_some_and(|r| r.ends_with("one")));
+    assert_eq!(app.c.root.as_ref(), Some(&one));
+    assert_eq!(app.global.root.as_ref(), Some(&ws_one));
     let mut doc = crate::dotenvrows::Doc::new(".env", String::new(), true);
     doc.raw = "TOKEN=draft\n".into();
     app.global.dotenv.doc = Some(doc);
     assert!(app.global.dirty());
-    // A collection of another workspace: its global environments show,
-    // the first workspace's draft waits.
-    app.open_collection(&ctx, two.clone(), None);
+    // Another workspace: its global environments show, the first
+    // workspace's draft waits.
+    app.open_workspace(&ctx, &ws_two)?;
     pump(&mut app, &ctx, scanned);
     app.sync_global(&ctx);
-    assert!(app
-        .global
-        .root
-        .as_deref()
-        .is_some_and(|r| r.ends_with("two")));
+    assert_eq!(app.c.root.as_ref(), Some(&two));
+    assert_eq!(app.global.root.as_ref(), Some(&ws_two));
     assert!(!app.global.dirty());
     assert!(
         app.any_drafts(),
         "the parked draft still asks before quitting"
     );
-    app.activate(0);
+    app.switch_workspace(&ctx, ws_one.clone());
     app.sync_global(&ctx);
-    assert_eq!(app.global.root, ws_one);
+    assert_eq!(app.global.root.as_ref(), Some(&ws_one));
     assert!(app.global.dirty());
     assert_eq!(app.global.dotenv.doc.as_ref().unwrap().raw, "TOKEN=draft\n");
     assert!(app.parked_globals.is_empty());

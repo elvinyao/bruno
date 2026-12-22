@@ -153,7 +153,7 @@ JS 根目录：`packages/bruno-app/src`（下文省略）。Rust 根目录：`na
 | EV-146 | 模态 · 全局 Copy Environment | WorkspaceEnvironments/CopyEnvironment | "Copy Environment" / "Copy"；toast "Environment created!" | 已有 | B4：全局复制 toast Environment created! |
 | EV-147 | 模态 · 删除全局环境 | DeleteGlobalEnvironments → DeleteEnvironmentsModal | "...from this workspace. This cannot be undone."，激活警告用 "workspace" | 已有 | B4：from this workspace 文案，激活警告用 workspace |
 | EV-148 | 全局导入/导出模态 | ImportEnvironmentModal type=global / ExportEnvironmentModal type=global | 标题 "Import global environments"；导出分组 "Global Environments" | 已有 | B4：Import global environments；导出分组 Global Environments |
-| EV-149 | 全局设置 · 工作区 ".env Files" 区 | WorkspaceEnvironments/EnvironmentList（createWorkspaceDotEnvFile 等） | 工作区级多个 .env 文件的新建/编辑/表格·原文/删除（无 Use/In use） | 部分 | B4：工作区（含 workspace.yml）的 .env 新建/表格·原文/删除，无 Use；默认工作区不显示 .env 区 |
+| EV-149 | 全局设置 · 工作区 ".env Files" 区 | WorkspaceEnvironments/EnvironmentList（createWorkspaceDotEnvFile 等） | 工作区级多个 .env 文件的新建/编辑/表格·原文/删除（无 Use/In use） | 部分 | B4：工作区（含 workspace.yml）的 .env 新建/表格·原文/删除，无 Use；默认工作区不显示 .env 区；B14：.env 区跟随当前工作区（不再按集合所在目录推断）；B14b 返修：运行请求与编辑器变量读取的工作区 .env、集合环境页的 "Edit workspace .env" 也跟随当前工作区（此前仍按集合所在目录推断） |
 | EV-150 | 关闭全局环境 Tab 未保存确认 | ConfirmCloseEnvironment `isGlobal` | "...global environment settings." | 部分 | B4：同 EV-140，无可关闭 Tab；全局草稿计入退出确认 |
 | EV-151 | 集合标题栏 · "Variables" 按钮 | RequestTabs/CollectionHeader `variables-sidebar-toggle` | 切换变量侧栏，打开时按钮高亮 | 缺失 | Rust 无变量查看面板 |
 | EV-152 | 变量侧栏 · 头部 "Variables" + 关闭 X | VariablesSidebar `variables-sidebar-close` | "Close variables sidebar" | 缺失 | — |

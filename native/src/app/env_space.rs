@@ -17,9 +17,11 @@ pub(super) enum Space {
 /// The global environments of the current workspace and their page state.
 #[derive(Default)]
 pub(super) struct GlobalEnvs {
-    /// The collection the root was resolved for.
-    key: Option<Option<PathBuf>>,
+    /// The workspace and collection the root was resolved for.
+    key: Option<(PathBuf, Option<PathBuf>)>,
     pub(super) root: Option<PathBuf>,
+    /// Whether the root is the default workspace's.
+    pub(super) default: bool,
     pub(super) files: Vec<String>,
     pub(super) colors: HashMap<String, String>,
     pub(super) active: Option<String>,
@@ -53,7 +55,7 @@ impl GlobalEnvs {
 
     /// Whether the root is a Bruno workspace with its own .env files.
     pub(super) fn has_workspace(&self) -> bool {
-        self.root.as_deref().is_some_and(globalenv::is_workspace)
+        self.root.is_some() && !self.default
     }
 }
 
@@ -140,14 +142,17 @@ impl App {
         }
     }
 
-    /// Follow the collection's workspace and the files on disk. The folder
+    /// Follow the active workspace and the files on disk. The folder
     /// is read when a rescan was asked for, when the list comes on screen
     /// or the window gets focus, every few seconds while the list is shown
     /// and otherwise every half minute. Call outside `with_space`.
     pub(super) fn sync_global(&mut self, ctx: &egui::Context) {
         debug_assert_eq!(self.env_space, Space::Collection);
-        if self.global.key.as_ref() != Some(&self.c.root) {
-            let root = globalenv::root_for(self.c.root.as_deref());
+        let key = (self.workspace.clone(), self.c.root.clone());
+        if self.global.key.as_ref() != Some(&key) {
+            // Bruno's global environments belong to the active workspace.
+            let root = Some(self.workspace.clone());
+            let default = self.workspace == self.default_workspace;
             if root != self.global.root {
                 // Each workspace keeps its global environment page and
                 // drafts while a collection of another workspace is active.
@@ -163,6 +168,7 @@ impl App {
                     None => GlobalEnvs {
                         root,
                         active,
+                        default,
                         ..Default::default()
                     },
                 };
@@ -173,7 +179,10 @@ impl App {
                     }
                 }
             }
-            self.global.key = Some(self.c.root.clone());
+            self.global.key = Some(key);
+            self.global.default = default;
+            // The workspace .env a run and the editors read (B14b).
+            self.c.selection.workspace = (!default).then(|| self.workspace.clone());
             self.c.selection.global = match (&self.global.root, &self.global.active) {
                 (Some(root), Some(file)) => globalenv::active_path(root, file),
                 _ => None,

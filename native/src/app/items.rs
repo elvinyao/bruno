@@ -378,6 +378,7 @@ impl App {
                 })
             }
             Command::Reveal => self.reveal(&root),
+            Command::OpenInTerminal => self.open_in_terminal(&root),
             Command::Settings => self.c.page = Page::Overview,
             Command::Collapse => self.c.sidebar.collapse_all(),
             Command::Share => self.open_share(),
@@ -447,6 +448,7 @@ impl App {
                 });
             }
             Command::Reveal => self.reveal(&path),
+            Command::OpenInTerminal => self.open_in_terminal(&path),
             Command::Info => {
                 self.dialog = Some(Dialog::Info {
                     directory,
@@ -972,6 +974,14 @@ impl App {
                         if !name.is_empty() {
                             match fsops::rename_collection(&root, name) {
                                 Ok(()) => {
+                                    // Bruno's updateRecentCollectionName.
+                                    if crate::workspaces::rename_recent(
+                                        &mut self.prefs.recent_collections,
+                                        &root,
+                                        name,
+                                    ) {
+                                        let _ = self.prefs.save();
+                                    }
                                     self.toasts.success("Collection renamed!");
                                     self.rescan(ctx);
                                     keep = false;

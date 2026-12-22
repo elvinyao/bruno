@@ -105,6 +105,8 @@ fn fixture() -> (tempfile::TempDir, PathBuf, Selection) {
     let selection = Selection {
         environment: Some("Local.bru".into()),
         global: Some(ws.join("environments/Shared.yml")),
+        // The active workspace (B14b): its .env is read under the collection's.
+        workspace: Some(ws.to_owned()),
         ..Default::default()
     };
     (dir, root, selection)

@@ -1,0 +1,30 @@
+[
+ {"name":"Team","type":"workspace","opencollection":"1.0.0","collections":[],"specs":[],"docs":""},
+ {"name":"","type":"","opencollection":"","collections":[],"specs":[],"docs":""},
+ {"name":null,"type":null,"opencollection":null,"collections":[],"specs":[],"docs":""},
+ {"name":"团队 チーム 🚀","type":"workspace","opencollection":"2.1.0","collections":[{"name":"接口 API","path":"collections/接口 API"}],"specs":[],"docs":"说明"},
+ {"name":"a\"b\\c\td\ne\rf\u0001g\u007fh\u0085i\u2028j\u009fk","type":"workspace","opencollection":"1.0.0","collections":[],"specs":[],"docs":""},
+ {"name":"  padded  ","type":"workspace","opencollection":"1.0.0","collections":[
+   {"name":"  api  ","path":"  collections\\api  ","remote":"  https://x/y.git  "},
+   {"name":"blank-remote","path":"b","remote":"   "},
+   {"name":"","path":"c"},
+   {"name":"   ","path":"c"},
+   {"name":"no-path","path":""},
+   {"name":"no-path2"},
+   {"path":"no-name"},
+   {"name":"abs","path":"/abs/path with space/col"},
+   {"name":"win","path":"C:\\Users\\me\\col"},
+   {"name":"q\"uote","path":"we\"ird\\x","remote":"git@github.com:a/b.git"}
+ ],"specs":[
+   {"name":" spec ","path":" specs\\a.yaml "},
+   {"name":"","path":"x"},
+   {"name":"y","path":"  "},
+   {"name":"z"}
+ ],"docs":""},
+ {"name":"D","type":"workspace","opencollection":"1.0.0","collections":[],"specs":[],"docs":"line1\nline2\n\n  indented\n"},
+ {"name":"D","type":"workspace","opencollection":"1.0.0","collections":[],"specs":[],"docs":"\n"},
+ {"name":"D","type":"workspace","opencollection":"1.0.0","collections":[],"specs":[],"docs":"a\r\nb"},
+ {"name":"D","type":"workspace","opencollection":"1.0.0","collections":[],"specs":[],"docs":"one \"line\" with \\ and \t tab"},
+ {"name":"D","type":"custom-type","opencollection":"9","collections":[],"specs":[],"docs":"# heading: x"},
+ {"name":"-leading dash","type":"workspace","opencollection":"1.0.0","collections":[{"name":"- dash","path":"-x","remote":"ssh://git@h/r"}],"specs":[],"docs":"- item"}
+]

@@ -4,11 +4,11 @@
 
 | ID | 区域/元素 | JS 来源 | 行为 | Rust 现状 | Rust 位置/备注 |
 |---|---|---|---|---|---|
-| MS-001 | [打开集合模态框] Open collection 模态框 + 左侧菜单标题 "Open collection" | OpenCollectionModal/components/ModalShell, sidebar/ModalMenu | 统一入口：菜单分页面（Recents/Choose folder/Import file or URL/My computer/Git），Esc/背景点击关闭，记住上次页面 | 部分 | app.rs choose() 仅弹 rfd 原生选目录 "Open Bruno collection"；无模态框/分页 |
-| MS-002 | [打开集合模态框] 菜单项 "Recents" | sidebar/pages.js, RecentsPage | 列出最近在工作区添加/移除的集合，可勾选后打开 | 部分 | app/chrome.rs "My Workspace" 下拉列出 prefs.selections 中打开过的集合；B14：点击加入侧栏；无多选/时间 |
-| MS-003 | [打开集合模态框] Recents 主按钮 "Open a collection folder…" | RecentsPage, ChooseFolderHint | 跳到 Choose folder 并直接弹系统选目录 | 部分 | 等价于 "Open collection…"（rfd pick_folder） |
-| MS-004 | [打开集合模态框] Recents 空状态 "No Recent collections here.." + "Choose folder" + "Start with a sample collection" | RecentsPage | 无最近记录时提示，提供选目录/示例集合 | 缺失 |  |
-| MS-005 | [打开集合模态框] Recents 错误态 "Recents isn’t available" + "Try again" | RecentsPage | 读取失败时重试 | 缺失 |  |
+| MS-001 | [打开集合模态框] Open collection 模态框 + 左侧菜单标题 "Open collection" | OpenCollectionModal/components/ModalShell, sidebar/ModalMenu | 统一入口：菜单分页面（Recents/Choose folder/Import file or URL/My computer/Git），Esc/背景点击关闭，记住上次页面 | 部分 | app.rs choose() 仅弹 rfd 原生选目录 "Open Bruno collection"；无模态框/分页；B14：见 SH-152：有 Open collection 弹窗（Recents / Choose folder / Import file or URL / Sources › Git，记住上次页面）；无 My computer |
+| MS-002 | [打开集合模态框] 菜单项 "Recents" | sidebar/pages.js, RecentsPage | 列出最近在工作区添加/移除的集合，可勾选后打开 | 已有 | app/chrome.rs "My Workspace" 下拉列出 prefs.selections 中打开过的集合；B14：点击加入侧栏；无多选/时间；B14：见 SH-153：Recents 列表可勾选多个后 "Open" |
+| MS-003 | [打开集合模态框] Recents 主按钮 "Open a collection folder…" | RecentsPage, ChooseFolderHint | 跳到 Choose folder 并直接弹系统选目录 | 已有 | 等价于 "Open collection…"（rfd pick_folder）；B14：Recents 与 Choose folder 页的主按钮 "Open a collection folder…" 直接弹系统选目录 |
+| MS-004 | [打开集合模态框] Recents 空状态 "No Recent collections here.." + "Choose folder" + "Start with a sample collection" | RecentsPage | 无最近记录时提示，提供选目录/示例集合 | 已有 | B14：空状态 "No Recent collections here.."、"Start with a sample collection" 文字与 "Choose folder" 按钮 |
+| MS-005 | [打开集合模态框] Recents 错误态 "Recents isn’t available" + "Try again" | RecentsPage | 读取失败时重试 | 缺失 | B14：Recents 存在偏好文件，读不出时为空列表，不会出现错误态 |
 | MS-006 | [打开集合模态框] 菜单项 "Choose folder" 页（拖放区 "Drop Bruno collection folders here"） | ChooseFolderPage, components/DropZone | 拖入或选择文件夹，扫描其中含 opencollection.yml / bruno.json 的集合 | 部分 | 仅 rfd 单选目录；无拖放、无子目录扫描 |
 | MS-007 | [打开集合模态框] 链接 "choose folders" | ChooseFolderPage | 多选文件夹的系统对话框 | 部分 | rfd pick_folder 只能单选 |
 | MS-008 | [打开集合模态框] 空状态 "No collections found in this folder" | ChooseFolderPage, components/EmptyState | 所选目录无集合时提示 | 缺失 | native 打开非集合目录时走扫描错误 |
@@ -78,7 +78,7 @@
 | MS-072 | [导入集合] 按钮 "Switch to Developer Mode"（两处提示） | PostmanPackageReport | 切换脚本沙箱到开发者模式 | 缺失 | native 有 "Collection modules" 会话开关，但无此流程 |
 | MS-073 | [导入集合] "Not supported in Bruno" 包列表 | PostmanPackageReport | 列出不支持的模块 | 缺失 |  |
 | MS-074 | [导入集合] WelcomeModal 卡片 "Import Collection" | WelcomeModal/GetStartedStep | 首次启动入口 | 缺失 |  |
-| MS-075 | [导出 / 分享] "Share Collection" 模态框（入口：集合行菜单、集合 Overview、工作区集合列表） | ShareCollection | 选择导出格式 | 部分 | B12：transfer/ui.rs Share；入口仅集合行菜单 "Share"（无 Overview/工作区列表入口） |
+| MS-075 | [导出 / 分享] "Share Collection" 模态框（入口：集合行菜单、集合 Overview、工作区集合列表） | ShareCollection | 选择导出格式 | 部分 | B12：transfer/ui.rs Share；入口仅集合行菜单 "Share"（无 Overview/工作区列表入口）；B14：工作区概览卡片 ⋯ 也有 "Share"；集合 Overview 仍无入口 |
 | MS-076 | [导出 / 分享] OpenCollection 外链说明 | ShareCollection | 打开 opencollection.com | 已有 | B12 |
 | MS-077 | [导出 / 分享] 格式卡片 "Bruno Collection (ZIP)" + "Recommended" 徽标 | ShareCollection | 导出为文件夹结构的 zip | 已有 | B12：zip 跳过 .git/node_modules；按 D14 不打包任何层级的 .env / .env.* 文件（JS 会打包） |
 | MS-078 | [导出 / 分享] 格式卡片 "Single File (YAML)" | ShareCollection | 导出为单个 OpenCollection yml | 已有 | B12：export::opencollection 单文件 YAML |
@@ -151,7 +151,7 @@
 | MS-145 | [文件模式 / 文件选择器 / 通用小组件] TagPicker 标签 chip 删除 "Remove {tag}" | TagPicker | 移除标签 | 缺失 |  |
 | MS-146 | [文件模式 / 文件选择器 / 通用小组件] SelectionList 搜索框 "Search {title}" | SelectionList | 过滤列表项 | 缺失 |  |
 | MS-147 | [文件模式 / 文件选择器 / 通用小组件] SelectionList "Select all"（含半选）+ 项复选框 | SelectionList, SelectionFooter | 批量勾选 | 缺失 |  |
-| MS-148 | [文件模式 / 文件选择器 / 通用小组件] TypeToConfirmDeleteModal：说明 + 名称/路径卡片 + 警告文字 | TypeToConfirmDeleteModal | 删除集合/工作区文件夹前确认 | 缺失 | native 仅环境删除有简单确认（env_editor.rs） |
+| MS-148 | [文件模式 / 文件选择器 / 通用小组件] TypeToConfirmDeleteModal：说明 + 名称/路径卡片 + 警告文字 | TypeToConfirmDeleteModal | 删除集合/工作区文件夹前确认 | 缺失 | native 仅环境删除有简单确认（env_editor.rs）；B14b：Bruno 的 "Delete workspace"（把工作区文件夹移到回收站）未实现，Manage Workspace 只有 Remove（不删文件） |
 | MS-149 | [文件模式 / 文件选择器 / 通用小组件] TypeToConfirmDeleteModal：输入框 "Type delete to confirm" | TypeToConfirmDeleteModal | 输入 delete 才能启用删除 | 缺失 |  |
 | MS-150 | [文件模式 / 文件选择器 / 通用小组件] TypeToConfirmDeleteModal：按钮 "Delete" / "Deleting..." / "Cancel" | TypeToConfirmDeleteModal | 执行删除 | 缺失 |  |
 | MS-151 | [文件模式 / 文件选择器 / 通用小组件] SkippedPathsWarning 文本 "{n} … were skipped because their config could not be read." | SkippedPathsWarning | 扫描/克隆时跳过损坏集合的警告 | 缺失 |  |

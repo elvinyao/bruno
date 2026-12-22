@@ -27,6 +27,11 @@ impl App {
     pub(super) fn overview(&mut self, ui: &mut Ui) {
         use self::Section::*;
         let Some(root) = &self.c.root else {
+            // Bruno's start page when no collection is active (B14b).
+            if self.c.collection_section != GlobalEnvironments {
+                self.start_page(ui);
+                return;
+            }
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 18.;
                 for (section, title) in [
@@ -41,23 +46,7 @@ impl App {
                 }
             });
             ui.add_space(12.);
-            if self.c.collection_section == GlobalEnvironments {
-                self.with_space(Space::Global, |app| app.environments(ui));
-                return;
-            }
-            ui.heading("My Workspace");
-            if ui.button("Open collection…").clicked() {
-                self.choose(ui.ctx());
-            }
-            if ui.button("Import collection…").clicked() {
-                self.transfer.open_import();
-            }
-            if ui.button("Clone a collection from Git").clicked() {
-                self.clone_from_git();
-            }
-            if ui.link("New request").clicked() {
-                self.new_tab();
-            }
+            self.with_space(Space::Global, |app| app.environments(ui));
             return;
         };
 

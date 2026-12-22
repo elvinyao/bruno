@@ -23,6 +23,12 @@ pub struct Preferences {
     /// The active global environment file of each workspace.
     #[serde(default)]
     pub global_environments: BTreeMap<PathBuf, String>,
+    /// The workspaces besides the default one, and the active one (B14b).
+    #[serde(default)]
+    pub workspaces: crate::workspaces::Prefs,
+    /// Bruno's Recents, newest first.
+    #[serde(default)]
+    pub recent_collections: Vec<crate::workspaces::Recent>,
     /// Preferences: Bruno's app-wide settings under its own keys.
     #[serde(flatten)]
     pub app: crate::prefs::AppPrefs,
@@ -60,6 +66,17 @@ impl<'de> Deserialize<'de> for Preferences {
         let selections = entries(map.remove("selections"));
         let tabs = entries(map.remove("tabs"));
         let global_environments = entries(map.remove("global_environments"));
+        let workspaces = map
+            .remove("workspaces")
+            .map(|value| crate::workspaces::Prefs::lenient(&value))
+            .unwrap_or_default();
+        let recent_collections = match map.remove("recent_collections") {
+            Some(serde_json::Value::Array(items)) => items
+                .into_iter()
+                .filter_map(|item| serde_json::from_value(item).ok())
+                .collect(),
+            _ => Vec::new(),
+        };
         let app = crate::prefs::AppPrefs::lenient(&serde_json::Value::Object(map));
         Ok(Self {
             last,
@@ -67,6 +84,8 @@ impl<'de> Deserialize<'de> for Preferences {
             selections,
             tabs,
             global_environments,
+            workspaces,
+            recent_collections,
             app,
         })
     }
@@ -84,6 +103,11 @@ pub struct Selection {
     /// The active global environment's file; chosen per workspace.
     #[serde(skip)]
     pub global: Option<PathBuf>,
+    /// The active workspace's folder, whose `.env` is read under the
+    /// collection's own (B14b: it follows the active workspace, as the
+    /// global environments do); `None` in the default workspace.
+    #[serde(skip)]
+    pub workspace: Option<PathBuf>,
 }
 
 impl Selection {
@@ -137,8 +161,8 @@ impl Selection {
                 state.vars.insert(format!("process.env.{name}"), value);
             }
         }
-        if let Some(dir) = workspace_dir(root) {
-            for field in dotenv(&dir, ".env")? {
+        if let Some(dir) = &self.workspace {
+            for field in dotenv(dir, ".env")? {
                 state
                     .vars
                     .insert(format!("process.env.{}", field.name), field.value);
@@ -192,8 +216,10 @@ impl Selection {
                 process_env.insert(name.clone(), value);
             }
         }
-        let workspace = workspace_dir(root)
-            .and_then(|dir| dotenv(&dir, ".env").ok())
+        let workspace = self
+            .workspace
+            .as_deref()
+            .and_then(|dir| dotenv(dir, ".env").ok())
             .unwrap_or_default();
         let selected = self.dotenv_fields(root).unwrap_or_default();
         for field in workspace.into_iter().chain(selected) {
@@ -318,29 +344,22 @@ fn dotenv(root: &Path, name: &str) -> Result<Vec<bruno_files::Field>> {
     }
 }
 
-// A parent .env belongs to this collection only when a Bruno workspace
-// explicitly lists the collection. Ignore unrelated project manifests.
+/// The Bruno workspace above `root` that lists it, if any (the "Git
+/// (workspace)" root of a collection).
 pub fn workspace_dir(root: &Path) -> Option<PathBuf> {
-    let root = root.canonicalize().ok()?;
+    use crate::workspaces as wsm;
+    let root = wsm::simplified(root.canonicalize().ok()?);
+    let key = wsm::path_key(&root);
     root.ancestors().skip(1).find_map(|dir| {
-        let path = dir.join("workspace.yml");
-        let meta = path.symlink_metadata().ok()?;
+        let meta = dir.join(wsm::FILE).symlink_metadata().ok()?;
         if !meta.is_file() || meta.len() > 1024 * 1024 {
             return None;
         }
-        let doc: serde_yaml_ng::Value = serde_yaml_ng::from_slice(&fs::read(path).ok()?).ok()?;
-        let attr = |key: &str| doc["info"][key].as_str().or_else(|| doc[key].as_str());
-        if attr("type") != Some("workspace") || attr("name")?.trim().is_empty() {
-            return None;
-        }
-        let member = doc["collections"].as_sequence()?.iter().any(|entry| {
-            entry["path"].as_str().is_some_and(|relative| {
-                dir.join(relative)
-                    .canonicalize()
-                    .is_ok_and(|path| path == root)
-            })
-        });
-        member.then(|| dir.to_owned())
+        let config = wsm::open(dir).ok()?;
+        wsm::members(dir, &config)
+            .iter()
+            .any(|m| wsm::path_key(&m.path) == key)
+            .then(|| dir.to_owned())
     })
 }
 
@@ -973,37 +992,66 @@ mod tests {
     }
 
     #[test]
-    fn process_environment_respects_workspace_membership_and_active_file() -> Result<()> {
+    fn process_environment_follows_the_active_workspace_and_active_file() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let root = dir.path().join("api");
         fs::create_dir(&root)?;
         fs::write(root.join(".env"), "CARGO_PKG_NAME=default")?;
         fs::write(dir.path().join(".env"), "CARGO_PKG_NAME=workspace")?;
-        let manifest = dir.path().join("workspace.yml");
-        fs::write(
-            &manifest,
-            "type: workspace\nname: Demo\ncollections: [{path: other}]",
-        )?;
-        let selection = Selection {
+        let mut selection = Selection {
             system_keys: vec!["CARGO_PKG_NAME".to_owned()],
             dotenv: Some(".env.qa".into()),
             ..Default::default()
         };
-        let value = || -> Result<String> {
+        let value = |selection: &Selection| -> Result<String> {
             let mut state = bruno_script::State::default();
             selection.load_environment(&root, &mut state)?;
+            let (vars, _) = selection.editor_surroundings(&root, &[]);
+            // The editors read the same layers as a run.
+            assert_eq!(
+                vars["process"]["env"]["CARGO_PKG_NAME"].as_str(),
+                Some(state.vars["process.env.CARGO_PKG_NAME"].as_str())
+            );
             Ok(state.vars["process.env.CARGO_PKG_NAME"].clone())
         };
-        assert_eq!(value()?, env!("CARGO_PKG_NAME"));
-        fs::write(
-            manifest,
-            "info: {type: workspace, name: Demo}\ncollections: [{path: ./api}]",
-        )?;
-        assert_eq!(value()?, "workspace");
+        // The default workspace has no .env: only the system variable.
+        assert_eq!(value(&selection)?, env!("CARGO_PKG_NAME"));
+        // The active workspace's .env, whatever folder lists the collection
+        // (B14b: as the global environments page shows it).
+        selection.workspace = Some(dir.path().to_owned());
+        assert_eq!(value(&selection)?, "workspace");
         fs::write(root.join(".env.qa"), "CARGO_PKG_NAME=collection")?;
-        assert_eq!(value()?, "collection");
+        assert_eq!(value(&selection)?, "collection");
         fs::remove_file(root.join(".env.qa"))?;
-        assert_eq!(value()?, "workspace");
+        assert_eq!(value(&selection)?, "workspace");
+        Ok(())
+    }
+
+    #[test]
+    fn workspace_dir_needs_a_valid_file_that_lists_the_collection() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().join("api");
+        fs::create_dir(&root)?;
+        let manifest = dir.path().join("workspace.yml");
+        // Top-level name/type are no workspace for Bruno.
+        fs::write(
+            &manifest,
+            "type: workspace\nname: Demo\ncollections: [{path: api}]",
+        )?;
+        assert_eq!(workspace_dir(&root), None);
+        fs::write(
+            &manifest,
+            "info: {type: workspace, name: Demo}\ncollections: [{path: other}]",
+        )?;
+        assert_eq!(workspace_dir(&root), None);
+        fs::write(
+            &manifest,
+            "info: {type: workspace, name: Demo}\ncollections: [{path: ./api/}]",
+        )?;
+        assert_eq!(
+            workspace_dir(&root),
+            Some(crate::workspaces::canonical(dir.path()))
+        );
         Ok(())
     }
 
