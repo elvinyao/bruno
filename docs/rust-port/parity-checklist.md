@@ -12,15 +12,15 @@
 
 | 分区 | 文件 | 行数 | 已有 | 部分 | 缺失 |
 |---|---|---|---|---|---|
-| 外壳、侧栏、菜单、快捷键 | [checklist/01-shell-sidebar.md](checklist/01-shell-sidebar.md) | 228 | 104 | 41 | 83 |
+| 外壳、侧栏、菜单、快捷键 | [checklist/01-shell-sidebar.md](checklist/01-shell-sidebar.md) | 228 | 116 | 42 | 70 |
 | HTTP 请求编辑 | [checklist/02-http-request.md](checklist/02-http-request.md) | 162 | 82 | 47 | 33 |
 | GraphQL / gRPC / WebSocket / SSE | [checklist/03-protocols.md](checklist/03-protocols.md) | 213 | 181 | 26 | 6 |
 | 响应面板、Runner、Devtools、Cookies | [checklist/04-response-runner.md](checklist/04-response-runner.md) | 212 | 134 | 40 | 38 |
 | 环境、变量、.env | [checklist/05-environments.md](checklist/05-environments.md) | 180 | 129 | 23 | 28 |
 | 集合设置、文件夹设置、偏好设置 | [checklist/06-settings.md](checklist/06-settings.md) | 254 | 178 | 37 | 39 |
 | Git | [checklist/07-git.md](checklist/07-git.md) | 151 | 89 | 42 | 20 |
-| 其他（导入导出、API Spec、Mock、AI 等） | [checklist/08-misc.md](checklist/08-misc.md) | 340 | 47 | 38 | 255 |
-| **合计** | | **1740** | **944** | **294** | **502** |
+| 其他（导入导出、API Spec、Mock、AI 等） | [checklist/08-misc.md](checklist/08-misc.md) | 340 | 54 | 39 | 247 |
+| **合计** | | **1740** | **963** | **296** | **481** |
 
 各分区文件末尾的 Notes 记录了 egui 难点和需要取舍的地方。
 
@@ -57,6 +57,7 @@
 | B12 | 导入导出 | Bruno/Postman/Insomnia/OpenAPI 导入，导出 | 完成（批量导入、Postman v3、cURL 导入留待后续） |
 | B13 | 协议补齐 | GraphQL Docs/Query Builder、gRPC proto 管理、WS Settings 等 | 完成（gRPC/WS 的 Docs 页、OAuth2、多标签等少数项留待后续） |
 | B14 | 多集合 / 工作区模型 | 侧栏同时挂多个集合、工作区管理、开始页 | 完成（导入导出工作区、移入工作区、删除工作区文件夹、欢迎弹窗等留待后续） |
+| B15 | 剩余小项 | B15a：查找正则、明文密码提示等；B15b：工作区导入导出、工作区文档、删除到回收站、Move into Workspace、欢迎弹窗、打开集合弹窗拖放 | B15a、B15b 完成（批量导入、Install packages、编辑器 B7c 余项、gRPC/WS OAuth2、新建集合等留待后续） |
 
 ## 待用户决定
 
@@ -75,7 +76,7 @@
 | D11 | Runner：Run Again 按上次运行的范围和延迟重跑；等待中的请求不计入 Passed；重新打开 Runner 页时保留选择（JS 会重新全选） | 保留 Rust 的做法 |
 | D12 | Generate Code：JSON/GraphQL 正文里的变量值按 JSON 转义并保持原数值（JS 原样拼接，可能生成无效 JSON、或把大整数四舍五入） | 保留 Rust 的做法 |
 | D13 | Cookies 只在本次运行中保留，不写入磁盘（JS 加密存盘） | 用户 2026-12-20 选定不保留 |
-| D14 | 导出 ZIP 时不打包 .env 文件（JS 会一起打包） | 用户 2026-12-21 选定不打包 |
+| D14 | 导出 ZIP 时不打包 .env 文件（JS 会一起打包） | 用户 2026-12-21 选定不打包；B15 起工作区导出 ZIP 同样不打包 .env / .env.*（并且不跟随符号链接） |
 | D15 | gRPC 请求未指定 proto 文件时使用服务器反射（与 JS 一致），不再编译集合内全部 proto | 与 JS 一致 |
 | D16 | 侧栏同时打开多个集合、工作区与开始页（B14） | 用户 2026-12-21 选定要做 |
 | D17 | 正则查找用 Rust regex，不支持前瞻和反向引用（JS 支持） | Rust regex 不支持，保留 |
@@ -83,6 +84,9 @@
 | D19 | Open in Terminal：JS 打开内置 Devtools 终端，Rust 打开系统终端（macOS Terminal，Windows cmd，Linux $TERMINAL 或常见终端），文件夹只作工作目录传入，不经 shell；程序用完整路径（/usr/bin/open、%SystemRoot%\System32\cmd.exe），$TERMINAL 只接受绝对路径或在 PATH 的绝对目录中找到的程序名，相对路径不用 | 内置终端（RS-151）需新依赖，暂用系统终端 |
 | D20 | 工作区列表、置顶、Recents 存在 Rust 的 preferences.json（JS 存 electron-store 与 sqlite）；默认工作区在 Rust 自己的配置目录（同 B4）；workspace.yml 与 JS 逐字节相同 | 保留 Rust 的做法 |
 | D21 | 集合就是工作区文件夹本身时记为 "."（JS 记为空并丢掉该条） | 保留 Rust 的做法 |
+| D22 | 删除工作区文件夹 / 删除集合：JS 工作区移到回收站、集合永久删除；Rust 两者都只移到回收站（Linux freedesktop 规范、macOS ~/.Trash，只在同一磁盘内移动，改名不覆盖已有项），跨盘或 Windows（无回收站接口、不新增依赖）在关闭任何东西之前就拒绝、文件夹保留，Windows 上 Delete 菜单项禁用；另外拒绝根目录、包含主目录或默认工作区的文件夹，以及有未保存内容的情况 | 保留 Rust 的做法（绝不永久删除用户文件夹） |
+| D23 | Move into Workspace：JS 跨盘时复制后删除原文件夹，Rust 只在同一磁盘内改名、跨盘时拒绝并提示手动移动；集合就是工作区文件夹或包含它时不提供该菜单（JS 显示，移动时报错）；导入工作区 ZIP 先校验 workspace.yml 再写文件（JS 解压后才校验，失败时可能留下文件夹） | 保留 Rust 的做法 |
+| D24 | 导出 ZIP 时跳过符号链接文件（JS 会读出链接指向的内容一起打包，可能带出集合外的文件） | 保留 Rust 的做法 |
 
 ## 进度记录
 
@@ -108,3 +112,4 @@
 | 2026-12-22 | B15a | 30d6e02 | 剩余小项：查找栏正则（按行匹配，同 CodeMirror）、明文密码提示（SensitiveFieldWarning）、断言运算符列与 .yml 描述读写、Body Prettify 与模式菜单（各模式保留各自正文）、从 URL 解析路径参数、自定义方法、Params 批量编辑、gRPC/WS Docs 页、自签名证书提示；D16、D17；26 项改为已有 | 1638 通过、0 失败、18 忽略；clippy 0 警告；QA 新增 40 个测试，评审 3 条应修与 QA 14 处差异修复，1 处按 D17 保留 |
 | 2026-12-22 | B14a | d5c9af4 | 多集合：侧栏同时打开多个集合（展开/收起、搜索、排序、拖动排序、移除时处理未保存草稿、打开失败的集合可重试或移除），每个集合的标签、环境与 .env、运行时变量、Cookies、Runner、Git、设置页、WS/gRPC 互不干扰；后台集合继续接收响应、文件变化和自动保存；重启后恢复打开的集合，兼容旧的单集合配置；Git Clone 可一次打开多个集合；D1 由 D16 取代；D18 |  1690 通过、0 失败、18 忽略；clippy 0 警告；QA 新增 22 个测试（含随机切换测试），评审 7 条应修与 QA 6 处问题全部修复；每集合状态收进一个结构体，切换只需一次交换 |
 | 2026-12-22 | B14b | 458a407 | 工作区：workspace.yml 读写与 JS 逐字节一致（只增删变动的集合，保留他人添加的条目），切换器、新建/改名/关闭/移除（有未保存内容时确认）、工作区概览、开始页、Open Collection 弹窗、最近打开与置顶、在终端中打开（D19）；全局环境与工作区 .env 跟随当前工作区，旧用户的全局环境自动迁移；Windows 路径前缀处理；D20、D21；修正 B14a 时 3 行缺列导致合计少算 3 项；44 项改为已有 | 1774 通过、0 失败、19 忽略；clippy 0 警告；QA 新增 39 个测试（含与 Bruno 自身 workspace-config.js 输出的逐字节对照），评审 2 个阻断与 5 条应修、QA 12 处问题修复，1 处按 D21 保留 |
+| 2026-12-23 | B15b | (待填) | 工作区：导出 ZIP（与 JS 相同的无外层文件夹布局，D14 不含 .env）、导入 ZIP（Import Workspace 弹窗、拖放、导入集合页识别工作区 ZIP 后转交）、Overview 文档（查看/编辑/保存/放弃、空状态）、标题行 ⋯ 工作区操作菜单（含 Export、Delete）、删除工作区文件夹与删除集合（输入 delete 确认，只移到回收站，D22）、Move into Workspace（含草稿确认，D23）；WelcomeModal 四步（onboarding 标志同 JS 键名）；Open collection 弹窗拖放遮罩与提示条；19 项改为已有、3 项改为部分 | 1799 通过、0 失败、19 忽略；clippy 0 警告；fmt 通过；新增 25 个测试（wsops 14、app 11）；Cargo.lock 仍 577 个包，未新增依赖 |

@@ -8,6 +8,10 @@ mod b14b_qa_tests;
 #[cfg(test)]
 mod b14b_tests;
 #[cfg(test)]
+mod b15b_qa_tests;
+#[cfg(test)]
+mod b15b_tests;
+#[cfg(test)]
 mod b6b_qa_tests;
 #[cfg(test)]
 mod b9_qa_tests;
@@ -27,6 +31,8 @@ mod slots;
 mod snapshot;
 mod tab_close;
 mod tools;
+mod welcome;
+mod workspace_files;
 mod workspace_ui;
 use crate::{
     editor::{self, Section},
@@ -463,6 +469,9 @@ impl App {
     /// Open the collections of the last session, and a collection or
     /// request file given on the command line (which comes up active).
     fn start_with(&mut self, ctx: &egui::Context, argument: Option<PathBuf>) {
+        // Bruno's onboarding looks at the collections of the last session
+        // before anything opens.
+        self.onboard();
         // The workspace active at the last exit, while its file is valid;
         // the default one otherwise. The default one is made on the first
         // start, listing the collections open before workspaces (B14b).
@@ -1287,6 +1296,11 @@ impl App {
             .map(|g| (g.name.clone(), g.remote.clone().unwrap_or_default()))
             .collect();
         self.shell.workspace_git = !self.default_active();
+        let external: Vec<bool> = self
+            .collections
+            .iter()
+            .map(|open| crate::wsops::is_external(&self.workspace, &open.root))
+            .collect();
         let action = {
             let mut own = Some(&mut self.c.sidebar);
             let mut views: Vec<Option<(&Path, &mut Sidebar, bool)>> = self
@@ -1311,6 +1325,7 @@ impl App {
                         active,
                         current: current.as_deref(),
                         fallback: &fallbacks[index],
+                        external: external[index],
                     })
                 })
                 .collect();
@@ -2054,6 +2069,7 @@ impl eframe::App for App {
             self.toasts.success("New request created!");
         }
         if self.confirm.is_none() {
+            self.welcome_modal(ctx);
             self.workspace_dialogs(ctx);
             self.open_modal(ctx);
             self.removal_dialog(ctx);

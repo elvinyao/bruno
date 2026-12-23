@@ -52,6 +52,9 @@ pub struct Entry<'a> {
     pub current: Option<&'a Path>,
     /// The title until the first scan.
     pub fallback: &'a str,
+    /// The collection is outside the workspace folder: its menu offers
+    /// "Move into Workspace".
+    pub external: bool,
 }
 
 /// Commands of the collection and item context menus.
@@ -80,6 +83,9 @@ pub enum Command {
     Remove,
     /// Bruno's "Open in Terminal" (B14b).
     OpenInTerminal,
+    /// Bruno's "Move into Workspace", for a collection outside the
+    /// workspace folder (B15b).
+    MoveToWorkspace,
 }
 
 /// A ghost row's menu: a collection the workspace lists with a Git remote
@@ -153,7 +159,7 @@ fn terminal_entry(ui: &mut Ui) -> bool {
     .clicked()
 }
 
-fn root_menu(ui: &mut Ui, can_paste: bool) -> Option<Command> {
+fn root_menu(ui: &mut Ui, can_paste: bool, external: bool) -> Option<Command> {
     ui.set_min_width(190.);
     let mut chosen = None;
     let mut add = |ui: &mut Ui, label: &str, key, command| {
@@ -173,9 +179,12 @@ fn root_menu(ui: &mut Ui, can_paste: bool) -> Option<Command> {
     add(ui, "Generate Docs", None, Command::GenerateDocs);
     add(ui, "Collapse", None, Command::Collapse);
     add(ui, crate::fsops::reveal_label(), None, Command::Reveal);
-    let terminal = terminal_entry(ui);
     ui.separator();
     add(ui, "Settings", None, Command::Settings);
+    let terminal = terminal_entry(ui);
+    if external {
+        add(ui, "Move into Workspace", None, Command::MoveToWorkspace);
+    }
     add(ui, "Remove", None, Command::Remove);
     if terminal {
         chosen = Some(Command::OpenInTerminal);
@@ -613,8 +622,9 @@ impl Shell {
         );
         let more = more_button(ui, rect, root_id, r.contains_pointer());
         let mut command = None;
-        Popup::menu(&more).show(|ui| command = root_menu(ui, self.can_paste));
-        r.context_menu(|ui| command = command.or(root_menu(ui, self.can_paste)));
+        let external = entry.external;
+        Popup::menu(&more).show(|ui| command = root_menu(ui, self.can_paste, external));
+        r.context_menu(|ui| command = command.or(root_menu(ui, self.can_paste, external)));
         r.on_hover_text(entry.root.display().to_string());
         match command {
             Some(Command::Collapse) => view.collapse_all(),

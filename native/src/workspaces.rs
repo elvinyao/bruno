@@ -1343,7 +1343,7 @@ pub fn prune(list: &mut Vec<Recent>) -> bool {
 }
 
 /// The UTC calendar date of a time in milliseconds: (year, month 1-12, day).
-fn civil(ms: u64) -> (i64, u32, u32) {
+pub(crate) fn civil(ms: u64) -> (i64, u32, u32) {
     let days = (ms / 86_400_000) as i64;
     // Howard Hinnant's days-to-civil.
     let z = days + 719_468;

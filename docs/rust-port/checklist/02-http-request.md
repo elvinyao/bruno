@@ -27,7 +27,7 @@ JS 来源路径相对于 `packages/bruno-app/src/components/`（`ui/`、`provide
 | RQ-021 | 特殊标签（Collection/Folder/Environment Settings、Runner、Mock 等）在同一标签栏 | RequestTabs/RequestTab/index.js `SpecialTab` | 各类设置页以标签形式打开，各自 draft 确认弹窗 | 部分 | chrome.rs 只有 "Collection"、"Git"、"WebSocket"、"gRPC" 固定标签；详见其他清单 |
 | RQ-022 | 示例标签（ExampleTab） | RequestTabs/ExampleTab | 打开请求的 Response Example 作为独立标签 | 缺失 | 无 examples 支持 |
 | RQ-023 | 标签加载中/未找到状态（RequestTabLoading / RequestTabNotFound） | RequestTabs/RequestTab/* | 文件加载中显示名称+spinner；文件丢失显示未找到并可关闭 | 部分 | Rust 用全局 spinner 覆盖（`file_pending`），无标签内状态 |
-| RQ-024 | 集合头部条（CollectionHeader：集合名/工作区切换、Request/App/File view、Variables、Runner、More actions 等） | RequestTabs/CollectionHeader | 标签栏上方集合级操作 | 部分 | chrome.rs `collection_bar()`；明细属集合/工作区清单 |
+| RQ-024 | 集合头部条（CollectionHeader：集合名/工作区切换、Request/App/File view、Variables、Runner、More actions 等） | RequestTabs/CollectionHeader | 标签栏上方集合级操作 | 部分 | chrome.rs `collection_bar()`；明细属集合/工作区清单；B15：工作区自己的标签页（Overview/Environments）标题行加 "⋯" 工作区操作菜单（非默认工作区）：Workspace Overview / Rename（弹窗，JS 为行内改名）/ Reveal / Open in Terminal / Export（ZIP，保存对话框）/ Remove / Delete |
 | RQ-025 | 快捷键 Ctrl/Cmd+W 关闭标签 | providers/Hotkeys/keyMappings.js `closeTab` | 关闭当前标签 | 已有 | src/app.rs `shortcuts()` |
 | RQ-026 | 快捷键 Ctrl/Cmd+Shift+W 关闭全部 | keyMappings.js `closeAllTabs` | 关闭所有标签 | 已有 | B1： |
 | RQ-027 | 快捷键 Ctrl/Cmd+S 保存 | keyMappings.js `save` | 保存当前请求（未命名则弹保存） | 已有 | app.rs `shortcuts()`；未命名请求用系统保存对话框 |

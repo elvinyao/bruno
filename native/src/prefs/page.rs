@@ -800,6 +800,12 @@ fn modifier_tokens(modifiers: Modifiers, os: keymap::Os) -> Vec<String> {
 
 fn themes_tab(ui: &mut Ui, prefs: &mut AppPrefs) {
     header(ui, "Appearance");
+    theme_picker(ui, prefs);
+}
+
+/// The Light / Dark / System buttons and the theme cards of the mode
+/// (also the welcome modal's Appearance step).
+pub fn theme_picker(ui: &mut Ui, prefs: &mut AppPrefs) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 10.;
         for (mode, label, glyph) in [

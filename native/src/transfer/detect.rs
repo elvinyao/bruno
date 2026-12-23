@@ -194,6 +194,19 @@ pub fn zip_has_collection(files: &[super::zip::File]) -> bool {
     })
 }
 
+/// A picked or dropped ZIP is a workspace export: the import hands it to
+/// Import Workspace (Bruno's `workspace-zip` import type).
+#[derive(Debug)]
+pub struct WorkspaceZip(pub PathBuf);
+
+impl std::fmt::Display for WorkspaceZip {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "This is a Bruno workspace export, not a collection")
+    }
+}
+
+impl std::error::Error for WorkspaceZip {}
+
 /// Read one picked or dropped file (`readImportableFile`).
 pub fn read_file(path: &Path) -> Result<Source> {
     let meta = std::fs::metadata(path)?;
@@ -207,6 +220,10 @@ pub fn read_file(path: &Path) -> Result<Source> {
     let bytes = std::fs::read(path)?;
     if is_zip_name(&name) {
         let files = super::zip::read(&bytes)?;
+        // Bruno's readZip asks whether it is a workspace export first.
+        if bytes.len() <= 20 * 1024 * 1024 && crate::wsops::workspace_in(&files).is_some() {
+            return Err(WorkspaceZip(path.to_owned()).into());
+        }
         if !zip_has_collection(&files) {
             bail!("The ZIP file is not a valid Bruno collection");
         }

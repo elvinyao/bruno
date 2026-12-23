@@ -25,6 +25,8 @@ pub enum Event {
     Imported(Box<Written>),
     /// Open a page in the system browser (D3).
     OpenUrl(String),
+    /// A workspace export was picked: open Import Workspace with it.
+    WorkspaceZip(PathBuf),
 }
 
 enum Work {
@@ -342,6 +344,18 @@ impl Transfer {
         self.dialog = Some(Dialog::Import(ImportPage::default()));
     }
 
+    /// Open the import page reading `paths` (files dropped elsewhere, as
+    /// Bruno's Open collection modal hands them to Import).
+    pub fn import_files(
+        &mut self,
+        runtime: &tokio::runtime::Runtime,
+        ctx: &Context,
+        paths: Vec<PathBuf>,
+    ) {
+        self.open_import();
+        self.read_paths(runtime, ctx, paths);
+    }
+
     pub fn open_share(&mut self, root: &Path, name: &str) {
         let skipped = super::export::read_collection(root)
             .map(|r| r.skipped)
@@ -439,6 +453,11 @@ impl Transfer {
                     ))));
                 }
                 Work::Read(Err(e)) => {
+                    if let Some(found) = e.downcast_ref::<detect::WorkspaceZip>() {
+                        self.dialog = None;
+                        events.push(Event::WorkspaceZip(found.0.clone()));
+                        continue;
+                    }
                     if let Some(Dialog::Import(page)) = &mut self.dialog {
                         page.loading = false;
                         page.error = Some(format!("{e:#}"));

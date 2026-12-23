@@ -41,6 +41,7 @@ mod vartype;
 mod workspace;
 mod workspaces;
 mod ws;
+mod wsops;
 
 use eframe::egui;
 

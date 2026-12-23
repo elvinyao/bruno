@@ -682,14 +682,16 @@ impl App {
         }
     }
 
-    /// Unsaved work anywhere: every open collection and the global
-    /// environments.
+    /// Unsaved work anywhere: every open collection, the global
+    /// environments and the workspace's Docs.
     pub(super) fn any_drafts(&mut self) -> bool {
         let mut dirty = self
             .parked_globals
             .values()
             .any(env_space::GlobalEnvs::dirty);
         dirty |= self.global.dirty() || self.collection_drafts();
+        // The workspace's Docs being edited (B15b).
+        dirty |= self.docs_draft_of(&self.workspace);
         // Workspaces switched away from keep their drafts (B14b).
         dirty || self.parked_workspace_drafts()
     }

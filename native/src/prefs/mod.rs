@@ -14,7 +14,7 @@ use crate::palettes::{Mode, Theme, THEMES};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub use page::{Action, Page, Tab};
+pub use page::{theme_picker, Action, Page, Tab};
 
 /// `DEFAULT_MAX_PREVIEW_SIZE_MB` and `MAX_PREVIEW_SIZE_LIMIT_MB`.
 pub const DEFAULT_MAX_PREVIEW_MB: f64 = 10.;
@@ -42,6 +42,41 @@ pub struct AppPrefs {
     /// Bruno keeps these in local storage (`bruno.theme`,
     /// `bruno.themeVariantLight`, `bruno.themeVariantDark`).
     pub theme: ThemePrefs,
+    /// Bruno's `onboarding` (B15b): the welcome modal's flags.
+    pub onboarding: Onboarding,
+}
+
+/// Bruno's `preferences.onboarding`. `hasSeenWelcomeModal` is written
+/// `false` for a new user only; absent means seen, as Bruno reads it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Onboarding {
+    pub has_launched_before: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub has_seen_welcome_modal: Option<bool>,
+}
+
+impl Onboarding {
+    /// Whether the welcome modal shows (Bruno's
+    /// `get(preferences, 'onboarding.hasSeenWelcomeModal', true)` false).
+    pub fn show_welcome(&self) -> bool {
+        self.has_seen_welcome_modal == Some(false)
+    }
+
+    /// Bruno's `onboardUser` on the first start: a user who already has
+    /// collections is only marked as launched; a new one also gets the
+    /// welcome modal. Returns whether anything changed. (Bruno also
+    /// imports a sample collection for a new user; the native app does not.)
+    pub fn first_start(&mut self, existing_user: bool) -> bool {
+        if self.has_launched_before {
+            return false;
+        }
+        self.has_launched_before = true;
+        if !existing_user {
+            self.has_seen_welcome_modal = Some(false);
+        }
+        true
+    }
 }
 
 impl Default for AppPrefs {
@@ -57,6 +92,7 @@ impl Default for AppPrefs {
             key_bindings: BTreeMap::new(),
             beta: BTreeMap::new(),
             theme: ThemePrefs::default(),
+            onboarding: Onboarding::default(),
         }
     }
 }

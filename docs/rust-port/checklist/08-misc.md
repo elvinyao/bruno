@@ -38,7 +38,7 @@
 | MS-032 | [打开集合模态框] 行按钮 "Open"（aria "Open {name}"） | CollectionListRow | 直接打开单个集合 | 缺失 |  |
 | MS-033 | [打开集合模态框] 列表内 "Choose folder" 按钮 | CollectionList | 列表头/空态再选目录 | 部分 | rfd |
 | MS-034 | [打开集合模态框] 底栏 "Cancel" / "Open {n} collection(s)" | CollectionList | 批量打开所选集合 | 缺失 | B14：可同时打开多个集合，但 Open Collection 仍是系统选目录对话框，一次选一个；批量列表未做 |
-| MS-035 | [打开集合模态框] 提示条 Note 动作 "Import it" / "Open workspace" / "Open as workspace" / "Add to search locations" + Dismiss | components/Note, ModalShell | 拖入的是导出文件/工作区/新目录时给出对应动作 | 缺失 |  |
+| MS-035 | [打开集合模态框] 提示条 Note 动作 "Import it" / "Open workspace" / "Open as workspace" / "Add to search locations" + Dismiss | components/Note, ModalShell | 拖入的是导出文件/工作区/新目录时给出对应动作 | 部分 | B15：Open collection 弹窗提示条：拖入工作区文件夹时 "Open workspace"（打开并切换），其他文件夹提示不是集合，✕ Dismiss；无 "Import it"、"Open as workspace"、"Add to search locations"（Rust 无文件夹搜索与 My computer） |
 | MS-036 | [打开集合模态框] 页头 "Back" / "Close" 图标按钮 | components/PageHeader | 子页返回、关闭模态框 | 缺失 |  |
 | MS-037 | [打开集合模态框] 忙碌遮罩 "Opening…" + "Cancel" | components/BusyOverlay | 打开中可取消 | 部分 | native 扫描中禁用 UI（file_pending/scan），无取消按钮 |
 | MS-038 | [打开集合模态框] 快捷键 importCollection（Cmd/Ctrl+O 组合） | providers/Hotkeys/keyMappings.js, ModalShell | 直接打开 Import 页 | 已有 | B12：Cmd/Ctrl+O 打开 Import 页（openCollection 仍打开目录） |
@@ -61,7 +61,7 @@
 | MS-055 | [导入集合] 导入源：OpenAPI 3.x / Swagger 2.0（JSON/YAML/URL） | utils/importers openapi | 转换 OpenAPI 规范 | 部分 | B12：openapi.rs OpenAPI 3.x / Swagger 2.0，JSON/YAML/URL；高级 schema 组合（not/enum 交集/discriminator 深层）简化，71 个 JS fixture 差异列于 transfer/fixtures/js_golden_known.txt |
 | MS-056 | [导入集合] 导入源：WSDL | utils/importers wsdl | 从 WSDL 生成 SOAP 请求 | 部分 | B12：识别 WSDL，提示 "WSDL import is not supported in Bruno Native yet" |
 | MS-057 | [导入集合] 导入源：OpenCollection 单文件 YAML | utils/importers opencollection | 导入单文件 YAML 集合 | 已有 | B12：write_opencollection（yml 校验后原样写，bru 转换） |
-| MS-058 | [导入集合] 导入源：工作区 ZIP | ImportHandoff → WorkspaceSidebar/ImportWorkspace | 识别为工作区包并转交工作区导入 | 缺失 | B12：识别工作区文件并报错提示，无工作区导入 |
+| MS-058 | [导入集合] 导入源：工作区 ZIP | ImportHandoff → WorkspaceSidebar/ImportWorkspace | 识别为工作区包并转交工作区导入 | 已有 | B12：识别工作区文件并报错提示，无工作区导入；B15：选择或拖入的 ZIP 先判断是否工作区导出（wsops::workspace_in，同 isWorkspaceExport：≤20 MiB、workspace.yml ≤1 MiB 且有效），是则关闭导入页并打开 Import Workspace，文件已选好 |
 | MS-059 | [导入集合] "Bulk Import" 模态框（多文件） | Sidebar/BulkImportCollectionLocation | 一次导入多个集合及环境 | 缺失 | B12：多文件时提示 bulk import 尚不可用 |
 | MS-060 | [导入集合] Bulk：Collections 选择列表（搜索/全选/单选） | BulkImportCollectionLocation + SelectionList | 选择要导入的集合 | 缺失 |  |
 | MS-061 | [导入集合] Bulk：Environments 选择列表 | BulkImportCollectionLocation + SelectionList | 选择要导入的环境 | 缺失 |  |
@@ -77,7 +77,7 @@
 | MS-071 | [导入集合] 按钮 Install / "Installing…" / "Done" + "Skip" | PostmanPackageReport | 在集合目录执行 npm install | 缺失 |  |
 | MS-072 | [导入集合] 按钮 "Switch to Developer Mode"（两处提示） | PostmanPackageReport | 切换脚本沙箱到开发者模式 | 缺失 | native 有 "Collection modules" 会话开关，但无此流程 |
 | MS-073 | [导入集合] "Not supported in Bruno" 包列表 | PostmanPackageReport | 列出不支持的模块 | 缺失 |  |
-| MS-074 | [导入集合] WelcomeModal 卡片 "Import Collection" | WelcomeModal/GetStartedStep | 首次启动入口 | 缺失 |  |
+| MS-074 | [导入集合] WelcomeModal 卡片 "Import Collection" | WelcomeModal/GetStartedStep | 首次启动入口 | 已有 | B15：WelcomeModal 最后一步 "Import Collection" 卡片打开 Import 页 |
 | MS-075 | [导出 / 分享] "Share Collection" 模态框（入口：集合行菜单、集合 Overview、工作区集合列表） | ShareCollection | 选择导出格式 | 部分 | B12：transfer/ui.rs Share；入口仅集合行菜单 "Share"（无 Overview/工作区列表入口）；B14：工作区概览卡片 ⋯ 也有 "Share"；集合 Overview 仍无入口 |
 | MS-076 | [导出 / 分享] OpenCollection 外链说明 | ShareCollection | 打开 opencollection.com | 已有 | B12 |
 | MS-077 | [导出 / 分享] 格式卡片 "Bruno Collection (ZIP)" + "Recommended" 徽标 | ShareCollection | 导出为文件夹结构的 zip | 已有 | B12：zip 跳过 .git/node_modules；按 D14 不打包任何层级的 .env / .env.* 文件（JS 会打包） |
@@ -151,7 +151,7 @@
 | MS-145 | [文件模式 / 文件选择器 / 通用小组件] TagPicker 标签 chip 删除 "Remove {tag}" | TagPicker | 移除标签 | 缺失 |  |
 | MS-146 | [文件模式 / 文件选择器 / 通用小组件] SelectionList 搜索框 "Search {title}" | SelectionList | 过滤列表项 | 缺失 |  |
 | MS-147 | [文件模式 / 文件选择器 / 通用小组件] SelectionList "Select all"（含半选）+ 项复选框 | SelectionList, SelectionFooter | 批量勾选 | 缺失 |  |
-| MS-148 | [文件模式 / 文件选择器 / 通用小组件] TypeToConfirmDeleteModal：说明 + 名称/路径卡片 + 警告文字 | TypeToConfirmDeleteModal | 删除集合/工作区文件夹前确认 | 缺失 | native 仅环境删除有简单确认（env_editor.rs）；B14b：Bruno 的 "Delete workspace"（把工作区文件夹移到回收站）未实现，Manage Workspace 只有 Remove（不删文件） |
+| MS-148 | [文件模式 / 文件选择器 / 通用小组件] TypeToConfirmDeleteModal：说明 + 名称/路径卡片 + 警告文字 | TypeToConfirmDeleteModal | 删除集合/工作区文件夹前确认 | 已有 | native 仅环境删除有简单确认（env_editor.rs）；B14b：Bruno 的 "Delete workspace"（把工作区文件夹移到回收站）未实现，Manage Workspace 只有 Remove（不删文件）；B15：type_to_confirm（app/workspace_files.rs）：标题、"Are you sure you want to delete "名称"? It goes to the trash."（不再说 permanently）、名称/路径卡片、警告文字、"Type delete to confirm"（大小写不限）、Delete（未输入时禁用，回车也可）/Cancel；用于 Delete Workspace（JS 警告原文，文件夹移到回收站）与 Delete Collection；回收站：Linux 按 freedesktop 规范（~/.local/share/Trash，先建 .trashinfo 占名，DeletionDate 用本地时间（localtime_r）），macOS 移到 ~/.Trash（Finder 无法 "放回原处"），改名用 renameat2(RENAME_NOREPLACE) / renamex_np(RENAME_EXCL)，绝不覆盖回收站里已有的同名项（被占用时换下一个编号；只有"不存在"才算空名，读取出错即报错）；只在同一磁盘内移动，跨盘或 Windows（无回收站接口，不新增依赖）在关闭任何东西之前就拒绝，工作区留在列表、集合保持打开、文件夹保留；Windows 上 Delete 菜单项禁用并显示提示；绝不永久删除；额外拒绝根目录、包含主目录或默认工作区的文件夹、内含其他已打开工作区的文件夹；任一工作区（当前或已切走的）有未保存内容时拒绝，工作区文档编辑中也算；文件夹内的集合在所有工作区中关闭 |
 | MS-149 | [文件模式 / 文件选择器 / 通用小组件] TypeToConfirmDeleteModal：输入框 "Type delete to confirm" | TypeToConfirmDeleteModal | 输入 delete 才能启用删除 | 缺失 |  |
 | MS-150 | [文件模式 / 文件选择器 / 通用小组件] TypeToConfirmDeleteModal：按钮 "Delete" / "Deleting..." / "Cancel" | TypeToConfirmDeleteModal | 执行删除 | 缺失 |  |
 | MS-151 | [文件模式 / 文件选择器 / 通用小组件] SkippedPathsWarning 文本 "{n} … were skipped because their config could not be read." | SkippedPathsWarning | 扫描/克隆时跳过损坏集合的警告 | 缺失 |  |
@@ -313,11 +313,11 @@
 | MS-307 | [全局搜索 / 通知 / 支持 / 欢迎] 通知菜单 "Mark all as read" / "Clear all" | NotificationTabs | 批量处理 | 缺失 | cloud |
 | MS-308 | [全局搜索 / 通知 / 支持 / 欢迎] 通知列表 + 详情（"Select a notification to read more."、"You are all caught up!"）+ 拖拽宽度 + "Close" | NotificationsModal | 阅读通知 | 缺失 | cloud |
 | MS-309 | [全局搜索 / 通知 / 支持 / 欢迎] "Support" 模态框：Documentation / Report Issues / Discord / GitHub / Twitter | BrunoSupport | 外链 | 缺失 |  |
-| MS-310 | [全局搜索 / 通知 / 支持 / 欢迎] WelcomeModal 步骤 1 欢迎（Filesystem only / Git-friendly / Privacy-focused / Fast and lightweight） | WelcomeModal/WelcomeStep | 首次启动介绍 | 缺失 |  |
-| MS-311 | [全局搜索 / 通知 / 支持 / 欢迎] WelcomeModal 主题步骤 Light / Dark / System + 浅/深色变体 | WelcomeModal/ThemeStep | 选择主题 | 缺失 |  |
-| MS-312 | [全局搜索 / 通知 / 支持 / 欢迎] WelcomeModal 存储步骤 "Click to choose a folder..." + "Browse" | WelcomeModal/StorageStep | 默认集合目录 | 缺失 |  |
-| MS-313 | [全局搜索 / 通知 / 支持 / 欢迎] WelcomeModal 开始步骤 "Create Collection" / "Open existing collection" / "Get started with a request" | WelcomeModal/GetStartedStep | 首个动作 | 部分 | native 空工作区有 "Open collection…" 与 "New request" |
-| MS-314 | [全局搜索 / 通知 / 支持 / 欢迎] WelcomeModal 导航 "Skip" / "Back" / "Get Started" / "Next" / "I'll explore on my own" + 步骤圆点 | WelcomeModal | 翻页与跳过 | 缺失 |  |
+| MS-310 | [全局搜索 / 通知 / 支持 / 欢迎] WelcomeModal 步骤 1 欢迎（Filesystem only / Git-friendly / Privacy-focused / Fast and lightweight） | WelcomeModal/WelcomeStep | 首次启动介绍 | 已有 | B15：同 SH-170 |
+| MS-311 | [全局搜索 / 通知 / 支持 / 欢迎] WelcomeModal 主题步骤 Light / Dark / System + 浅/深色变体 | WelcomeModal/ThemeStep | 选择主题 | 已有 | B15：同 SH-171（浅/深色主题卡片） |
+| MS-312 | [全局搜索 / 通知 / 支持 / 欢迎] WelcomeModal 存储步骤 "Click to choose a folder..." + "Browse" | WelcomeModal/StorageStep | 默认集合目录 | 已有 | B15：同 SH-172 |
+| MS-313 | [全局搜索 / 通知 / 支持 / 欢迎] WelcomeModal 开始步骤 "Create Collection" / "Open existing collection" / "Get started with a request" | WelcomeModal/GetStartedStep | 首个动作 | 部分 | native 空工作区有 "Open collection…" 与 "New request"；B15：同 SH-173（Create Collection 不可用） |
+| MS-314 | [全局搜索 / 通知 / 支持 / 欢迎] WelcomeModal 导航 "Skip" / "Back" / "Get Started" / "Next" / "I'll explore on my own" + 步骤圆点 | WelcomeModal | 翻页与跳过 | 已有 | B15：同 SH-174，圆点可点击跳到任一步 |
 | MS-315 | [临时请求 / 新建请求] 图标 "New Transient Request" + 下拉 HTTP / GraphQL / gRPC / WebSocket | CreateTransientRequest | 新建不落盘请求 | 部分 | chrome.rs "+"/"New request" 新建 HTTP 标签；WebSocket/gRPC 为独立页面；GraphQL 通过 Body 类型切换 |
 | MS-316 | [临时请求 / 新建请求] CreateUntitledRequest 菜单 HTTP / GraphQL / WebSocket / gRPC | CreateUntitledRequest | 在集合中新建未命名请求 | 部分 | 同上，未写入集合目录直到保存 |
 | MS-317 | [临时请求 / 新建请求] "Save Request" 模态框："Request name" | SaveTransientRequest | 保存临时请求 | 部分 | app.rs 用 rfd 保存对话框选路径 |

@@ -181,6 +181,7 @@ impl App {
                         self.toasts.error(format!("Could not open the link: {e}"));
                     }
                 }
+                Event::WorkspaceZip(file) => self.open_import_workspace(Some(file)),
                 Event::Imported(written) => {
                     self.toasts.success("Collection imported successfully");
                     if !written.issues.is_empty() {

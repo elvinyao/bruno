@@ -435,6 +435,11 @@ fn zip_export_leaves_dotenv_files_out() {
     );
     assert!(super::zip::is_dotenv_name(".env.example"));
     assert!(!super::zip::is_dotenv_name(".envrc"));
+    // Any case: `.ENV` is the same file as `.env` on macOS and Windows.
+    assert!(super::zip::is_dotenv_name(".ENV"));
+    assert!(super::zip::is_dotenv_name(".Env.Local"));
+    assert!(super::zip::export_skips(".ENV", false));
+    assert!(!super::zip::is_dotenv_name(".ENVRC"));
     // A folder called `.env` is not a dotenv file: its contents stay.
     assert!(!super::zip::export_skips(".env", true));
 }

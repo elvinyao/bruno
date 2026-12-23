@@ -281,9 +281,11 @@ pub fn export_skips(name: &str, is_dir: bool) -> bool {
     matches!(lower.as_str(), "node_modules" | ".git") || is_dotenv_name(name)
 }
 
-/// `.env` or `.env.<anything>` (`.env.local`, `.env.production`, …).
+/// `.env` or `.env.<anything>` (`.env.local`, `.env.production`, …), in
+/// any case: `.ENV` is the same file as `.env` on macOS and Windows.
 pub fn is_dotenv_name(name: &str) -> bool {
-    name == ".env" || name.starts_with(".env.")
+    let lower = name.to_lowercase();
+    lower == ".env" || lower.starts_with(".env.")
 }
 
 /// The collection export Bruno's "Share → ZIP" makes, with the files
@@ -295,11 +297,21 @@ pub fn archive_collection(dir: &Path) -> Result<Vec<u8>> {
 /// [`archive_dir`] with a skip test that also sees whether the entry is a
 /// folder (`true`) or a file.
 pub fn archive_dir_with(dir: &Path, skip: &dyn Fn(&str, bool) -> bool) -> Result<Vec<u8>> {
-    let mut writer = Writer::default();
     let base = dir
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "collection".into());
+    archive_tree(dir, base, skip)
+}
+
+/// [`archive_dir_with`] with paths relative to `dir` itself, as Bruno's
+/// workspace export writes them (no enclosing folder).
+pub fn archive_contents_with(dir: &Path, skip: &dyn Fn(&str, bool) -> bool) -> Result<Vec<u8>> {
+    archive_tree(dir, String::new(), skip)
+}
+
+fn archive_tree(dir: &Path, base: String, skip: &dyn Fn(&str, bool) -> bool) -> Result<Vec<u8>> {
+    let mut writer = Writer::default();
     // Depth first, in name order (a folder's contents right where the
     // folder sorts), without recursion: one frame per open folder.
     let listing = |dir: &Path| -> Result<std::vec::IntoIter<fs::DirEntry>> {
@@ -318,7 +330,11 @@ pub fn archive_dir_with(dir: &Path, skip: &dyn Fn(&str, bool) -> bool) -> Result
         if skip(&name, meta.is_dir()) {
             continue;
         }
-        let path = format!("{rel}/{name}");
+        let path = if rel.is_empty() {
+            name.clone()
+        } else {
+            format!("{rel}/{name}")
+        };
         if meta.is_dir() {
             if frames.len() > MAX_ARCHIVE_DEPTH {
                 bail!(

@@ -49,6 +49,10 @@ mime_guess = "2"
 flate2 = "1"
 crc32fast = "1"
 
+[target.'cfg(unix)'.dependencies]
+# Already in Cargo.lock (bruno-http): renames that never replace, local time.
+libc = "0.2"
+
 [dev-dependencies]
 h2 = "0.4"
 

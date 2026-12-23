@@ -566,7 +566,8 @@ fn the_overview_lists_cards_with_their_state() -> Result<()> {
             "Share",
             crate::fsops::reveal_label(),
             "Connect to Git",
-            "Remove"
+            "Remove",
+            "Delete"
         ]
     );
     assert_eq!(
@@ -578,7 +579,8 @@ fn the_overview_lists_cards_with_their_state() -> Result<()> {
             "Copy Git URL",
             "Update Git Remote",
             "Remove Git Remote",
-            "Remove"
+            "Remove",
+            "Delete"
         ]
     );
     assert_eq!(

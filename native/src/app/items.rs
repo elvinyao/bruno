@@ -389,6 +389,7 @@ impl App {
             | Command::Delete
             | Command::GenerateCode => {}
             Command::Remove => self.request_remove(vec![root]),
+            Command::MoveToWorkspace => self.request_move(root),
         }
     }
 
@@ -478,7 +479,8 @@ impl App {
             | Command::Collapse
             | Command::Share
             | Command::GenerateDocs
-            | Command::Remove => {}
+            | Command::Remove
+            | Command::MoveToWorkspace => {}
         }
     }
 

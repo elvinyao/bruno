@@ -640,6 +640,7 @@ dependencies = [
  "h2",
  "http",
  "hyper-util",
+ "libc",
  "mime_guess",
  "prost-reflect",
  "protox",

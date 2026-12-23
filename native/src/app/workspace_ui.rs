@@ -22,6 +22,13 @@ pub(super) struct ParkedWorkspace {
     ghosts: Vec<Member>,
 }
 
+impl ParkedWorkspace {
+    /// The roots of its open collections.
+    pub(super) fn collections(&self) -> impl Iterator<Item = &Path> {
+        self.collections.iter().map(|open| open.root.as_path())
+    }
+}
+
 /// The workspace's own tabs (Bruno's workspaceOverview and
 /// workspaceEnvironments).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -100,6 +107,36 @@ pub(super) enum WsDialog {
         touched: bool,
     },
     RemoveRemote(Member),
+    /// Bruno's ImportWorkspace: a workspace ZIP and where to extract it.
+    Import {
+        file: Option<PathBuf>,
+        location: String,
+    },
+    /// Bruno's DeleteWorkspaceFolder (TypeToConfirmDeleteModal).
+    Delete {
+        workspace: Known,
+        typed: String,
+    },
+    /// Bruno's DeleteCollection (TypeToConfirmDeleteModal).
+    DeleteCollection {
+        root: PathBuf,
+        name: String,
+        typed: String,
+    },
+    /// Bruno's MoveToWorkspace, and its ConfirmMoveDrafts when the
+    /// collection has unsaved changes.
+    Move {
+        root: PathBuf,
+        name: String,
+    },
+}
+
+/// The workspace's documentation being edited (Bruno's WorkspaceDocs):
+/// the text in the editor, for that workspace only.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct DocsDraft {
+    pub(super) workspace: PathBuf,
+    pub(super) text: String,
 }
 
 /// The workspace screens' state.
@@ -130,6 +167,15 @@ pub(super) struct WorkspaceUi {
     pub(super) import_origin: Option<PathBuf>,
     /// What the main area showed at the end of the last frame.
     pub(super) last_view: Option<ViewKey>,
+    /// The workspace's docs while being edited.
+    pub(super) docs: Option<DocsDraft>,
+    /// The Open collection modal's note about what was dropped on it.
+    pub(super) open_note: Option<super::workspace_files::OpenNote>,
+    /// Bruno's WelcomeModal while shown (B15b).
+    pub(super) welcome: Option<super::welcome::Welcome>,
+    /// A workspace import reading and extracting its ZIP off the UI
+    /// thread: the new folder, or why it failed.
+    pub(super) importing: Option<std::thread::JoinHandle<Result<PathBuf>>>,
 }
 
 /// workspace.yml as the Overview last read it.
@@ -138,6 +184,8 @@ pub(super) struct OverviewCache {
     stamp: Option<(std::time::SystemTime, u64)>,
     /// Remote URLs by [`wsm::path_key`] of the collection.
     remotes: HashMap<String, String>,
+    /// The workspace's docs.
+    docs: String,
 }
 
 impl OverviewCache {
@@ -402,9 +450,11 @@ impl App {
             .as_ref()
             .is_some_and(|c| c.workspace == ws && c.stamp == stamp);
         if !fresh {
-            let remotes = wsm::read(&ws)
+            let config = wsm::read(&ws).ok();
+            let remotes = config
+                .as_ref()
                 .map(|config| {
-                    wsm::members(&ws, &config)
+                    wsm::members(&ws, config)
                         .into_iter()
                         .filter_map(|m| Some((wsm::path_key(&m.path), m.remote?)))
                         .collect()
@@ -414,6 +464,7 @@ impl App {
                 workspace: ws,
                 stamp,
                 remotes,
+                docs: config.map(|c| c.docs).unwrap_or_default(),
             });
         }
         &self
@@ -422,6 +473,16 @@ impl App {
             .as_ref()
             .expect("just filled")
             .remotes
+    }
+
+    /// The active workspace's docs as its workspace.yml has them.
+    pub(super) fn workspace_docs(&mut self) -> String {
+        self.workspace_remotes();
+        self.workspace_ui
+            .overview
+            .as_ref()
+            .map(|c| c.docs.clone())
+            .unwrap_or_default()
     }
 
     fn swap_workspace(&mut self, root: &mut PathBuf, set: &mut ParkedWorkspace) {
@@ -589,15 +650,26 @@ impl App {
         Ok(())
     }
 
+    /// Whether the workspace Docs being edited are for `path` and differ
+    /// from what its workspace.yml holds.
+    pub(super) fn docs_draft_of(&self, path: &Path) -> bool {
+        self.workspace_ui.docs.as_ref().is_some_and(|draft| {
+            draft.workspace == path
+                && wsm::read(&draft.workspace)
+                    .map(|c| c.docs != draft.text)
+                    .unwrap_or(true)
+        })
+    }
+
     /// Unsaved work of workspace `path`: request tabs, a Git conflict being
-    /// edited, its global environment or .env drafts.
+    /// edited, its global environment, .env drafts or its Docs.
     pub(super) fn workspace_drafts(&mut self, path: &Path) -> bool {
         let globals = self
             .parked_globals
             .get(path)
             .is_some_and(env_space::GlobalEnvs::dirty)
             || (self.global.root.as_deref() == Some(path) && self.global.dirty());
-        if globals {
+        if globals || self.docs_draft_of(path) {
             return true;
         }
         if self.workspace == path {
@@ -733,6 +805,9 @@ impl App {
                 if wsm::prune(&mut self.prefs.recent_collections) {
                     let _ = self.prefs.save();
                 }
+                if self.workspace_ui.open_page != page || !self.workspace_ui.open_modal {
+                    self.workspace_ui.open_note = None;
+                }
                 self.workspace_ui.open_page = page;
                 self.workspace_ui.open_modal = true;
                 self.workspace_ui.recents_selected.clear();
@@ -831,6 +906,10 @@ impl App {
         if ui.button("Open workspace").clicked() {
             ui.close();
             self.open_workspace_dialog(&ctx);
+        }
+        if ui.button("Import workspace").clicked() {
+            ui.close();
+            self.open_import_workspace(None);
         }
         if ui.button("Manage workspaces").clicked() {
             self.workspace_ui.manage = true;
@@ -1390,6 +1469,14 @@ impl App {
                     }
                 }
             }
+            other @ (WsDialog::Import { .. }
+            | WsDialog::Delete { .. }
+            | WsDialog::DeleteCollection { .. }
+            | WsDialog::Move { .. }) => {
+                if self.files_dialog(ctx, other) {
+                    close = true;
+                }
+            }
             WsDialog::RemoveRemote(member) => {
                 let mut confirm = false;
                 let modal = Modal::new(Id::new("remove-git-remote")).show(ctx, |ui| {
@@ -1495,6 +1582,7 @@ impl App {
                 if Icon::X.button(ui, "Close").clicked() {
                     self.workspace_ui.home = None;
                 }
+                self.workspace_actions_menu(ui);
             });
         });
         ui.add_space(12.);
@@ -1508,7 +1596,7 @@ impl App {
     }
 
     /// Bruno's WorkspaceOverview: counts, quick actions and the list.
-    pub(super) fn workspace_overview(&mut self, ui: &mut Ui) {
+    pub(super) fn workspace_overview_main(&mut self, ui: &mut Ui) {
         self.global.watch();
         let ctx = ui.ctx().clone();
         let count = self.collections.len() + self.ghosts.len();
@@ -1639,9 +1727,13 @@ impl App {
                                 let more = Icon::Dots.button(ui, "More actions");
                                 Popup::menu(&more).width(170.).show(|ui| {
                                     for (label, what) in card_menu(card, default) {
-                                        if ui.button(label).clicked() {
+                                        let enabled = what != CardAction::Delete
+                                            || crate::wsops::TRASH_AVAILABLE;
+                                        let button = ui.add_enabled(enabled, Button::new(label));
+                                        if button.clicked() {
                                             action = Some((card.clone(), what));
                                         }
+                                        button.on_disabled_hover_text(crate::wsops::NO_TRASH_HINT);
                                     }
                                 });
                             });
@@ -1710,6 +1802,16 @@ impl App {
             (CardAction::Remove, CardState::Open(i)) => {
                 let root = self.collections[i].root.clone();
                 self.request_remove(vec![root]);
+            }
+            (CardAction::Delete, CardState::Open(_)) if !crate::wsops::TRASH_AVAILABLE => {
+                self.toasts.error(crate::wsops::NO_TRASH_HINT);
+            }
+            (CardAction::Delete, CardState::Open(_)) => {
+                self.workspace_ui.dialog = Some(WsDialog::DeleteCollection {
+                    root: card.path.clone(),
+                    name: card.name.clone(),
+                    typed: String::new(),
+                });
             }
             (CardAction::Remove, CardState::Failed) => {
                 self.missing.retain(|p| *p != card.path);
@@ -1861,7 +1963,12 @@ impl App {
         if !self.workspace_ui.open_modal {
             return;
         }
+        if self.modal_drop(ctx) {
+            return;
+        }
+        let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
         let page = self.workspace_ui.open_page;
+        let mut note_action = None;
         let mut go: Option<OpenPage> = None;
         let mut close = false;
         let mut choose = false;
@@ -1897,6 +2004,10 @@ impl App {
                     });
                     ui.label(RichText::new(page.description()).size(12.).color(muted()));
                     ui.add_space(10.);
+                    if let Some(note) = &self.workspace_ui.open_note {
+                        note_action = super::workspace_files::note_ui(ui, note);
+                        ui.add_space(8.);
+                    }
                     match page {
                         OpenPage::ChooseFolder => {
                             ui.add_space(40.);
@@ -1911,8 +2022,15 @@ impl App {
                 });
             });
         });
+        if hovering {
+            super::workspace_files::drop_overlay(ctx, modal.response.rect);
+        }
         if modal.should_close() {
             close = true;
+        }
+        if let Some(action) = note_action {
+            self.note_action(ctx, action);
+            return;
         }
         if let Some(page) = go {
             self.open_collection_modal(Some(page));
@@ -2059,7 +2177,7 @@ impl App {
     }
 }
 
-fn primary(ui: &mut Ui, label: &str) -> Response {
+pub(super) fn primary(ui: &mut Ui, label: &str) -> Response {
     ui.add(
         Button::new(RichText::new(label).color(on_accent()).strong())
             .fill(accent())
@@ -2133,6 +2251,7 @@ enum CardAction {
     RemoveRemote,
     Clone,
     Remove,
+    Delete,
 }
 
 /// Bruno's CollectionsList card menu for one card.
@@ -2166,6 +2285,9 @@ fn card_menu(card: &Card, default: bool) -> Vec<(&'static str, CardAction)> {
         }
     }
     items.push(("Remove", CardAction::Remove));
+    if present {
+        items.push(("Delete", CardAction::Delete));
+    }
     items
 }
 
