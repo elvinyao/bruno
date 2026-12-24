@@ -12,11 +12,18 @@ mod b15b_qa_tests;
 #[cfg(test)]
 mod b15b_tests;
 #[cfg(test)]
+mod b15c_pages_tests;
+#[cfg(test)]
+mod b15c_qa_tests;
+#[cfg(test)]
+mod b15c_tests;
+#[cfg(test)]
 mod b6b_qa_tests;
 #[cfg(test)]
 mod b9_qa_tests;
 mod chrome;
 mod collection;
+mod create_collection;
 mod dotenv_pane;
 mod env_dialogs;
 mod env_editor;
@@ -25,7 +32,9 @@ mod env_space;
 mod env_table;
 mod environment;
 mod folder;
+mod install_packages;
 mod items;
+mod open_pages;
 mod preferences;
 mod slots;
 mod snapshot;
@@ -280,6 +289,10 @@ enum Confirm {
 pub struct App {
     logo: TextureHandle,
     hide_sidebar: bool,
+    /// Bruno's Create Collection dialog while shown (B15c).
+    create_collection: Option<create_collection::CollectionForm>,
+    /// Bruno's Install packages dialog after a Postman import (B15c).
+    package_report: Option<install_packages::PackageDialog>,
     stacked: bool,
     /// The active collection's state; the other open collections' are
     /// parked in `collections` and swapped in whole (B14).
@@ -399,6 +412,8 @@ impl App {
                 TextureOptions::LINEAR,
             ),
             hide_sidebar: false,
+            create_collection: None,
+            package_report: None,
             stacked: false,
             c: Box::new(slots::CollectionState::new(1)?),
             env_space: Default::default(),
@@ -471,7 +486,7 @@ impl App {
     fn start_with(&mut self, ctx: &egui::Context, argument: Option<PathBuf>) {
         // Bruno's onboarding looks at the collections of the last session
         // before anything opens.
-        self.onboard();
+        let sample = self.onboard();
         // The workspace active at the last exit, while its file is valid;
         // the default one otherwise. The default one is made on the first
         // start, listing the collections open before workspaces (B14b).
@@ -491,6 +506,14 @@ impl App {
         self.workspace = workspace.clone();
         let (mut paths, ghosts) = self.workspace_paths(&workspace);
         self.ghosts = ghosts;
+        // Bruno opens a new user's sample collection once the workspaces
+        // are ready.
+        if let Some(sample) = sample.filter(|_| workspace == self.default_workspace) {
+            let sample = crate::workspaces::canonical(&sample);
+            if !paths.contains(&sample) {
+                paths.push(sample);
+            }
+        }
         let mut active = self.prefs.last.clone();
         let mut requested = None;
         if let Some(path) = argument {
@@ -1335,7 +1358,7 @@ impl App {
         let ctx = ui.ctx().clone();
         if matches!(
             action,
-            Some(Action::Open(..) | Action::Root(..) | Action::Item(..) | Action::New)
+            Some(Action::Open(..) | Action::Root(..) | Action::Item(..))
         ) {
             self.workspace_ui.home = None;
             self.workspace_ui.manage = false;
@@ -1359,7 +1382,14 @@ impl App {
                 self.activate(i);
                 self.item_command(&ctx, command, path, directory)
             }
-            Some(Action::New) => self.new_tab(),
+            Some(Action::NewCollection) => self.start_inline_create(),
+            Some(Action::CreateCollection(name, outside)) => {
+                self.inline_create(&ctx, &name, outside)
+            }
+            Some(Action::AdvancedCreate(name)) => self.open_create_collection(&name),
+            Some(Action::OpenChooseFolder) => {
+                self.open_collection_modal(Some(workspace_ui::OpenPage::ChooseFolder))
+            }
             Some(Action::Refresh) => {
                 if let Some(root) = &self.c.root {
                     self.scan(&ctx, root.clone());
@@ -2070,6 +2100,8 @@ impl eframe::App for App {
         }
         if self.confirm.is_none() {
             self.welcome_modal(ctx);
+            self.create_collection_dialog(ctx);
+            self.package_dialog(ctx);
             self.workspace_dialogs(ctx);
             self.open_modal(ctx);
             self.removal_dialog(ctx);

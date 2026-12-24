@@ -38,6 +38,7 @@ pub(super) struct Welcome {
 pub(super) enum WelcomeAction {
     /// Skip, or "I'll explore on my own": save and close.
     Dismiss,
+    Create,
     Import,
     Open,
     Request,
@@ -77,11 +78,39 @@ impl App {
     /// Bruno's onboardUser on the first start (see
     /// [`crate::prefs::Onboarding::first_start`]); the modal comes up for
     /// a new user.
-    pub(super) fn onboard(&mut self) {
+    ///
+    /// A new user also gets Bruno's sample collection (B15c), written into
+    /// the default location (`~/Documents/bruno`) unless
+    /// `DISABLE_SAMPLE_COLLECTION_IMPORT=true`; its folder is returned to
+    /// open in the default workspace.
+    pub(super) fn onboard(&mut self) -> Option<PathBuf> {
         let existing = self.prefs.last.is_some()
             || !self.prefs.open.is_empty()
             || !self.prefs.workspaces.last_opened_workspaces.is_empty()
             || !self.prefs.recent_collections.is_empty();
+        let new_user = !self.prefs.app.onboarding.has_launched_before && !existing;
+        let sample = (new_user
+            && !crate::collnew::sample_disabled(
+                std::env::var("DISABLE_SAMPLE_COLLECTION_IMPORT")
+                    .ok()
+                    .as_deref(),
+            ))
+        .then(|| {
+            // A test never makes the default location or writes the sample
+            // outside a temp folder (the child tests that check it give
+            // HOME one).
+            let home_in_temp = || {
+                directories::BaseDirs::new()
+                    .is_some_and(|d| d.home_dir().starts_with(std::env::temp_dir()))
+            };
+            if cfg!(test) && !home_in_temp() {
+                return None;
+            }
+            crate::collnew::resolve_default_location()
+                .and_then(|location| crate::collnew::import_sample(&location))
+                .ok()
+        })
+        .flatten();
         if self.prefs.app.onboarding.first_start(existing) {
             self.save_preferences();
         }
@@ -89,6 +118,7 @@ impl App {
             self.workspace_ui.welcome =
                 Some(Welcome::new(&self.prefs.app.general.default_location));
         }
+        sample
     }
 
     /// Close the modal: the storage folder becomes the default location
@@ -106,6 +136,7 @@ impl App {
         self.save_preferences();
         match then {
             WelcomeAction::Dismiss => {}
+            WelcomeAction::Create => self.open_create_collection(""),
             WelcomeAction::Import => self.open_collection_modal(Some(OpenPage::Import)),
             WelcomeAction::Open => self.open_collection_modal(Some(OpenPage::ChooseFolder)),
             WelcomeAction::Request => self.new_tab(),
@@ -199,18 +230,19 @@ impl App {
                         "Create a new collection to start building requests, or import one you already have.",
                     );
                     ui.columns(2, |columns| {
-                        action_card(
+                        if action_card(
                             &mut columns[0],
                             "Create Collection",
                             "Start fresh with a new API collection",
-                            false,
                         )
-                        .on_hover_text("Creating a collection is not available in Bruno Native yet");
+                        .clicked()
+                        {
+                            action = Some(WelcomeAction::Create);
+                        }
                         if action_card(
                             &mut columns[1],
                             "Import Collection",
                             "Bring in Postman, OpenAPI/Swagger, or Insomnia",
-                            true,
                         )
                         .clicked()
                         {
@@ -222,8 +254,7 @@ impl App {
                         ui,
                         "Open existing collection",
                         "Open a Bruno collection from your filesystem",
-                        true,
-                    )
+                        )
                     .clicked()
                     {
                         action = Some(WelcomeAction::Open);
@@ -232,8 +263,7 @@ impl App {
                         ui,
                         "Get started with a request",
                         "Jump right in with a new HTTP request",
-                        true,
-                    )
+                        )
                     .clicked()
                     {
                         action = Some(WelcomeAction::Request);
@@ -301,25 +331,18 @@ fn step_heading(ui: &mut Ui, label: &str, title: &str, description: &str) {
 }
 
 /// One of the get-started step's cards.
-fn action_card(ui: &mut Ui, title: &str, text: &str, enabled: bool) -> Response {
+fn action_card(ui: &mut Ui, title: &str, text: &str) -> Response {
     let inner = Frame::new()
         .fill(lift())
         .corner_radius(6)
         .inner_margin(Margin::symmetric(12, 10))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.add_enabled_ui(enabled, |ui| {
-                ui.label(RichText::new(title).font(bold(13.)));
-                ui.label(RichText::new(text).size(11.).color(muted()));
-            });
+            ui.label(RichText::new(title).font(bold(13.)));
+            ui.label(RichText::new(text).size(11.).color(muted()));
         });
-    let sense = if enabled {
-        Sense::click()
-    } else {
-        Sense::hover()
-    };
-    let response = inner.response.interact(sense);
-    if enabled && response.hovered() {
+    let response = inner.response.interact(Sense::click());
+    if response.hovered() {
         ui.painter().rect_stroke(
             response.rect,
             6,
@@ -327,9 +350,5 @@ fn action_card(ui: &mut Ui, title: &str, text: &str, enabled: bool) -> Response 
             StrokeKind::Inside,
         );
     }
-    if enabled {
-        response.on_hover_cursor(egui::CursorIcon::PointingHand)
-    } else {
-        response
-    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

@@ -199,6 +199,12 @@ impl App {
                         let text = format!("{text}\n{}: {}", first.path, first.message);
                         self.toasts.info(text);
                     }
+                    if let Some(report) = &written.packages {
+                        self.package_report = super::install_packages::PackageDialog::for_import(
+                            report,
+                            &written.root,
+                        );
+                    }
                     let origin = self.workspace_ui.import_origin.take();
                     self.open_in_workspace(ctx, origin, vec![written.root]);
                 }

@@ -469,7 +469,11 @@ fn recents_list_opens_and_closes_newest_first() -> Result<()> {
     assert!(text.contains("No Recent collections here.."), "{text}");
     app.open_collection_modal(Some(OpenPage::ChooseFolder));
     let text = frame(&mut app, &ctx);
-    assert!(text.contains("Open a collection folder…"), "{text}");
+    // B15c: Bruno's drop zone with its "choose folders" link.
+    assert!(
+        text.contains("Drop Bruno collection folders here"),
+        "{text}"
+    );
     // Import hands over to the Import dialog and closes the modal.
     app.open_collection_modal(Some(OpenPage::Import));
     assert!(!app.workspace_ui.open_modal);

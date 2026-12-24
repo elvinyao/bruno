@@ -12,15 +12,15 @@
 
 | 分区 | 文件 | 行数 | 已有 | 部分 | 缺失 |
 |---|---|---|---|---|---|
-| 外壳、侧栏、菜单、快捷键 | [checklist/01-shell-sidebar.md](checklist/01-shell-sidebar.md) | 228 | 116 | 42 | 70 |
+| 外壳、侧栏、菜单、快捷键 | [checklist/01-shell-sidebar.md](checklist/01-shell-sidebar.md) | 228 | 124 | 39 | 65 |
 | HTTP 请求编辑 | [checklist/02-http-request.md](checklist/02-http-request.md) | 162 | 82 | 47 | 33 |
 | GraphQL / gRPC / WebSocket / SSE | [checklist/03-protocols.md](checklist/03-protocols.md) | 213 | 181 | 26 | 6 |
 | 响应面板、Runner、Devtools、Cookies | [checklist/04-response-runner.md](checklist/04-response-runner.md) | 212 | 134 | 40 | 38 |
 | 环境、变量、.env | [checklist/05-environments.md](checklist/05-environments.md) | 180 | 129 | 23 | 28 |
 | 集合设置、文件夹设置、偏好设置 | [checklist/06-settings.md](checklist/06-settings.md) | 254 | 178 | 37 | 39 |
 | Git | [checklist/07-git.md](checklist/07-git.md) | 151 | 89 | 42 | 20 |
-| 其他（导入导出、API Spec、Mock、AI 等） | [checklist/08-misc.md](checklist/08-misc.md) | 340 | 54 | 39 | 247 |
-| **合计** | | **1740** | **963** | **296** | **481** |
+| 其他（导入导出、API Spec、Mock、AI 等） | [checklist/08-misc.md](checklist/08-misc.md) | 340 | 73 | 36 | 231 |
+| **合计** | | **1740** | **990** | **290** | **460** |
 
 各分区文件末尾的 Notes 记录了 egui 难点和需要取舍的地方。
 
@@ -57,7 +57,7 @@
 | B12 | 导入导出 | Bruno/Postman/Insomnia/OpenAPI 导入，导出 | 完成（批量导入、Postman v3、cURL 导入留待后续） |
 | B13 | 协议补齐 | GraphQL Docs/Query Builder、gRPC proto 管理、WS Settings 等 | 完成（gRPC/WS 的 Docs 页、OAuth2、多标签等少数项留待后续） |
 | B14 | 多集合 / 工作区模型 | 侧栏同时挂多个集合、工作区管理、开始页 | 完成（导入导出工作区、移入工作区、删除工作区文件夹、欢迎弹窗等留待后续） |
-| B15 | 剩余小项 | B15a：查找正则、明文密码提示等；B15b：工作区导入导出、工作区文档、删除到回收站、Move into Workspace、欢迎弹窗、打开集合弹窗拖放 | B15a、B15b 完成（批量导入、Install packages、编辑器 B7c 余项、gRPC/WS OAuth2、新建集合等留待后续） |
+| B15 | 剩余小项 | B15a：查找正则、明文密码提示等；B15b：工作区导入导出、工作区文档、删除到回收站、Move into Workspace、欢迎弹窗、打开集合弹窗拖放；B15c：新建集合（弹窗与侧栏行内创建）、示例集合、Choose folder 搜索、My computer 与 Locations、Install packages | B15a、B15b、B15c 完成（批量导入、Developer Mode 切换、整机搜索、编辑器 B7c 余项、gRPC/WS OAuth2、新建请求类型选择等留待后续） |
 
 ## 待用户决定
 
@@ -87,6 +87,8 @@
 | D22 | 删除工作区文件夹 / 删除集合：JS 工作区移到回收站、集合永久删除；Rust 两者都只移到回收站（Linux freedesktop 规范、macOS ~/.Trash，只在同一磁盘内移动，改名不覆盖已有项），跨盘或 Windows（无回收站接口、不新增依赖）在关闭任何东西之前就拒绝、文件夹保留，Windows 上 Delete 菜单项禁用；另外拒绝根目录、包含主目录或默认工作区的文件夹，以及有未保存内容的情况 | 保留 Rust 的做法（绝不永久删除用户文件夹） |
 | D23 | Move into Workspace：JS 跨盘时复制后删除原文件夹，Rust 只在同一磁盘内改名、跨盘时拒绝并提示手动移动；集合就是工作区文件夹或包含它时不提供该菜单（JS 显示，移动时报错）；导入工作区 ZIP 先校验 workspace.yml 再写文件（JS 解压后才校验，失败时可能留下文件夹） | 保留 Rust 的做法 |
 | D24 | 导出 ZIP 时跳过符号链接文件（JS 会读出链接指向的内容一起打包，可能带出集合外的文件） | 保留 Rust 的做法 |
+| D25 | My computer：Rust 在应用内后台线程扫描（JS 用 utilityProcess 子进程），扫描范围同 buildScanLocations（默认位置、Documents/bruno、默认与已打开工作区、用户添加的目录），不提供 "Search my whole computer"，也不会出现 "Collection discovery isn’t available" 错误态；跳过的挂载点、云同步文件夹、包缓存与 32 层限制同 JS，但结果扫描完才显示，不检查仅云端占位文件，不读 Windows 注册表同步根 | 整机搜索与云端占位检查暂不做 |
+| D26 | Install packages：Rust 没有脚本沙箱的 Developer Mode 设置，不显示 "Switch to Developer Mode" 按钮与安装后的 Safe Mode 提示；npm 只在用户点击 Install 后运行；运行中不能 Skip（JS 可让 npm 在后台继续），改为 Cancel，关闭弹窗或退出应用时结束 npm 及其子进程 | 保留，待有 Developer Mode 设置时补上 |
 
 ## 进度记录
 
@@ -113,3 +115,4 @@
 | 2026-12-22 | B14a | d5c9af4 | 多集合：侧栏同时打开多个集合（展开/收起、搜索、排序、拖动排序、移除时处理未保存草稿、打开失败的集合可重试或移除），每个集合的标签、环境与 .env、运行时变量、Cookies、Runner、Git、设置页、WS/gRPC 互不干扰；后台集合继续接收响应、文件变化和自动保存；重启后恢复打开的集合，兼容旧的单集合配置；Git Clone 可一次打开多个集合；D1 由 D16 取代；D18 |  1690 通过、0 失败、18 忽略；clippy 0 警告；QA 新增 22 个测试（含随机切换测试），评审 7 条应修与 QA 6 处问题全部修复；每集合状态收进一个结构体，切换只需一次交换 |
 | 2026-12-22 | B14b | 458a407 | 工作区：workspace.yml 读写与 JS 逐字节一致（只增删变动的集合，保留他人添加的条目），切换器、新建/改名/关闭/移除（有未保存内容时确认）、工作区概览、开始页、Open Collection 弹窗、最近打开与置顶、在终端中打开（D19）；全局环境与工作区 .env 跟随当前工作区，旧用户的全局环境自动迁移；Windows 路径前缀处理；D20、D21；修正 B14a 时 3 行缺列导致合计少算 3 项；44 项改为已有 | 1774 通过、0 失败、19 忽略；clippy 0 警告；QA 新增 39 个测试（含与 Bruno 自身 workspace-config.js 输出的逐字节对照），评审 2 个阻断与 5 条应修、QA 12 处问题修复，1 处按 D21 保留 |
 | 2026-12-23 | B15b | 7d59ea5 | 工作区：导出 ZIP（与 JS 相同的无外层文件夹布局，D14 不含 .env）、导入 ZIP（Import Workspace 弹窗、拖放、导入集合页识别工作区 ZIP 后转交）、Overview 文档（查看/编辑/保存/放弃、空状态）、标题行 ⋯ 工作区操作菜单（含 Export、Delete）、删除工作区文件夹与删除集合（输入 delete 确认，只移到回收站，D22）、Move into Workspace（含草稿确认，D23）；WelcomeModal 四步（onboarding 标志同 JS 键名）；Open collection 弹窗拖放遮罩与提示条；19 项改为已有、3 项改为部分 | 1799 通过、0 失败、19 忽略；clippy 0 警告；fmt 通过；新增 25 个测试（wsops 14、app 11）；Cargo.lock 仍 577 个包，未新增依赖 |
+| 2026-12-23 | B15c | (待填) | 新建集合：Create Collection 弹窗（Name、Location、Folder Name、Options › File Format，写盘与 renderer:create-collection 一致：bruno.json 同 JSON.stringify、opencollection.yml 按 yaml 包输出、DEFAULT_GITIGNORE、空目录复用/非空编号）、侧栏 + 与空状态的行内创建（"Untitled Collection" 自动编号、Enter/Escape/点击别处、Advanced options）、欢迎弹窗卡片、开始页与工作区概览入口；新用户示例集合（取自 bruno-electron/resources/data）；Choose folder 拖放区与多选目录后台搜索（移植 find-in-folders / walk / folder-results，拖入文件夹同样走搜索，提示动作 Import it / Open (as) workspace / Add to search locations）；My computer 页与 Locations 子页（D25）；Install packages 弹窗（只在点击后运行 node npm-cli.js，D26）；D25、D26；29 项改为已有、1 项改为部分 | 1946 通过、0 失败、26 忽略；clippy 0 警告；QA 新增约 40 个测试，评审 5 条应修全部修复（npm 超时或取消时结束整个进程组、zip 检查只读目录、跳过网络盘与云同步目录、读取登录 shell 的 PATH） |

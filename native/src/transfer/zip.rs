@@ -257,6 +257,87 @@ pub fn read(bytes: &[u8]) -> Result<Vec<File>> {
     Ok(files)
 }
 
+/// One entry of an archive's central directory, as listed by [`list`]
+/// (nothing is unpacked).
+pub struct Listed {
+    /// The entry's name as stored (folders end with `/`).
+    pub name: String,
+    flags: u16,
+    method: u16,
+    compressed: usize,
+    pub size: u64,
+    local: usize,
+}
+
+/// The names in an archive's central directory, read without unpacking
+/// any entry (like adm-zip's `getEntries`).
+pub fn list(bytes: &[u8]) -> Result<Vec<Listed>> {
+    let tail_start = bytes.len().saturating_sub(65_557);
+    let eocd = (tail_start..bytes.len().saturating_sub(21))
+        .rev()
+        .find(|&i| bytes[i..].starts_with(&0x0605_4b50u32.to_le_bytes()))
+        .context("The file is not a ZIP archive")?;
+    let count = u16_at(bytes, eocd + 10)? as usize;
+    let mut at = u32_at(bytes, eocd + 16)? as usize;
+    if count > MAX_ENTRIES {
+        bail!("The archive has too many entries");
+    }
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        if u32_at(bytes, at)? != 0x0201_4b50 {
+            bail!("The ZIP archive is damaged");
+        }
+        let name_len = u16_at(bytes, at + 28)? as usize;
+        let raw_name = bytes
+            .get(at + 46..at + 46 + name_len)
+            .context("truncated archive")?;
+        out.push(Listed {
+            name: String::from_utf8_lossy(raw_name).into_owned(),
+            flags: u16_at(bytes, at + 8)?,
+            method: u16_at(bytes, at + 10)?,
+            compressed: u32_at(bytes, at + 20)? as usize,
+            size: u32_at(bytes, at + 24)? as u64,
+            local: u32_at(bytes, at + 42)? as usize,
+        });
+        at += 46 + name_len + u16_at(bytes, at + 30)? as usize + u16_at(bytes, at + 32)? as usize;
+    }
+    Ok(out)
+}
+
+/// Unpack one listed entry, refusing one larger than `max` bytes.
+pub fn read_listed(bytes: &[u8], entry: &Listed, max: u64) -> Result<Vec<u8>> {
+    if entry.flags & 1 != 0 {
+        bail!("Encrypted archives are not supported");
+    }
+    if entry.size > max {
+        bail!("The entry is too large");
+    }
+    let local = entry.local;
+    if u32_at(bytes, local)? != 0x0403_4b50 {
+        bail!("The ZIP archive is damaged");
+    }
+    let data_at =
+        local + 30 + u16_at(bytes, local + 26)? as usize + u16_at(bytes, local + 28)? as usize;
+    let raw = bytes
+        .get(data_at..data_at + entry.compressed)
+        .context("truncated archive")?;
+    let contents = match entry.method {
+        0 => raw.to_vec(),
+        8 => {
+            let mut out = Vec::with_capacity(entry.size as usize);
+            DeflateDecoder::new(raw)
+                .take(entry.size + 1)
+                .read_to_end(&mut out)?;
+            out
+        }
+        _ => bail!("Unsupported compression in {}", entry.name),
+    };
+    if contents.len() as u64 != entry.size {
+        bail!("The ZIP archive is damaged ({})", entry.name);
+    }
+    Ok(contents)
+}
+
 /// Folder levels a collection export follows before it gives up with an
 /// error (far beyond what a file system path can usually hold).
 pub const MAX_ARCHIVE_DEPTH: usize = 1_000;

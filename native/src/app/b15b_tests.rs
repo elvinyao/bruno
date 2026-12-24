@@ -916,6 +916,16 @@ fn dropping_on_the_open_collection_modal() -> Result<()> {
         ..Default::default()
     });
     draw(&mut app, drop);
+    // B15c: dropped folders go through the folder search first.
+    let start = std::time::Instant::now();
+    while app.workspace_ui.pages.search.is_some() {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "search timed out"
+        );
+        draw(&mut app, screen());
+        std::thread::sleep(Duration::from_millis(5));
+    }
     let text = draw(&mut app, screen());
     assert!(
         text.contains("team is a Bruno workspace, not a collection."),
@@ -932,7 +942,15 @@ fn dropping_on_the_open_collection_modal() -> Result<()> {
         ..Default::default()
     });
     draw(&mut app, drop);
-    assert!(!app.workspace_ui.open_modal);
+    let start = std::time::Instant::now();
+    while app.workspace_ui.open_modal {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "search timed out"
+        );
+        draw(&mut app, screen());
+        std::thread::sleep(Duration::from_millis(5));
+    }
     pump(&mut app, &ctx, scanned);
     assert!(roots(&app).contains(&api));
     Ok(())

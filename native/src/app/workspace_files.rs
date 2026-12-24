@@ -19,12 +19,40 @@ pub(super) struct OpenNote {
     pub(super) danger: bool,
     /// "Open workspace": the dropped folder is a workspace.
     pub(super) workspace: Option<PathBuf>,
+    /// B15c: a caution (Bruno's `warning` tone).
+    pub(super) warning: bool,
+    /// B15c: "Import it": an export file in the picked folder.
+    pub(super) import_file: Option<PathBuf>,
+    /// B15c: "Add to search locations": the folders of a found list.
+    pub(super) add_folders: Vec<PathBuf>,
+    /// B15c: the note stands over a list ("Open as workspace").
+    pub(super) over_list: bool,
+}
+
+impl OpenNote {
+    /// A Choose folder search's note (B15c).
+    pub(super) fn from_search(note: &crate::foldersearch::Note) -> Self {
+        use crate::foldersearch::Tone;
+        Self {
+            text: note.text.clone(),
+            danger: note.tone == Tone::Danger,
+            warning: note.tone == Tone::Warning,
+            workspace: note.workspace.clone(),
+            import_file: note.import_file.as_ref().map(|f| f.path.clone()),
+            add_folders: Vec::new(),
+            over_list: false,
+        }
+    }
 }
 
 /// What the note's buttons ask for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum NoteAction {
     OpenWorkspace(PathBuf),
+    /// B15c: "Import it".
+    Import(PathBuf),
+    /// B15c: "Add to search locations".
+    AddToSearch(Vec<PathBuf>),
     Dismiss,
 }
 
@@ -74,6 +102,7 @@ pub(super) fn classify_drop(paths: &[PathBuf]) -> Dropped {
                 text: format!("{} is a Bruno workspace, not a collection.", name(folder)),
                 danger: false,
                 workspace: Some((*folder).clone()),
+                ..note()
             });
         }
         return Dropped::Note(OpenNote {
@@ -83,6 +112,7 @@ pub(super) fn classify_drop(paths: &[PathBuf]) -> Dropped {
             ),
             danger: true,
             workspace: None,
+            ..note()
         });
     }
     Dropped::Note(OpenNote {
@@ -91,13 +121,32 @@ pub(super) fn classify_drop(paths: &[PathBuf]) -> Dropped {
         ),
         danger: true,
         workspace: None,
+        ..note()
     })
+}
+
+fn note() -> OpenNote {
+    OpenNote {
+        text: String::new(),
+        danger: false,
+        workspace: None,
+        warning: false,
+        import_file: None,
+        add_folders: Vec::new(),
+        over_list: false,
+    }
 }
 
 /// The note under the modal's header; returns what its buttons asked.
 pub(super) fn note_ui(ui: &mut Ui, note: &OpenNote) -> Option<NoteAction> {
     let mut action = None;
-    let tone = if note.danger { red() } else { accent() };
+    let tone = if note.danger {
+        red()
+    } else if note.warning {
+        Color32::from_rgb(0xd9, 0x77, 0x06)
+    } else {
+        accent()
+    };
     Frame::new()
         .fill(tone.gamma_multiply(0.08))
         .stroke(Stroke::new(1_f32, tone.gamma_multiply(0.4)))
@@ -111,10 +160,24 @@ pub(super) fn note_ui(ui: &mut Ui, note: &OpenNote) -> Option<NoteAction> {
                     if Icon::X.button(ui, "Dismiss").clicked() {
                         action = Some(NoteAction::Dismiss);
                     }
-                    if let Some(ws) = &note.workspace {
-                        if ui.button("Open workspace").clicked() {
+                    // Bruno's getNoteAction: one action, in this order.
+                    if let Some(file) = &note.import_file {
+                        if ui.link("Import it").clicked() {
+                            action = Some(NoteAction::Import(file.clone()));
+                        }
+                    } else if let Some(ws) = &note.workspace {
+                        let label = if note.over_list {
+                            "Open as workspace"
+                        } else {
+                            "Open workspace"
+                        };
+                        if ui.button(label).clicked() {
                             action = Some(NoteAction::OpenWorkspace(ws.clone()));
                         }
+                    } else if !note.add_folders.is_empty()
+                        && ui.link("Add to search locations").clicked()
+                    {
+                        action = Some(NoteAction::AddToSearch(note.add_folders.clone()));
                     }
                 });
             });
@@ -228,6 +291,14 @@ impl App {
                 .filter_map(|f| f.path.clone())
                 .collect()
         });
+        // B15c: dropped folders go through the Choose folder search, as
+        // Bruno's openDroppedItems; files alone go to Import.
+        let (folders, files): (Vec<PathBuf>, Vec<PathBuf>) =
+            dropped.iter().cloned().partition(|p| p.is_dir());
+        if !folders.is_empty() {
+            self.start_folder_search(ctx, folders, files.len());
+            return false;
+        }
         match classify_drop(&dropped) {
             Dropped::Nothing => false,
             Dropped::Open(paths) => {
@@ -253,15 +324,25 @@ impl App {
     }
 
     pub(super) fn note_action(&mut self, ctx: &egui::Context, action: NoteAction) {
-        self.workspace_ui.open_note = None;
-        if let NoteAction::OpenWorkspace(path) = action {
-            match self.open_workspace(ctx, &path) {
-                Ok(()) => {
-                    self.workspace_ui.open_modal = false;
-                    self.toasts.success("Workspace opened successfully");
+        match action {
+            NoteAction::OpenWorkspace(path) => {
+                self.workspace_ui.open_note = None;
+                match self.open_workspace(ctx, &path) {
+                    Ok(()) => {
+                        self.close_open_modal();
+                        self.toasts.success("Workspace opened successfully");
+                    }
+                    Err(error) => self.toasts.error(error.to_string()),
                 }
-                Err(error) => self.toasts.error(error.to_string()),
             }
+            NoteAction::Import(file) => {
+                self.workspace_ui.open_note = None;
+                self.close_open_modal();
+                self.workspace_ui.import_origin = Some(self.workspace.clone());
+                self.transfer.import_files(&self.runtime, ctx, vec![file]);
+            }
+            NoteAction::AddToSearch(folders) => self.add_result_to_search(&folders),
+            NoteAction::Dismiss => self.workspace_ui.open_note = None,
         }
     }
 

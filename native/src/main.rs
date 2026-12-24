@@ -3,10 +3,17 @@
 mod app;
 #[cfg(test)]
 mod b15_qa_tests;
+#[cfg(test)]
+mod b15c_fix_tests;
+#[cfg(test)]
+mod b15c_qa_tests;
 mod cachefs;
 mod codeedit;
 mod codegen;
 mod collconfig;
+mod collnew;
+#[cfg(test)]
+mod collnew_tests;
 mod cookies;
 mod curl;
 mod devtools;
@@ -17,12 +24,20 @@ mod engine;
 mod envio;
 mod envmodel;
 mod folderconfig;
+mod foldersearch;
+#[cfg(test)]
+mod foldersearch_tests;
 mod fsops;
 mod globalenv;
 mod graphql;
 mod grpc;
 mod markdown;
+mod mounts;
+mod mycomputer;
 mod network;
+mod npminstall;
+#[cfg(test)]
+mod npminstall_tests;
 mod oauth2;
 mod palettes;
 mod prefs;

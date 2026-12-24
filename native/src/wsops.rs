@@ -105,10 +105,42 @@ pub fn workspace_in(files: &[zip::File]) -> Option<(PathBuf, wsm::Config)> {
 }
 
 /// Whether a ZIP archive is a Bruno workspace export (Bruno's
-/// `isWorkspaceZip`, which also gives up on archives over 20 MiB).
+/// `isWorkspaceZip`, which also gives up on archives over 20 MiB). Like
+/// Bruno's `isWorkspaceExport`, only the central directory's names are
+/// read, and only workspace.yml is unpacked.
 #[cfg(test)]
 pub fn is_workspace_zip(bytes: &[u8]) -> bool {
-    bytes.len() <= 20 * 1024 * 1024 && zip::read(bytes).is_ok_and(|f| workspace_in(&f).is_some())
+    bytes.len() <= 20 * 1024 * 1024 && zip::list(bytes).is_ok_and(|e| workspace_entry_ok(bytes, &e))
+}
+
+/// Bruno's `findWorkspaceFileEntry` over the listed names, then its
+/// size and config checks.
+pub fn workspace_entry_ok(bytes: &[u8], entries: &[zip::Listed]) -> bool {
+    let first = |name: &str| name.split('/').next().unwrap_or("").to_owned();
+    let content: Vec<&zip::Listed> = entries
+        .iter()
+        .filter(|e| !first(&e.name).eq_ignore_ascii_case(".git"))
+        .collect();
+    let tops: std::collections::HashSet<String> = content.iter().map(|e| first(&e.name)).collect();
+    let wanted = match tops.iter().next() {
+        Some(top)
+            if tops.len() == 1
+                && content
+                    .iter()
+                    .any(|e| e.name.starts_with(&format!("{top}/"))) =>
+        {
+            format!("{top}/{}", wsm::FILE)
+        }
+        _ => wsm::FILE.to_owned(),
+    };
+    let Some(entry) = content.iter().find(|e| e.name == wanted) else {
+        return false;
+    };
+    zip::read_listed(bytes, entry, MAX_ARCHIVED_FILE as u64)
+        .ok()
+        .and_then(|b| String::from_utf8(b).ok())
+        .and_then(|t| wsm::Config::parse(&t).ok())
+        .is_some_and(|c| c.validate().is_ok())
 }
 
 /// Bruno's import: the archive (without its `.git` folders) is extracted

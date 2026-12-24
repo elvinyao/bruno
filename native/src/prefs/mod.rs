@@ -44,6 +44,18 @@ pub struct AppPrefs {
     pub theme: ThemePrefs,
     /// Bruno's `onboarding` (B15b): the welcome modal's flags.
     pub onboarding: Onboarding,
+    /// Bruno's `openCollection` (B15c): My computer's search folders.
+    pub open_collection: OpenCollectionPrefs,
+}
+
+/// Bruno's `preferences.openCollection`. `myComputerBannerDismissed` is
+/// in local storage in Bruno (`bruno.openCollection.myComputerBannerDismissed`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct OpenCollectionPrefs {
+    pub search_folders: Vec<String>,
+    pub search_whole_computer: bool,
+    pub my_computer_banner_dismissed: bool,
 }
 
 /// Bruno's `preferences.onboarding`. `hasSeenWelcomeModal` is written
@@ -65,8 +77,8 @@ impl Onboarding {
 
     /// Bruno's `onboardUser` on the first start: a user who already has
     /// collections is only marked as launched; a new one also gets the
-    /// welcome modal. Returns whether anything changed. (Bruno also
-    /// imports a sample collection for a new user; the native app does not.)
+    /// welcome modal. Returns whether anything changed. (The sample
+    /// collection for a new user is imported by the app, B15c.)
     pub fn first_start(&mut self, existing_user: bool) -> bool {
         if self.has_launched_before {
             return false;
@@ -93,6 +105,7 @@ impl Default for AppPrefs {
             beta: BTreeMap::new(),
             theme: ThemePrefs::default(),
             onboarding: Onboarding::default(),
+            open_collection: OpenCollectionPrefs::default(),
         }
     }
 }

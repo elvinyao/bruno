@@ -47,6 +47,9 @@ pub struct Written {
     pub root: PathBuf,
     pub name: String,
     pub issues: Vec<Issue>,
+    /// B15c: a Postman import's package report (`packageReport`), for
+    /// the Install packages dialog.
+    pub packages: Option<Value>,
 }
 
 fn text(v: &Value) -> String {
@@ -911,7 +914,12 @@ fn into_new_folder(
         .map_err(anyhow::Error::from)
         .and_then(|root| Ok((fill(&root, &name)?, root)));
     match result {
-        Ok((issues, root)) => Ok(Written { root, name, issues }),
+        Ok((issues, root)) => Ok(Written {
+            root,
+            name,
+            issues,
+            packages: None,
+        }),
         Err(e) => {
             let _ = fs::remove_dir_all(&root);
             Err(e)
@@ -1314,6 +1322,7 @@ pub fn import(
             let mut written = write_collection(&collection, location, options.format)?;
             issues.append(&mut written.issues);
             written.issues = issues;
+            written.packages = collection.get("packageReport").cloned();
             Ok(written)
         }
     }

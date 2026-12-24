@@ -38,6 +38,16 @@ pub struct Shell {
     focus: bool,
     /// The row that last took keyboard focus, for the row shortcuts.
     focused: Option<(Id, PathBuf, bool)>,
+    /// Bruno's InlineCollectionCreator while shown (B15c).
+    pub creating: Option<InlineCreate>,
+}
+
+/// The inline creator's name box.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InlineCreate {
+    pub name: String,
+    /// Focus the box and select its text on the next frame.
+    focus: bool,
 }
 
 /// One collection of the sidebar for a draw.
@@ -101,7 +111,17 @@ pub enum Action {
     /// Open a request of collection `usize`.
     Open(usize, PathBuf),
     Refresh,
-    New,
+    /// The section's "New collection" (+): the inline creator (B15c).
+    NewCollection,
+    /// The inline creator submitted its name; `true` when a click
+    /// elsewhere submitted it.
+    CreateCollection(String, bool),
+    /// The inline creator's "Advanced options": the Create Collection
+    /// dialog with the name typed so far.
+    AdvancedCreate(String),
+    /// The empty state's "Open": the Open collection modal's Choose
+    /// folder page.
+    OpenChooseFolder,
     Choose,
     /// Bruno's Import collection page (B12).
     Import,
@@ -365,6 +385,70 @@ impl Shell {
         self.searching = true;
         self.filter = text.into();
     }
+    /// Show the inline creator with `name` selected.
+    pub fn start_create(&mut self, name: String) {
+        self.creating = Some(InlineCreate { name, focus: true });
+    }
+
+    /// Bruno's InlineCollectionCreator: the name box, "Advanced options",
+    /// "Create" and "Cancel". Enter or a click elsewhere submits, Escape
+    /// cancels.
+    fn inline_creator(&mut self, ui: &mut Ui) -> Option<Action> {
+        let creating = self.creating.as_mut()?;
+        let mut action = None;
+        let mut cancel = false;
+        let id = Id::new("inline-collection-input");
+        let row = ui.horizontal(|ui| {
+            ui.add_space(8.);
+            let input = TextEdit::singleline(&mut creating.name)
+                .id(id)
+                .desired_width((ui.available_width() - 82.).max(60.))
+                .show(ui);
+            if std::mem::take(&mut creating.focus) {
+                input.response.request_focus();
+                let mut state = input.state.clone();
+                let end = creating.name.chars().count();
+                state.cursor.set_char_range(Some(text::CCursorRange::two(
+                    text::CCursor::new(0),
+                    text::CCursor::new(end),
+                )));
+                state.store(ui.ctx(), id);
+            }
+            if Icon::Settings.button(ui, "Advanced options").clicked() {
+                action = Some(Action::AdvancedCreate(creating.name.trim().to_owned()));
+            }
+            if Icon::Check.button(ui, "Create").clicked() {
+                action = Some(Action::CreateCollection(creating.name.clone(), false));
+            }
+            if Icon::X.button(ui, "Cancel").clicked() {
+                cancel = true;
+            }
+            input.response
+        });
+        let input = row.inner;
+        if action.is_none() && !cancel && input.lost_focus() {
+            let (enter, escape) =
+                ui.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
+            let pointer = ui.input(|i| i.pointer.interact_pos());
+            let on_row = pointer.is_some_and(|p| row.response.rect.contains(p));
+            if escape {
+                cancel = true;
+            } else if enter {
+                action = Some(Action::CreateCollection(creating.name.clone(), false));
+            } else if on_row {
+                // A press on the row's own buttons keeps the box going.
+                input.request_focus();
+            } else {
+                action = Some(Action::CreateCollection(creating.name.clone(), true));
+            }
+        }
+        ui.add_space(6.);
+        if cancel {
+            self.creating = None;
+        }
+        action
+    }
+
     fn clear_search(&mut self) {
         self.searching = false;
         self.filter.clear();
@@ -459,8 +543,8 @@ impl Shell {
                 {
                     action = Some(Action::OpenModal);
                 }
-                if Icon::Plus.button(ui, "New request").clicked() {
-                    action = Some(Action::New);
+                if Icon::Plus.button(ui, "New collection").clicked() {
+                    action = Some(Action::NewCollection);
                 }
                 if Icon::Search.button(ui, "Search requests").clicked() {
                     if self.searching {
@@ -474,14 +558,30 @@ impl Shell {
         rule(ui, bar.response.rect);
         ui.add_space(8.);
         if entries.is_empty() {
-            ui.vertical_centered(|ui| {
-                if ui.button("Open collection").clicked() {
-                    action = Some(Action::Choose);
+            if self.creating.is_some() {
+                if let Some(chosen) = self.inline_creator(ui) {
+                    action = Some(chosen);
                 }
-                if ui.button("Import collection").clicked() {
-                    action = Some(Action::Import);
-                }
-            });
+            } else {
+                // Bruno's CreateOrOpenCollection.
+                ui.vertical_centered(|ui| {
+                    ui.label(RichText::new("No collections found.").size(12.));
+                    ui.add_space(6.);
+                    ui.horizontal(|ui| {
+                        let words = 110.;
+                        ui.add_space(((ui.available_width() - words) / 2.).max(0.));
+                        ui.spacing_mut().item_spacing.x = 3.;
+                        if ui.link(RichText::new("Create").size(12.)).clicked() {
+                            action = Some(Action::NewCollection);
+                        }
+                        ui.label(RichText::new("or").size(12.));
+                        if ui.link(RichText::new("Open").size(12.)).clicked() {
+                            action = Some(Action::OpenChooseFolder);
+                        }
+                        ui.label(RichText::new("Collection.").size(12.));
+                    });
+                });
+            }
             ui.add_space(8.);
             failed_rows(ui, missing, &mut action);
             ghost_rows(ui, ghosts, &mut action);
@@ -505,6 +605,11 @@ impl Shell {
                 }
             });
             ui.add_space(6.);
+        }
+        if self.creating.is_some() {
+            if let Some(chosen) = self.inline_creator(ui) {
+                action = Some(chosen);
+            }
         }
         for entry in entries.iter_mut() {
             entry.view.follow(&self.filter);

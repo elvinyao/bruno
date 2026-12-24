@@ -44,16 +44,28 @@ pub(super) enum OpenPage {
     Recents,
     ChooseFolder,
     Import,
+    /// B15c: Sources › My computer.
+    MyComputer,
+    /// B15c: My computer's Locations sub-page.
+    Locations,
     Git,
 }
 
 impl OpenPage {
-    const ALL: [Self; 4] = [Self::Recents, Self::ChooseFolder, Self::Import, Self::Git];
+    const ALL: [Self; 5] = [
+        Self::Recents,
+        Self::ChooseFolder,
+        Self::Import,
+        Self::MyComputer,
+        Self::Git,
+    ];
     fn label(self) -> &'static str {
         match self {
             Self::Recents => "Recents",
             Self::ChooseFolder => "Choose folder",
             Self::Import => "Import file or URL",
+            Self::MyComputer => "My computer",
+            Self::Locations => "Locations",
             Self::Git => "Git",
         }
     }
@@ -62,6 +74,8 @@ impl OpenPage {
             Self::Recents => "Recents",
             Self::ChooseFolder => "Choose folder",
             Self::Import => "Import",
+            Self::MyComputer => "My computer",
+            Self::Locations => "Locations",
             Self::Git => "Clone from Git",
         }
     }
@@ -70,7 +84,15 @@ impl OpenPage {
             Self::Recents => "Collections you recently added to or removed from a workspace",
             Self::ChooseFolder => "Collections from any folder you pick or drop here",
             Self::Import => "Collections from export files and URLs",
+            Self::MyComputer | Self::Locations => "",
             Self::Git => "Collections hosted in your GitHub repos or any remote repos",
+        }
+    }
+    /// The page the menu shows as current (a sub-page's parent).
+    fn host(self) -> Self {
+        match self {
+            Self::Locations => Self::MyComputer,
+            page => page,
         }
     }
 }
@@ -176,6 +198,8 @@ pub(super) struct WorkspaceUi {
     /// A workspace import reading and extracting its ZIP off the UI
     /// thread: the new folder, or why it failed.
     pub(super) importing: Option<std::thread::JoinHandle<Result<PathBuf>>>,
+    /// B15c: the Choose folder search and My computer.
+    pub(super) pages: super::open_pages::Pages,
 }
 
 /// workspace.yml as the Overview last read it.
@@ -804,6 +828,16 @@ impl App {
             _ => {
                 if wsm::prune(&mut self.prefs.recent_collections) {
                     let _ = self.prefs.save();
+                }
+                // Another page stops a running folder search; the first
+                // visit to My computer starts its scan (B15c).
+                if page != OpenPage::ChooseFolder {
+                    self.cancel_folder_search();
+                }
+                if page == OpenPage::MyComputer
+                    && self.workspace_ui.pages.scan_state == super::open_pages::ScanState::Idle
+                {
+                    self.scan_my_computer();
                 }
                 if self.workspace_ui.open_page != page || !self.workspace_ui.open_modal {
                     self.workspace_ui.open_note = None;
@@ -1620,6 +1654,15 @@ impl App {
         ui.add_space(14.);
         ui.label(RichText::new("Quick Actions").font(bold(13.)));
         ui.horizontal(|ui| {
+            if ui
+                .add_enabled(
+                    self.shell.creating.is_none(),
+                    Button::new("Create Collection"),
+                )
+                .clicked()
+            {
+                self.start_inline_create();
+            }
             if ui.button("Open Collection").clicked() {
                 self.open_collection_modal(Some(OpenPage::ChooseFolder));
             }
@@ -1910,7 +1953,7 @@ impl App {
                 );
                 ui.horizontal(|ui| {
                     // Centre the row of buttons.
-                    let width = 470.;
+                    let width = 545.;
                     ui.add_space(((ui.available_width() - width) / 2.).max(0.));
                     for (label, short) in [
                         ("New HTTP request", "HTTP"),
@@ -1918,6 +1961,7 @@ impl App {
                         ("New gRPC request", "gRPC"),
                         ("New WebSocket request", "WebSocket"),
                         ("New workspace", "Workspace"),
+                        ("New collection", "Collection"),
                         ("New global environment", "Environment"),
                     ] {
                         if ui
@@ -1948,6 +1992,7 @@ impl App {
             "New gRPC request" => self.c.page = Page::Grpc,
             "New WebSocket request" => self.c.page = Page::WebSocket,
             "New workspace" => self.open_create_workspace(),
+            "New collection" => self.start_inline_create(),
             _ => {
                 self.workspace_ui.home = Some(Home::Environments);
                 self.with_space(env_space::Space::Global, |app| {
@@ -1966,6 +2011,11 @@ impl App {
         if self.modal_drop(ctx) {
             return;
         }
+        self.poll_folder_search(ctx);
+        self.poll_scan(ctx);
+        if !self.workspace_ui.open_modal {
+            return;
+        }
         let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
         let page = self.workspace_ui.open_page;
         let mut note_action = None;
@@ -1973,7 +2023,32 @@ impl App {
         let mut close = false;
         let mut choose = false;
         let mut open: Vec<PathBuf> = Vec::new();
+        let mut list_action = None;
+        let mut clear_result = false;
         let now = wsm::now_ms();
+        // The found list's header (Bruno's "Selected folder").
+        let home = self.workspace_ui.pages.home();
+        let found = (page == OpenPage::ChooseFolder && self.workspace_ui.pages.search.is_none())
+            .then_some(self.workspace_ui.pages.result.as_ref())
+            .flatten()
+            .map(|r| {
+                let title = if r.folders.len() == 1 {
+                    "Selected folder"
+                } else {
+                    "Selected folders"
+                };
+                let place = match r.folders.as_slice() {
+                    [one] => crate::foldersearch::tildify(one, home.as_deref()),
+                    many => crate::foldersearch::count_of(many.len(), "folder"),
+                };
+                (
+                    title,
+                    format!(
+                        "{} found in {place}",
+                        crate::foldersearch::count_of(r.rows.len(), "collection")
+                    ),
+                )
+            });
         let modal = Modal::new(Id::new("open-collection-modal")).show(ctx, |ui| {
             ui.set_width(720.);
             ui.set_min_height(380.);
@@ -1983,11 +2058,14 @@ impl App {
                     ui.label(RichText::new("Open collection").font(bold(13.)));
                     ui.add_space(8.);
                     for item in OpenPage::ALL {
-                        if item == OpenPage::Git {
+                        if item == OpenPage::MyComputer {
                             ui.add_space(8.);
                             ui.label(RichText::new("Sources").size(11.).color(muted()));
                         }
-                        if ui.selectable_label(item == page, item.label()).clicked() {
+                        if ui
+                            .selectable_label(item == page.host(), item.label())
+                            .clicked()
+                        {
                             go = Some(item);
                         }
                     }
@@ -1995,28 +2073,50 @@ impl App {
                 ui.separator();
                 ui.vertical(|ui| {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(page.title()).font(bold(15.)));
+                        let back = found.is_some() || page == OpenPage::Locations;
+                        if back && ui.button("←").on_hover_text("Back").clicked() {
+                            if page == OpenPage::Locations {
+                                go = Some(OpenPage::MyComputer);
+                            } else {
+                                clear_result = true;
+                            }
+                        }
+                        let title = found.as_ref().map(|f| f.0).unwrap_or(page.title());
+                        ui.label(RichText::new(title).font(bold(15.)));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if Icon::X.button(ui, "Close").clicked() {
                                 close = true;
                             }
                         });
                     });
-                    ui.label(RichText::new(page.description()).size(12.).color(muted()));
+                    match (&found, page) {
+                        (Some((_, description)), _) => {
+                            ui.label(RichText::new(description).size(12.).color(muted()));
+                        }
+                        (None, OpenPage::MyComputer) => {
+                            if let Some(page) = self.my_computer_subtitle(ui) {
+                                go = Some(page);
+                            }
+                        }
+                        _ => {
+                            ui.label(RichText::new(page.description()).size(12.).color(muted()));
+                        }
+                    }
                     ui.add_space(10.);
                     if let Some(note) = &self.workspace_ui.open_note {
-                        note_action = super::workspace_files::note_ui(ui, note);
+                        let mut note = note.clone();
+                        if self.workspace_ui.pages.added {
+                            note.add_folders.clear();
+                        }
+                        note_action = super::workspace_files::note_ui(ui, &note);
                         ui.add_space(8.);
                     }
                     match page {
-                        OpenPage::ChooseFolder => {
-                            ui.add_space(40.);
-                            ui.vertical_centered(|ui| {
-                                if primary(ui, "Open a collection folder…").clicked() {
-                                    choose = true;
-                                }
-                            });
+                        OpenPage::ChooseFolder => self.choose_folder_page(ui, &mut list_action),
+                        OpenPage::MyComputer => {
+                            self.my_computer_page(ui, &mut list_action, &mut go)
                         }
+                        OpenPage::Locations => self.locations_page(ui),
                         _ => self.recents_page(ui, now, &mut choose, &mut open, &mut close),
                     }
                 });
@@ -2032,16 +2132,37 @@ impl App {
             self.note_action(ctx, action);
             return;
         }
+        if clear_result {
+            self.workspace_ui.pages.result = None;
+            self.workspace_ui.open_note = None;
+        }
         if let Some(page) = go {
             self.open_collection_modal(Some(page));
             return;
         }
+        match list_action {
+            Some(super::open_pages::ListAction::Open(paths)) => {
+                self.open_from_modal(ctx, paths);
+                return;
+            }
+            Some(super::open_pages::ListAction::Cancel) => close = true,
+            Some(super::open_pages::ListAction::ChooseFolder) => {
+                if page != OpenPage::ChooseFolder {
+                    self.open_collection_modal(Some(OpenPage::ChooseFolder));
+                }
+                self.pick_collection_folders(ctx);
+            }
+            None => {}
+        }
         if close {
-            self.workspace_ui.open_modal = false;
+            self.close_open_modal();
         }
         if choose {
-            self.workspace_ui.open_modal = false;
-            self.choose(ctx);
+            // Recents' "Open a collection folder…" and "Choose folder":
+            // the Choose folder page with its folder picker (Bruno's
+            // openCollectionModal(CHOOSE_FOLDER, { pickFolders: true })).
+            self.open_collection_modal(Some(OpenPage::ChooseFolder));
+            self.pick_collection_folders(ctx);
         }
         // A row whose folder went away meanwhile leaves Recents, as
         // Bruno's removeGoneRecentCollections.

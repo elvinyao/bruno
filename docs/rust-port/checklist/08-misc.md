@@ -4,15 +4,15 @@
 
 | ID | 区域/元素 | JS 来源 | 行为 | Rust 现状 | Rust 位置/备注 |
 |---|---|---|---|---|---|
-| MS-001 | [打开集合模态框] Open collection 模态框 + 左侧菜单标题 "Open collection" | OpenCollectionModal/components/ModalShell, sidebar/ModalMenu | 统一入口：菜单分页面（Recents/Choose folder/Import file or URL/My computer/Git），Esc/背景点击关闭，记住上次页面 | 部分 | app.rs choose() 仅弹 rfd 原生选目录 "Open Bruno collection"；无模态框/分页；B14：见 SH-152：有 Open collection 弹窗（Recents / Choose folder / Import file or URL / Sources › Git，记住上次页面）；无 My computer |
+| MS-001 | [打开集合模态框] Open collection 模态框 + 左侧菜单标题 "Open collection" | OpenCollectionModal/components/ModalShell, sidebar/ModalMenu | 统一入口：菜单分页面（Recents/Choose folder/Import file or URL/My computer/Git），Esc/背景点击关闭，记住上次页面 | 部分 | app.rs choose() 仅弹 rfd 原生选目录 "Open Bruno collection"；无模态框/分页；B14：见 SH-152：有 Open collection 弹窗（Recents / Choose folder / Import file or URL / Sources › Git，记住上次页面）；无 My computer；B15：加 My computer 与 Locations 页；Import / Git 仍为独立弹窗 |
 | MS-002 | [打开集合模态框] 菜单项 "Recents" | sidebar/pages.js, RecentsPage | 列出最近在工作区添加/移除的集合，可勾选后打开 | 已有 | app/chrome.rs "My Workspace" 下拉列出 prefs.selections 中打开过的集合；B14：点击加入侧栏；无多选/时间；B14：见 SH-153：Recents 列表可勾选多个后 "Open" |
 | MS-003 | [打开集合模态框] Recents 主按钮 "Open a collection folder…" | RecentsPage, ChooseFolderHint | 跳到 Choose folder 并直接弹系统选目录 | 已有 | 等价于 "Open collection…"（rfd pick_folder）；B14：Recents 与 Choose folder 页的主按钮 "Open a collection folder…" 直接弹系统选目录 |
 | MS-004 | [打开集合模态框] Recents 空状态 "No Recent collections here.." + "Choose folder" + "Start with a sample collection" | RecentsPage | 无最近记录时提示，提供选目录/示例集合 | 已有 | B14：空状态 "No Recent collections here.."、"Start with a sample collection" 文字与 "Choose folder" 按钮 |
 | MS-005 | [打开集合模态框] Recents 错误态 "Recents isn’t available" + "Try again" | RecentsPage | 读取失败时重试 | 缺失 | B14：Recents 存在偏好文件，读不出时为空列表，不会出现错误态 |
-| MS-006 | [打开集合模态框] 菜单项 "Choose folder" 页（拖放区 "Drop Bruno collection folders here"） | ChooseFolderPage, components/DropZone | 拖入或选择文件夹，扫描其中含 opencollection.yml / bruno.json 的集合 | 部分 | 仅 rfd 单选目录；无拖放、无子目录扫描 |
-| MS-007 | [打开集合模态框] 链接 "choose folders" | ChooseFolderPage | 多选文件夹的系统对话框 | 部分 | rfd pick_folder 只能单选 |
-| MS-008 | [打开集合模态框] 空状态 "No collections found in this folder" | ChooseFolderPage, components/EmptyState | 所选目录无集合时提示 | 缺失 | native 打开非集合目录时走扫描错误 |
-| MS-009 | [打开集合模态框] 全局拖放覆盖层 "Drop to open" | components/DropOverlay | 模态框上拖入文件夹即打开 | 缺失 | egui 需处理 dropped_files |
+| MS-006 | [打开集合模态框] 菜单项 "Choose folder" 页（拖放区 "Drop Bruno collection folders here"） | ChooseFolderPage, components/DropZone | 拖入或选择文件夹，扫描其中含 opencollection.yml / bruno.json 的集合 | 已有 | 仅 rfd 单选目录；无拖放、无子目录扫描；B15：同 SH-154 |
+| MS-007 | [打开集合模态框] 链接 "choose folders" | ChooseFolderPage | 多选文件夹的系统对话框 | 已有 | rfd pick_folder 只能单选；B15：rfd pick_folders 多选后搜索 |
+| MS-008 | [打开集合模态框] 空状态 "No collections found in this folder" | ChooseFolderPage, components/EmptyState | 所选目录无集合时提示 | 已有 | native 打开非集合目录时走扫描错误；B15：搜索结果为空列表时 "No collections found in this folder"；其他情况按 folder-results 的提示 |
+| MS-009 | [打开集合模态框] 全局拖放覆盖层 "Drop to open" | components/DropOverlay | 模态框上拖入文件夹即打开 | 已有 | egui 需处理 dropped_files；B15：B15b 遮罩 "Drop to open"；放下的文件夹走搜索，文件交给 Import |
 | MS-010 | [打开集合模态框] 菜单项 "Import file or URL"（标题 "Import"） | sidebar/pages.js, ImportPage | 导入外部格式集合的入口页 | 部分 | B12：Import 页为独立模态框（transfer/ui.rs ImportPage），入口为菜单/侧栏 "Import collection…" 与 Cmd/Ctrl+O，不在 Open collection 模态框分页内 |
 | MS-011 | [打开集合模态框] 文本框 "Paste a URL or raw JSON/YAML" | ImportPage | 粘贴 URL 或原始 JSON/YAML，Enter 导入（Shift+Enter 换行），粘贴到空框自动导入 | 已有 | B12：transfer/ui.rs；Enter 导入、Shift+Enter 换行、粘贴到空框自动导入；URL 用 reqwest 拉取 |
 | MS-012 | [打开集合模态框] 提示 "Enter to import" / 加载转圈 | ImportPage | 有内容时显示 Enter 提示，加载中只读 | 已有 | B12：transfer/ui.rs ImportPage::hint + spinner |
@@ -20,18 +20,18 @@
 | MS-014 | [打开集合模态框] 拖放区 "Drop anywhere to import"（Postman · Insomnia · OpenAPI · WSDL · OpenCollection · Bruno）+ 快捷键提示 | ImportPage, DropZone | 拖入导入文件 | 已有 | B12：模态框打开时接收拖放文件（egui dropped_files），文案与快捷键提示同 JS |
 | MS-015 | [打开集合模态框] 链接按钮 "select files" | ImportPage | 多选文件 (.json/.yaml/.yml/.wsdl/.zip/xml) | 部分 | B12：rfd 多选 + 扩展名过滤；多于 1 个文件时提示一次选一个（无 Bulk Import） |
 | MS-016 | [打开集合模态框] 外链 "Migrating from other tools?" | ImportPage | 打开导入文档网页 | 已有 | B12：系统浏览器打开文档页 |
-| MS-017 | [打开集合模态框] 菜单分组 "Sources" / 菜单项 "My computer" | sidebar/pages.js, MyComputerPage | 扫描默认目录和工作区目录下所有集合 | 缺失 |  |
-| MS-018 | [打开集合模态框] My computer 副标题状态 + "Manage" 链接 | MyComputerPage/MyComputerSubtitle | 显示扫描状态/错误，跳到 Locations 子页 | 缺失 |  |
-| MS-019 | [打开集合模态框] 图标按钮 "Rescan locations" | MyComputerSubtitle | 重新扫描 | 缺失 |  |
-| MS-020 | [打开集合模态框] 横幅 "Showing collections from default and workspace folders" + "Manage locations" + Dismiss | MyComputerPage/SearchLocationsBanner | 引导添加搜索目录，可关闭 | 缺失 |  |
-| MS-021 | [打开集合模态框] My computer 主按钮 "Open a collection folder…" | MyComputerPage | 同 Recents | 部分 | 同 rfd 选目录 |
+| MS-017 | [打开集合模态框] 菜单分组 "Sources" / 菜单项 "My computer" | sidebar/pages.js, MyComputerPage | 扫描默认目录和工作区目录下所有集合 | 已有 | B15：同 SH-157 |
+| MS-018 | [打开集合模态框] My computer 副标题状态 + "Manage" 链接 | MyComputerPage/MyComputerSubtitle | 显示扫描状态/错误，跳到 Locations 子页 | 已有 | B15：副标题 "Searching N locations…" / "Collections found in N locations ·" + "Manage"（工作区算一个位置，同 countSearchLocations） |
+| MS-019 | [打开集合模态框] 图标按钮 "Rescan locations" | MyComputerSubtitle | 重新扫描 | 已有 | B15：⟳ "Rescan locations"，扫描中禁用 |
+| MS-020 | [打开集合模态框] 横幅 "Showing collections from default and workspace folders" + "Manage locations" + Dismiss | MyComputerPage/SearchLocationsBanner | 引导添加搜索目录，可关闭 | 已有 | B15：同 SH-157 |
+| MS-021 | [打开集合模态框] My computer 主按钮 "Open a collection folder…" | MyComputerPage | 同 Recents | 已有 | 同 rfd 选目录；B15："Open a collection folder…"（悬停 "Select a Bruno collection folder manually (快捷键)"）进入 Choose folder 并弹多选 |
 | MS-022 | [打开集合模态框] My computer 错误态 "Collection discovery isn’t available" + "Try again" | MyComputerPage | 扫描失败重试 | 缺失 |  |
-| MS-023 | [打开集合模态框] My computer 空状态 "No collections found on this computer" + "Manage search locations" + "Import it" | MyComputerPage | 无结果时引导 | 缺失 |  |
+| MS-023 | [打开集合模态框] My computer 空状态 "No collections found on this computer" + "Manage search locations" + "Import it" | MyComputerPage | 无结果时引导 | 已有 | B15："No collections found on this computer"、"Bruno searched N locations. …"、"Open a collection folder…"、"Manage search locations"、"Have a .yml, .zip or a Postman export? Import it" |
 | MS-024 | [打开集合模态框] 子页 "Locations"：开关 "Search my whole computer" | LocationsPage | 尽力全盘搜索开关 | 缺失 |  |
-| MS-025 | [打开集合模态框] "Search locations" 列表 + 帮助图标 "What Bruno skips" | LocationsPage | 列出搜索目录，tooltip 说明跳过的目录 | 缺失 |  |
-| MS-026 | [打开集合模态框] 按钮 "Add folder" | LocationsPage | 添加搜索目录（系统对话框） | 缺失 |  |
-| MS-027 | [打开集合模态框] 行删除按钮 "Stop looking in {path}" | LocationsPage/LocationRow | 移除搜索目录 | 缺失 |  |
-| MS-028 | [打开集合模态框] 目录状态标签 Scanning… / No access / Not found / Not scanned | utils/search-locations.js | 每个搜索目录的扫描状态 | 缺失 |  |
+| MS-025 | [打开集合模态框] "Search locations" 列表 + 帮助图标 "What Bruno skips" | LocationsPage | 列出搜索目录，tooltip 说明跳过的目录 | 已有 | B15：同 SH-158，ⓘ 悬停为 SKIPS_TEXT；B15c：所列跳过项（系统与隐藏目录、依赖缓存、网络盘、iCloud Drive/OneDrive/Dropbox）扫描时确实跳过，差异见 SH-157 |
+| MS-026 | [打开集合模态框] 按钮 "Add folder" | LocationsPage | 添加搜索目录（系统对话框） | 已有 | B15："+ Add folder"：rfd 选目录，已存在的不重复，加入后已扫描过则重扫 |
+| MS-027 | [打开集合模态框] 行删除按钮 "Stop looking in {path}" | LocationsPage/LocationRow | 移除搜索目录 | 已有 | B15：用户目录行 × "Stop looking in {path}" |
+| MS-028 | [打开集合模态框] 目录状态标签 Scanning… / No access / Not found / Not scanned | utils/search-locations.js | 每个搜索目录的扫描状态 | 已有 | B15："Scanning…" / "No access" / "Not found" / "N found" / "Not scanned"，工作区行取最显著的状态并合计数量 |
 | MS-029 | [打开集合模态框] 菜单项 "Git"（标题 "Clone from Git"，tab "From Git repo URL"） | GitPage, GitPageTabs | 在模态框内克隆 Git 仓库集合 | 缺失 | 克隆表单本身归 Git 组；native 无克隆 |
 | MS-030 | [打开集合模态框] 集合列表搜索框 "Search collections" + "Clear search" | components/CollectionList | 过滤扫描到的集合 | 缺失 |  |
 | MS-031 | [打开集合模态框] 复选框 "Select all" + 每行复选框 "Select {name}" | CollectionList, CollectionListRow | 多选集合 | 缺失 |  |
@@ -72,11 +72,11 @@
 | MS-066 | [导入集合] Bulk：进度 "Importing Collections (n)" + 每行状态（加载/成功/失败）+ "(x/n failed)" | BulkImportCollectionLocation | 显示逐个导入结果 | 缺失 |  |
 | MS-067 | [导入集合] Bulk：行按钮 "See error" → "Error Details" 模态框 + "Copy" | BulkImportCollectionLocation | 查看/复制失败详情 | 缺失 |  |
 | MS-068 | [导入集合] Bulk：按钮 "Import" → "Close" | BulkImportCollectionLocation | 开始导入/完成关闭 | 缺失 |  |
-| MS-069 | [导入集合] "Install packages" 模态框（Postman 依赖报告） | Sidebar/PostmanPackageReport | 导入后列出脚本用到的 npm 包 | 缺失 | B12：包检测已移植（postman.rs package_report，跑 JS fixture），无 UI |
-| MS-070 | [导入集合] "Packages used in scripts" 列表 + "Or install manually" + 复制命令按钮 | PostmanPackageReport | 显示并复制 npm install 命令 | 缺失 |  |
-| MS-071 | [导入集合] 按钮 Install / "Installing…" / "Done" + "Skip" | PostmanPackageReport | 在集合目录执行 npm install | 缺失 |  |
-| MS-072 | [导入集合] 按钮 "Switch to Developer Mode"（两处提示） | PostmanPackageReport | 切换脚本沙箱到开发者模式 | 缺失 | native 有 "Collection modules" 会话开关，但无此流程 |
-| MS-073 | [导入集合] "Not supported in Bruno" 包列表 | PostmanPackageReport | 列出不支持的模块 | 缺失 |  |
+| MS-069 | [导入集合] "Install packages" 模态框（Postman 依赖报告） | Sidebar/PostmanPackageReport | 导入后列出脚本用到的 npm 包 | 已有 | B12：包检测已移植（postman.rs package_report，跑 JS fixture），无 UI；B15：npminstall.rs + app/install_packages.rs：Postman 导入后按 packageReport（导入结果 Written.packages）有可处理项时弹 "Install packages"（同 hasActionable） |
+| MS-070 | [导入集合] "Packages used in scripts" 列表 + "Or install manually" + 复制命令按钮 | PostmanPackageReport | 显示并复制 npm install 命令 | 部分 | B15："Packages used in scripts" + 数量 + 说明、包列表、"Or install manually" 与 `npm install --save …`（只含通过 isValidNpmPackageName 的名字，B15c 起同 JS 只认 ASCII）+ 复制按钮（1.5 秒显示 ✓）。缺：安装成功后的 Developer Mode 提示段与 "Switch to Developer Mode" 按钮（D26），复制失败时无 "Could not copy to clipboard" 提示 |
+| MS-071 | [导入集合] 按钮 Install / "Installing…" / "Done" + "Skip" | PostmanPackageReport | 在集合目录执行 npm install | 已有 | B15："Install N packages" / "Installing…" / "Done" + "Skip"（显示条件同 JS）；只在用户点击后于后台线程运行，同 runNpmInstall：按 NVM_BIN/FNM_MULTISHELL_PATH/PATH 找 node 与 npm-cli.js（跳过相对 PATH 项），`node npm-cli.js install --save …`（不经 shell，Node 目录放在 PATH 前），工作目录为集合，5 分钟超时，输出保留最后 1 MiB；失败文案（NPM_NOT_FOUND/TIMEOUT/SPAWN_*、exit code）与日志末尾 1200 字同 JS；B15c：同 waitForShellEnv，非 Windows 上先读登录 shell 的 PATH（`$SHELL -l -c` 固定脚本，10 秒超时，只读一次）放在进程 PATH 前，从 Finder 启动也能找到 Homebrew/nvm 的 node；npm 在独立进程组中运行，超时、Cancel、关闭弹窗或退出应用都结束 npm 及其子进程（Windows 用 taskkill /T，未在 Windows 上验证）；运行中显示 Cancel、不显示 Skip（JS 可 Skip 让 npm 在后台继续，D26）；测试用脚本代替 npm，不运行 npm |
+| MS-072 | [导入集合] 按钮 "Switch to Developer Mode"（两处提示） | PostmanPackageReport | 切换脚本沙箱到开发者模式 | 缺失 | native 有 "Collection modules" 会话开关，但无此流程；B15：Rust 无 Developer Mode（脚本沙箱模式）设置，按钮未做；仅依赖 Developer Mode 的库时显示 "Scripts use libraries that need Developer Mode" 说明与列表；安装完成后不显示 Safe Mode 提示 |
+| MS-073 | [导入集合] "Not supported in Bruno" 包列表 | PostmanPackageReport | 列出不支持的模块 | 已有 | B15："Not supported in Bruno" + 数量 + 说明与列表 |
 | MS-074 | [导入集合] WelcomeModal 卡片 "Import Collection" | WelcomeModal/GetStartedStep | 首次启动入口 | 已有 | B15：WelcomeModal 最后一步 "Import Collection" 卡片打开 Import 页 |
 | MS-075 | [导出 / 分享] "Share Collection" 模态框（入口：集合行菜单、集合 Overview、工作区集合列表） | ShareCollection | 选择导出格式 | 部分 | B12：transfer/ui.rs Share；入口仅集合行菜单 "Share"（无 Overview/工作区列表入口）；B14：工作区概览卡片 ⋯ 也有 "Share"；集合 Overview 仍无入口 |
 | MS-076 | [导出 / 分享] OpenCollection 外链说明 | ShareCollection | 打开 opencollection.com | 已有 | B12 |
@@ -100,7 +100,7 @@
 | MS-094 | [导出 / 分享] 文档生成：按钮 "Generate" / "Loading..." / "Cancel"；集合丢失时 "Close" | GenerateDocumentation | 生成 HTML，toast 结果 | 部分 | B12：Generate / Loading... / Cancel；集合丢失时的 "Close" 状态未做 |
 | MS-095 | [集合文件格式 / 迁移到 YML] 读取 .yml（opencollection.yml）与 .bru 集合 | app.rs is_yaml_collection, workspace.rs | 两种格式都能打开、浏览、编辑 | 已有 | native/src/app.rs:902, workspace.rs |
 | MS-096 | [集合文件格式 / 迁移到 YML] 新建请求按集合格式选择扩展名 | app.rs:622, grpc/mod.rs:213, env_editor.rs | 保存新请求/环境时 yml 或 bru 跟随集合 | 已有 |  |
-| MS-097 | [集合文件格式 / 迁移到 YML] 新建集合 "File Format" 下拉（Options 内） | Sidebar/CreateCollection | 新建集合时选 yml / bru | 缺失 | native 无新建集合 |
+| MS-097 | [集合文件格式 / 迁移到 YML] 新建集合 "File Format" 下拉（Options 内） | Sidebar/CreateCollection | 新建集合时选 yml / bru | 已有 | native 无新建集合；B15：同 SH-144：Options 内 File Format 下拉，默认 yml |
 | MS-098 | [集合文件格式 / 迁移到 YML] 另存临时请求时新建集合的 "File Format" 下拉 | SaveTransientRequest | 同上 | 缺失 |  |
 | MS-099 | [集合文件格式 / 迁移到 YML] 头部药丸按钮 "Migrate to YML" + Dismiss（入口） | RequestTabs/CollectionHeader | bru 集合显示迁移入口，可永久关闭 | 缺失 | 入口在 CollectionHeader |
 | MS-100 | [集合文件格式 / 迁移到 YML] "Migrate to YML format" 模态框 + "What will happen" 说明 | MigrateCollectionToYmlModal | 说明转换内容 | 缺失 |  |
@@ -316,7 +316,7 @@
 | MS-310 | [全局搜索 / 通知 / 支持 / 欢迎] WelcomeModal 步骤 1 欢迎（Filesystem only / Git-friendly / Privacy-focused / Fast and lightweight） | WelcomeModal/WelcomeStep | 首次启动介绍 | 已有 | B15：同 SH-170 |
 | MS-311 | [全局搜索 / 通知 / 支持 / 欢迎] WelcomeModal 主题步骤 Light / Dark / System + 浅/深色变体 | WelcomeModal/ThemeStep | 选择主题 | 已有 | B15：同 SH-171（浅/深色主题卡片） |
 | MS-312 | [全局搜索 / 通知 / 支持 / 欢迎] WelcomeModal 存储步骤 "Click to choose a folder..." + "Browse" | WelcomeModal/StorageStep | 默认集合目录 | 已有 | B15：同 SH-172 |
-| MS-313 | [全局搜索 / 通知 / 支持 / 欢迎] WelcomeModal 开始步骤 "Create Collection" / "Open existing collection" / "Get started with a request" | WelcomeModal/GetStartedStep | 首个动作 | 部分 | native 空工作区有 "Open collection…" 与 "New request"；B15：同 SH-173（Create Collection 不可用） |
+| MS-313 | [全局搜索 / 通知 / 支持 / 欢迎] WelcomeModal 开始步骤 "Create Collection" / "Open existing collection" / "Get started with a request" | WelcomeModal/GetStartedStep | 首个动作 | 已有 | native 空工作区有 "Open collection…" 与 "New request"；B15c：同 SH-173，Create Collection 卡片可用，打开 Create Collection 弹窗 |
 | MS-314 | [全局搜索 / 通知 / 支持 / 欢迎] WelcomeModal 导航 "Skip" / "Back" / "Get Started" / "Next" / "I'll explore on my own" + 步骤圆点 | WelcomeModal | 翻页与跳过 | 已有 | B15：同 SH-174，圆点可点击跳到任一步 |
 | MS-315 | [临时请求 / 新建请求] 图标 "New Transient Request" + 下拉 HTTP / GraphQL / gRPC / WebSocket | CreateTransientRequest | 新建不落盘请求 | 部分 | chrome.rs "+"/"New request" 新建 HTTP 标签；WebSocket/gRPC 为独立页面；GraphQL 通过 Body 类型切换 |
 | MS-316 | [临时请求 / 新建请求] CreateUntitledRequest 菜单 HTTP / GraphQL / WebSocket / gRPC | CreateUntitledRequest | 在集合中新建未命名请求 | 部分 | 同上，未写入集合目录直到保存 |
