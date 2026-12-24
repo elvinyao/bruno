@@ -17,6 +17,9 @@ pub(super) struct CollectionState {
     pub(super) collection_auth: auth_editor::Editor,
     /// The open Folder Settings tab.
     pub(super) folder: Option<folder::FolderPage>,
+    /// The open response example tabs (B16) and the one shown.
+    pub(super) examples: Vec<crate::example_page::ExamplePage>,
+    pub(super) active_example: usize,
     /// The Folder Settings tab last shown for each folder.
     pub(super) folder_tabs: HashMap<PathBuf, crate::folderconfig::FolderTab>,
     pub(super) env_editor: env_editor::Editor,
@@ -70,6 +73,8 @@ impl CollectionState {
             config_page: Default::default(),
             collection_auth: Default::default(),
             folder: None,
+            examples: Vec::new(),
+            active_example: 0,
             folder_tabs: HashMap::new(),
             env_editor: Default::default(),
             viewed_environment: None,
@@ -316,6 +321,9 @@ pub(super) struct Drafts {
     /// Changes Save All cannot write here (a WebSocket or gRPC request
     /// without a file, the .env manager's draft): what each is.
     pub(super) unsaveable: Vec<String>,
+    /// Requests with unsaved example tabs: their file names, once each
+    /// (Bruno's hasAnyExampleChanges makes the request unsaved).
+    pub(super) examples: Vec<String>,
 }
 
 impl Drafts {
@@ -326,6 +334,7 @@ impl Drafts {
             + self.folders
             + self.collections
             + self.unsaveable.len()
+            + self.examples.len()
     }
 }
 
@@ -561,6 +570,18 @@ impl App {
                 None => drafts.transient.push((tab.id, tab.request.name.clone())),
             }
         }
+        for page in self.c.examples.iter().filter(|page| page.dirty()) {
+            let name = page
+                .path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            let listed = drafts.requests.iter().any(|(_, n)| *n == name);
+            if !listed && !drafts.examples.contains(&name) {
+                drafts.examples.push(name);
+            }
+        }
         if self
             .c
             .folder
@@ -626,6 +647,9 @@ impl App {
             .into_iter()
             .all(|id| matches!(self.save_now(id), Ok(true)))
         {
+            return false;
+        }
+        if !self.save_example_drafts() {
             return false;
         }
         if self.c.ws.is_dirty() {

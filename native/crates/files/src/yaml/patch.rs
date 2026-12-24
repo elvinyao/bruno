@@ -337,6 +337,59 @@ pub(super) fn render(
     rename: Option<(usize, &str)>,
     removed_variables: Option<&[bool]>,
 ) -> Result<String> {
+    render_tree(text, original, desired, rename, removed_variables).or_else(|error| {
+        without_examples(text, original, desired, rename, removed_variables).ok_or(error)
+    })
+}
+
+/// When a file is past what tree-sitter-yaml can parse because of its
+/// response examples (a long body: the parser stops at about 32.7k
+/// lines), and the edit leaves them alone: patch the file with the
+/// examples entry set aside, then put its lines back unchanged.
+fn without_examples(
+    text: &str,
+    original: &Value,
+    desired: &Value,
+    rename: Option<(usize, &str)>,
+    removed_variables: Option<&[bool]>,
+) -> Option<String> {
+    let examples = original.get("examples")?;
+    if desired.get("examples") != Some(examples) {
+        return None;
+    }
+    let region = super::examples::region(text)?;
+    let nl = newline(text);
+    let head = format!(
+        "{}examples: []{nl}{}",
+        &text[..region.start],
+        &text[region.end..]
+    );
+    let empty = |value: &Value| {
+        let mut value = value.clone();
+        value["examples"] = Value::Sequence(vec![]);
+        value
+    };
+    let (original, desired) = (empty(original), empty(desired));
+    if load(&head).ok()? != original {
+        return None;
+    }
+    let out = render_tree(&head, &original, &desired, rename, removed_variables).ok()?;
+    let placeholder = super::examples::region(&out)?;
+    Some(format!(
+        "{}{}{}",
+        &out[..placeholder.start],
+        &text[region],
+        &out[placeholder.end..]
+    ))
+}
+
+fn render_tree(
+    text: &str,
+    original: &Value,
+    desired: &Value,
+    rename: Option<(usize, &str)>,
+    removed_variables: Option<&[bool]>,
+) -> Result<String> {
     let mut parser = Parser::new();
     parser
         .set_language(&tree_sitter_yaml::LANGUAGE.into())

@@ -36,6 +36,17 @@ pub struct Dialog {
 
 impl Dialog {
     /// `title` is "Generate Code", or Bruno's example title.
+    /// The modal's title.
+    #[cfg(test)]
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+    /// What the code is generated from.
+    #[cfg(test)]
+    pub fn source(&self) -> &Source {
+        &self.source
+    }
+
     pub fn new(title: impl Into<String>, source: Source, vars: BTreeMap<String, String>) -> Self {
         Self {
             title: title.into(),

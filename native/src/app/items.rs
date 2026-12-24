@@ -284,7 +284,7 @@ fn footer(ui: &mut Ui, form: Option<&mut NameForm>, confirm: &str) -> (bool, boo
 }
 
 impl App {
-    fn title_of(&self, path: &Path) -> String {
+    pub(super) fn title_of(&self, path: &Path) -> String {
         self.c
             .sidebar
             .tree
@@ -312,7 +312,7 @@ impl App {
             .collect()
     }
 
-    fn rescan(&mut self, ctx: &egui::Context) {
+    pub(super) fn rescan(&mut self, ctx: &egui::Context) {
         if let Some(root) = self.c.root.clone() {
             self.scan(ctx, root);
         }
@@ -388,7 +388,8 @@ impl App {
             | Command::Copy
             | Command::Info
             | Command::Delete
-            | Command::GenerateCode => {}
+            | Command::GenerateCode
+            | Command::CreateExample => {}
             Command::Remove => self.request_remove(vec![root]),
             Command::MoveToWorkspace => self.request_move(root),
         }
@@ -472,6 +473,8 @@ impl App {
             }
             Command::GenerateCode if !directory => self.generate_code_for(ctx, &path),
             Command::GenerateCode => {}
+            Command::CreateExample if !directory => self.create_example_dialog(ctx, path),
+            Command::CreateExample => {}
             Command::Run if directory => self.run_folder(ctx, Some(&path)),
             Command::Settings if directory => self.open_folder_settings(path, None),
             Command::Run
@@ -589,6 +592,7 @@ impl App {
 
     /// Point open tabs at the item's new location after a rename.
     fn retarget(&mut self, old: &Path, new: &Path) {
+        self.retarget_examples(old, new);
         let moved = |path: &Path| -> Option<PathBuf> {
             let rest = path.strip_prefix(old).ok()?;
             Some(if rest.as_os_str().is_empty() {
@@ -639,6 +643,7 @@ impl App {
 
     /// Close tabs of a deleted item without asking: their files are gone.
     fn forget(&mut self, deleted: &Path) {
+        self.forget_examples(deleted);
         let ids: Vec<u64> = self
             .c
             .tabs

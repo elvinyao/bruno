@@ -456,6 +456,8 @@ pub struct Row {
     pub search: String,
     /// Request or folder tags (`meta.tags` / `info.tags`).
     pub tags: Vec<String>,
+    /// The names of an HTTP request's response examples (B16).
+    pub examples: Vec<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -719,6 +721,12 @@ impl Row {
         };
         let search =
             format!("{}\n{title}\n{method}", path.strip_prefix(root)?.display()).to_lowercase();
+        // Bruno lists examples under HTTP requests only.
+        let examples = if directory || matches!(method.as_str(), "WS" | "GRPC" | "GQL") {
+            vec![]
+        } else {
+            bruno_files::example_names(&path)
+        };
         let row = Self {
             path,
             directory,
@@ -728,6 +736,7 @@ impl Row {
             depth,
             search,
             tags: label.info.tags.0,
+            examples,
         };
         Ok((seq, row))
     }

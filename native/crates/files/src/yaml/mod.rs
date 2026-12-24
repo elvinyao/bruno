@@ -4,6 +4,7 @@
 use super::*;
 use serde_yaml_ng::{Mapping, Value};
 mod actions;
+mod examples;
 mod oauth2;
 mod patch;
 mod upload;
@@ -325,7 +326,10 @@ fn variant(body: &Value) -> Result<Option<usize>> {
 }
 
 pub(super) fn request(text: &str) -> Result<Request> {
-    let root = load(text)?;
+    request_value(&load(text)?)
+}
+
+fn request_value(root: &Value) -> Result<Request> {
     let info = &root["info"];
     let kind = scalar(&info["type"], "http")?;
     check_protocol(&kind)?;
@@ -409,7 +413,7 @@ pub(super) fn request(text: &str) -> Result<Request> {
     let [pre_script, post_script, tests] = scripts(runtime)?;
     let (auth_type, auth) = auth(&http["auth"], "none")?;
     Ok(Request {
-        docs: docs(&root),
+        docs: docs(root),
         tags: tags(info),
         settings: Settings::read(root["settings"].is_mapping(), |key| {
             // OpenCollection defaults encoding on inside a settings map.
@@ -1057,6 +1061,8 @@ pub(super) fn set_meta(text: &str, name: Option<&str>, seq: Option<usize>) -> Re
     }
     Ok(output)
 }
+
+pub(super) use examples::{edit_examples, examples, normalized_example};
 
 pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
     let mut original = load(text)?;

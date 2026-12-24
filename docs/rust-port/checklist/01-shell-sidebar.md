@@ -99,7 +99,7 @@
 | SH-091 | 请求/文件夹行双击：转为固定标签 | CollectionItemRow | makeTabPermanent | 缺失 |  |
 | SH-092 | 请求行方法徽标 / 类型图标（GET/POST…/GraphQL/WS/gRPC/App） | CollectionItem/CollectionItemIcon；RequestMethod | 显示类型 | 已有 | sidebar.rs `tree_row` 方法文本着色（DEL/OPT 缩写） |
 | SH-093 | 行缩进引导线 / 当前打开项高亮 / hover 高亮 | CollectionItemRow | 视觉状态 | 已有 | sidebar.rs `tree_row` |
-| SH-094 | 请求行 examples 展开 chevron 及 Example 子行 | CollectionItemRow；ExampleItem | 展开响应示例 | 缺失 |  |
+| SH-094 | 请求行 examples 展开 chevron 及 Example 子行 | CollectionItemRow；ExampleItem | 展开响应示例 | 已有 | B16：src/sidebar.rs。有示例的 HTTP 请求行显示 chevron（默认收起，搜索时不显示 chevron 但列出命中请求的示例，同 flattenSidebarTree），示例子行缩进一级、ExampleIcon + 名称，当前示例标签高亮；示例名在扫描时由 bruno_files::example_names 读取；多选拖动不适用（Rust 无多选） |
 | SH-095 | 请求/文件夹行右键或 "…" 菜单 | CollectionItemRow | 打开上下文菜单 | 已有 | B1：sidebar.rs item_menu |
 | SH-096 | 文件夹菜单 "New Request" / "New Folder" / "New App" | CollectionItemRow | 在该文件夹下新建 | 部分 | B1：文件夹内 New Request / New Folder；New App 缺失（App 功能整体待定） |
 | SH-097 | 文件夹菜单 "Run" | CollectionItemRow | 打开 RunCollectionItem 弹窗 | 部分 | B1：Runner::for_folder 预选该文件夹请求；JS 的 RunCollectionItem 弹窗选项待 B6 |
@@ -109,14 +109,14 @@
 | SH-101 | 菜单 "Rename"（Cmd+R） | CollectionItemRow | 打开 RenameCollectionItem 弹窗 | 已有 | B1：Rename 弹窗，文件名可单独编辑 |
 | SH-102 | 请求菜单 "Run"（WS/gRPC 等非 HTTP 请求） | CollectionItemRow | 运行单个请求 | 缺失 |  |
 | SH-103 | 请求菜单 "Generate Code"（URL 为空时 toast "URL is required"） | CollectionItemRow | 打开 GenerateCode 弹窗 | 已有 | B11：HTTP/GraphQL 请求行的右键与 "…" 菜单 "Generate Code"（Rename 之后，WS/gRPC 不显示）；URL 为空时 toast "URL is required"；已打开的请求用标签里的草稿，否则读文件 |
-| SH-104 | 请求菜单 "Create Example" | CollectionItemRow | 打开 "Create Response Example" 弹窗 | 缺失 |  |
+| SH-104 | 请求菜单 "Create Example" | CollectionItemRow | 打开 "Create Response Example" 弹窗 | 已有 | B16：仅 HTTP 请求（GQL/WS/gRPC 无），打开 "Create Response Example" 弹窗 |
 | SH-105 | 菜单 "Reveal in Finder/File Explorer/File Manager" | CollectionItemRow | 系统中显示文件 | 已有 | B1：fsops::reveal |
 | SH-106 | 文件夹菜单 "Ignore" | CollectionItemRow | 打开 "Ignore Folder" 确认 | 缺失 |  |
 | SH-107 | 菜单 "Info" | CollectionItemRow | 打开 Info 弹窗 | 已有 | B1：Info 弹窗 |
 | SH-108 | 文件夹菜单 "Settings" | CollectionItemRow | 打开 Folder Settings 标签 | 缺失 |  |
 | SH-109 | 文件夹菜单 "Open in Terminal" | CollectionItemRow | 终端切到文件夹目录 | 已有 | B14：文件夹菜单 "Open in Terminal" 在该文件夹打开系统终端（D19） |
 | SH-110 | 菜单 "Delete" | CollectionItemRow | 打开 DeleteCollectionItems 确认 | 已有 | B1：删除后同级重新排序 |
-| SH-111 | Example 行单击打开 / 菜单 "Rename" / "Clone" / "Generate Code" / "Delete"（含 "Rename Example" 弹窗、DeleteResponseExampleModal） | CollectionItem/ExampleItem | 管理响应示例 | 缺失 |  |
+| SH-111 | Example 行单击打开 / 菜单 "Rename" / "Clone" / "Generate Code" / "Delete"（含 "Rename Example" 弹窗、DeleteResponseExampleModal） | CollectionItem/ExampleItem | 管理响应示例 | 已有 | B16：单击打开示例标签；⋯/右键菜单 Rename、Clone、Generate Code、分隔线、Delete（红色）；"Rename Example" 弹窗（"Enter example name..."，空名禁用 Rename，toast "Example renamed to "{name}""）、"Delete Example" 确认（删除后关闭其标签，后续示例标签序号前移）；Clone 用 nextCopyName 放到末尾并打开；双击转正不适用（Rust 无预览标签） |
 | SH-112 | Git 远程"幽灵"collection 行（未克隆，点击克隆；菜单 "Clone from Git" / "Copy Git URL" / "Remove Git Remote"） | Collections/GitRemoteCollectionRow | 工作区声明但本地缺失的 collection | 已有 | B14：工作区里带 remote 但本地没有的集合显示为 ghost 行（Git 图标 + 名称，tooltip "{name} — click to clone from {remote}"），单击打开 Clone 弹窗并填好 URL；⋯/右键菜单 "Clone from Git" / "Copy Git URL"（toast "Git URL copied"）/ "Remove Git Remote" |
 | SH-113 | 多选：Cmd/Ctrl+单击切换、Shift+单击范围选择、点空白清除 | hooks/useSidebarSelectionClick | 侧栏多选 | 缺失 |  |
 | SH-114 | 批量菜单（多选右键）："Remove Selected" / "Collapse Selected"·"Expand Selected" / "Delete" | Collections/BulkActionsDropdown；BulkActionsMenu | 批量操作 | 缺失 |  |
@@ -139,7 +139,7 @@
 | SH-131 | IgnoreCollectionItem "Ignore Folder" 确认（Ignore） | CollectionItem/IgnoreCollectionItem | 将文件夹加入忽略 | 缺失 |  |
 | SH-132 | CollectionItemInfo "Info" 弹窗（名称、文件系统名、路径等表格） | CollectionItem/CollectionItemInfo | 查看信息 | 缺失 |  |
 | SH-133 | GenerateCode 弹窗：语言下拉、库按钮组、"Interpolate Variables" 勾选、代码视图、"Copy to clipboard" | CollectionItem/GenerateCodeItem | 生成代码片段 | 部分 | B11：src/codegen/dialog.rs。语言下拉与库按钮按 JS 分组（"Objective-C" 也拆成 "Objective" + "C"），"Interpolate Variables"、复制按钮（toast "Copied to clipboard!"）、"Invalid URL: …" 页；37 个 httpsnippet 3.0.10 client 全部用 Rust 重写，输出按 httpsnippet 源码推导，容器里没有 httpsnippet，未逐字比对；选择只在本次运行内记住；代码视图只读，着色为近似（JS 的 mode 未设） |
-| SH-134 | "Create Response Example" 弹窗（名称、描述） | CollectionItemRow | 新建示例并打开编辑 | 缺失 |  |
+| SH-134 | "Create Response Example" 弹窗（名称、描述） | CollectionItemRow | 新建示例并打开编辑 | 已有 | B16：src/app/examples.rs。"Example Name*"（必填，空时 "Example name is required"）、"Description"、Cancel/"Create Example"；初始名 getInitialExampleName（example、example (1)…）；新建为空白 200 OK、text 正文，复制请求（含标签页未保存的改动）的方法/URL/参数/头/全部正文，创建后以编辑模式打开并 toast "Example "{name}" created successfully" |
 | SH-135 | RenameCollection 弹窗 "Rename Collection" | Collection/RenameCollection | 重命名 collection | 已有 | B1：Rename Collection 弹窗 |
 | SH-136 | CloneCollection 弹窗 "Clone Collection"：名称、位置、文件夹名、Create | Collection/CloneCollection | 复制 collection | 缺失 |  |
 | SH-137 | RemoveCollections 弹窗 "Remove Collection(s)" + 草稿确认（"Save and Remove"、放弃、取消、临时请求需先处理提示） | Collection/RemoveCollections；ConfirmCollectionCloseDrafts | 关闭 collection | 缺失 |  |

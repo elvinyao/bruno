@@ -297,6 +297,7 @@ pub(super) fn owns(slot: &CollectionState, event: &Event) -> bool {
         Event::Files(id, _) => slot.checking(*id),
         Event::Scan(id, ..) => slot.scanning(*id),
         Event::Saved(id, _) | Event::Response(id, ..) | Event::Schema(id, ..) => slot.has_tab(*id),
+        Event::Example(done) => done.root().is_some() && done.root() == slot.root.as_deref(),
         _ => false,
     }
 }

@@ -27,6 +27,7 @@ mod editor;
 mod engine;
 mod envio;
 mod envmodel;
+mod example_page;
 mod folderconfig;
 mod foldersearch;
 #[cfg(test)]

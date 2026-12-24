@@ -919,6 +919,25 @@ impl<'a> Bru<'a> {
     }
 }
 
+/// The `example` blocks of a request file: each one's lines (from its
+/// header line to the line break after its closing brace) and its inner
+/// text.
+pub(super) fn example_blocks(text: &str) -> Result<Vec<(Range<usize>, Range<usize>)>> {
+    let file = Bru::parse(text)?;
+    Ok(file
+        .blocks
+        .iter()
+        .filter(|b| b.name == "example")
+        .map(|b| {
+            let start = text[..b.start].rfind('\n').map_or(0, |n| n + 1);
+            let end = text[b.inner.end..]
+                .find('\n')
+                .map_or(text.len(), |n| b.inner.end + n + 1);
+            (start..end, b.inner.clone())
+        })
+        .collect())
+}
+
 pub(super) fn request(text: &str) -> Result<Request> {
     let file = Bru::parse(text)?;
     let kind = file.scalar("meta", "type", "http")?;

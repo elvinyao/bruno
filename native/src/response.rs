@@ -1,6 +1,6 @@
 mod alerts;
 pub mod events;
-mod format;
+pub(crate) mod format;
 pub(crate) mod highlight;
 mod jsonpath;
 pub mod timeline;
@@ -123,6 +123,8 @@ pub struct Host<'a> {
 pub enum Action {
     Clear,
     ToggleLayout,
+    /// The bookmark: save the response as an example (B16).
+    SaveExample,
     Toast(ToastKind, String),
     /// The Large Response Warning's "Preferences" link: General.
     OpenPreferences,
@@ -273,6 +275,9 @@ struct TextPreview {
 pub struct Viewer {
     /// Moves the response body to this scroll offset on the next frame.
     pub scroll_offset: Option<f32>,
+    /// Offer "Save current response as example" (a saved HTTP request,
+    /// B16).
+    pub examples: bool,
     pane: Pane,
     format: Option<Format>,
     preview: bool,
@@ -315,7 +320,7 @@ pub struct Body {
 
 // Insert whitespace only. Parsing to a JSON map would lose duplicate keys,
 // significant digits and property order. Cap expansion for deep documents.
-fn indent_json(source: &str) -> Option<String> {
+pub(crate) fn indent_json(source: &str) -> Option<String> {
     let src = source.trim();
     if !src.starts_with(['{', '[']) || serde_json::from_str::<serde::de::IgnoredAny>(src).is_err() {
         return None;
@@ -664,6 +669,8 @@ enum Glyph {
     /// Arrows apart and together: "Expand all" / "Collapse all".
     Unfold,
     Fold,
+    /// Tabler's bookmark: "Save current response as example".
+    Bookmark,
 }
 
 fn paint_glyph(ui: &Ui, center: Pos2, size: f32, color: Color32, glyph: Glyph) {
@@ -738,6 +745,7 @@ fn paint_glyph(ui: &Ui, center: Pos2, size: f32, color: Color32, glyph: Glyph) {
                 );
             }
         }
+        Glyph::Bookmark => crate::theme::paint_bookmark(ui, center, size, color),
         Glyph::Unfold | Glyph::Fold => {
             painter.line_segment([p(-6., 0.), p(6., 0.)], stroke);
             let (near, far) = if matches!(glyph, Glyph::Unfold) {
@@ -802,6 +810,19 @@ fn glyph_button(ui: &mut Ui, glyph: Glyph, tip: &str, enabled: bool) -> Response
     paint_glyph(ui, rect.center(), 16., color, glyph);
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, tip));
     response.on_hover_text(tip)
+}
+
+/// Bruno's ResponseBookmark title and whether it is enabled: a response
+/// of 5 MB or more cannot be saved as an example.
+fn bookmark_state(reply: &Reply) -> (&'static str, bool) {
+    if reply.raw.len() >= 5 * 1024 * 1024 {
+        (
+            "Response size exceeds 5MB limit. Cannot save as example.",
+            false,
+        )
+    } else {
+        ("Save current response as example", true)
+    }
 }
 
 /// A button with a leading line icon, as Bruno's buttons with `icon`.
@@ -1338,6 +1359,12 @@ impl Viewer {
             if glyph_button(ui, Glyph::Download, "Save response to file", has_data).clicked() {
                 chosen = Some("download");
             }
+            if self.examples {
+                let (tip, enabled) = bookmark_state(reply);
+                if glyph_button(ui, Glyph::Bookmark, tip, enabled).clicked() && enabled {
+                    chosen = Some("example");
+                }
+            }
             let copy = if self.copy_pending.is_some() {
                 let (rect, response) = ui.allocate_exact_size(vec2(22., 22.), Sense::hover());
                 ui.put(rect.shrink(4.), Spinner::new().size(14.).color(muted()));
@@ -1359,12 +1386,18 @@ impl Viewer {
                 let shortcut = ui
                     .ctx()
                     .format_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::J));
+                let examples = self.examples;
+                let (_, can_save) = bookmark_state(reply);
                 for (id, label, enabled, keys) in [
                     ("copy", "Copy response", has_data, None),
+                    ("example", "Save response", can_save, None),
                     ("download", "Download response", has_data, None),
                     ("clear", "Clear response", true, None),
                     ("layout", "Change layout", true, Some(shortcut)),
                 ] {
+                    if id == "example" && !examples {
+                        continue;
+                    }
                     let mut button = Button::new(label);
                     if let Some(keys) = keys {
                         button = button.shortcut_text(keys);
@@ -1381,6 +1414,7 @@ impl Viewer {
                 self.copy(ui.ctx(), reply, format, preview)
             }
             "download" => download(reply, host.path),
+            "example" => Some(Action::SaveExample),
             "clear" => Some(Action::Clear),
             _ => Some(Action::ToggleLayout),
         }

@@ -18,6 +18,10 @@ mod b15c_qa_tests;
 #[cfg(test)]
 mod b15c_tests;
 #[cfg(test)]
+mod b16_qa_tests;
+#[cfg(test)]
+mod b16_tests;
+#[cfg(test)]
 mod b6b_qa_tests;
 #[cfg(test)]
 mod b9_qa_tests;
@@ -31,6 +35,7 @@ mod env_io;
 mod env_space;
 mod env_table;
 mod environment;
+mod examples;
 mod folder;
 mod install_packages;
 mod items;
@@ -135,6 +140,8 @@ impl Tab {
             return crate::response::sending(ui, self.sent_at).then_some(ReplyAction::Cancel);
         }
         let path = self.file.as_ref().map(|(p, _)| p.as_path());
+        // Bruno saves examples of HTTP requests only.
+        self.viewer.examples = path.is_some() && self.request.body_type != "graphql";
         match &self.reply {
             // Bruno keeps the pane for a timeline without a response.
             None if self.viewer.has_timeline() => {
@@ -220,6 +227,8 @@ enum Page {
     Runner,
     /// The Preferences tab.
     Preferences,
+    /// A response example's tab (B16).
+    Example,
 }
 
 pub(crate) enum FileAction {
@@ -260,6 +269,8 @@ enum Event {
     /// What the editor reads from the files around a request (or the
     /// collection, for an unsaved tab), read off the UI thread.
     Surroundings(SurroundingsKey, Surroundings),
+    /// A read or write of a request file's examples finished (B16).
+    Example(Box<examples::ExampleDone>),
 }
 
 /// The collection root, the request path (empty for an unsaved tab) and
@@ -319,6 +330,10 @@ pub struct App {
     quitting: bool,
     toasts: crate::toast::Toasts,
     dialog: Option<items::Dialog>,
+    /// The Create, Rename and Delete Example dialogs (B16).
+    example_dialog: Option<examples::ExampleDialog>,
+    /// Example reads and writes on their way (B16).
+    example_jobs: usize,
     /// New Request › From cURL.
     curl: crate::curl::Dialog,
     /// The sidebar item last copied with Copy, pasted by Paste.
@@ -434,6 +449,8 @@ impl App {
             quitting: false,
             toasts: Default::default(),
             dialog: None,
+            example_dialog: None,
+            example_jobs: 0,
             clipboard: None,
             closed_tabs: Vec::new(),
             surroundings: HashMap::new(),
@@ -762,6 +779,7 @@ impl App {
                     });
                     self.after_save(ctx, saved);
                 }
+                Event::Example(done) => self.example_done(ctx, *done),
                 Event::Surroundings(key, value) => {
                     self.surroundings_pending.remove(&key);
                     if self.surroundings.len() > 256 {
@@ -866,6 +884,12 @@ impl App {
             || self.c.ws.is_dirty()
             || self.c.grpc.dirty()
             || self.c.tabs.iter().any(|tab| tab.dirty)
+            // Bruno's hasUnsavedItemChanges counts hasAnyExampleChanges.
+            || self
+                .c
+                .examples
+                .iter()
+                .any(crate::example_page::ExamplePage::dirty)
     }
 
     fn clear_tabs(&mut self) {
@@ -1283,8 +1307,16 @@ impl App {
             Page::WebSocket => self.c.ws.doc.path.clone(),
             Page::Grpc => self.c.grpc.doc.path.clone(),
             Page::Requests => self.c.tabs[self.c.active].path().map(Path::to_owned),
+            Page::Example => self
+                .c
+                .examples
+                .get(self.c.active_example)
+                .map(|page| page.path.clone()),
             _ => None,
         };
+        let current_example = (self.c.page == Page::Example)
+            .then(|| self.c.examples.get(self.c.active_example).map(|p| p.index))
+            .flatten();
         self.shell.can_paste = self.clipboard.is_some();
         self.shell.has_drafts = self
             .c
@@ -1349,6 +1381,7 @@ impl App {
                         current: current.as_deref(),
                         fallback: &fallbacks[index],
                         external: external[index],
+                        current_example: if active { current_example } else { None },
                     })
                 })
                 .collect();
@@ -1358,7 +1391,7 @@ impl App {
         let ctx = ui.ctx().clone();
         if matches!(
             action,
-            Some(Action::Open(..) | Action::Root(..) | Action::Item(..))
+            Some(Action::Open(..) | Action::Root(..) | Action::Item(..) | Action::Example(..))
         ) {
             self.workspace_ui.home = None;
             self.workspace_ui.manage = false;
@@ -1381,6 +1414,10 @@ impl App {
             Some(Action::Item(i, command, path, directory)) => {
                 self.activate(i);
                 self.item_command(&ctx, command, path, directory)
+            }
+            Some(Action::Example(i, path, index, command)) => {
+                self.activate(i);
+                self.example_command(&ctx, path, index, command)
             }
             Some(Action::NewCollection) => self.start_inline_create(),
             Some(Action::CreateCollection(name, outside)) => {
@@ -1448,6 +1485,10 @@ impl App {
         }
         if self.c.page == Page::Folder {
             self.folder_settings(ui);
+            return;
+        }
+        if self.c.page == Page::Example {
+            self.example_content(ui);
             return;
         }
         if self.c.page == Page::Runner {
@@ -1606,7 +1647,7 @@ impl App {
                     self.send(ui.ctx(), false, false);
                 }
             }
-            Some(ReplyAction::Viewer(action)) => self.reply_action(action),
+            Some(ReplyAction::Viewer(action)) => self.reply_action(ui.ctx(), action),
             None => {}
         }
         if save {
@@ -1768,7 +1809,7 @@ impl App {
         }
         crate::codeedit::set_known(ctx, self.known.1.clone());
     }
-    fn reply_action(&mut self, action: crate::response::Action) {
+    fn reply_action(&mut self, ctx: &egui::Context, action: crate::response::Action) {
         use crate::response::Action;
         match action {
             Action::Clear => {
@@ -1780,6 +1821,7 @@ impl App {
             Action::ToggleLayout => self.stacked = !self.stacked,
             Action::Toast(kind, text) => self.toasts.push(kind, text),
             Action::OpenPreferences => self.open_preferences(crate::prefs::Tab::General),
+            Action::SaveExample => self.save_response_dialog(ctx),
         }
     }
     /// The app's keybindings, read from Preferences > Keybindings.
@@ -1855,6 +1897,13 @@ impl App {
         } else if self.c.page == Page::Runner {
             if fired("closeTab") {
                 self.close_runner_tab();
+            }
+        } else if self.c.page == Page::Example {
+            // The page takes Ctrl/Cmd+S itself while editing.
+            if fired("closeTab") {
+                self.close_example(self.c.active_example, true);
+            } else if fired("changeLayout") {
+                self.stacked = !self.stacked;
             }
         } else if self.c.page == Page::Requests {
             if fired("save") && self.c.tabs[self.c.active].dirty {
@@ -2137,6 +2186,7 @@ impl eframe::App for App {
             self.open_modal(ctx);
             self.removal_dialog(ctx);
             self.dialogs(ctx);
+            self.example_dialogs(ctx);
             self.env_dialogs(ctx);
             self.env_io(ctx);
             self.tool_dialogs(ctx);

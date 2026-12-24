@@ -296,15 +296,15 @@
 | MS-290 | [Mock Server] Mock 响应：响应编辑面板（状态、头、正文） | MockResponse → ResponseExampleResponsePane | 编辑返回内容 | 缺失 |  |
 | MS-291 | [Mock Server] Mock 响应标签：未保存关闭按钮 | MockServer/RequestTabs/MockResponseTab | 关闭时保存提示 | 缺失 |  |
 | MS-292 | [Mock Server] Rename / Delete Mock Response 模态框 | RenameMockResponseModal, DeleteMockResponseModal | 改名/删除 | 缺失 |  |
-| MS-293 | [响应示例] "Create Example" 模态框（Name、Description） | ResponseExample/CreateExampleModal | 从响应保存示例 | 缺失 |  |
-| MS-294 | [响应示例] 示例顶栏：名称/描述输入 + "Edit Example" / "Save" / "Cancel" | ResponseExampleTopBar | 编辑示例 | 缺失 |  |
-| MS-295 | [响应示例] 示例顶栏："Generate Code" / "Try" | ResponseExampleTopBar | 生成代码、作为新请求发送 | 缺失 |  |
-| MS-296 | [响应示例] 示例请求面板：URL 栏 | ResponseExampleUrlBar | 方法与 URL | 缺失 |  |
-| MS-297 | [响应示例] 示例请求面板：Query parameters / Path parameters 表 | ResponseExampleParams | 参数编辑 | 缺失 |  |
-| MS-298 | [响应示例] 示例请求面板：Headers 表 | ResponseExampleHeaders | 头编辑 | 缺失 |  |
-| MS-299 | [响应示例] 示例请求面板：Body 模式 + 正文（raw/form-urlencoded/multipart/file） | ResponseExampleBodyMode/Body/FormUrlEncodedParams/MultipartFormParams/FileBody | 正文编辑 | 缺失 |  |
-| MS-300 | [响应示例] 示例请求面板：描述 "Enter example description..." | ResponseExampleDescription | 示例说明 | 缺失 |  |
-| MS-301 | [响应示例] 示例响应面板：状态下拉 "Select status" + 标签（预期响应 / Headers / Try Result） | ResponseExampleResponsePane, StatusInput | 响应状态/头/内容 | 缺失 |  |
+| MS-293 | [响应示例] "Create Example" 模态框（Name、Description） | ResponseExample/CreateExampleModal | 从响应保存示例 | 已有 | B16：见 SH-134 / RQ-162 |
+| MS-294 | [响应示例] 示例顶栏：名称/描述输入 + "Edit Example" / "Save" / "Cancel" | ResponseExampleTopBar | 编辑示例 | 已有 | B16：见 RQ-159 |
+| MS-295 | [响应示例] 示例顶栏："Generate Code" / "Try" | ResponseExampleTopBar | 生成代码、作为新请求发送 | 已有 | B16：见 RS-196 / RS-201 |
+| MS-296 | [响应示例] 示例请求面板：URL 栏 | ResponseExampleUrlBar | 方法与 URL | 已有 | B16：见 RQ-160 |
+| MS-297 | [响应示例] 示例请求面板：Query parameters / Path parameters 表 | ResponseExampleParams | 参数编辑 | 已有 | B16：见 RQ-160 |
+| MS-298 | [响应示例] 示例请求面板：Headers 表 | ResponseExampleHeaders | 头编辑 | 已有 | B16：见 RQ-160 |
+| MS-299 | [响应示例] 示例请求面板：Body 模式 + 正文（raw/form-urlencoded/multipart/file） | ResponseExampleBodyMode/Body/FormUrlEncodedParams/MultipartFormParams/FileBody | 正文编辑 | 已有 | B16：见 RS-207 |
+| MS-300 | [响应示例] 示例请求面板：描述 "Enter example description..." | ResponseExampleDescription | 示例说明 | 已有 | B16：见 RS-208 |
+| MS-301 | [响应示例] 示例响应面板：状态下拉 "Select status" + 标签（预期响应 / Headers / Try Result） | ResponseExampleResponsePane, StatusInput | 响应状态/头/内容 | 部分 | B16：见 RQ-161（binary 预览缺；Try Result 属 Mock Server） |
 | MS-302 | [全局搜索 / 通知 / 支持 / 欢迎] "Global Search" 模态框输入 "Search collections, requests, or documentation..." + 清除 | GlobalSearchModal | 跨集合搜索集合/文件夹/请求/URL/文档 | 部分 | sidebar.rs 只有当前集合请求过滤 "Search requests" |
 | MS-303 | [全局搜索 / 通知 / 支持 / 欢迎] 全局搜索结果列表（类型、方法徽标）+ "Bruno Documentation" 条目 | GlobalSearchModal | 回车打开/挂载集合 | 缺失 |  |
 | MS-304 | [全局搜索 / 通知 / 支持 / 欢迎] 全局搜索空态与键盘提示（to navigate / to select / esc to close） | GlobalSearchModal | 提示 | 缺失 |  |

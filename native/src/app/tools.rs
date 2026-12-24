@@ -82,6 +82,17 @@ impl App {
         req: &Request,
         path: Option<&Path>,
     ) {
+        self.open_generate_code_titled(ctx, req, path, "Generate Code");
+    }
+
+    /// Generate Code under `title` (an example's is "Generate Code - name").
+    pub(super) fn open_generate_code_titled(
+        &mut self,
+        ctx: &egui::Context,
+        req: &Request,
+        path: Option<&Path>,
+        title: &str,
+    ) {
         if req.url.is_empty() {
             self.toasts.error("URL is required");
             return;
@@ -109,11 +120,7 @@ impl App {
                 .map(|(name, value)| (name.as_str(), value.as_str())),
         );
         let vars = known.values().clone();
-        self.generate = Some(codegen::Dialog::new(
-            "Generate Code",
-            source(req, &scopes),
-            vars,
-        ));
+        self.generate = Some(codegen::Dialog::new(title, source(req, &scopes), vars));
     }
 
     /// The URL bar's Generate Code button on the active tab.

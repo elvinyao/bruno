@@ -58,9 +58,9 @@ Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `comp
 | RS-051 | 大响应 · "Copy" 按钮 | LargeResponseWarning/index.js | 复制响应，提示 "Response copied to clipboard" | 已有 | B3："Copy"，大文本在后台生成后再复制，toast "Response copied to clipboard" |
 | RS-052 | 大响应 · "Preferences" 链接 | LargeResponseWarning/index.js | 打开偏好设置 General tab | 已有 | B9："Preferences" 链接打开偏好设置 General |
 | RS-053 | 只能下载模式（body 被保留在磁盘） | LargeResponseWarning/index.js `isDownloadOnly` | isBodyHeldBack 或超过硬上限时禁用 View/Copy，只能下载 | 部分 | Rust 截断到 16 MiB 并在日志写 "Response truncated at 16 MiB. Scripts and tests skipped." |
-| RS-054 | "More actions" 三点菜单 | ResponsePaneActions/index.js | 窄宽度时把操作收进菜单："Copy response"、"Save response"、"Download response"、"Clear response"、"Change layout"（带快捷键）；GraphQL 无 "Save response" | 部分 | B3：窄宽度 "More actions" 菜单：Copy/Download/Clear response、Change layout（Cmd/Ctrl+J）；无 "Save response"（示例功能缺失） |
+| RS-054 | "More actions" 三点菜单 | ResponsePaneActions/index.js | 窄宽度时把操作收进菜单："Copy response"、"Save response"、"Download response"、"Clear response"、"Change layout"（带快捷键）；GraphQL 无 "Save response" | 已有 | B3：窄宽度 "More actions" 菜单：Copy response、Save response（B16，仅已保存的 HTTP 请求，≥5MB 时禁用）、Download response、Clear response、Change layout（Cmd/Ctrl+J）；GraphQL 无 "Save response" |
 | RS-055 | 复制响应按钮 | ResponseCopy/index.js | 提示 "Copy response to clipboard"；按当前格式/预览复制；图标 2 秒变勾；toast "Response copied to clipboard" / "Failed to copy response"；无数据时禁用 | 已有 | B3：提示 "Copy response to clipboard"，按格式/预览复制，图标 2 秒变勾，toast；大文本后台生成（期间显示转圈）；无数据禁用 |
-| RS-056 | 存为示例按钮（书签） | ResponseBookmark/index.js | 提示 "Save current response as example"；≥5MB 或流式时禁用并给出原因；打开 "Save Response as Example" 弹窗；仅 HTTP 请求 | 缺失 | 示例功能整体缺失 |
+| RS-056 | 存为示例按钮（书签） | ResponseBookmark/index.js | 提示 "Save current response as example"；≥5MB 或流式时禁用并给出原因；打开 "Save Response as Example" 弹窗；仅 HTTP 请求 | 已有 | B16：书签按钮位于复制与下载之间，提示 "Save current response as example"，≥5MB 时禁用并提示 "Response size exceeds 5MB limit. Cannot save as example."；无有效响应时 toast "No valid response to save as example"；仅 HTTP；只给已保存的请求（示例写在请求文件里，D28）；流式（SSE）响应走流视图，不显示书签 |
 | RS-057 | 下载响应按钮 | ResponseDownload/index.js | 提示 "Save response to file"，系统另存为对话框，toast "Response downloaded to file"；无数据或流式时禁用 | 已有 | B3：提示 "Save response to file"，rfd 另存为，默认名按 content-disposition（filename*= 优先、带引号的名字、只取文件名部分）/URL/扩展名，toast；无数据禁用 |
 | RS-058 | 清除响应按钮 | ResponseClear/index.js | 提示 "Clear response"，清空当前响应 | 已有 | B3："Clear response" 清空当前响应及预览缓存、临时文件 |
 | RS-059 | 布局切换按钮 | ResponseLayoutToggle/index.js | 提示 "Switch to vertical layout" / "Switch to horizontal layout"，切换响应面板方向并存入偏好 | 已有 | B3：响应面板上布局按钮，提示 "Switch to vertical/horizontal layout"；标题栏按钮保留 |
@@ -194,29 +194,29 @@ Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `comp
 | RS-187 | 错误弹窗 SaveFileErrorModal | Errors/SaveFileErrorModal/index.js | 标题 "Save File Error"，其余同上 | 部分 | 错误条显示 "Save failed — {error}" |
 | RS-188 | ErrorCapture 错误捕获 | ErrorCapture/index.js | React ErrorBoundary + 劫持 console.error，写入 debug errors（展示用的 Debug tab 已注释，无可见 UI） | 缺失 | 无对应；Rust 侧 panic 无捕获展示 |
 | RS-189 | Toast 通知 | react-hot-toast（多处） | 复制/下载/示例/cookie 等操作的成功与失败提示 | 缺失 | Rust 没有 toast 机制，只有底部错误条 |
-| RS-190 | 请求右键 "Create Example" | Sidebar/.../CollectionItemRow/index.jsx | 打开 CreateExampleModal，从空白创建示例，创建后以编辑模式打开 | 缺失 | 示例在 bruno_files 中有无往返保存需另查 |
-| RS-191 | CreateExampleModal | ResponseExample/CreateExampleModal | 标题 "Create Response Example"（存响应时为 "Save Response as Example"）；"Name" 必填（带错误）、"Description"；"Cancel"/"Create Example" | 缺失 | |
-| RS-192 | 存为示例后自动打开 | ResponseBookmark/index.js | 保存请求文件后在新 tab 打开示例；toast "Example \"{name}\" created successfully" | 缺失 | |
-| RS-193 | 侧边栏示例列表 | Sidebar/.../ExampleItem | 请求下可展开的示例子项，点击打开示例 tab | 缺失 | |
-| RS-194 | 示例右键 "Rename" | ExampleItem/index.js | "Rename Example" 弹窗；toast "Example renamed to \"{name}\"" | 缺失 | |
-| RS-195 | 示例右键 "Clone" | ExampleItem/index.js | 复制示例 | 缺失 | |
-| RS-196 | 示例右键 "Generate Code" | ExampleItem/index.js | 打开生成代码弹窗；无 URL 时提示 "URL is required" | 缺失 | |
-| RS-197 | 示例右键 "Delete" | ExampleItem/DeleteResponseExampleModal | "Delete Example" 确认，按钮 "Delete" | 缺失 | |
-| RS-198 | 示例页顶栏 · 标题与描述 | ResponseExampleTopBar/index.js | "{请求名} / {示例名}"；描述截断为两行，"View More"/"View Less" | 缺失 | |
-| RS-199 | 示例页顶栏 · "Generate Code" | ResponseExampleTopBar/index.js | 图标按钮，打开生成代码弹窗 | 缺失 | |
-| RS-200 | 示例页顶栏 · "Edit Example" | ResponseExampleTopBar/index.js | 进入编辑模式 | 缺失 | |
-| RS-201 | 示例页顶栏 · "Try" | ResponseExampleTopBar/index.js | 提示 "Open this example as a new request and send it"，发送中显示 loading；失败 toast | 缺失 | |
-| RS-202 | 示例编辑模式 · 名称/描述输入 | ResponseExampleTopBar/index.js | 占位符 "Enter example name" / "Enter example description" | 缺失 | |
-| RS-203 | 示例编辑模式 · "Cancel"/"Save" + Ctrl/Cmd+S | ResponseExampleTopBar、ResponseExample/index.js | 放弃或保存修改；有未保存改动时自动进入编辑模式 | 缺失 | |
-| RS-204 | 示例请求区 · URL 栏 | ResponseExampleRequestPane/ResponseExampleUrlBar | 方法 + URL，编辑模式可改 | 缺失 | |
-| RS-205 | 示例请求区 · Params 表 + "Bulk Edit" | ResponseExampleRequestPane/ResponseExampleParams | 查询参数表，可切换批量编辑 | 缺失 | |
-| RS-206 | 示例请求区 · Headers 表 + "Bulk Edit" | ResponseExampleRequestPane/ResponseExampleHeaders | 请求头表，可切换批量编辑 | 缺失 | |
-| RS-207 | 示例请求区 · Body（模式标签 + "Prettify"） | ResponseExampleBody、ResponseExampleBodyMode、FormUrlEncoded/Multipart/File 子组件 | 按 body 模式显示编辑器或表格；multipart 有 "Select File"；"Prettify" 美化 | 缺失 | |
-| RS-208 | 示例请求区 · 描述 | ResponseExampleRequestPane/ResponseExampleDescription | 示例描述的 Markdown 编辑/显示 | 缺失 | |
-| RS-209 | 示例响应区 · tab "Response"/"Headers"/"Try Result" | ResponseExampleResponsePane/index.js | 期望响应体、响应头；"Try" 之后多出 "Try Result" | 缺失 | |
-| RS-210 | 示例响应区 · 状态下拉 | ResponseExampleStatusInput/index.js | `<select>`："Select status" + "{code} {phrase}"，按状态着色 | 缺失 | |
-| RS-211 | 示例响应区 · 响应体编辑器 | ResponseExampleResponseContent/index.js | 按示例 body 类型显示/编辑内容 | 缺失 | |
-| RS-212 | 示例响应区 · 响应头表 | ResponseExampleResponseHeaders/index.js | "Key"/"Value" 列，"Bulk Edit" 切换 | 缺失 | |
+| RS-190 | 请求右键 "Create Example" | Sidebar/.../CollectionItemRow/index.jsx | 打开 CreateExampleModal，从空白创建示例，创建后以编辑模式打开 | 已有 | B16：见 SH-104/SH-134 |
+| RS-191 | CreateExampleModal | ResponseExample/CreateExampleModal | 标题 "Create Response Example"（存响应时为 "Save Response as Example"）；"Name" 必填（带错误）、"Description"；"Cancel"/"Create Example" | 已有 | B16：标题 "Create Response Example" / "Save Response as Example"；"Example Name" 必填（错误 "Example name is required"，输入后清除）、"Description"；"Cancel"/"Create Example"；名称与描述保存前 trim |
+| RS-192 | 存为示例后自动打开 | ResponseBookmark/index.js | 保存请求文件后在新 tab 打开示例；toast "Example "{name}" created successfully" | 已有 | B16：写入示例后在新标签打开，toast "Example "{name}" created successfully"；只改写示例块（D28）。存为示例：正文类型按 getExampleBodyType（先按字节嗅探二进制媒体，再按 content-type），二进制存 base64，JSON 按两空格缩进美化，XML/HTML 保存原文（JS 会格式化）；状态文字取服务器原因短语或标准短语 |
+| RS-193 | 侧边栏示例列表 | Sidebar/.../ExampleItem | 请求下可展开的示例子项，点击打开示例 tab | 已有 | B16：见 SH-094 |
+| RS-194 | 示例右键 "Rename" | ExampleItem/index.js | "Rename Example" 弹窗；toast "Example renamed to "{name}"" | 已有 | B16：见 SH-111 |
+| RS-195 | 示例右键 "Clone" | ExampleItem/index.js | 复制示例 | 已有 | B16：见 SH-111 |
+| RS-196 | 示例右键 "Generate Code" | ExampleItem/index.js | 打开生成代码弹窗；无 URL 时提示 "URL is required" | 已有 | B16：弹窗标题 "Generate Code - {示例名}"，用示例的方法/URL/参数/头/正文，认证与设置取自请求（同 GenerateCodeItem isExample）；示例与请求都没有 URL 时 toast "URL is required" |
+| RS-197 | 示例右键 "Delete" | ExampleItem/DeleteResponseExampleModal | "Delete Example" 确认，按钮 "Delete" | 已有 | B16：见 SH-111；"Are you sure you want to delete the example {name}?"，按钮 "Delete"（红） |
+| RS-198 | 示例页顶栏 · 标题与描述 | ResponseExampleTopBar/index.js | "{请求名} / {示例名}"；描述截断为两行，"View More"/"View Less" | 已有 | B16：见 RQ-159 |
+| RS-199 | 示例页顶栏 · "Generate Code" | ResponseExampleTopBar/index.js | 图标按钮，打开生成代码弹窗 | 已有 | B16：见 RQ-159 |
+| RS-200 | 示例页顶栏 · "Edit Example" | ResponseExampleTopBar/index.js | 进入编辑模式 | 已有 | B16：见 RQ-159 |
+| RS-201 | 示例页顶栏 · "Try" | ResponseExampleTopBar/index.js | 提示 "Open this example as a new request and send it"，发送中显示 loading；失败 toast | 部分 | B16：用示例的方法（空时同 tryResponseExample 用已保存请求的方法，不取请求标签未保存的改动）、URL、参数、头、正文新开未保存标签（认证 inherit）并立即发送；无 URL 时 toast "The example has no request URL to try"；缺：按钮无 loading 状态（请求在新标签中立即开始，D28） |
+| RS-202 | 示例编辑模式 · 名称/描述输入 | ResponseExampleTopBar/index.js | 占位符 "Enter example name" / "Enter example description" | 已有 | B16：见 RQ-159 |
+| RS-203 | 示例编辑模式 · "Cancel"/"Save" + Ctrl/Cmd+S | ResponseExampleTopBar、ResponseExample/index.js | 放弃或保存修改；有未保存改动时自动进入编辑模式 | 已有 | B16：Cancel 回到已存的示例并退出编辑；Save 与 Ctrl/Cmd+S（仅编辑时）只写示例块，读写在后台线程进行、请求保存进行中时拒绝；文件里该位置已不是标签打开的那个示例（被其他程序改动）时拒绝保存并 toast，标签随示例的新位置移动；重新打开有未保存改动的示例自动进入编辑模式；未保存的示例计入退出、关闭集合和切换工作区的确认 |
+| RS-204 | 示例请求区 · URL 栏 | ResponseExampleRequestPane/ResponseExampleUrlBar | 方法 + URL，编辑模式可改 | 已有 | B16：见 RQ-160 |
+| RS-205 | 示例请求区 · Params 表 + "Bulk Edit" | ResponseExampleRequestPane/ResponseExampleParams | 查询参数表，可切换批量编辑 | 已有 | B16：见 RQ-160 |
+| RS-206 | 示例请求区 · Headers 表 + "Bulk Edit" | ResponseExampleRequestPane/ResponseExampleHeaders | 请求头表，可切换批量编辑 | 已有 | B16：见 RQ-160 |
+| RS-207 | 示例请求区 · Body（模式标签 + "Prettify"） | ResponseExampleBody、ResponseExampleBodyMode、FormUrlEncoded/Multipart/File 子组件 | 按 body 模式显示编辑器或表格；multipart 有 "Select File"；"Prettify" 美化 | 已有 | B16：模式选择（编辑时可用）、json/xml 的 Prettify（编辑时）、multipart/file 用请求编辑器的上传表格（含 "Select File"） |
+| RS-208 | 示例请求区 · 描述 | ResponseExampleRequestPane/ResponseExampleDescription | 示例描述的 Markdown 编辑/显示 | 已有 | B16：JS 的 ResponseExampleDescription 未被使用；描述在顶栏查看（两行截断）与编辑（纯文本） |
+| RS-209 | 示例响应区 · tab "Response"/"Headers"/"Try Result" | ResponseExampleResponsePane/index.js | 期望响应体、响应头；"Try" 之后多出 "Try Result" | 已有 | B16：见 RQ-161（"Try Result" 只属于 Mock Server） |
+| RS-210 | 示例响应区 · 状态下拉 | ResponseExampleStatusInput/index.js | `<select>`："Select status" + "{code} {phrase}"，按状态着色 | 已有 | B16：见 RQ-161；2xx 绿、3xx 黄、4xx 及以上红 |
+| RS-211 | 示例响应区 · 响应体编辑器 | ResponseExampleResponseContent/index.js | 按示例 body 类型显示/编辑内容 | 部分 | B16：按示例正文 type 着色并可编辑（改动时 type 保留，默认 text）；缺 binary 正文的媒体预览 |
+| RS-212 | 示例响应区 · 响应头表 | ResponseExampleResponseHeaders/index.js | "Key"/"Value" 列，"Bulk Edit" 切换 | 已有 | B16：查看时 "Key"/"Value" 只读表，编辑时可编辑表格 + "Bulk Edit" |
 
 ## Notes
 
@@ -230,6 +230,6 @@ Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `comp
 - **运行器行为差异（RS-141）**：Rust 遇到失败就停，JS 默认继续跑完。需要用户确认以哪个为准；如果对齐 JS，还要实现 skipped 状态。
 - **运行器形态（RS-102）**：Rust 是模态框，JS 是集合 tab 页，带左右分栏和结果详情。要完全复刻，需要改为页面形态并复用响应面板组件。
 - **Toast（RS-189）**：egui 没有内置 toast，需要实现简单的通知队列（或用 egui-notify），很多行的反馈文字依赖它。
-- **响应示例（RS-056、RS-190~212）**：整体缺失，范围很大，相当于又一个请求编辑器。还需要先确认 bruno_files 是否能读写 `example` 块而不丢数据；这一点没有在本清单中验证。
+- **响应示例（RS-056、RS-190~212）**：B16 已实现（bruno-files 的 example 模块读写 .bru `example` 块与 .yml `examples` 列表，按 bruno-lang 自带的 fixtures 与 jsonToExampleBru 实跑输出逐字节对照；示例页在 src/example_page.rs，应用逻辑在 src/app/examples.rs）。仍缺 binary 正文的媒体预览；差异见 D28。
 - **WS/gRPC 响应面板（RS-095~101）**：这几行可能与 WS/gRPC 区域的清单重复，汇总时注意去重。
 - **快捷键**：Rust 的快捷键是写死的，JS 的键位可以自定义（Placeholder 文本会跟着变）。是否支持自定义键位需要用户决定。

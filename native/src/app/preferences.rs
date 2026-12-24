@@ -428,7 +428,7 @@ mod tests {
     fn the_large_response_link_opens_general() -> Result<()> {
         let ctx = egui::Context::default();
         let mut app = app(&ctx)?;
-        app.reply_action(crate::response::Action::OpenPreferences);
+        app.reply_action(&ctx, crate::response::Action::OpenPreferences);
         assert!(app.c.page == Page::Preferences);
         assert_eq!(app.preferences.tab, PrefsTab::General);
         Ok(())

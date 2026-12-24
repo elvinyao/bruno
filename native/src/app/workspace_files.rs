@@ -1181,6 +1181,7 @@ impl App {
                 .iter()
                 .map(|(_, n)| n.clone())
                 .chain(drafts.sockets.iter().cloned())
+                .chain(drafts.examples.iter().cloned())
                 .collect();
             let total = saved.len() + drafts.transient.len();
             ui.horizontal_wrapped(|ui| {

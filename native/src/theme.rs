@@ -430,6 +430,35 @@ pub fn info_icon(ui: &mut Ui, sense: Sense) -> Response {
     response
 }
 
+/// Bruno's ExampleIcon: a rounded square holding an "E".
+pub fn paint_example_icon(ui: &Ui, center: Pos2, size: f32, color: Color32) {
+    let s = size / 16.;
+    let p = |x: f32, y: f32| center + vec2((x - 8.) * s, (y - 8.) * s);
+    let stroke = Stroke::new(1_f32, color);
+    let painter = ui.painter();
+    painter.rect_stroke(
+        Rect::from_min_max(p(2.67, 2.67), p(13.33, 13.33)),
+        1.,
+        stroke,
+        StrokeKind::Middle,
+    );
+    painter.line(
+        vec![p(9.33, 5.33), p(6.67, 5.33), p(6.67, 10.67), p(9.33, 10.67)],
+        stroke,
+    );
+    painter.line_segment([p(9.33, 8.), p(6.67, 8.)], stroke);
+}
+
+/// Tabler's bookmark: Bruno's "Save current response as example".
+pub fn paint_bookmark(ui: &Ui, center: Pos2, size: f32, color: Color32) {
+    let s = size / 24.;
+    let p = |x: f32, y: f32| center + vec2((x - 12.) * s, (y - 12.) * s);
+    ui.painter().add(Shape::closed_line(
+        vec![p(7., 4.), p(17., 4.), p(17., 20.), p(12., 17.), p(7., 20.)],
+        Stroke::new(1.6_f32, color),
+    ));
+}
+
 /// The eye (shown) and eye-off (masked) icons of Bruno's secret toggle.
 pub fn paint_eye(ui: &Ui, center: Pos2, size: f32, color: Color32, open: bool) {
     let stroke = Stroke::new(1.4_f32, color);

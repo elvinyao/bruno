@@ -20,6 +20,11 @@ pub struct Sidebar {
     /// text changes, like Bruno.
     search_collapsed: bool,
     indices: Vec<usize>,
+    /// HTTP requests whose example rows are shown (Bruno's request
+    /// chevron; requests start collapsed).
+    examples_open: HashSet<PathBuf>,
+    /// The rows a draw lays out: a tree row, or example `n` of one.
+    shown: Vec<(usize, Option<usize>)>,
 }
 
 /// What the sidebar shares across collections: the search, the row with
@@ -65,6 +70,8 @@ pub struct Entry<'a> {
     /// The collection is outside the workspace folder: its menu offers
     /// "Move into Workspace".
     pub external: bool,
+    /// The active tab shows this example of `current` (B16).
+    pub current_example: Option<usize>,
 }
 
 /// Commands of the collection and item context menus.
@@ -96,6 +103,18 @@ pub enum Command {
     /// Bruno's "Move into Workspace", for a collection outside the
     /// workspace folder (B15b).
     MoveToWorkspace,
+    /// Bruno's "Create Example" on an HTTP request (B16).
+    CreateExample,
+}
+
+/// What an example row asks for (Bruno's ExampleItem, B16).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ExampleCommand {
+    Open,
+    Rename,
+    Clone,
+    GenerateCode,
+    Delete,
 }
 
 /// A ghost row's menu: a collection the workspace lists with a Git remote
@@ -129,6 +148,9 @@ pub enum Action {
     Root(usize, Command),
     /// A menu command or row shortcut on a request (`false`) or folder.
     Item(usize, Command, PathBuf, bool),
+    /// Example `usize` (by its index in the file) of a request of
+    /// collection `usize`.
+    Example(usize, PathBuf, usize, ExampleCommand),
     /// More actions › Sort A-Z / Sort Z-A / Clear sort.
     Sort,
     /// More actions › Close all.
@@ -217,6 +239,34 @@ pub fn generates_code(row: &Row) -> bool {
     !row.directory && !matches!(row.method.as_str(), "WS" | "GRPC")
 }
 
+/// Whether a row is an HTTP request, which Bruno gives examples.
+pub fn takes_examples(row: &Row) -> bool {
+    !row.directory && !matches!(row.method.as_str(), "WS" | "GRPC" | "GQL")
+}
+
+/// Bruno's ExampleItem menu.
+fn example_menu(ui: &mut Ui) -> Option<ExampleCommand> {
+    ui.set_min_width(170.);
+    let mut chosen = None;
+    for (label, command) in [
+        ("Rename", ExampleCommand::Rename),
+        ("Clone", ExampleCommand::Clone),
+        ("Generate Code", ExampleCommand::GenerateCode),
+    ] {
+        if ui.button(label).clicked() {
+            chosen = Some(command);
+        }
+    }
+    ui.separator();
+    if ui
+        .add(Button::new(RichText::new("Delete").color(red())))
+        .clicked()
+    {
+        chosen = Some(ExampleCommand::Delete);
+    }
+    chosen
+}
+
 fn item_menu(ui: &mut Ui, row: &Row, can_paste: bool) -> Option<Command> {
     let directory = row.directory;
     ui.set_min_width(190.);
@@ -239,6 +289,9 @@ fn item_menu(ui: &mut Ui, row: &Row, can_paste: bool) -> Option<Command> {
     add(ui, "Rename", Some(Key::R), Command::Rename);
     if generates_code(row) {
         add(ui, "Generate Code", None, Command::GenerateCode);
+    }
+    if takes_examples(row) {
+        add(ui, "Create Example", None, Command::CreateExample);
     }
     add(ui, crate::fsops::reveal_label(), None, Command::Reveal);
     let terminal = directory && terminal_entry(ui);
@@ -299,6 +352,37 @@ impl Sidebar {
     }
     fn refilter(&mut self) {
         self.indices = self.tree.visible(&self.filter, &self.closed);
+        // Example rows follow their request: always while searching, else
+        // once its chevron opened them.
+        let searching = !self.filter.is_empty();
+        self.shown = Vec::with_capacity(self.indices.len());
+        for &i in &self.indices {
+            self.shown.push((i, None));
+            let row = &self.tree.rows[i];
+            if searching || self.examples_open.contains(&row.path) {
+                self.shown
+                    .extend((0..row.examples.len()).map(|n| (i, Some(n))));
+            }
+        }
+    }
+    /// A request's example names after its examples changed.
+    pub fn set_examples(&mut self, path: &Path, names: Vec<String>) {
+        if let Some(row) = self.tree.rows.iter_mut().find(|r| r.path == path) {
+            row.examples = names;
+            self.refilter();
+        }
+    }
+    /// Show or hide a request's example rows.
+    pub fn toggle_examples(&mut self, path: &Path) {
+        if !self.examples_open.remove(path) {
+            self.examples_open.insert(path.to_owned());
+        }
+        self.refilter();
+    }
+    /// Whether a request's example rows are shown.
+    #[cfg(test)]
+    pub fn examples_shown(&self, path: &Path) -> bool {
+        self.examples_open.contains(path)
     }
     /// Follow the shared search text.
     fn follow(&mut self, filter: &str) {
@@ -357,13 +441,23 @@ impl Sidebar {
                 .contains(&self.filter.trim().to_lowercase())
     }
     /// The rows a draw shows, as indices into the tree's rows.
+    #[cfg(test)]
     pub fn shown_rows(&self) -> &[usize] {
-        if self.filter.is_empty() && self.collapsed
-            || !self.filter.is_empty() && self.search_collapsed
-        {
+        if self.hides_rows() {
             &[]
         } else {
             &self.indices
+        }
+    }
+    fn hides_rows(&self) -> bool {
+        self.filter.is_empty() && self.collapsed || !self.filter.is_empty() && self.search_collapsed
+    }
+    /// The rows a draw lays out, example rows included.
+    pub fn shown_entries(&self) -> &[(usize, Option<usize>)] {
+        if self.hides_rows() {
+            &[]
+        } else {
+            &self.shown
         }
     }
 }
@@ -746,7 +840,7 @@ impl Shell {
         let filtered = searching;
         // Only the rows in view are laid out (like ScrollArea::show_rows);
         // the others take their height in one space above and below.
-        let rows = view.shown_rows();
+        let rows = view.shown_entries();
         let gap = ui.spacing().item_spacing.y;
         let stride = 25. + gap;
         let top = ui.cursor().top();
@@ -760,15 +854,38 @@ impl Shell {
             }
         };
         skip(ui, first);
-        for &row_index in &rows[first..last] {
+        let mut toggle_examples = None;
+        for &(row_index, example) in &rows[first..last] {
             let row = &view.tree.rows[row_index];
             let rect = ui.allocate_space(vec2(ui.available_width(), 25.)).1;
+            if let Some(n) = example {
+                let current = entry.active
+                    && entry.current == Some(&row.path)
+                    && entry.current_example == Some(n);
+                let r = example_row(ui, rect, row, n, current, filtered);
+                let more = more_button(ui, r.rect, r.id, r.contains_pointer());
+                let mut chosen = None;
+                Popup::menu(&more).show(|ui| chosen = example_menu(ui));
+                r.context_menu(|ui| chosen = chosen.or(example_menu(ui)));
+                if r.clicked() {
+                    chosen = Some(ExampleCommand::Open);
+                }
+                if let Some(command) = chosen {
+                    action = Some(Action::Example(index, row.path.clone(), n, command));
+                }
+                continue;
+            }
+            let chevron = !filtered && !row.examples.is_empty();
             let r = tree_row(
                 ui,
                 rect,
                 row,
-                view.closed.contains(&row.path),
-                entry.active && entry.current == Some(&row.path),
+                if chevron {
+                    !view.examples_open.contains(&row.path)
+                } else {
+                    view.closed.contains(&row.path)
+                },
+                entry.active && entry.current == Some(&row.path) && entry.current_example.is_none(),
                 filtered,
             );
             let more = more_button(ui, r.rect, r.id, r.contains_pointer());
@@ -788,14 +905,22 @@ impl Shell {
                 *focus = Some((r.id, row.path.clone(), row.directory));
             }
             if r.clicked() {
+                let on_chevron = chevron
+                    && r.interact_pointer_pos()
+                        .is_some_and(|pos| chevron_rect(r.rect, row, filtered).contains(pos));
                 if row.directory {
                     toggle = Some(row.path.clone())
+                } else if on_chevron {
+                    toggle_examples = Some(row.path.clone());
                 } else {
                     action = Some(Action::Open(index, row.path.clone()))
                 }
             }
         }
         skip(ui, rows.len() - last);
+        if let Some(path) = toggle_examples {
+            view.toggle_examples(&path);
+        }
         if let Some((id, path, directory)) = self.focused.clone() {
             if id != root_id && path.starts_with(entry.root) {
                 if let Some(command) = self.shortcut(ui, id) {
@@ -950,6 +1075,19 @@ fn tree_row(
         Icon::Folder.paint(ui, p + vec2(17., 0.), 15., muted());
         30.
     } else {
+        // Bruno's request chevron, when the request has examples.
+        let chevron = !filtered && !row.examples.is_empty();
+        let p = if chevron {
+            let arrow = if closed {
+                Icon::ChevronRight
+            } else {
+                Icon::ChevronDown
+            };
+            arrow.paint(ui, p, 13., muted());
+            p + vec2(14., 0.)
+        } else {
+            p
+        };
         let method = match row.method.as_str() {
             "DELETE" => "DEL",
             "OPTIONS" => "OPT",
@@ -963,10 +1101,11 @@ fn tree_row(
             FontId::proportional(10.5),
             method_color(&row.method),
         );
+        let shift = if chevron { 14. } else { 0. };
         if method.len() > 4 {
-            43.
+            43. + shift
         } else {
-            35.
+            35. + shift
         }
     };
     painter.text(
@@ -977,6 +1116,61 @@ fn tree_row(
         ink(),
     );
     r.on_hover_text(row.path.to_string_lossy())
+}
+
+/// Where a request row draws its examples chevron.
+fn chevron_rect(rect: Rect, row: &Row, filtered: bool) -> Rect {
+    let depth = if filtered { 0 } else { row.depth.min(8) };
+    let center = rect.left_center() + vec2(30. + depth as f32 * 16., 0.);
+    Rect::from_center_size(center, vec2(18., rect.height()))
+}
+
+/// Bruno's ExampleItem row: one level below its request, the example
+/// icon and the example's name.
+fn example_row(
+    ui: &mut Ui,
+    rect: Rect,
+    row: &Row,
+    n: usize,
+    active: bool,
+    filtered: bool,
+) -> Response {
+    let r = ui.interact(
+        rect,
+        Id::new(("sidebar-example", &row.path, n)),
+        Sense::click(),
+    );
+    let painter = ui.painter_at(rect);
+    if active || r.contains_pointer() {
+        painter.rect_filled(
+            rect,
+            0,
+            if active {
+                crate::theme::palette().surface1
+            } else {
+                lift()
+            },
+        );
+    }
+    let depth = if filtered { 1 } else { row.depth.min(8) + 1 };
+    for level in 0..=depth {
+        painter.vline(
+            rect.left() + 18. + level as f32 * 16.,
+            rect.y_range(),
+            Stroke::new(1_f32, edge()),
+        );
+    }
+    let p = rect.left_center() + vec2(30. + depth as f32 * 16., 0.);
+    crate::theme::paint_example_icon(ui, p + vec2(4., 0.), 15., muted());
+    let name = row.examples.get(n).map_or("", String::as_str);
+    painter.text(
+        p + vec2(16., 0.),
+        Align2::LEFT_CENTER,
+        name,
+        FontId::proportional(13.),
+        ink(),
+    );
+    r
 }
 
 #[cfg(test)]

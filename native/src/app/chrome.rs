@@ -665,6 +665,22 @@ impl App {
                             close = Some(i);
                         }
                     }
+                    let mut close_example = None;
+                    for i in 0..self.c.examples.len() {
+                        let page = &self.c.examples[i];
+                        let active = self.c.page == Page::Example && self.c.active_example == i;
+                        let (clicked, closed, _) =
+                            example_tab(ui, page.title(), active, page.dirty());
+                        if closed {
+                            close_example = Some(i);
+                        } else if clicked {
+                            self.c.active_example = i;
+                            self.c.page = Page::Example;
+                        }
+                    }
+                    if let Some(i) = close_example {
+                        self.close_example(i, true);
+                    }
                     for (page, label, path) in [
                         (Page::WebSocket, "WebSocket", &self.c.ws.doc.path),
                         (Page::Grpc, "gRPC", &self.c.grpc.doc.path),
@@ -771,6 +787,23 @@ fn request_tab(
     selected: bool,
     dirty: bool,
 ) -> (bool, bool, Response) {
+    tab_chip(ui, Some(method), title, selected, dirty)
+}
+
+/// A response example's tab: Bruno's example icon and the example name.
+fn example_tab(ui: &mut Ui, title: &str, selected: bool, dirty: bool) -> (bool, bool, Response) {
+    tab_chip(ui, None, title, selected, dirty)
+}
+
+/// A tab of the strip; `method` is None for an example tab.
+fn tab_chip(
+    ui: &mut Ui,
+    lead: Option<&str>,
+    title: &str,
+    selected: bool,
+    dirty: bool,
+) -> (bool, bool, Response) {
+    let method = lead.unwrap_or_default();
     let painter = ui.painter();
     let method_width = if method.is_empty() {
         16.
@@ -803,7 +836,9 @@ fn request_tab(
         painter.rect_stroke(rect, 6, Stroke::new(1_f32, edge()), StrokeKind::Inside);
     }
     let p = rect.left_center() + vec2(10., 0.);
-    if method.is_empty() {
+    if lead.is_none() {
+        crate::theme::paint_example_icon(ui, p + vec2(7., 0.), 15., accent());
+    } else if method.is_empty() {
         let icon = if title == "Git" {
             Icon::GitBranch
         } else {
@@ -819,7 +854,8 @@ fn request_tab(
             method_color(method),
         );
     }
-    let closable = !matches!(method, "" | "gRPC" | "WebSocket")
+    let closable = lead.is_none()
+        || !matches!(method, "" | "gRPC" | "WebSocket")
         || method.is_empty() && matches!(title, "Git" | "Preferences");
     let show_close = closable && response.hovered();
     let end = rect.right() - if show_close || dirty { 19. } else { 6. };

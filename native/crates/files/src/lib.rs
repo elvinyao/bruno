@@ -6,6 +6,7 @@ mod bru;
 mod collection_auth;
 mod collection_settings;
 mod environment;
+mod example;
 mod folder_settings;
 mod oauth1;
 mod scope;
@@ -16,6 +17,12 @@ pub use bru::valid_list_item;
 pub use collection_auth::CollectionAuth;
 pub use collection_settings::CollectionSettings;
 pub use environment::{EnvironmentDocument, EnvironmentSeed};
+pub use example::{
+    add_example, edit_examples, example_block, example_names, example_text, initial_example_name,
+    normalized as normalized_example, parse_examples, read_examples, save_examples, Example,
+    ExampleBody, ExampleResponse,
+};
+pub use example::{change_examples, load_examples, StoredExamples};
 pub use folder_settings::FolderSettings;
 pub use oauth1::OAUTH1_FIELDS;
 use std::fs::{self, File};
@@ -383,6 +390,28 @@ impl Document {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Take the file on disk as the base again after something else
+    /// changed parts of it the request does not hold (its examples), so
+    /// unsaved request edits still save. Stale when the request changed.
+    pub fn rebase(&mut self) -> Result<()> {
+        let source = read(&self.path)?;
+        self.rebase_text(source)
+    }
+
+    /// [`Document::rebase`] with the file's new text already read.
+    pub fn rebase_text(&mut self, source: String) -> Result<()> {
+        if parse(&self.path, &source)? != self.original {
+            return Err(Error::Stale);
+        }
+        self.source = source;
+        Ok(())
+    }
+
+    /// The request as last read from or written to the file.
+    pub fn saved(&self) -> &Request {
+        &self.original
     }
     pub fn is_dirty(&self) -> bool {
         self.original != self.request

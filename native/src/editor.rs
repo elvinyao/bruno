@@ -1472,3 +1472,179 @@ pub fn request_bar(ui: &mut Ui, req: &mut Request, running: bool, dirty: bool) -
         generate,
     }
 }
+
+/// A small bold section heading of the example page.
+fn example_title(ui: &mut Ui, text: &str) {
+    ui.add_space(10.);
+    ui.label(RichText::new(text).font(bold(11.)));
+    ui.add_space(4.);
+}
+
+/// Bruno's ResponseExampleUrlBar: the method (not editable) and the URL,
+/// editable in edit mode, which keeps the query table in step.
+pub(crate) fn example_url_bar(ui: &mut Ui, req: &mut Request, editing: bool) -> bool {
+    let mut edited = false;
+    ui.horizontal(|ui| {
+        ui.set_height(32.);
+        let area = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 32.));
+        ui.painter()
+            .rect_stroke(area, 6, Stroke::new(1_f32, edge()), StrokeKind::Inside);
+        ui.add_space(10.);
+        let method = if req.method.is_empty() {
+            "GET".to_owned()
+        } else {
+            req.method.to_ascii_uppercase()
+        };
+        ui.label(
+            RichText::new(&method)
+                .font(bold(12.))
+                .color(method_color(&method)),
+        );
+        ui.add_space(6.);
+        let width = ui.available_width() - 10.;
+        let id = ui.id().with("example-url");
+        let url = ui
+            .add_enabled_ui(editing, |ui| {
+                ui.add_sized(
+                    [width, 29.],
+                    VarText::new(&mut req.url).id(id).hint("Enter URL").url(),
+                )
+            })
+            .inner;
+        if url.changed() {
+            crate::query::from_url(req);
+            crate::query::path_from_url(req);
+            edited = true;
+        }
+    });
+    edited
+}
+
+/// Bruno's ResponseExampleRequestPane below its URL bar: query and path
+/// parameters, headers and the body, read-only unless `editing`. Empty
+/// sections are hidden outside edit mode.
+pub(crate) fn example_request(
+    ui: &mut Ui,
+    req: &mut Request,
+    editing: bool,
+    pane: &mut Pane,
+    uploads: &mut crate::uploads::Uploads,
+    root: Option<&std::path::Path>,
+) -> bool {
+    let mut edited = false;
+    if editing || !req.params.is_empty() || !req.path_params.is_empty() {
+        example_title(ui, "Query parameters");
+        ui.push_id("example-query", |ui| {
+            if editing {
+                let query = inline_bulk(
+                    ui,
+                    &mut req.params,
+                    &mut pane.bulk_params,
+                    Columns::plain(false),
+                );
+                if query.data {
+                    crate::query::from_table(req);
+                }
+                edited |= query.changed();
+            } else {
+                ui.add_enabled_ui(false, |ui| table(ui, &mut req.params, false));
+            }
+        });
+        if !req.path_params.is_empty() {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.;
+                ui.label(RichText::new("Path parameters").font(bold(11.)));
+                info_tip(ui, PATH_TIP);
+            });
+            ui.add_space(4.);
+            ui.push_id("example-path", |ui| {
+                ui.add_enabled_ui(editing, |ui| {
+                    let mut columns = Columns::plain(false);
+                    columns.fixed = true;
+                    edited |= table_with(ui, &mut req.path_params, columns).changed();
+                });
+            });
+        }
+    }
+    if editing || !req.headers.is_empty() {
+        example_title(ui, "Headers");
+        ui.push_id("example-headers", |ui| {
+            if editing {
+                edited |= headers_inline(ui, &mut req.headers, &mut pane.bulk_headers);
+            } else {
+                ui.add_enabled_ui(false, |ui| table(ui, &mut req.headers, false));
+            }
+        });
+    }
+    ui.add_space(10.);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Body").size(11.));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 8.;
+            ui.add_enabled_ui(editing, |ui| {
+                let mut edited_mode = false;
+                ComboBox::from_id_salt("example-format")
+                    .selected_text(body::body_mode_label(example_mode(req)))
+                    .show_ui(ui, |ui| {
+                        for (group, modes) in body::BODY_MODE_GROUPS {
+                            ui.label(RichText::new(group).size(11.).color(muted()));
+                            for &(kind, label) in modes {
+                                if ui
+                                    .selectable_label(example_mode(req) == kind, label)
+                                    .clicked()
+                                {
+                                    edited_mode |= req.switch_body_mode(kind);
+                                }
+                            }
+                        }
+                    });
+                edited |= edited_mode;
+            });
+            if editing
+                && matches!(example_mode(req), "json" | "xml")
+                && ui
+                    .add(Button::new(RichText::new("Prettify").size(12.)).frame(false))
+                    .clicked()
+            {
+                edited |= prettify(ui, req);
+            }
+        });
+    });
+    ui.add_space(6.);
+    ui.push_id("example-body", |ui| match example_mode(req) {
+        "none" => {
+            ui.weak("No Body");
+        }
+        "formUrlEncoded" => {
+            ui.add_enabled_ui(editing, |ui| {
+                edited |= table(ui, &mut req.form, false).changed();
+            });
+        }
+        "multipartForm" | "file" => {
+            ui.add_enabled_ui(editing, |ui| {
+                edited |= uploads.editor(ui, req, root);
+            });
+        }
+        mode => {
+            let mode = match mode {
+                "json" => Mode::Json,
+                "xml" => Mode::Xml,
+                _ => Mode::Plain,
+            };
+            ui.add_enabled_ui(editing, |ui| {
+                ui.set_min_height(160.);
+                edited |= code(ui, &mut req.body, "", mode);
+            });
+        }
+    });
+    edited
+}
+
+/// An example's body mode; a stored example without one has none.
+pub(crate) fn example_mode(req: &Request) -> &str {
+    if req.body_type.is_empty() {
+        "none"
+    } else {
+        &req.body_type
+    }
+}
