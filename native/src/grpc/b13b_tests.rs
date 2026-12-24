@@ -139,6 +139,7 @@ fn methods_are_kept_per_url_and_proto() {
                 environment: Some(format!("{env}.bru")),
                 ..Default::default()
             },
+            tokens: None,
         };
         ws.reflect(&rt, collection, false);
         for _ in 0..400 {

@@ -59,6 +59,7 @@ async fn saved_hooks_and_auth_reach_quickjs() -> Result<()> {
                 passed,
                 failed,
                 text,
+                ..
             } = event
             {
                 assert!(!error && failed == 0, "{text}");

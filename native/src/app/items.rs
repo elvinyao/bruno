@@ -329,10 +329,11 @@ impl App {
             .as_deref()
             .map(crate::collconfig::new_request_preset)
             .unwrap_or_default();
-        let kind = if kind == "graphql" {
-            RequestKind::Graphql
-        } else {
-            RequestKind::Http
+        let kind = match kind.as_str() {
+            "graphql" => RequestKind::Graphql,
+            "grpc" => RequestKind::Grpc,
+            "ws" => RequestKind::WebSocket,
+            _ => RequestKind::Http,
         };
         self.dialog = Some(Dialog::NewRequest {
             dir,
@@ -716,6 +717,20 @@ impl App {
                             .clicked()
                         {
                             *kind = RequestKind::Graphql;
+                            *curl = None;
+                        }
+                        if ui
+                            .radio(!from_curl && *kind == RequestKind::Grpc, "gRPC")
+                            .clicked()
+                        {
+                            *kind = RequestKind::Grpc;
+                            *curl = None;
+                        }
+                        if ui
+                            .radio(!from_curl && *kind == RequestKind::WebSocket, "WebSocket")
+                            .clicked()
+                        {
+                            *kind = RequestKind::WebSocket;
                             *curl = None;
                         }
                         if ui.radio(from_curl, "From cURL").clicked() && !from_curl {

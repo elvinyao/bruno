@@ -304,7 +304,9 @@ fn unsupported_auth_and_script_failures_stop_before_connect() -> Result<()> {
         fs::write(root.join("collection.bru"), "auth {\n  mode: digest\n}\n")?;
         let path = root.join("chat.bru");
         for (mode, block, expected) in [
-            ("oauth2", "", "Unsupported WebSocket authorization: oauth2"),
+            // B15d: OAuth 2.0 is supported, but needs the session's tokens.
+            ("oauth2", "", "OAuth 2.0 needs the request opened from a collection"),
+            ("awsv4", "", "Unsupported WebSocket authorization: awsv4"),
             ("inherit", "", "Unsupported WebSocket authorization: digest"),
             (
                 "bearer",

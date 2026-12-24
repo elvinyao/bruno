@@ -17,6 +17,61 @@ pub(super) enum Tab {
     Timeline,
 }
 
+/// Bruno's `buildGrpcTestSections`, by hook phase, and a section for the
+/// request's tests script (kept by Bruno Native's gRPC requests).
+pub(super) const SECTIONS: [(&str, &str); 5] = [
+    ("grpc:before-call-start", "Before Call Start Tests"),
+    ("grpc:before-message-send", "Before Message Send Tests"),
+    ("grpc:after-message-receive", "After Message Receive Tests"),
+    ("grpc:after-call-end", "After Call End Tests"),
+    ("tests", "Tests"),
+];
+
+/// The static key of a hook phase.
+pub(super) fn phase_key(phase: &str) -> &'static str {
+    SECTIONS
+        .iter()
+        .find(|(key, _)| *key == phase)
+        .map_or("tests", |(key, _)| key)
+}
+
+/// `{title} ({n}), Passed: {x}, Failed: {y}`.
+pub(super) fn section_title(title: &str, results: &[bruno_script::TestResult]) -> String {
+    let passed = results.iter().filter(|r| r.passed).count();
+    format!(
+        "{title} ({}), Passed: {passed}, Failed: {}",
+        results.len(),
+        results.len() - passed
+    )
+}
+
+/// One row of the Tests tab.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum TestLine {
+    /// A hook's collapsible header (`SECTIONS` index).
+    Section(usize),
+    /// `Message N` above its results.
+    Message(usize),
+    /// Result `.1` of section `.0`.
+    Result(usize, usize),
+    /// Line `.2` of that result's error.
+    Error(usize, usize, usize),
+    /// The space after an open section.
+    Gap,
+}
+
+/// `groupResultsByMessage`: runs of results for the same message.
+pub(super) fn message_groups(messages: &[Option<usize>]) -> Vec<(Option<usize>, Range<usize>)> {
+    let mut groups: Vec<(Option<usize>, Range<usize>)> = Vec::new();
+    for (i, message) in messages.iter().enumerate() {
+        match groups.last_mut() {
+            Some((last, range)) if last == message => range.end = i + 1,
+            _ => groups.push((*message, i..i + 1)),
+        }
+    }
+    groups
+}
+
 #[derive(Default)]
 pub(super) struct Response {
     pub tab: Tab,
@@ -27,6 +82,12 @@ pub(super) struct Response {
     pub passed: usize,
     pub failed_tests: usize,
     pub script_errors: usize,
+    /// Each section's test results ([`SECTIONS`] order).
+    pub results: [Vec<bruno_script::TestResult>; 5],
+    /// The 0-based message each result ran for, beside `results`.
+    pub result_messages: [Vec<Option<usize>>; 5],
+    /// Sections the user opened or closed (Bruno opens those with results).
+    pub toggled: [Option<bool>; 5],
     /// Script output for the Tests tab, indexed by row.
     log: String,
     lines: Vec<Range<usize>>,
@@ -113,6 +174,7 @@ impl Response {
         Response {
             timeline: std::mem::take(&mut self.timeline),
             vertical: self.vertical,
+            toggled: self.toggled,
             tab: if self.tab == Tab::Timeline {
                 Tab::Timeline
             } else {
@@ -124,6 +186,34 @@ impl Response {
 
     pub fn is_empty(&self) -> bool {
         self.status.is_none() && self.log.is_empty()
+    }
+
+    /// A hook's test results (`grpcTestResults`): the call's hooks replace
+    /// theirs, per-message hooks add theirs with the message number.
+    pub fn add_tests(
+        &mut self,
+        phase: &str,
+        message: Option<usize>,
+        tests: Vec<bruno_script::TestResult>,
+    ) {
+        let Some(i) = SECTIONS.iter().position(|(key, _)| *key == phase) else {
+            return;
+        };
+        if message.is_none() {
+            self.results[i].clear();
+            self.result_messages[i].clear();
+        }
+        self.result_messages[i].extend(std::iter::repeat_n(message, tests.len()));
+        self.results[i].extend(tests);
+    }
+
+    /// Whether a section shows its results.
+    pub fn section_open(&self, i: usize) -> bool {
+        self.toggled[i].unwrap_or(!self.results[i].is_empty())
+    }
+
+    pub fn test_count(&self) -> usize {
+        self.results.iter().map(Vec::len).sum()
     }
 
     /// Index only the newly delivered chunk. Bound each row so even a
@@ -388,36 +478,146 @@ impl Response {
             });
     }
 
-    fn tests_view(&self, ui: &mut Ui) {
-        if self.passed + self.failed_tests + self.script_errors > 0 {
-            let color = if self.failed_tests + self.script_errors > 0 {
-                red()
-            } else {
-                green()
-            };
-            ui.colored_label(
-                color,
-                format!(
-                    "Tests    {} passed    {} failed    {} script errors",
-                    self.passed, self.failed_tests, self.script_errors
-                ),
-            );
-        } else if self.lines.is_empty() {
-            ui.colored_label(muted(), "No tests found");
-            return;
+    /// The Tests tab as rows of one line each, so only the rows on screen
+    /// are laid out however long a stream's results grow.
+    pub(super) fn test_lines(&self) -> Vec<TestLine> {
+        let mut lines = vec![];
+        for i in 0..SECTIONS.len() {
+            if self.results[i].is_empty() {
+                continue;
+            }
+            lines.push(TestLine::Section(i));
+            if !self.section_open(i) {
+                continue;
+            }
+            for (message, range) in message_groups(&self.result_messages[i]) {
+                if let Some(m) = message {
+                    lines.push(TestLine::Message(m));
+                }
+                for r in range {
+                    lines.push(TestLine::Result(i, r));
+                    if let Some(error) = &self.results[i][r].error {
+                        let count = error.lines().count().max(1);
+                        lines.extend((0..count).map(|k| TestLine::Error(i, r, k)));
+                    }
+                }
+            }
+            lines.push(TestLine::Gap);
         }
-        let height = ui.text_style_height(&egui::TextStyle::Monospace);
-        ScrollArea::both()
-            .id_salt("grpc-script-log")
-            .stick_to_bottom(true)
-            .show_rows(ui, height, self.lines.len(), |ui, rows| {
-                for range in &self.lines[rows] {
-                    let line = &self.log[range.clone()];
-                    ui.add(
-                        egui::Label::new(RichText::new(line).monospace())
-                            .selectable(true)
-                            .extend(),
+        lines
+    }
+
+    fn tests_view(&mut self, ui: &mut Ui) {
+        ScrollArea::vertical()
+            .id_salt("grpc-tests")
+            .auto_shrink([false, false])
+            .show_viewport(ui, |ui, viewport| {
+                if self.test_count() == 0 {
+                    ui.label("No tests found");
+                } else {
+                    let origin = ui.min_rect().top();
+                    let lines = self.test_lines();
+                    let height = ui.text_style_height(&egui::TextStyle::Body) + 6.;
+                    let width = ui.available_width();
+                    let (block, _) = ui.allocate_exact_size(
+                        egui::vec2(width, height * lines.len() as f32),
+                        egui::Sense::hover(),
                     );
+                    let offset = block.top() - origin;
+                    let first = ((viewport.min.y - offset) / height).floor().max(0.) as usize;
+                    let last = (((viewport.max.y - offset) / height).ceil().max(0.) as usize + 1)
+                        .min(lines.len());
+                    for (row, line) in lines.iter().enumerate().take(last).skip(first) {
+                        let indent = match line {
+                            TestLine::Section(_) | TestLine::Gap => 0.,
+                            TestLine::Message(_) | TestLine::Result(..) => 18.,
+                            TestLine::Error(..) => 36.,
+                        };
+                        let rect = egui::Rect::from_min_size(
+                            block.min + egui::vec2(indent, row as f32 * height),
+                            egui::vec2((width - indent).max(0.), height),
+                        );
+                        match *line {
+                            TestLine::Section(i) => {
+                                let arrow = if self.section_open(i) { "▾" } else { "▸" };
+                                let text = format!(
+                                    "{arrow}  {}",
+                                    section_title(SECTIONS[i].1, &self.results[i])
+                                );
+                                let header = ui.put(
+                                    rect,
+                                    egui::Button::new(RichText::new(text).strong()).frame(false),
+                                );
+                                if header.clicked() {
+                                    self.toggled[i] = Some(!self.section_open(i));
+                                }
+                            }
+                            TestLine::Message(m) => {
+                                ui.put(
+                                    rect,
+                                    egui::Label::new(
+                                        RichText::new(format!("Message {}", m + 1))
+                                            .color(muted())
+                                            .size(11.),
+                                    )
+                                    .truncate(),
+                                );
+                            }
+                            TestLine::Result(i, r) => {
+                                let result = &self.results[i][r];
+                                let (icon, color) = if result.passed {
+                                    ("✓", green())
+                                } else {
+                                    ("✕", red())
+                                };
+                                ui.put(
+                                    rect,
+                                    egui::Label::new(
+                                        RichText::new(format!("{icon} {}", result.name))
+                                            .color(color),
+                                    )
+                                    .truncate(),
+                                );
+                            }
+                            TestLine::Error(i, r, k) => {
+                                let error = self.results[i][r].error.as_deref().unwrap_or("");
+                                let text = error.lines().nth(k).unwrap_or("");
+                                ui.put(
+                                    rect,
+                                    egui::Label::new(RichText::new(text).color(red()).size(12.))
+                                        .truncate(),
+                                );
+                            }
+                            TestLine::Gap => {}
+                        }
+                    }
+                }
+                if self.script_errors > 0 || !self.lines.is_empty() {
+                    ui.add_space(8.);
+                    let color = if self.script_errors > 0 {
+                        red()
+                    } else {
+                        muted()
+                    };
+                    ui.colored_label(
+                        color,
+                        format!("Script output    {} script errors", self.script_errors),
+                    );
+                    let height = ui.text_style_height(&egui::TextStyle::Monospace);
+                    ScrollArea::both()
+                        .id_salt("grpc-script-log")
+                        .max_height(320.)
+                        .stick_to_bottom(true)
+                        .show_rows(ui, height, self.lines.len(), |ui, rows| {
+                            for range in &self.lines[rows] {
+                                let line = &self.log[range.clone()];
+                                ui.add(
+                                    egui::Label::new(RichText::new(line).monospace())
+                                        .selectable(true)
+                                        .extend(),
+                                );
+                            }
+                        });
                 }
             });
     }

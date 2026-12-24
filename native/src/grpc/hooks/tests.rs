@@ -73,6 +73,7 @@ runtime:
             failed,
             error,
             text,
+            ..
         } = event
         {
             log.push_str(&text);

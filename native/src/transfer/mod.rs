@@ -3,6 +3,7 @@
 //! Bruno collection, writing it to disk, and exporting a collection as a
 //! ZIP, a single OpenCollection YAML file, a Postman collection or HTML
 //! documentation.
+pub mod bulk;
 pub mod common;
 pub mod detect;
 pub mod docs;
@@ -17,6 +18,10 @@ pub mod ui;
 pub mod write;
 pub mod zip;
 
+#[cfg(test)]
+mod b15d_qa_tests;
+#[cfg(test)]
+mod bulk_tests;
 #[cfg(test)]
 mod fix_tests;
 #[cfg(test)]

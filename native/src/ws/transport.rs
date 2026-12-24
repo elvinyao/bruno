@@ -233,9 +233,23 @@ impl Drop for Session {
 }
 
 impl Session {
+    #[cfg(test)]
     pub fn start(
         rt: &Runtime,
         ctx: &egui::Context,
+        request: &Request,
+        root: Option<&Path>,
+        path: Option<&Path>,
+        selection: &Selection,
+    ) -> Self {
+        Self::start_with(rt, ctx, None, request, root, path, selection)
+    }
+
+    /// Connect with the session's OAuth 2.0 tokens, for OAuth 2.0 requests.
+    pub fn start_with(
+        rt: &Runtime,
+        ctx: &egui::Context,
+        tokens: Option<crate::oauth2::Tokens>,
         request: &Request,
         root: Option<&Path>,
         path: Option<&Path>,
@@ -276,6 +290,7 @@ impl Session {
             root: root.map(Path::to_owned),
             path: path.map(Path::to_owned),
             selection: selection.clone(),
+            tokens,
         };
         rt.spawn(async move {
             let result = run(setup, receiver, &log, &cancel).await;
@@ -331,6 +346,15 @@ struct Setup {
     root: Option<PathBuf>,
     path: Option<PathBuf>,
     selection: Selection,
+    tokens: Option<crate::oauth2::Tokens>,
+}
+
+/// An OAuth 2.0 handshake's token, fetched once the scripts have run.
+struct OAuthPending {
+    tokens: crate::oauth2::Tokens,
+    fields: Vec<Field>,
+    root: Option<PathBuf>,
+    selection: Selection,
 }
 
 fn pairs(fields: &[Field]) -> impl Iterator<Item = (String, String)> + '_ {
@@ -367,7 +391,7 @@ fn reserved(name: &HeaderName) -> bool {
 pub(super) fn supported_auth(mode: &str) -> bool {
     matches!(
         mode,
-        "none" | "inherit" | "basic" | "bearer" | "apikey" | "apiKey"
+        "none" | "inherit" | "basic" | "bearer" | "apikey" | "apiKey" | "oauth2"
     )
 }
 
@@ -393,7 +417,8 @@ fn authorize(
         Ok(value)
     };
     let (name, value) = match scope.auth_type.as_str() {
-        "none" | "inherit" => return Ok(None),
+        // The token is placed once fetched (`place_token`).
+        "none" | "inherit" | "oauth2" => return Ok(None),
         "basic" => {
             let username = field("username")?;
             let password = field("password")?;
@@ -467,6 +492,7 @@ pub fn interpolated_url(
         root: root.map(Path::to_owned),
         path: path.map(Path::to_owned),
         selection: selection.clone(),
+        tokens: None,
     };
     let (state, _) = setup.load_scopes().ok()?;
     let mut vars = state.scopes.global_env;
@@ -519,7 +545,12 @@ impl Setup {
         self,
         log: &Log,
         cancel: &CancellationToken,
-    ) -> Result<(Handshake, Variables, bruno_http::Client)> {
+    ) -> Result<(
+        Handshake,
+        Variables,
+        bruno_http::Client,
+        Option<OAuthPending>,
+    )> {
         let (mut state, scopes) = self.load_scopes()?;
         let client = crate::network::interactive(self.root.as_deref(), &state.vars)?;
         ensure!(!cancel.is_cancelled(), "Connection cancelled");
@@ -585,6 +616,19 @@ impl Setup {
         vars.extend(state.vars);
         let mut url = resolve_url(&state.url, &vars)?;
         let credential = authorize(auth, &vars, &mut url)?;
+        let oauth = if auth.auth_type == "oauth2" {
+            Some(OAuthPending {
+                tokens: self
+                    .tokens
+                    .clone()
+                    .context("OAuth 2.0 needs the request opened from a collection")?,
+                fields: auth.auth.clone(),
+                root: self.root.clone(),
+                selection: self.selection.clone(),
+            })
+        } else {
+            None
+        };
         let mut request = url.as_str().into_client_request()?;
         let mut protocols = Vec::new();
         for (name, value) in state.headers {
@@ -612,8 +656,48 @@ impl Setup {
         if let Some((name, value)) = credential {
             request.headers_mut().insert(name, value);
         }
-        Ok((request, vars, client))
+        Ok((request, vars, client, oauth))
     }
+}
+
+/// Bruno's OAuth 2.0 placement on a handshake: `Authorization:
+/// {prefix} {token}`, or the token as a query parameter.
+async fn place_token(
+    request: &mut Handshake,
+    oauth: OAuthPending,
+    vars: &Variables,
+    network: bruno_http::Network,
+) -> Result<()> {
+    let auth = crate::oauth2::protocol_auth(
+        &oauth.tokens,
+        &oauth.fields,
+        vars,
+        oauth.root.as_deref(),
+        &oauth.selection,
+        Some(network),
+    )
+    .await?;
+    match auth {
+        bruno_http::Auth::ApiKey {
+            name,
+            value,
+            location: bruno_http::ApiKeyLocation::Query,
+        } => {
+            let mut url = Url::parse(&request.uri().to_string())?;
+            crate::query::search_params_set(&mut url, &name, &value);
+            *request.uri_mut() = url.as_str().parse()?;
+        }
+        bruno_http::Auth::ApiKey { name, value, .. } => {
+            let key = HeaderName::from_bytes(name.as_bytes())
+                .context("Invalid WebSocket authorization header")?;
+            let mut value =
+                HeaderValue::from_str(&value).context("Invalid WebSocket authorization header")?;
+            value.set_sensitive(true);
+            request.headers_mut().insert(key, value);
+        }
+        _ => bail!("Unsupported OAuth 2.0 token placement"),
+    }
+    Ok(())
 }
 
 fn resolve_url(template: &str, vars: &Variables) -> Result<Url> {
@@ -688,8 +772,11 @@ async fn run(
         // Stop between script phases on cancellation or handshake timeout.
         let preparing = cancel.child_token();
         let _guard = preparing.clone().drop_guard();
-        let (request, vars, client) =
+        let (mut request, vars, client, oauth) =
             tokio::task::spawn_blocking(move || setup.prepare(&log, &preparing)).await??;
+        if let Some(oauth) = oauth {
+            place_token(&mut request, oauth, &vars, client.network().clone()).await?;
+        }
         let config = WebSocketConfig::default()
             .max_frame_size(Some(MAX_FRAME))
             .max_message_size(Some(MAX_FRAME));

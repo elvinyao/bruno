@@ -121,6 +121,25 @@ impl Patch<'_> {
         Ok(())
     }
 
+    /// Replace a block mapping with `value` in block style at its indent,
+    /// keeping its comments after it.
+    fn block(&mut self, node: Node<'_>, value: &Value) -> Result<()> {
+        let indent = " ".repeat(node.start_position().column);
+        let block = serde_yaml_ng::to_string(value)?;
+        let mut text = block
+            .strip_suffix('\n')
+            .unwrap_or(&block)
+            .replace('\n', &format!("\n{indent}"));
+        let comments = self.comments(node);
+        if !comments.is_empty() {
+            text.push('\n');
+            text.push_str(comments.trim_end_matches('\n'));
+        }
+        let span = self.span(node);
+        self.edits.push((span, text));
+        Ok(())
+    }
+
     fn mapping(&mut self, node: Node<'_>, old: &Mapping, new: &Mapping) -> Result<()> {
         let pairs = children(node);
         ensure!(pairs.len() == old.len(), "Unexpected YAML mapping");
@@ -129,15 +148,17 @@ impl Patch<'_> {
             .filter(|(key, _)| !old.contains_key(*key))
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
+        let survivor = old.keys().position(|key| new.contains_key(key));
+        if node.kind() == "block_mapping" && survivor.is_none() && !new.is_empty() {
+            // Every key changes (Token Placement `header` -> `query`): write
+            // the mapping anew in block style, as Bruno's `stringifyYml`.
+            return self.block(node, &Value::Mapping(new.clone()));
+        }
         if !extra.is_empty() {
             // Anchor additions to a surviving key if the first auth field
             // is being removed in the same edit.
             let anchor = if node.kind() == "block_mapping" {
-                let first = old
-                    .keys()
-                    .position(|key| new.contains_key(key))
-                    .context("Missing YAML mapping anchor")?;
-                pairs[first]
+                pairs[survivor.context("Missing YAML mapping anchor")?]
             } else {
                 node
             };
@@ -153,7 +174,7 @@ impl Patch<'_> {
                 } else {
                     let pos = pair.end_byte();
                     self.edits
-                        .push((pos..pos, format!(" {}", serde_json::to_string(after)?)));
+                        .push((pos..pos, format!(" {}", scalar(pair, after)?)));
                 }
             } else {
                 self.delete(pair);
@@ -223,7 +244,11 @@ impl Patch<'_> {
                 self.sequence(node, a, b)
             }
             _ => {
-                let mut text = serde_json::to_string(new)?;
+                let mut text = if old.is_sequence() || old.is_mapping() {
+                    serde_json::to_string(new)?
+                } else {
+                    scalar(node, new)?
+                };
                 if node.kind() == "block_scalar" {
                     let first = raw.lines().next().unwrap_or("");
                     let suffix = first.trim_start_matches(|ch: char| !ch.is_whitespace());
@@ -260,6 +285,20 @@ impl Patch<'_> {
             }
         }
     }
+}
+
+/// A scalar as Bruno's `stringifyYml` writes it (see `ws::yaml_scalar`).
+fn scalar(node: Node<'_>, value: &Value) -> Result<String> {
+    let Some(text) = value.as_str() else {
+        return Ok(serde_json::to_string(value)?);
+    };
+    let mut flow = false;
+    let mut parent = node.parent();
+    while let Some(p) = parent {
+        flow |= p.kind().starts_with("flow_");
+        parent = p.parent();
+    }
+    Ok(crate::ws::yaml_scalar(text, flow))
 }
 
 fn has_comment(node: Node<'_>) -> bool {

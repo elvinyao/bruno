@@ -62,6 +62,7 @@ pub(super) fn auth_keys(mode: &str) -> &'static [&'static str] {
         "bearer" => &["token"],
         "apikey" | "apiKey" => &["key", "value", "placement"],
         "wsse" => &["username", "password"],
+        "oauth2" => bruno_files::auth_fields("oauth2"),
         _ => &[],
     }
 }
@@ -69,6 +70,11 @@ pub(super) fn auth_keys(mode: &str) -> &'static [&'static str] {
 impl Request {
     pub fn set_auth(&mut self, mode: &str) {
         self.auth = mode.into();
+        if mode == "oauth2" {
+            self.auth_fields = crate::oauth2::defaults();
+            self.sort_auth();
+            return;
+        }
         self.auth_fields = auth_keys(mode)
             .iter()
             .map(|&name| bruno_files::Field {
@@ -134,6 +140,29 @@ fn is_bru(path: &Path) -> Result<bool> {
     }
 }
 
+/// A new gRPC request as Bruno writes it; `None` where its writer would
+/// differ (a multi-line value, or no URL in .bru, which drops the block).
+fn fresh_text(bru: bool, name: &str, url: &str) -> Option<String> {
+    if [name, url].iter().any(|v| v.contains(['\n', '\r'])) {
+        return None;
+    }
+    if bru {
+        (!url.is_empty()).then(|| {
+            format!(
+                "meta {{\n  name: {name}\n  type: grpc\n  seq: 1\n}}\n\ngrpc {{\n  url: {url}\n  body: grpc\n  auth: inherit\n}}\n\nbody:grpc {{\n  name: message 1\n  content: '''\n    {{}}\n  '''\n}}\n"
+            )
+        })
+    } else {
+        let (name, url) = (
+            crate::ws::yaml_scalar(name, false),
+            crate::ws::yaml_scalar(url, false),
+        );
+        Some(format!(
+            "info:\n  name: {name}\n  type: grpc\n  seq: 1\n\ngrpc:\n  url: {url}\n  method: \"\"\n  message:\n    - title: message 1\n      message: \"{{}}\"\n  auth: inherit\n"
+        ))
+    }
+}
+
 fn parse(bru: bool, text: &str) -> Result<Request> {
     let text = text.trim_start_matches('\u{feff}');
     if bru {
@@ -156,6 +185,28 @@ impl Document {
                 ..Default::default()
             })
             .collect()
+    }
+
+    /// Bruno's `newGrpcRequest`: a new file at `path` (never replacing one)
+    /// with the name and URL, inheriting auth, and one `{}` message.
+    pub(crate) fn create_file(path: &Path, name: &str, url: &str) -> Result<()> {
+        let mut doc = Self::new();
+        doc.request.name = name.into();
+        doc.request.url = url.into();
+        doc.request.kind.clear();
+        doc.request.auth = "inherit".into();
+        // Bruno's bytes for a new request (bruno-lang `jsonToBru` /
+        // bruno-filestore `stringifyGrpcRequest`), where they read back as
+        // the same request; otherwise the general writer.
+        let bru = is_bru(path)?;
+        if let Some(text) = fresh_text(bru, name, url) {
+            let mut expected = doc.request.clone();
+            expected.sort_auth();
+            if parse(bru, &text).ok() == Some(expected) {
+                return crate::fsops::create_new(path, &text);
+            }
+        }
+        doc.save(path)
     }
 
     pub fn new() -> Self {

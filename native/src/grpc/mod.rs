@@ -3,7 +3,7 @@ mod collection;
 mod document;
 mod editor;
 mod hooks;
-mod pickers;
+pub(crate) mod pickers;
 mod response;
 mod sample;
 use crate::app::FileAction;
@@ -50,6 +50,10 @@ enum Event {
         failed: usize,
         error: bool,
         text: String,
+        /// The hook phase, the 0-based message it ran for, and its tests.
+        phase: &'static str,
+        message: Option<usize>,
+        tests: Vec<bruno_script::TestResult>,
     },
     Finished(Result<()>, Duration),
     Grpcurl(Result<String>),
@@ -89,6 +93,9 @@ impl Drop for Job {
 
 pub struct Workspace {
     session: hooks::Session,
+    /// The collection's engine, for OAuth 2.0 (set by the app each frame).
+    pub(crate) engine: Option<crate::engine::Engine>,
+    oauth: crate::oauth2::Panel,
     pub(crate) doc: Document,
     pub(crate) file_action: Option<FileAction>,
     /// Set when the user asks for the collection's Protobuf settings.
@@ -124,6 +131,8 @@ impl Default for Workspace {
         Self {
             doc: Document::new(),
             session: Default::default(),
+            engine: None,
+            oauth: Default::default(),
             file_action: None,
             open_protobuf_settings: false,
             methods: Vec::new(),
@@ -255,6 +264,7 @@ impl Workspace {
         let session = self.session.clone();
         let task = rt.spawn(async move {
             let lookup = async {
+                let oauth_collection = collection.clone();
                 let (mut request, state, client) = tokio::task::spawn_blocking(move || {
                     let state = collection.resolve(&mut request)?;
                     let client =
@@ -263,6 +273,7 @@ impl Workspace {
                 })
                 .await??;
                 let mut hooks = hooks::Hooks::new(state, session, tx.clone());
+                hooks.oauth = oauth_collection.oauth(Some(client.network().clone()));
                 let url = bruno_http::interpolate(&request.url, &hooks.vars());
                 let key = cache::key(true, &url, "", None);
                 if !refresh {
@@ -329,12 +340,14 @@ impl Workspace {
         let session = self.session.clone();
         let task = rt.spawn(async move {
             let build = async {
+                let oauth_collection = collection.clone();
                 let (mut request, state) = tokio::task::spawn_blocking(move || {
                     let state = collection.resolve(&mut request)?;
                     Ok::<_, anyhow::Error>((request, state))
                 })
                 .await??;
                 let mut hooks = hooks::Hooks::new(state, session, tx.clone());
+                hooks.oauth = oauth_collection.oauth(None);
                 hooks.prepare(&mut request, false).await?;
                 let vars = hooks.vars();
                 let headers: Vec<(String, String)> = request
@@ -405,6 +418,7 @@ impl Workspace {
                     .root
                     .clone()
                     .filter(|_| collection.selection.modules);
+                let oauth_collection = collection.clone();
                 let (request, state, client) = tokio::task::spawn_blocking(move || {
                     let state = collection.resolve(&mut request)?;
                     let client =
@@ -414,6 +428,7 @@ impl Workspace {
                 .await??;
                 let mut hooks = hooks::Hooks::new(state, session, tx.clone());
                 hooks.modules = modules;
+                hooks.oauth = oauth_collection.oauth(Some(client.network().clone()));
                 wire::execute(method, request, rx, hooks, client, |output| {
                     let _ = tx.send(Event::Output(output));
                 })
@@ -543,7 +558,11 @@ impl Workspace {
                     failed,
                     error,
                     text,
+                    phase,
+                    message,
+                    tests,
                 }) => {
+                    self.response.add_tests(phase, message, tests);
                     self.response.passed += passed;
                     self.response.failed_tests += failed;
                     self.response.script_errors += usize::from(error);
@@ -590,6 +609,10 @@ impl Workspace {
                 .map(Path::to_owned),
             path: self.doc.path.clone(),
             selection: selection.clone(),
+            tokens: self
+                .engine
+                .as_ref()
+                .map(crate::engine::Engine::oauth_tokens),
         }
     }
 
@@ -823,14 +846,18 @@ impl Workspace {
             egui::CentralPanel::default()
                 .frame(egui::Frame::new())
                 .show_inside(ui, |ui| {
-                    ui.push_id(("grpc-doc", key), |ui| self.edit_request(ui));
+                    ui.push_id(("grpc-doc", key), |ui| {
+                        self.edit_request(ui, rt, root, selection)
+                    });
                 });
             clear
         } else {
             let mut clear = false;
             ui.columns(2, |columns| {
                 let left = &mut columns[0];
-                left.push_id(("grpc-doc", key), |ui| self.edit_request(ui));
+                left.push_id(("grpc-doc", key), |ui| {
+                    self.edit_request(ui, rt, root, selection)
+                });
                 clear = self.response.show(&mut columns[1]);
             });
             clear
@@ -992,6 +1019,10 @@ mod b15_qa_tests;
 #[cfg(test)]
 mod b15_tests;
 #[cfg(test)]
+mod b15d_qa_tests;
+#[cfg(test)]
+mod b15d_tests;
+#[cfg(test)]
 mod cache_qa_tests;
 
 #[cfg(test)]
@@ -999,4 +1030,20 @@ impl Workspace {
     pub(crate) fn poll_for_test(&mut self, ui: &Ui) {
         self.poll(ui);
     }
+}
+
+/// The name and URL a gRPC request file reads back with.
+#[cfg(test)]
+pub(crate) fn open_document_for_tests(path: &std::path::Path) -> (String, String) {
+    let doc = document::Document::open(path).unwrap();
+    (doc.request.name.clone(), doc.request.url.clone())
+}
+
+/// A new request file at `path` (New Request › gRPC).
+pub(crate) fn create_request_file(
+    path: &std::path::Path,
+    name: &str,
+    url: &str,
+) -> anyhow::Result<()> {
+    document::Document::create_file(path, name, url)
 }

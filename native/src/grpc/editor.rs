@@ -24,7 +24,13 @@ pub(super) const TABS: [(Tab, &str); 5] = [
 ];
 
 impl Workspace {
-    pub(super) fn edit_request(&mut self, ui: &mut Ui) {
+    pub(super) fn edit_request(
+        &mut self,
+        ui: &mut Ui,
+        rt: &tokio::runtime::Runtime,
+        root: Option<&std::path::Path>,
+        selection: &crate::workspace::Selection,
+    ) {
         let streaming = self.client_streaming();
         ui.horizontal_wrapped(|ui| {
             let request = &self.doc.request;
@@ -75,23 +81,55 @@ impl Workspace {
         }
         let calling = self.job_is(super::JobKind::Call);
         let request = &mut self.doc.request;
+        let oauth = &mut self.oauth;
+        let engine = self.engine.as_ref();
+        let path = self.doc.path.clone();
         ui.add_enabled_ui(!calling, |ui| match self.tab {
             Tab::Messages | Tab::Docs => {}
             Tab::Metadata => edit_metadata(ui, &mut request.metadata),
-            Tab::Auth => auth(ui, request),
+            Tab::Auth => {
+                auth(ui, request);
+                if request.auth == "oauth2" {
+                    let vars = request
+                        .vars
+                        .iter()
+                        .map(|(name, value)| bruno_files::Field {
+                            name: name.clone(),
+                            value: value.clone(),
+                            ..Default::default()
+                        })
+                        .collect();
+                    ScrollArea::vertical()
+                        .id_salt("grpc-oauth2")
+                        .show(ui, |ui| {
+                            crate::oauth2::protocol_settings(
+                                ui,
+                                oauth,
+                                engine,
+                                rt,
+                                root,
+                                path.as_deref(),
+                                selection,
+                                &mut request.auth_fields,
+                                vars,
+                            );
+                        });
+                }
+            }
             Tab::Scripts => scripts(ui, request, &mut self.script_phase),
         });
     }
 }
 
 fn auth(ui: &mut Ui, request: &mut Request) {
-    const MODES: [(&str, &str); 7] = [
+    const MODES: [(&str, &str); 8] = [
         ("none", "None"),
         ("inline", "Inline metadata"),
         ("inherit", "Inherit"),
         ("basic", "Basic"),
         ("bearer", "Bearer"),
         ("apikey", "API key (header)"),
+        ("oauth2", "OAuth 2.0"),
         ("wsse", "WSSE Auth"),
     ];
     let current = match request.auth.as_str() {
@@ -128,6 +166,10 @@ fn auth(ui: &mut Ui, request: &mut Request) {
             ui.weak("This saved authorization mode is unsupported.");
         }
         _ => {}
+    }
+    if request.auth == "oauth2" {
+        // The OAuth 2.0 pane draws its own settings.
+        return;
     }
     ScrollArea::vertical()
         .id_salt("grpc-auth-fields")

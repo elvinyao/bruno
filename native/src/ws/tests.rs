@@ -5,6 +5,8 @@ mod b13b;
 mod b13b_qa_tests;
 mod b15;
 mod b15_qa;
+mod b15d;
+mod b15d_qa_tests;
 mod editing;
 
 use super::*;

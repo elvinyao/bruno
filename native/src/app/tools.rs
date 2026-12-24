@@ -172,6 +172,9 @@ impl App {
     fn transfer_dialogs(&mut self, ctx: &egui::Context) {
         use crate::transfer::ui::Event;
         let location = self.prefs.app.general.default_location.clone();
+        if self.transfer.wants_open_names() {
+            self.transfer.open_names = self.open_collection_names();
+        }
         for event in self.transfer.show(ctx, &self.runtime, &location) {
             match event {
                 Event::Success(text) => self.toasts.success(text),
@@ -182,6 +185,11 @@ impl App {
                     }
                 }
                 Event::WorkspaceZip(file) => self.open_import_workspace(Some(file)),
+                Event::Info(text) => self.toasts.info(text),
+                Event::ImportedSeveral(roots) => {
+                    let origin = self.workspace_ui.import_origin.take();
+                    self.open_in_workspace(ctx, origin, roots);
+                }
                 Event::Imported(written) => {
                     self.toasts.success("Collection imported successfully");
                     if !written.issues.is_empty() {
@@ -210,6 +218,15 @@ impl App {
                 }
             }
         }
+    }
+
+    /// The names of the collections open in the sidebar (Bulk Import's
+    /// duplicate renaming).
+    pub(super) fn open_collection_names(&self) -> Vec<String> {
+        self.sidebar_order()
+            .into_iter()
+            .map(|i| self.collection_title(i))
+            .collect()
     }
 
     /// Open Share Collection on the open collection.

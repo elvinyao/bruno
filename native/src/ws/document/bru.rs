@@ -65,7 +65,13 @@ fn rows(inner: &str, replacing: bool) -> Result<Vec<Field>> {
                 if part.trim() == "'''" {
                     break;
                 }
-                body.push(part.strip_prefix("    ").unwrap_or(part));
+                // bruno-lang drops a line's first four characters, so a
+                // shorter blank line (Bruno's own empty message) is empty.
+                let blank = part.len() < 4 && part.trim().is_empty();
+                body.push(
+                    part.strip_prefix("    ")
+                        .unwrap_or(if blank { "" } else { part }),
+                );
             }
             value = body.join("\n");
         }
@@ -113,7 +119,7 @@ pub(super) fn parse(source: &str) -> Result<Request> {
     let ws = one("ws")?.context("Missing ws block")?;
     let auth_type = optional_scalar(ws, "auth")?.unwrap_or("none");
     let mut auth = match auth_type {
-        "basic" | "bearer" | "apikey" | "apiKey" => {
+        "basic" | "bearer" | "apikey" | "apiKey" | "oauth2" => {
             let block = format!("auth:{auth_type}");
             rows(one(&block)?.unwrap_or_default(), false)?
         }

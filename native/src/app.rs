@@ -1468,6 +1468,7 @@ impl App {
             let path = self.c.ws.doc.path.clone();
             let vars = self.c.ws.doc.variables();
             self.protocol_known(ui.ctx(), path, &vars);
+            share_engine(&mut self.c.ws.engine, self.c.root.is_some(), &self.c.engine);
             self.c
                 .ws
                 .show(ui, &self.runtime, self.c.root.as_deref(), &self.c.selection);
@@ -1480,6 +1481,11 @@ impl App {
             let path = self.c.grpc.doc.path.clone();
             let vars = self.c.grpc.doc.variables();
             self.protocol_known(ui.ctx(), path, &vars);
+            share_engine(
+                &mut self.c.grpc.engine,
+                self.c.root.is_some(),
+                &self.c.engine,
+            );
             self.c
                 .grpc
                 .show(ui, &self.runtime, self.c.root.as_deref(), &self.c.selection);
@@ -1910,6 +1916,31 @@ impl App {
             }
         }
     }
+}
+
+/// Hand a gRPC/WebSocket pane the collection's engine (its OAuth 2.0
+/// tokens) when it has none or another one, not every frame.
+fn share_engine(slot: &mut Option<Engine>, has_root: bool, engine: &Engine) {
+    if !has_root {
+        *slot = None;
+    } else if !slot.as_ref().is_some_and(|e| e.same(engine)) {
+        *slot = Some(engine.clone());
+    }
+}
+
+#[test]
+fn panes_keep_the_engine_until_it_changes() {
+    let a = Engine::new().unwrap();
+    let b = Engine::new().unwrap();
+    let mut slot = None;
+    share_engine(&mut slot, true, &a);
+    assert!(slot.as_ref().is_some_and(|e| e.same(&a)));
+    share_engine(&mut slot, true, &a);
+    assert!(slot.as_ref().is_some_and(|e| e.same(&a) && !e.same(&b)));
+    share_engine(&mut slot, true, &b);
+    assert!(slot.as_ref().is_some_and(|e| e.same(&b)));
+    share_engine(&mut slot, false, &b);
+    assert!(slot.is_none());
 }
 
 fn is_yaml_collection(path: &Path) -> bool {

@@ -393,6 +393,17 @@ impl Engine {
         tokio::task::spawn_blocking(move || Schema::parse(response.status, &response.body)).await?
     }
 
+    /// Whether `other` is a clone of this engine (the same session).
+    pub fn same(&self, other: &Engine) -> bool {
+        Arc::ptr_eq(&self.session, &other.session) && Arc::ptr_eq(&self.client, &other.client)
+    }
+
+    /// The OAuth 2.0 tokens of this session, shared with gRPC and
+    /// WebSocket requests.
+    pub fn oauth_tokens(&self) -> crate::oauth2::Tokens {
+        self.tokens.clone()
+    }
+
     /// Resolve the same scope and session variables as Send, without running scripts.
     pub fn review_oauth(
         &self,

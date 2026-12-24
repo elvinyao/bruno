@@ -16,6 +16,9 @@ mod b15_qa_tests;
 #[path = "editor/b15_tests.rs"]
 mod b15_tests;
 #[cfg(test)]
+#[path = "editor/b15d_tests.rs"]
+mod b15d_tests;
+#[cfg(test)]
 #[path = "editor/b8_tests.rs"]
 mod b8_tests;
 mod body;
@@ -118,6 +121,8 @@ struct Columns<'a> {
     /// Assertions: an `Expr` name column and an operator menu before the
     /// value, over the stored `"op value"` text.
     assert: bool,
+    /// Row names that get Bruno's plain variable warning before the name.
+    warned: Vec<String>,
 }
 
 impl Columns<'_> {
@@ -132,6 +137,7 @@ impl Columns<'_> {
             resolvable: vec![],
             row_error: None,
             assert: false,
+            warned: vec![],
         }
     }
 }
@@ -214,7 +220,23 @@ fn table_with(ui: &mut Ui, rows: &mut Vec<Field>, mut columns: Columns<'_>) -> T
     let width = ui
         .available_width()
         .max(if descriptions { 324. } else { 265. });
-    let left = if columns.fixed { 0. } else { 30. };
+    // Bruno's useMouseRowDrag: rows can be dragged by their grip while the
+    // table is in its own order.
+    let reorderable = !columns.fixed
+        && columns
+            .sort
+            .as_deref()
+            .is_none_or(|sort| sort.mode == SortMode::Default);
+    let left = if columns.fixed {
+        0.
+    } else if reorderable {
+        40.
+    } else {
+        30.
+    };
+    let drag_id = ui.id().with("row-drag");
+    let mut dragging: Option<usize> = ui.data(|d| d.get_temp(drag_id)).filter(|_| reorderable);
+    let mut row_rects: Vec<(usize, Rect)> = Vec::new();
     let right = if columns.fixed { 0. } else { 34. };
     // Column widths are fractions of the row, dragged at the header's
     // dividers and remembered per table.
@@ -350,9 +372,30 @@ fn table_with(ui: &mut Ui, rows: &mut Vec<Field>, mut columns: Columns<'_>) -> T
             let (rect, _) = ui.allocate_exact_size(vec2(width, 34.), Sense::hover());
             area = area.union(rect);
             painter.hline(rect.x_range(), rect.top(), Stroke::new(1_f32, lift()));
+            if i < count && reorderable {
+                row_rects.push((i, rect));
+                let grip =
+                    Rect::from_center_size(rect.left_center() + vec2(9., 0.), vec2(14., 26.));
+                let handle = ui
+                    .interact(grip, ui.id().with(("grip", i)), Sense::drag())
+                    .on_hover_cursor(CursorIcon::Grab);
+                if handle.drag_started() {
+                    dragging = Some(i);
+                }
+                let row_hovered = ui.rect_contains_pointer(rect);
+                if row_hovered || dragging == Some(i) {
+                    let color = if handle.hovered() || dragging == Some(i) {
+                        ink()
+                    } else {
+                        muted()
+                    };
+                    paint_grip(&painter, grip.center(), color);
+                }
+            }
             if i < count && !columns.fixed {
+                let offset = if reorderable { 25. } else { 15. };
                 let checkbox =
-                    Rect::from_center_size(rect.left_center() + vec2(15., 0.), vec2(18., 20.));
+                    Rect::from_center_size(rect.left_center() + vec2(offset, 0.), vec2(18., 20.));
                 edit_result.data |= ui
                     .put(checkbox, Checkbox::without_text(&mut field.enabled))
                     .changed();
@@ -370,6 +413,18 @@ fn table_with(ui: &mut Ui, rows: &mut Vec<Field>, mut columns: Columns<'_>) -> T
                 }
             }
             let typed = columns.typed && i < count;
+            // Bruno's SensitiveWarningPopover before a Vars row's name.
+            let warned = i < count && columns.warned.contains(&field.name);
+            if warned {
+                let at = pos2(key_x + 10., rect.center().y);
+                let hover = ui.interact(
+                    Rect::from_center_size(at, vec2(16., 16.)),
+                    ui.id().with(("plain-var", i)),
+                    Sense::hover(),
+                );
+                Icon::AlertTriangle.paint(ui, at, 13., warning());
+                hover.on_hover_text(crate::sensitive::plain_variable_warning(&field.name));
+            }
             let errors = match columns.row_error {
                 Some(check) if i < count => (check(field, Cell::Name), check(field, Cell::Value)),
                 _ => (None, None),
@@ -388,9 +443,10 @@ fn table_with(ui: &mut Ui, rows: &mut Vec<Field>, mut columns: Columns<'_>) -> T
                 } else {
                     0.
                 };
+                let lead = if warned && x == key_x { 18. } else { lead };
                 let cell =
                     Rect::from_x_y_ranges(x + 5. + lead..=end - 5. - reserve, rect.y_range());
-                if lead > 0. {
+                if columns.assert && x == value_x {
                     let menu = Rect::from_x_y_ranges(x + 4. ..=x + lead, rect.y_range());
                     if i == count {
                         // The blank row takes its expression first, so an
@@ -490,6 +546,32 @@ fn table_with(ui: &mut Ui, rows: &mut Vec<Field>, mut columns: Columns<'_>) -> T
             painter.vline(x, area.y_range(), Stroke::new(1_f32, lift()));
         }
         painter.rect_stroke(area, 6, Stroke::new(1_f32, lift()), StrokeKind::Inside);
+        if let Some(from) = dragging {
+            let pointer = ui.input(|i| i.pointer.interact_pos());
+            let target = pointer.and_then(|p| drop_target(&row_rects, p.y));
+            if let Some((to, rect)) = target.and_then(|to| {
+                row_rects
+                    .iter()
+                    .find(|(i, _)| *i == to)
+                    .map(|(_, r)| (to, *r))
+            }) {
+                let y = if to > from { rect.bottom() } else { rect.top() };
+                painter.hline(rect.x_range(), y, Stroke::new(2_f32, accent()));
+                if ui.input(|i| i.pointer.any_released()) {
+                    if move_row(rows, from, to) {
+                        edit_result.data = true;
+                    }
+                    dragging = None;
+                }
+            }
+            if !ui.input(|i| i.pointer.any_down()) {
+                dragging = None;
+            }
+        }
+    });
+    ui.data_mut(|d| match dragging {
+        Some(i) => d.insert_temp(drag_id, i),
+        None => d.remove::<usize>(drag_id),
     });
     if let Some(i) = remove {
         rows.remove(i);
@@ -504,6 +586,41 @@ fn table_with(ui: &mut Ui, rows: &mut Vec<Field>, mut columns: Columns<'_>) -> T
     edit_result
 }
 
+/// The row a drag dropped at height `y`: the row under it, else the
+/// first or last row when above or below the table.
+pub(crate) fn drop_target(rows: &[(usize, Rect)], y: f32) -> Option<usize> {
+    let (first, last) = (rows.first()?, rows.last()?);
+    if y < first.1.top() {
+        return Some(first.0);
+    }
+    if y > last.1.bottom() {
+        return Some(last.0);
+    }
+    rows.iter()
+        .find(|(_, r)| r.y_range().contains(y))
+        .map(|(i, _)| *i)
+}
+
+/// Move row `from` to `to` (Bruno's `updatedOrder.splice`); whether the
+/// order changed.
+pub(crate) fn move_row(rows: &mut Vec<Field>, from: usize, to: usize) -> bool {
+    if from == to || from >= rows.len() || to >= rows.len() {
+        return false;
+    }
+    let row = rows.remove(from);
+    rows.insert(to, row);
+    true
+}
+
+/// Bruno's `IconGripVertical`: two columns of three dots.
+fn paint_grip(painter: &Painter, center: Pos2, color: Color32) {
+    for dx in [-2.5, 2.5] {
+        for dy in [-5., 0., 5.] {
+            painter.circle_filled(center + vec2(dx, dy), 1.3, color);
+        }
+    }
+}
+
 pub(crate) fn variables(ui: &mut Ui, pre: &mut Vec<Field>, post: &mut Vec<Field>) -> bool {
     let id = ui.id().with("vars-sort");
     let mut sorts = ui.data(|d| d.get_temp::<[Sort; 2]>(id)).unwrap_or_default();
@@ -514,12 +631,14 @@ pub(crate) fn variables(ui: &mut Ui, pre: &mut Vec<Field>, post: &mut Vec<Field>
         &mut sorts,
         None,
         "You can write any valid JS Template Literal here",
+        &[],
     );
     ui.data_mut(|d| d.insert_temp(id, sorts));
     changed
 }
 
 /// Bruno's Pre Request and Post Response variable tables.
+#[allow(clippy::too_many_arguments)]
 fn sorted_variables(
     ui: &mut Ui,
     pre: &mut Vec<Field>,
@@ -527,6 +646,7 @@ fn sorted_variables(
     sorts: &mut [Sort; 2],
     scopes: Option<&crate::vartype::Resolvable>,
     expr_tip: &str,
+    warned: &[String],
 ) -> bool {
     let mut changed = false;
     // The variables of this table resolve references before outer scopes.
@@ -550,6 +670,7 @@ fn sorted_variables(
                 resolvable: [Some(&local), scopes].into_iter().flatten().collect(),
                 row_error: Some(logic::variable_error),
                 assert: false,
+                warned: if post { vec![] } else { warned.to_vec() },
             };
             changed |= table_with(ui, fields, columns).changed();
         });
@@ -1090,14 +1211,22 @@ pub fn editor(
                     }
                     Headers => headers_inline(ui, &mut req.headers, &mut pane.bulk_headers),
                     Auth => auth_panel(ui, req, oauth, false),
-                    Vars => sorted_variables(
-                        ui,
-                        &mut req.vars,
-                        &mut req.post_vars,
-                        &mut pane.vars_sort,
-                        Some(&context.variables),
-                        "You can write any valid JS expression here",
-                    ),
+                    Vars => {
+                        let warned = crate::sensitive::used_request_vars(
+                            &req.auth_type,
+                            &req.auth,
+                            &req.vars,
+                        );
+                        sorted_variables(
+                            ui,
+                            &mut req.vars,
+                            &mut req.post_vars,
+                            &mut pane.vars_sort,
+                            Some(&context.variables),
+                            "You can write any valid JS expression here",
+                            &warned,
+                        )
+                    }
                     Settings => settings::panel(ui, req, context),
                     Docs => docs(ui, req, pane),
                     Assertions => {

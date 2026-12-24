@@ -17,6 +17,8 @@ mod b15_qa_tests;
 #[cfg(test)]
 mod b15_tests;
 #[cfg(test)]
+mod b15d_tests;
+#[cfg(test)]
 mod b7a_qa_tests;
 #[cfg(test)]
 mod b7b_qa_tests;
@@ -30,6 +32,7 @@ mod layout;
 mod lint;
 mod marks;
 mod service;
+mod statusbar;
 #[cfg(test)]
 mod tests;
 
@@ -593,7 +596,14 @@ impl Widget for VarText<'_> {
             hidden: &[],
         };
         let mut layouter = |ui: &Ui, buffer: &dyn TextBuffer, wrap: f32| {
-            layout::galley(ui, id, buffer.as_str(), mode, &marks, font.clone(), wrap)
+            let text = buffer.as_str();
+            if mode == Mode::Url && text.contains('\n') {
+                // Bruno's showNewlineArrow: a line break shows as ↲, one
+                // character for one, so the cursor stays where it is.
+                let shown = newline_arrows(text);
+                return layout::galley(ui, id, &shown, mode, &marks, font.clone(), wrap);
+            }
+            layout::galley(ui, id, text, mode, &marks, font.clone(), wrap)
         };
         let mut edit = TextEdit::singleline(self.text)
             .id(id)
@@ -605,6 +615,8 @@ impl Widget for VarText<'_> {
         if let Some(hint) = self.hint {
             edit = edit.hint_text(hint);
         }
+        let before =
+            text_edit::TextEditState::load(ui.ctx(), id).and_then(|s| s.cursor.char_range());
         let mut output = edit.show(ui);
         assist(
             ui,
@@ -616,8 +628,92 @@ impl Widget for VarText<'_> {
             keys,
             true,
         );
+        // Bruno's setupLinkAware: Ctrl/Cmd+click on a link opens it.
+        let pointer = output.response.hover_pos();
+        let link = pointer.and_then(|p| {
+            let cursor = output.galley.cursor_from_pos(p - output.galley_pos);
+            link_at(self.text, cursor.index)
+        });
+        if let Some(url) = link {
+            let command = ui.input(|i| i.modifiers.command);
+            let hint = if cfg!(target_os = "macos") {
+                "Hold Cmd and click to open link"
+            } else {
+                "Hold Ctrl and click to open link"
+            };
+            if command {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+            let clicked = output.response.clicked() && command;
+            if command && (clicked || output.response.is_pointer_button_down_on()) {
+                // Bruno's capture-phase mousedown: the click opens the link
+                // and leaves the cursor (and any selection) where it was.
+                output.state.cursor.set_char_range(before);
+                output.state.clone().store(ui.ctx(), id);
+            }
+            output.response = output.response.on_hover_text_at_pointer(hint);
+            if clicked {
+                open_link(ui.ctx(), url);
+            }
+        }
         output.response
     }
+}
+
+/// Open `url` in the system browser off the UI thread (a slow browser
+/// start must not stall the frame); a failure shows as a toast.
+fn open_link(ctx: &Context, url: String) {
+    let ctx = ctx.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = webbrowser::open(&url) {
+            crate::toast::post(
+                &ctx,
+                crate::toast::Kind::Error,
+                format!("Could not open the link: {e}"),
+            );
+            ctx.request_repaint();
+        }
+    });
+}
+
+/// The URL bar's text with each `\n` shown as `↲`.
+pub(crate) fn newline_arrows(text: &str) -> String {
+    text.chars()
+        .map(|c| if c == '\n' { '↲' } else { c })
+        .collect()
+}
+
+/// The http(s) link that the character at `char_index` is part of.
+pub(crate) fn link_at(text: &str, char_index: usize) -> Option<String> {
+    let at = marks::byte_of_char(text, char_index);
+    // Bruno's markUrls skips every link that overlaps a `{{variable}}`
+    // (`/\{\{[^}]*\}\}/` on the link's line), so it never opens one.
+    let vars = variable_spans(text);
+    crate::response::links(text)
+        .into_iter()
+        .filter(|r| !vars.iter().any(|v| r.start < v.end && v.start < r.end))
+        .find(|r| r.start <= at && at < r.end)
+        .map(|r| text[r].to_owned())
+}
+
+/// Byte ranges of `{{…}}` (no `}` or line break inside), as markUrls finds
+/// them per line.
+fn variable_spans(text: &str) -> Vec<std::ops::Range<usize>> {
+    let mut spans = Vec::new();
+    let mut from = 0;
+    while let Some(i) = text[from..].find("{{") {
+        let start = from + i;
+        let inner = &text[start + 2..];
+        match inner.find(['}', '\n']) {
+            Some(j) if inner[j..].starts_with("}}") => {
+                let end = start + 2 + j + 2;
+                spans.push(start..end);
+                from = end;
+            }
+            _ => from = start + 1,
+        }
+    }
+    spans
 }
 
 /// A [`VarText`] in a field frame `width` wide, for forms whose other
@@ -988,7 +1084,34 @@ pub fn script(ui: &mut Ui, text: &mut String, hint: &str, script: Script) -> boo
     code_in(ui, text, hint, Mode::JavaScript, Some(script), None).0
 }
 
+/// The editor and, when a line is very long, Bruno's status bar: the
+/// language features stay off in long-line mode.
 fn code_in(
+    ui: &mut Ui,
+    text: &mut String,
+    hint: &str,
+    mode: Mode,
+    script: Option<Script>,
+    service: Option<&dyn Service>,
+) -> (bool, Option<String>) {
+    let id = ui.id().with("code");
+    let (mut long, mut degraded) = statusbar::long_line_mode(ui, id, text);
+    let out = if degraded {
+        code_editor(ui, text, hint, Mode::Plain, None, None)
+    } else {
+        code_editor(ui, text, hint, mode, script, service)
+    };
+    if out.0 {
+        // Only an edit can add or remove a long line.
+        (long, degraded) = statusbar::long_line_mode(ui, id, text);
+    }
+    if long {
+        statusbar::show(ui, id, text, mode, degraded);
+    }
+    out
+}
+
+fn code_editor(
     ui: &mut Ui,
     text: &mut String,
     hint: &str,
@@ -1569,6 +1692,11 @@ fn api_doc(ui: &mut Ui, id: Id, entry: &api::Entry) {
 /// A read-only code view in `mode`'s syntax colours, without variable
 /// marks: for replies such as gRPC response messages.
 pub fn view(ui: &mut Ui, text: &str, mode: Mode) {
+    // Bruno's StatusBar shows under read-only editors too: a very long
+    // line turns the colours off until "enable full editor".
+    let id = ui.next_auto_id().with("code-view");
+    let (long, degraded) = statusbar::long_line_mode(ui, id, text);
+    let shown = if degraded { Mode::Plain } else { mode };
     let font = TextStyle::Monospace.resolve(ui.style());
     let mut layouter = |ui: &Ui, buffer: &dyn TextBuffer, wrap: f32| {
         let marks = Marks {
@@ -1577,14 +1705,17 @@ pub fn view(ui: &mut Ui, text: &str, mode: Mode) {
             current: None,
             hidden: &[],
         };
-        let job = layout::job(buffer.as_str(), mode, &marks, font.clone(), wrap);
+        let job = layout::job(buffer.as_str(), shown, &marks, font.clone(), wrap);
         ui.fonts(|f| f.layout_job(job))
     };
-    let mut text = text;
+    let mut shown_text = text;
     ui.add(
-        TextEdit::multiline(&mut text)
+        TextEdit::multiline(&mut shown_text)
             .code_editor()
             .desired_width(f32::INFINITY)
             .layouter(&mut layouter),
     );
+    if long {
+        statusbar::show(ui, id, text, mode, degraded);
+    }
 }

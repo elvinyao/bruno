@@ -151,18 +151,30 @@ fn sellers(term: &[char], text: &[char]) -> (usize, usize) {
 /// query length` at least 0.6), and results come best score first, then
 /// earliest match, then shortest path.
 pub(super) fn filter<'a>(methods: &'a [Method], query: &str) -> Vec<&'a Method> {
+    let keys: Vec<&str> = methods.iter().map(|m| m.path.as_str()).collect();
+    fuzzy_search(query, &keys)
+        .into_iter()
+        .map(|i| &methods[i])
+        .collect()
+}
+
+/// fast-fuzzy's `search(query, items, { keySelector })` with its defaults,
+/// over each item's key: the indices of the keys within a few edits of
+/// the query (score at least 0.6), best score first, then earliest match,
+/// then shortest key. An empty query keeps every item in order.
+pub(crate) fn fuzzy_search(query: &str, keys: &[&str]) -> Vec<usize> {
     const THRESHOLD: f64 = 0.6;
     let term = fuzzy_normal(query);
     if term.is_empty() {
-        return methods.iter().collect();
+        return (0..keys.len()).collect();
     }
-    let mut scored: Vec<(f64, usize, usize, usize, &Method)> = methods
+    let mut scored: Vec<(f64, usize, usize, usize)> = keys
         .iter()
         .enumerate()
-        .filter_map(|(index, method)| {
-            let (edits, start) = sellers(&term, &fuzzy_normal(&method.path));
+        .filter_map(|(index, key)| {
+            let (edits, start) = sellers(&term, &fuzzy_normal(key));
             let score = 1. - edits as f64 / term.len() as f64;
-            (score >= THRESHOLD).then_some((score, start, method.path.len(), index, method))
+            (score >= THRESHOLD).then_some((score, start, key.len(), index))
         })
         .collect();
     scored.sort_by(|a, b| {
@@ -171,7 +183,7 @@ pub(super) fn filter<'a>(methods: &'a [Method], query: &str) -> Vec<&'a Method> 
             .then(a.2.cmp(&b.2))
             .then(a.3.cmp(&b.3))
     });
-    scored.into_iter().map(|s| s.4).collect()
+    scored.into_iter().map(|s| s.3).collect()
 }
 
 /// Methods grouped by service, in first-seen order.

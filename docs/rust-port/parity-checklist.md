@@ -12,15 +12,15 @@
 
 | 分区 | 文件 | 行数 | 已有 | 部分 | 缺失 |
 |---|---|---|---|---|---|
-| 外壳、侧栏、菜单、快捷键 | [checklist/01-shell-sidebar.md](checklist/01-shell-sidebar.md) | 228 | 124 | 39 | 65 |
-| HTTP 请求编辑 | [checklist/02-http-request.md](checklist/02-http-request.md) | 162 | 82 | 47 | 33 |
-| GraphQL / gRPC / WebSocket / SSE | [checklist/03-protocols.md](checklist/03-protocols.md) | 213 | 181 | 26 | 6 |
+| 外壳、侧栏、菜单、快捷键 | [checklist/01-shell-sidebar.md](checklist/01-shell-sidebar.md) | 228 | 124 | 40 | 64 |
+| HTTP 请求编辑 | [checklist/02-http-request.md](checklist/02-http-request.md) | 162 | 84 | 50 | 28 |
+| GraphQL / gRPC / WebSocket / SSE | [checklist/03-protocols.md](checklist/03-protocols.md) | 213 | 187 | 23 | 3 |
 | 响应面板、Runner、Devtools、Cookies | [checklist/04-response-runner.md](checklist/04-response-runner.md) | 212 | 134 | 40 | 38 |
 | 环境、变量、.env | [checklist/05-environments.md](checklist/05-environments.md) | 180 | 129 | 23 | 28 |
 | 集合设置、文件夹设置、偏好设置 | [checklist/06-settings.md](checklist/06-settings.md) | 254 | 178 | 37 | 39 |
 | Git | [checklist/07-git.md](checklist/07-git.md) | 151 | 89 | 42 | 20 |
-| 其他（导入导出、API Spec、Mock、AI 等） | [checklist/08-misc.md](checklist/08-misc.md) | 340 | 73 | 36 | 231 |
-| **合计** | | **1740** | **990** | **290** | **460** |
+| 其他（导入导出、API Spec、Mock、AI 等） | [checklist/08-misc.md](checklist/08-misc.md) | 340 | 83 | 36 | 221 |
+| **合计** | | **1740** | **1008** | **291** | **441** |
 
 各分区文件末尾的 Notes 记录了 egui 难点和需要取舍的地方。
 
@@ -89,6 +89,7 @@
 | D24 | 导出 ZIP 时跳过符号链接文件（JS 会读出链接指向的内容一起打包，可能带出集合外的文件） | 保留 Rust 的做法 |
 | D25 | My computer：Rust 在应用内后台线程扫描（JS 用 utilityProcess 子进程），扫描范围同 buildScanLocations（默认位置、Documents/bruno、默认与已打开工作区、用户添加的目录），不提供 "Search my whole computer"，也不会出现 "Collection discovery isn’t available" 错误态；跳过的挂载点、云同步文件夹、包缓存与 32 层限制同 JS，但结果扫描完才显示，不检查仅云端占位文件，不读 Windows 注册表同步根 | 整机搜索与云端占位检查暂不做 |
 | D26 | Install packages：Rust 没有脚本沙箱的 Developer Mode 设置，不显示 "Switch to Developer Mode" 按钮与安装后的 Safe Mode 提示；npm 只在用户点击 Install 后运行；运行中不能 Skip（JS 可让 npm 在后台继续），改为 Cancel，关闭弹窗或退出应用时结束 npm 及其子进程 | 保留，待有 Developer Mode 设置时补上 |
+| D27 | Bulk Import：JS 转换失败的文件只记日志、该行一直没有状态图标；Rust 把它显示为失败行（"See error" 可看原因）并计入 "(x/n failed)" 与结束 toast；导入进行中不能关闭弹窗（同 Rust 单个导入，JS 可随时关闭，导入在后台继续）；导入的集合在全部结束后一次打开（JS 每个结束时打开），问题汇总 toast 也在全部结束后显示（JS 在转换后、写盘前）；WSDL 文件被跳过（Rust 无 WSDL 导入） | 保留 Rust 的做法：失败可见，避免关闭后后台写盘无人知晓 |
 
 ## 进度记录
 
@@ -116,3 +117,4 @@
 | 2026-12-22 | B14b | 458a407 | 工作区：workspace.yml 读写与 JS 逐字节一致（只增删变动的集合，保留他人添加的条目），切换器、新建/改名/关闭/移除（有未保存内容时确认）、工作区概览、开始页、Open Collection 弹窗、最近打开与置顶、在终端中打开（D19）；全局环境与工作区 .env 跟随当前工作区，旧用户的全局环境自动迁移；Windows 路径前缀处理；D20、D21；修正 B14a 时 3 行缺列导致合计少算 3 项；44 项改为已有 | 1774 通过、0 失败、19 忽略；clippy 0 警告；QA 新增 39 个测试（含与 Bruno 自身 workspace-config.js 输出的逐字节对照），评审 2 个阻断与 5 条应修、QA 12 处问题修复，1 处按 D21 保留 |
 | 2026-12-23 | B15b | 7d59ea5 | 工作区：导出 ZIP（与 JS 相同的无外层文件夹布局，D14 不含 .env）、导入 ZIP（Import Workspace 弹窗、拖放、导入集合页识别工作区 ZIP 后转交）、Overview 文档（查看/编辑/保存/放弃、空状态）、标题行 ⋯ 工作区操作菜单（含 Export、Delete）、删除工作区文件夹与删除集合（输入 delete 确认，只移到回收站，D22）、Move into Workspace（含草稿确认，D23）；WelcomeModal 四步（onboarding 标志同 JS 键名）；Open collection 弹窗拖放遮罩与提示条；19 项改为已有、3 项改为部分 | 1799 通过、0 失败、19 忽略；clippy 0 警告；fmt 通过；新增 25 个测试（wsops 14、app 11）；Cargo.lock 仍 577 个包，未新增依赖 |
 | 2026-12-23 | B15c | b008017 | 新建集合：Create Collection 弹窗（Name、Location、Folder Name、Options › File Format，写盘与 renderer:create-collection 一致：bruno.json 同 JSON.stringify、opencollection.yml 按 yaml 包输出、DEFAULT_GITIGNORE、空目录复用/非空编号）、侧栏 + 与空状态的行内创建（"Untitled Collection" 自动编号、Enter/Escape/点击别处、Advanced options）、欢迎弹窗卡片、开始页与工作区概览入口；新用户示例集合（取自 bruno-electron/resources/data）；Choose folder 拖放区与多选目录后台搜索（移植 find-in-folders / walk / folder-results，拖入文件夹同样走搜索，提示动作 Import it / Open (as) workspace / Add to search locations）；My computer 页与 Locations 子页（D25）；Install packages 弹窗（只在点击后运行 node npm-cli.js，D26）；D25、D26；29 项改为已有、1 项改为部分 | 1946 通过、0 失败、26 忽略；clippy 0 警告；QA 新增约 40 个测试，评审 5 条应修全部修复（npm 超时或取消时结束整个进程组、zip 检查只读目录、跳过网络盘与云同步目录、读取登录 shell 的 PATH） |
+| 2026-12-24 | B15d | (待填) | 批量导入（多文件转换、重名处理、失败行与 Error Details、结束时的问题提示与控制台日志）；gRPC/WS OAuth2（bru 与 yml，令牌放 header 或 query）、gRPC/WS 每条消息的测试结果；New Request 可选 gRPC 与 WebSocket，新建文件与 JS 字节一致；编辑器状态栏、表格拖动排序、Ctrl/Cmd+点击打开链接（跳过含 {{变量}} 的链接）；D27 | 2033 通过、0 失败、26 忽略；clippy 0 警告；QA 新增 39 个测试；评审无阻断，4 条应修与 QA 的 1 个严重问题（gRPC yml 改令牌位置存不了）全部修复；跳过 MS-098/320、EV-174/176/178、RQ-144/153 |

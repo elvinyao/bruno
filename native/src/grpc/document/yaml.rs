@@ -95,24 +95,29 @@ pub(super) fn parse(text: &str) -> Result<Request> {
         metadata: rows(&grpc["metadata"], false)?,
         messages: rows(&grpc["message"], true)?,
         vars,
-        auth_fields: auth_keys(&mode)
-            .iter()
-            .copied()
-            .filter(|&name| !auth[name].is_null())
-            .map(|name| {
-                Ok(bruno_files::Field {
-                    data_type: String::new(),
-                    description: String::new(),
-                    name: name.into(),
-                    value: string(&auth[name])?,
-                    enabled: true,
+        auth_fields: if mode == "oauth2" {
+            bruno_files::oauth2_yaml_fields(auth)?
+        } else {
+            auth_keys(&mode)
+                .iter()
+                .copied()
+                .filter(|&name| !auth[name].is_null())
+                .map(|name| {
+                    Ok(bruno_files::Field {
+                        data_type: String::new(),
+                        description: String::new(),
+                        name: name.into(),
+                        value: string(&auth[name])?,
+                        enabled: true,
+                    })
                 })
-            })
-            .collect::<Result<_>>()?,
+                .collect::<Result<_>>()?
+        },
         auth: mode,
         scripts: Default::default(),
         docs: crate::ws::yaml_docs(&doc["docs"]),
     };
+    request.sort_auth();
     if let Some(scripts) = doc["runtime"]["scripts"].as_sequence() {
         for script in scripts {
             if script["disabled"] != true {
@@ -202,15 +207,53 @@ fn replace(text: &mut String, section: &str, key: &str, value: &Value) -> Result
     Ok(())
 }
 
-fn edit_auth(root: &mut Value, old: &Request, new: &Request) {
+fn extra_metadata() -> anyhow::Error {
+    bruno_files::Error::Unsupported("switching auth with extra metadata").into()
+}
+
+/// Whether an auth mapping holds only the keys of `mode` (and its type), so
+/// replacing it loses nothing.
+fn understood(auth: &Value, mode: &str) -> bool {
+    auth.as_mapping().is_some_and(|map| {
+        map.keys().all(|key| {
+            key.as_str()
+                .is_some_and(|key| matches!(key, "type" | "mode") || auth_keys(mode).contains(&key))
+        })
+    })
+}
+
+fn edit_auth(root: &mut Value, old: &Request, new: &Request) -> Result<()> {
     if old.auth == new.auth && old.auth_fields == new.auth_fields {
-        return;
+        return Ok(());
     }
     let auth = &mut root["grpc"]["auth"];
+    if new.auth == "oauth2" {
+        // OpenCollection nests OAuth 2.0 (flow, credentials, tokenConfig...).
+        let previous: &[bruno_files::Field] = if old.auth == "oauth2" {
+            &old.auth_fields
+        } else {
+            if auth.is_mapping() && !understood(auth, &old.auth) {
+                return Err(extra_metadata());
+            }
+            *auth = Value::Mapping(Mapping::new());
+            &[]
+        };
+        bruno_files::oauth2_yaml_write(auth, previous, &new.auth_fields)?;
+        auth["type"] = "oauth2".into();
+        return Ok(());
+    }
+    if old.auth == "oauth2" {
+        // Leaving OAuth 2.0 replaces its nested mapping, so refuse when it
+        // holds keys Bruno's fields do not cover (like HTTP's `set_auth`).
+        if auth.is_mapping() && !bruno_files::oauth2_yaml_known_only(auth) {
+            return Err(extra_metadata());
+        }
+        *auth = Value::Null;
+    }
     if !auth.is_mapping() {
         if new.auth_fields.is_empty() {
             *auth = new.auth.clone().into();
-            return;
+            return Ok(());
         }
         *auth = Value::Mapping(Mapping::new());
     }
@@ -228,7 +271,7 @@ fn edit_auth(root: &mut Value, old: &Request, new: &Request) {
             .all(|key| matches!(key.as_str(), Some("type" | "mode")))
     {
         *auth = new.auth.clone().into();
-        return;
+        return Ok(());
     }
     let mode = if map.contains_key("mode") && !map.contains_key("type") {
         "mode"
@@ -241,6 +284,7 @@ fn edit_auth(root: &mut Value, old: &Request, new: &Request) {
             map.insert(field.name.clone().into(), field.value.clone().into());
         }
     }
+    Ok(())
 }
 
 // Preserve original sequence positions, even when disabled rows share a phase
@@ -329,7 +373,7 @@ pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
         change("grpc", "message", value)?;
     }
     let previous = expected.clone();
-    edit_auth(&mut expected, old, new);
+    edit_auth(&mut expected, old, new)?;
     let removed = edit_scripts(&mut expected, old, new)?;
     if old.docs != new.docs {
         crate::ws::set_yaml_docs(&mut expected, &new.docs)?;

@@ -27,10 +27,19 @@ pub enum Event {
     OpenUrl(String),
     /// A workspace export was picked: open Import Workspace with it.
     WorkspaceZip(PathBuf),
+    /// A plain toast (Bruno's `toast(...)`).
+    Info(String),
+    /// Bulk Import finished: open these collections.
+    ImportedSeveral(Vec<PathBuf>),
 }
 
 enum Work {
     Read(anyhow::Result<Source>),
+    /// Several files for Bulk Import, and the names of those skipped.
+    ReadSeveral(anyhow::Result<(Vec<Source>, Vec<String>)>),
+    /// One Bulk Import row is done, with its name after renaming.
+    BulkRow(usize, anyhow::Result<Written>, Option<String>),
+    BulkDone,
     Imported(anyhow::Result<Written>),
     /// The outcome, the failure toast's prefix and a page to open after.
     Exported(anyhow::Result<String>, &'static str, Option<String>),
@@ -212,6 +221,7 @@ pub fn split_tags(text: &str) -> Vec<String> {
 enum Dialog {
     Import(ImportPage),
     Location(Box<Location>),
+    Bulk(Box<super::bulk::Bulk>),
     Share(Share),
     Postman(PostmanExport),
     Docs(Docs),
@@ -220,6 +230,11 @@ enum Dialog {
 /// The dialogs, one at a time.
 pub struct Transfer {
     dialog: Option<Dialog>,
+    /// The names of the open collections, for Bulk Import's renaming
+    /// (set by the app while Bulk Import waits for Import).
+    pub open_names: Vec<String>,
+    /// Collections Bulk Import wrote so far.
+    bulk_opened: Vec<PathBuf>,
     tx: Sender<Work>,
     rx: Receiver<Work>,
     client: reqwest::Client,
@@ -234,6 +249,8 @@ impl Default for Transfer {
             .unwrap_or_default();
         Self {
             dialog: None,
+            open_names: vec![],
+            bulk_opened: vec![],
             tx,
             rx,
             client,
@@ -339,6 +356,66 @@ impl Transfer {
         self.dialog.is_some()
     }
 
+    /// Bulk Import is open and not started: it needs `open_names`.
+    pub fn wants_open_names(&self) -> bool {
+        matches!(&self.dialog, Some(Dialog::Bulk(b)) if !b.started)
+    }
+
+    /// The Bulk Import dialog, for tests.
+    #[cfg(test)]
+    pub fn bulk(&mut self) -> Option<&mut super::bulk::Bulk> {
+        match &mut self.dialog {
+            Some(Dialog::Bulk(b)) => Some(b),
+            _ => None,
+        }
+    }
+
+    /// Wait for the work in flight, for tests.
+    #[cfg(test)]
+    pub fn wait(&mut self, default_location: &str) -> Vec<Event> {
+        let mut events = vec![];
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let busy = match &self.dialog {
+                Some(Dialog::Import(p)) => p.loading,
+                Some(Dialog::Bulk(b)) => b.running,
+                Some(Dialog::Location(l)) => l.importing,
+                _ => false,
+            };
+            if !busy || std::time::Instant::now() > deadline {
+                return events;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            self.receive(default_location, &mut events);
+        }
+    }
+
+    /// Start Bulk Import's import, as the Import button does.
+    pub fn start_bulk(&mut self, runtime: &tokio::runtime::Runtime, ctx: &Context) -> bool {
+        let Some(Dialog::Bulk(b)) = &mut self.dialog else {
+            return false;
+        };
+        b.touched = true;
+        if b.started || b.selected_count() == 0 || b.location_error().is_some() {
+            return false;
+        }
+        let jobs = b.plan();
+        b.start(&jobs);
+        let location = PathBuf::from(b.location.trim());
+        let open_names = self.open_names.clone();
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        runtime.spawn_blocking(move || {
+            super::bulk::run(&jobs, &open_names, &location, |row, result, renamed| {
+                let _ = tx.send(Work::BulkRow(row, result, renamed));
+                ctx.request_repaint();
+            });
+            let _ = tx.send(Work::BulkDone);
+            ctx.request_repaint();
+        });
+        true
+    }
+
     /// Open the Import page (Cmd/Ctrl+O).
     pub fn open_import(&mut self) {
         self.dialog = Some(Dialog::Import(ImportPage::default()));
@@ -418,7 +495,17 @@ impl Transfer {
             page.loading = true;
             page.error = None;
         }
-        self.spawn(runtime, ctx, move || Work::Read(detect::read_files(&paths)));
+        let several = paths.len() > 1
+            && !paths
+                .iter()
+                .any(|p| detect::is_zip_name(&p.to_string_lossy()));
+        if several {
+            self.spawn(runtime, ctx, move || {
+                Work::ReadSeveral(super::bulk::read_several(&paths))
+            });
+        } else {
+            self.spawn(runtime, ctx, move || Work::Read(detect::read_files(&paths)));
+        }
     }
 
     fn read_text(&mut self, runtime: &tokio::runtime::Runtime, ctx: &Context, text: String) {
@@ -451,6 +538,60 @@ impl Transfer {
                         source,
                         default_location,
                     ))));
+                }
+                Work::ReadSeveral(Ok((sources, skipped))) => {
+                    if let Some(text) = super::bulk::skipped_toast(&skipped) {
+                        events.push(Event::Info(text));
+                    }
+                    self.dialog = Some(Dialog::Bulk(Box::new(super::bulk::Bulk::new(
+                        sources,
+                        default_location,
+                    ))));
+                }
+                Work::ReadSeveral(Err(e)) => {
+                    if let Some(Dialog::Import(page)) = &mut self.dialog {
+                        page.loading = false;
+                        page.error = Some(format!("{e:#}"));
+                    }
+                    events.push(Event::Error(format!("{e:#}")));
+                }
+                Work::BulkRow(row, result, renamed) => {
+                    if let Some(Dialog::Bulk(b)) = &mut self.dialog {
+                        b.finish(row, &result, renamed);
+                        if let Ok(written) = result {
+                            self.bulk_opened.push(written.root);
+                        }
+                    }
+                }
+                Work::BulkDone => {
+                    let mut succeeded = 0;
+                    let mut failed = 0;
+                    let mut report = None;
+                    if let Some(Dialog::Bulk(b)) = &mut self.dialog {
+                        b.running = false;
+                        report = super::bulk::issues_report(&b.rows);
+                        for r in b.rows.iter().filter(|r| r.selected) {
+                            match r.status {
+                                Some(super::bulk::Status::Success) => succeeded += 1,
+                                Some(super::bulk::Status::Error) => failed += 1,
+                                _ => {}
+                            }
+                        }
+                    }
+                    events.push(Event::Success(super::bulk::done_message(succeeded, failed)));
+                    if let Some(report) = report {
+                        let mut store = crate::devtools::store();
+                        let now = std::time::SystemTime::now();
+                        for (level, text) in report.logs {
+                            store.log(level, text, now);
+                        }
+                        drop(store);
+                        events.push(Event::Info(report.toast));
+                    }
+                    let opened = std::mem::take(&mut self.bulk_opened);
+                    if !opened.is_empty() {
+                        events.push(Event::ImportedSeveral(opened));
+                    }
                 }
                 Work::Read(Err(e)) => {
                     if let Some(found) = e.downcast_ref::<detect::WorkspaceZip>() {
@@ -517,6 +658,7 @@ impl Transfer {
         self.dialog = match dialog {
             Dialog::Import(page) => self.import_page(ctx, runtime, page, &mut events),
             Dialog::Location(l) => self.location(ctx, runtime, *l, &mut events),
+            Dialog::Bulk(b) => self.bulk_dialog(ctx, runtime, b, &mut events),
             Dialog::Share(s) => self.share(ctx, runtime, s, &mut events),
             Dialog::Postman(p) => self.postman(ctx, runtime, p, &mut events),
             Dialog::Docs(d) => self.docs(ctx, runtime, d, &mut events),
@@ -857,6 +999,400 @@ impl Transfer {
             }
         }
         Some(Dialog::Location(Box::new(l)))
+    }
+
+    fn bulk_dialog(
+        &mut self,
+        ctx: &Context,
+        runtime: &tokio::runtime::Runtime,
+        mut b: Box<super::bulk::Bulk>,
+        events: &mut Vec<Event>,
+    ) -> Option<Dialog> {
+        use super::bulk::Status;
+        let mut submit = false;
+        let mut browse = false;
+        let mut cancel = false;
+        let ((), closed) = modal_frame(ctx, "bulk-import", "Bulk Import", 520., |ui| {
+            if b.started {
+                ui.horizontal(|ui| {
+                    label(ui, "Location");
+                    let shown = if b.location.trim().is_empty() {
+                        "No location selected".to_owned()
+                    } else {
+                        b.location.clone()
+                    };
+                    Frame::new()
+                        .stroke(Stroke::new(1_f32, edge()))
+                        .corner_radius(4)
+                        .inner_margin(Margin::symmetric(10, 5))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.label(RichText::new(shown).size(12.));
+                        });
+                });
+                ui.add_space(14.);
+                let total = b.selected_count();
+                let failed = b.failed_count();
+                ui.horizontal(|ui| {
+                    label(ui, &format!("Importing Collections ({total})"));
+                    if failed > 0 && total > 0 {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(
+                                RichText::new(format!("({failed}/{total} failed)"))
+                                    .color(red())
+                                    .size(12.),
+                            );
+                        });
+                    }
+                });
+                ui.add_space(4.);
+                Frame::new()
+                    .stroke(Stroke::new(1_f32, edge()))
+                    .corner_radius(6)
+                    .inner_margin(Margin::symmetric(12, 6))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ScrollArea::vertical().max_height(180.).show(ui, |ui| {
+                            for i in b.sorted() {
+                                let row = &b.rows[i];
+                                if !row.selected {
+                                    continue;
+                                }
+                                ui.horizontal(|ui| {
+                                    match row.status {
+                                        Some(Status::Loading) => {
+                                            ui.add(Spinner::new().size(14.).color(blue()));
+                                        }
+                                        Some(Status::Success) => {
+                                            ui.label(RichText::new("✓").color(green()));
+                                        }
+                                        Some(Status::Error) => {
+                                            ui.label(RichText::new("✕").color(red()));
+                                        }
+                                        None => {
+                                            ui.add_space(14.);
+                                        }
+                                    }
+                                    ui.label(row.renamed.as_deref().unwrap_or(&row.name));
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if row.status == Some(Status::Error)
+                                            && ui
+                                                .add(
+                                                    Button::new(
+                                                        RichText::new("See error")
+                                                            .color(red())
+                                                            .size(12.),
+                                                    )
+                                                    .frame(false),
+                                                )
+                                                .clicked()
+                                        {
+                                            b.error_details = Some(row.error.clone());
+                                        }
+                                        if row.status == Some(Status::Success)
+                                            && !row.issues.is_empty()
+                                        {
+                                            if ui
+                                                .add(
+                                                    Button::new(
+                                                        RichText::new("Copy")
+                                                            .color(warning())
+                                                            .size(11.),
+                                                    )
+                                                    .frame(false),
+                                                )
+                                                .clicked()
+                                            {
+                                                ui.ctx().copy_text(super::bulk::issues_text(
+                                                    &row.issues,
+                                                ));
+                                                events.push(Event::Success(
+                                                    "Copied to clipboard".into(),
+                                                ));
+                                            }
+                                            ui.label(
+                                                RichText::new(super::bulk::skipped_label(
+                                                    &row.issues,
+                                                ))
+                                                .color(warning())
+                                                .size(11.),
+                                            );
+                                        }
+                                    });
+                                });
+                            }
+                        });
+                    });
+                ui.add_space(14.);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add_enabled_ui(!b.running, |ui| {
+                        if primary(ui, "Close").clicked() {
+                            cancel = true;
+                        }
+                    });
+                });
+                return;
+            }
+            // Bruno's SelectionList: heading with a count, search and
+            // Select all, the rows, and "x of n selected".
+            ui.horizontal(|ui| {
+                label(ui, "Collections");
+                ui.label(
+                    RichText::new(b.rows.len().to_string())
+                        .size(11.)
+                        .color(muted())
+                        .background_color(lift()),
+                );
+            });
+            ui.add_space(4.);
+            let shown = b.filtered();
+            ui.horizontal(|ui| {
+                ui.add(
+                    TextEdit::singleline(&mut b.search)
+                        .hint_text("Search Collections")
+                        .desired_width((ui.available_width() - 100.).max(80.)),
+                );
+                let (mut all, some) = b.select_all_state();
+                let checkbox = Checkbox::new(&mut all, "Select all").indeterminate(some);
+                if ui.add_enabled(!shown.is_empty(), checkbox).changed() {
+                    b.select_all(all);
+                }
+            });
+            ui.add_space(4.);
+            Frame::new()
+                .stroke(Stroke::new(1_f32, edge()))
+                .corner_radius(6)
+                .inner_margin(Margin::symmetric(10, 6))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    if b.rows.is_empty() {
+                        ui.label(RichText::new("No collections found").color(muted()));
+                    } else if shown.is_empty() {
+                        ui.label(RichText::new("No matching collections found").color(muted()));
+                    }
+                    let mut toggle = None;
+                    ScrollArea::vertical().max_height(5. * 44.).show(ui, |ui| {
+                        for &i in &shown {
+                            let row = &b.rows[i];
+                            let mut ticked = row.selected;
+                            ui.horizontal(|ui| {
+                                if ui.add(Checkbox::without_text(&mut ticked)).changed() {
+                                    toggle = Some(i);
+                                }
+                                ui.vertical(|ui| {
+                                    ui.label(RichText::new(&row.name).strong());
+                                    if !row.file_name.is_empty() {
+                                        ui.label(
+                                            RichText::new(&row.file_name).size(11.).color(muted()),
+                                        );
+                                    }
+                                });
+                            });
+                        }
+                    });
+                    if let Some(i) = toggle {
+                        b.toggle(i);
+                    }
+                });
+            ui.label(
+                RichText::new(format!(
+                    "{} of {} selected",
+                    b.selected_count(),
+                    b.rows.len()
+                ))
+                .size(12.)
+                .color(muted()),
+            );
+            ui.add_space(12.);
+            label(ui, "Location");
+            let field = ui.add(
+                TextEdit::singleline(&mut b.location)
+                    .hint_text("Select a location to save the collection")
+                    .desired_width(f32::INFINITY),
+            );
+            // JS: every click on the Location input opens the picker.
+            if field.clicked() {
+                browse = true;
+            }
+            if b.touched {
+                if let Some(e) = b.location_error() {
+                    ui.colored_label(red(), e);
+                }
+            }
+            if link(ui, "Browse").clicked() {
+                browse = true;
+            }
+            if b.show_format {
+                ui.add_space(10.);
+                ui.horizontal(|ui| {
+                    label(ui, "File Format");
+                    info_tip(ui, "Choose the file format for storing requests in this collection.\n\nOpenCollection (YAML): Industry-standard YAML format (.yml files)\nBRU: Bruno's native file format (.bru files)");
+                });
+                let trigger = dropdown(ui, b.format.label(), ui.available_width(), true);
+                Popup::menu(&trigger)
+                    .id(Id::new("bulk-import-format"))
+                    .show(|ui| {
+                        for f in [FileFormat::Yml, FileFormat::Bru] {
+                            if ui.selectable_label(b.format == f, f.label()).clicked() {
+                                b.format = f;
+                            }
+                        }
+                    });
+            }
+            if b.show_openapi() {
+                ui.add_space(10.);
+                let arrow = if b.advanced { "▾" } else { "▸" };
+                if ui
+                    .add(
+                        Button::new(
+                            RichText::new(format!("{arrow} OpenAPI Import configuration"))
+                                .color(muted()),
+                        )
+                        .frame(false),
+                    )
+                    .clicked()
+                {
+                    b.advanced = !b.advanced;
+                }
+                if b.advanced {
+                    let enabled = b.openapi_enabled();
+                    setting_row(
+                        ui,
+                        "Folder arrangement",
+                        "Select whether to create folders according to the spec's paths or tags.",
+                        enabled,
+                        |ui| {
+                            choice(
+                                ui,
+                                "bulk-import-grouping",
+                                &mut b.openapi.group_by,
+                                &[("tags", "Tags"), ("path", "Paths")],
+                            );
+                        },
+                    );
+                    ui.add_space(8.);
+                    let can_sync = b.can_check_updates();
+                    let description = if b.swagger2_reason() {
+                        "OpenAPI Sync is not supported for Swagger 2.0 specs."
+                    } else {
+                        "Stay notified of spec changes and sync your collection with the spec."
+                    };
+                    setting_row(ui, "Check for Spec Updates", description, can_sync, |ui| {
+                        switch(ui, &mut b.check_spec_updates, can_sync);
+                    });
+                    if b.swagger2_note() {
+                        ui.label(
+                            RichText::new("Swagger 2.0 specs are not supported in OpenAPI sync.")
+                                .color(warning())
+                                .size(11.),
+                        );
+                    }
+                    ui.add_space(8.);
+                    setting_row(
+                        ui,
+                        "Naming requests",
+                        "How requests in the generated collection are named.",
+                        enabled,
+                        |ui| {
+                            choice(
+                                ui,
+                                "bulk-import-naming",
+                                &mut b.openapi.request_name_source,
+                                &[
+                                    ("summary", "Summary"),
+                                    ("operationId", "OperationId"),
+                                    ("description", "Description"),
+                                    ("path", "Path"),
+                                ],
+                            );
+                            info_tip(ui, "If an operation doesn't have the selected option, Bruno tries the others in this order: Summary → OperationId → Description → Path.");
+                        },
+                    );
+                    ui.add_space(8.);
+                    let mut collection = b.openapi.auth_placement == "collection";
+                    setting_row(
+                        ui,
+                        "Inherit authentication from collection folder",
+                        "Requests inherit auth from collection instead of getting their own copy.",
+                        enabled,
+                        |ui| {
+                            switch(ui, &mut collection, enabled);
+                        },
+                    );
+                    b.openapi.auth_placement = if collection {
+                        "collection".into()
+                    } else {
+                        "request".into()
+                    };
+                }
+            }
+            ui.add_space(14.);
+            ui.horizontal(|ui| {
+                let trigger =
+                    ui.add(Button::new(RichText::new("Options ▾").color(accent())).frame(false));
+                Popup::menu(&trigger)
+                    .id(Id::new("bulk-import-options"))
+                    .show(|ui| {
+                        let text = if b.show_format {
+                            "Hide file format"
+                        } else {
+                            "Show file format"
+                        };
+                        if ui.button(text).clicked() {
+                            b.show_format = !b.show_format;
+                        }
+                    });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add_enabled_ui(b.selected_count() > 0, |ui| {
+                        if primary(ui, "Import").clicked() {
+                            submit = true;
+                        }
+                    });
+                    if flat(ui, "Cancel").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        });
+        if let Some(message) = b.error_details.clone() {
+            let modal = Modal::new(Id::new("bulk-import-error")).show(ctx, |ui| {
+                ui.set_width(380.);
+                let mut close = false;
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Error Details").size(15.).strong());
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if Icon::X.button(ui, "Close").clicked() {
+                            close = true;
+                        }
+                    });
+                });
+                ui.add_space(8.);
+                ui.label(RichText::new(message).color(red()).monospace().size(12.));
+                close
+            });
+            // JS `disableCloseOnOutsideClick`: Escape or ✕ close it, a
+            // click outside does not.
+            if modal.inner || (modal.should_close() && !modal.backdrop_response.clicked()) {
+                b.error_details = None;
+            }
+            return Some(Dialog::Bulk(b));
+        }
+        if (closed || cancel) && !b.running {
+            return None;
+        }
+        if browse {
+            if let Some(dir) = rfd::FileDialog::new()
+                .set_title("Select a location")
+                .pick_folder()
+            {
+                b.location = dir.display().to_string();
+            }
+        }
+        self.dialog = Some(Dialog::Bulk(b));
+        if submit {
+            self.start_bulk(runtime, ctx);
+        }
+        self.dialog.take()
     }
 
     fn share(

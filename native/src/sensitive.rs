@@ -105,6 +105,51 @@ pub fn classify(value: &str, known: Option<&Known>) -> Option<Warning> {
     })
 }
 
+/// `plainVariableUsageWarning`.
+pub fn plain_variable_warning(name: &str) -> String {
+    format!(
+        "\"{name}\" is used in a sensitive field and is stored in plain text. Move it to an environment as a secret."
+    )
+}
+
+/// The auth fields Bruno treats as sensitive (`SENSITIVE_REQUEST_PATHS`),
+/// by mode, as Bruno Native names them.
+pub fn sensitive_auth_fields(mode: &str) -> &'static [&'static str] {
+    match mode {
+        "oauth2" => &["client_secret", "password"],
+        "basic" | "digest" | "wsse" | "ntlm" => &["password"],
+        "awsv4" => &["secretAccessKey", "sessionToken"],
+        "bearer" => &["token"],
+        "apikey" => &["value"],
+        "oauth1" => &["consumerSecret", "accessTokenSecret", "privateKey"],
+        "akamai-edgegrid" => &["accessToken", "clientToken", "clientSecret"],
+        _ => &[],
+    }
+}
+
+/// Names of the request's own Vars that its sensitive auth fields send
+/// (`findUsedVarsRowUids(collection, 'request')` for this request): a
+/// request variable wins over folder, environment and collection ones.
+pub fn used_request_vars(
+    auth_type: &str,
+    auth: &[bruno_files::Field],
+    vars: &[bruno_files::Field],
+) -> Vec<String> {
+    let mut used = Vec::new();
+    for field in auth.iter().filter(|f| f.enabled) {
+        if !sensitive_auth_fields(auth_type).contains(&field.name.as_str()) {
+            continue;
+        }
+        for name in references(&field.value).0 {
+            let defined = vars.iter().any(|v| v.enabled && v.name == name);
+            if defined && !used.iter().any(|u| u == name) {
+                used.push(name.to_owned());
+            }
+        }
+    }
+    used
+}
+
 /// The warning icon after a sensitive field, with the message on hover.
 /// Draws nothing when the value is safe.
 pub fn icon(ui: &mut Ui, value: &str) {
@@ -121,6 +166,40 @@ pub fn icon(ui: &mut Ui, value: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn field(name: &str, value: &str) -> bruno_files::Field {
+        bruno_files::Field {
+            name: name.into(),
+            value: value.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn request_vars_used_by_sensitive_auth_fields() {
+        let vars = [field("token", "abc"), field("user", "me"), field("pw", "x")];
+        let auth = [field("token", "Bearer {{token}}")];
+        assert_eq!(used_request_vars("bearer", &auth, &vars), vec!["token"]);
+        // Only sensitive fields count, and only defined, enabled vars.
+        let auth = [
+            field("username", "{{user}}"),
+            field("password", "{{pw}}{{ missing }}"),
+        ];
+        assert_eq!(used_request_vars("basic", &auth, &vars), vec!["pw"]);
+        let mut off = field("password", "{{pw}}");
+        off.enabled = false;
+        assert!(used_request_vars("basic", &[off], &vars).is_empty());
+        assert!(used_request_vars("none", &auth, &vars).is_empty());
+        let auth = [
+            field("client_secret", "{{pw}}"),
+            field("password", "{{pw}}"),
+        ];
+        assert_eq!(used_request_vars("oauth2", &auth, &vars), vec!["pw"]);
+        assert_eq!(
+            plain_variable_warning("pw"),
+            "\"pw\" is used in a sensitive field and is stored in plain text. Move it to an environment as a secret."
+        );
+    }
 
     fn known() -> Known {
         let mut k = Known::default();

@@ -14,9 +14,21 @@ pub(super) struct Collection {
     pub root: Option<PathBuf>,
     pub path: Option<PathBuf>,
     pub selection: Selection,
+    /// The session's OAuth 2.0 tokens, when opened from a collection.
+    pub tokens: Option<crate::oauth2::Tokens>,
 }
 
 impl Collection {
+    /// The OAuth 2.0 context of a call that uses `network`.
+    pub fn oauth(&self, network: Option<bruno_http::Network>) -> Option<super::hooks::OAuth> {
+        Some(super::hooks::OAuth {
+            tokens: self.tokens.clone()?,
+            root: self.root.clone(),
+            selection: self.selection.clone(),
+            network,
+        })
+    }
+
     pub fn resolve(&self, request: &mut Request) -> Result<State> {
         let mut state = State::default();
         state.scopes.request = request.vars.clone();
@@ -212,6 +224,7 @@ async fn reads_environment_and_imports_from_collection() -> Result<()> {
             dotenv: Some(".env.dev".into()),
             ..Default::default()
         },
+        tokens: None,
     };
     let mut req = Document::new().request;
     req.url = "grpc://{{host}}".into();

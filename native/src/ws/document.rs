@@ -10,7 +10,7 @@ use tempfile::NamedTempFile;
 mod bru;
 mod yaml;
 
-pub(crate) use yaml::{docs as yaml_docs, set_docs as set_yaml_docs};
+pub(crate) use yaml::{docs as yaml_docs, plain_scalar as yaml_scalar, set_docs as set_yaml_docs};
 
 #[derive(Clone, PartialEq, Debug)]
 pub(super) struct Payload {
@@ -73,13 +73,25 @@ pub(super) fn auth_keys(mode: &str) -> &'static [&'static str] {
         "basic" => &["username", "password"],
         "bearer" => &["token"],
         "apikey" | "apiKey" => &["key", "value", "placement"],
+        "oauth2" => bruno_files::auth_fields("oauth2"),
         _ => &[],
     }
+}
+
+/// OAuth 2.0 fields in `auth:oauth2` order.
+pub(super) fn sort_oauth2(fields: &mut [Field]) {
+    let keys = auth_keys("oauth2");
+    fields.sort_by_key(|f| keys.iter().position(|&k| k == f.name));
 }
 
 impl Request {
     pub(super) fn select_auth(&mut self, mode: &str) {
         self.auth_type = mode.into();
+        if mode == "oauth2" {
+            self.auth = crate::oauth2::defaults();
+            sort_oauth2(&mut self.auth);
+            return;
+        }
         self.auth = auth_keys(mode)
             .iter()
             .map(|&name| Field {
@@ -113,6 +125,30 @@ fn is_yaml(path: &Path) -> Result<bool> {
     }
 }
 
+/// A new WebSocket request as Bruno writes it; `None` where its writer
+/// would differ (a multi-line value, or no URL in .bru, which drops the
+/// block). Bruno's new item has no `selected`: .bru writes none, .yml false.
+fn fresh_text(yaml: bool, name: &str, url: &str) -> Option<String> {
+    if [name, url].iter().any(|v| v.contains(['\n', '\r'])) {
+        return None;
+    }
+    if !yaml {
+        (!url.is_empty()).then(|| {
+            format!(
+                "meta {{\n  name: {name}\n  type: ws\n  seq: 1\n}}\n\nws {{\n  url: {url}\n  body: ws\n  auth: inherit\n}}\n\nbody:ws {{\n  name: message 1\n  type: json\n  content: '''\n  \n  '''\n}}\n"
+            )
+        })
+    } else {
+        let (name, url) = (
+            yaml::plain_scalar(name, false),
+            yaml::plain_scalar(url, false),
+        );
+        Some(format!(
+            "info:\n  name: {name}\n  type: websocket\n  seq: 1\n\nwebsocket:\n  url: {url}\n  message:\n    - title: message 1\n      selected: false\n      message:\n        type: json\n        data: \"\"\n  auth: inherit\n"
+        ))
+    }
+}
+
 fn parse(path: &Path, source: &str) -> Result<Request> {
     let source = source.trim_start_matches('\u{feff}');
     let mut request = if is_yaml(path)? {
@@ -136,6 +172,29 @@ impl Document {
     /// The request's own variables, for the editors' variable colours.
     pub(crate) fn variables(&self) -> Vec<Field> {
         self.request.vars.clone()
+    }
+
+    /// Bruno's `newWsRequest`: a new file at `path` (never replacing one)
+    /// with the name and URL, inheriting auth, and an empty JSON message.
+    pub(crate) fn create_file(path: &Path, name: &str, url: &str) -> Result<()> {
+        let mut doc = Self::default();
+        doc.request.name = name.into();
+        doc.request.url = url.into();
+        doc.request.auth_type = "inherit".into();
+        doc.request.messages = vec![Payload {
+            name: "message 1".into(),
+            kind: "json".into(),
+            data: String::new(),
+        }];
+        // Bruno's bytes for a new request (bruno-lang `jsonToBru` /
+        // bruno-filestore `stringifyWebsocketRequest`), where they read back
+        // as the same request; otherwise the general writer.
+        if let Some(text) = fresh_text(is_yaml(path)?, name, url) {
+            if parse(path, &text).ok().as_ref() == Some(&doc.request) {
+                return crate::fsops::create_new(path, &text);
+            }
+        }
+        doc.save(path)
     }
 
     pub fn open(path: &Path) -> Result<Self> {
@@ -187,6 +246,11 @@ impl Document {
             } else {
                 value.trim().to_owned()
             };
+        }
+        // OAuth 2.0 settings are stored in Bruno's field order, the order
+        // both formats read them back in.
+        if normal.auth_type == "oauth2" {
+            sort_oauth2(&mut normal.auth);
         }
         // Bruno's docs block skips empty lines after its brace.
         if !yaml {

@@ -219,6 +219,45 @@ fn field(key: &str, value: &str) -> Field {
     }
 }
 
+/// Bruno's OAuth2 pane on a gRPC or WebSocket request: the HTTP pane's
+/// Review and token controls and settings, over the protocol request's
+/// own fields and variables. Without an engine (no collection open) only
+/// the settings show. Returns whether the settings changed.
+#[allow(clippy::too_many_arguments)]
+pub fn protocol_settings(
+    ui: &mut Ui,
+    panel: &mut Panel,
+    engine: Option<&Engine>,
+    runtime: &Runtime,
+    root: Option<&Path>,
+    path: Option<&Path>,
+    selection: &Selection,
+    fields: &mut Vec<Field>,
+    vars: Vec<Field>,
+) -> bool {
+    let Some(engine) = engine else {
+        ui.weak("Tokens stay in memory. Browser sign-in is always manual.");
+        return edit(ui, fields);
+    };
+    let mut req = Request {
+        auth_type: "oauth2".into(),
+        auth: std::mem::take(fields),
+        vars,
+        ..Default::default()
+    };
+    let changed = Controls {
+        panel,
+        engine,
+        runtime,
+        root,
+        path,
+        selection,
+    }
+    .show(ui, &mut req);
+    *fields = req.auth;
+    changed
+}
+
 pub fn defaults() -> Vec<Field> {
     vec![
         field("grant_type", "client_credentials"),

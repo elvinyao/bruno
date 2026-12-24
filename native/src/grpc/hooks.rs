@@ -96,6 +96,16 @@ fn pairs(metadata: &MetadataMap) -> Vec<(String, String)> {
         .collect()
 }
 
+/// `url.searchParams.set(key, value)`; a URL that does not parse is left
+/// as it is, as Bruno does.
+pub(super) fn with_query(url: &str, key: &str, value: &str) -> String {
+    let Ok(mut parsed) = url::Url::parse(url) else {
+        return url.to_owned();
+    };
+    crate::query::search_params_set(&mut parsed, key, value);
+    parsed.to_string()
+}
+
 fn timestamped(data: Value) -> Value {
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -104,11 +114,23 @@ fn timestamped(data: Value) -> Value {
     json!({"data":data,"timestamp":timestamp})
 }
 
+/// What an OAuth 2.0 call needs besides the request: the session's
+/// tokens, the collection and environment they are keyed by, and the
+/// network settings token requests use.
+#[derive(Clone)]
+pub(super) struct OAuth {
+    pub tokens: crate::oauth2::Tokens,
+    pub root: Option<std::path::PathBuf>,
+    pub selection: crate::workspace::Selection,
+    pub network: Option<bruno_http::Network>,
+}
+
 pub(super) struct Hooks {
     session: Session,
     events: Sender<Event>,
     state: State,
     pub modules: Option<std::path::PathBuf>,
+    pub oauth: Option<OAuth>,
     sent: Vec<Value>,
     received: Vec<Value>,
     trailers: Vec<(String, String)>,
@@ -126,6 +148,7 @@ impl Hooks {
             events,
             state,
             modules: None,
+            oauth: None,
             sent: vec![],
             received: vec![],
             trailers: vec![],
@@ -157,7 +180,8 @@ impl Hooks {
 
     pub async fn prepare(&mut self, request: &mut Request, run_scripts: bool) -> Result<()> {
         // Inline authorization is supplied by the request's metadata.
-        let auth = if request.auth == "inline" {
+        let oauth = (request.auth == "oauth2").then(|| request.auth_fields.clone());
+        let mut auth = if request.auth == "inline" || oauth.is_some() {
             bruno_http::Auth::None
         } else {
             crate::engine::auth(&request.auth, &request.auth_fields)?
@@ -187,6 +211,42 @@ impl Hooks {
                 ..Default::default()
             })
             .collect();
+        if let Some(fields) = oauth {
+            let context = self
+                .oauth
+                .clone()
+                .context("OAuth 2.0 needs the request opened from a collection")?;
+            auth = match crate::oauth2::protocol_auth(
+                &context.tokens,
+                &fields,
+                &vars,
+                context.root.as_deref(),
+                &context.selection,
+                context.network,
+            )
+            .await?
+            {
+                // Bruno's placeOAuth2Token: a header, or the URL's query.
+                bruno_http::Auth::ApiKey {
+                    name,
+                    value,
+                    location: bruno_http::ApiKeyLocation::Query,
+                } => {
+                    request.url = with_query(&request.url, &name, &value);
+                    bruno_http::Auth::None
+                }
+                bruno_http::Auth::ApiKey {
+                    name,
+                    value,
+                    location,
+                } => bruno_http::Auth::ApiKey {
+                    name: name.to_ascii_lowercase(),
+                    value,
+                    location,
+                },
+                other => other,
+            };
+        }
         super::collection::authorize(&mut request.metadata, auth, &vars)
     }
 
@@ -203,6 +263,9 @@ impl Hooks {
                 failed: 0,
                 error: true,
                 text: reason.into(),
+                phase: SEND,
+                message: Some(self.sent.len()),
+                tests: vec![],
             });
             bail!(reason);
         }
@@ -282,6 +345,17 @@ impl Hooks {
             RECEIVE => format!("Message {}: ", self.received.len()),
             _ => String::new(),
         };
+        // Bruno's `messageIndex`: the message a per-message hook ran for.
+        let message = match phase {
+            SEND => Some(self.sent.len()),
+            RECEIVE => Some(self.received.len().saturating_sub(1)),
+            _ => None,
+        };
+        let tests = result
+            .as_ref()
+            .map(|report| report.tests.clone())
+            .unwrap_or_default();
+        let phase_key = super::response::phase_key(phase);
         if let Some(msg) = &error {
             text.push_str(&format!("  ERROR  {message_number}{msg}\n"));
         }
@@ -298,6 +372,9 @@ impl Hooks {
             failed,
             error: error.is_some(),
             text: format!("{message_number}{phase}    {passed} passed    {failed} failed\n{text}"),
+            phase: phase_key,
+            message,
+            tests,
         });
         if let Some(message) = error {
             bail!("{phase}: {message}");

@@ -1,7 +1,7 @@
 mod document;
 mod messages;
 use crate::app::FileAction;
-pub(crate) use document::{set_yaml_docs, yaml_docs, Document};
+pub(crate) use document::{set_yaml_docs, yaml_docs, yaml_scalar, Document};
 pub(crate) use messages::Views;
 #[cfg(test)]
 mod tests;
@@ -68,6 +68,9 @@ pub struct Workspace {
     side_by_side: bool,
     /// The Docs tab shows its editor rather than the preview.
     docs_editing: bool,
+    /// The collection's engine, for OAuth 2.0 (set by the app each frame).
+    pub(crate) engine: Option<crate::engine::Engine>,
+    oauth: crate::oauth2::Panel,
 }
 
 /// Bruno's `useDebounce(interpolatedURL, 400)` and its disconnect: the
@@ -198,9 +201,12 @@ impl Workspace {
                 ),
             ],
         ));
-        self.session = Some(Session::start(
+        self.session = Some(Session::start_with(
             rt,
             ui.ctx(),
+            self.engine
+                .as_ref()
+                .map(crate::engine::Engine::oauth_tokens),
             &self.doc.request,
             root.filter(|dir| {
                 self.doc
@@ -462,6 +468,9 @@ impl Workspace {
             .frame(Frame::new())
             .show_inside(ui, |ui| {
                 let req = &mut self.doc.request;
+                let oauth = &mut self.oauth;
+                let engine = self.engine.as_ref();
+                let doc_path = self.doc.path.clone();
                 ui.horizontal_wrapped(|ui| {
                     let headings = [
                         (Tab::Message, "Message"),
@@ -540,7 +549,23 @@ impl Workspace {
                             .id_salt(self.tab)
                             .show(ui, |ui| match self.tab {
                                 Tab::Headers => headers(ui, &mut req.headers),
-                                Tab::Auth => auth_panel(ui, req),
+                                Tab::Auth => {
+                                    auth_panel(ui, req);
+                                    if req.auth_type == "oauth2" {
+                                        let vars = req.vars.clone();
+                                        crate::oauth2::protocol_settings(
+                                            ui,
+                                            oauth,
+                                            engine,
+                                            rt,
+                                            root,
+                                            doc_path.as_deref(),
+                                            selection,
+                                            &mut req.auth,
+                                            vars,
+                                        );
+                                    }
+                                }
                                 Tab::Settings => settings(ui, req),
                                 Tab::PreRequest => {
                                     crate::codeedit::script(
@@ -829,6 +854,7 @@ fn auth_panel(ui: &mut Ui, req: &mut Request) {
                 ("basic", "Basic"),
                 ("bearer", "Bearer"),
                 ("apikey", "API key"),
+                ("oauth2", "OAuth 2.0"),
             ] {
                 let active =
                     req.auth_type == mode || (mode == "apikey" && req.auth_type == "apiKey");
@@ -842,6 +868,10 @@ fn auth_panel(ui: &mut Ui, req: &mut Request) {
             muted(),
             "Uses the nearest folder or collection authorization.",
         );
+    }
+    if req.auth_type == "oauth2" {
+        // The OAuth 2.0 pane draws its own settings.
+        return;
     }
     // Missing fields in older requests stay absent until the user edits them.
     Grid::new(("ws-auth-fields", &req.auth_type)).show(ui, |ui| {
@@ -958,4 +988,20 @@ fn url_field(ui: &mut Ui, url: &mut String, width: f32, enabled: bool) -> Respon
         )
     })
     .inner
+}
+
+/// A new request file at `path` (New Request › WebSocket).
+/// The name and URL a WebSocket request file reads back with.
+#[cfg(test)]
+pub(crate) fn open_document_for_tests(path: &std::path::Path) -> (String, String) {
+    let doc = Document::open(path).unwrap();
+    (doc.request.name.clone(), doc.request.url.clone())
+}
+
+pub(crate) fn create_request_file(
+    path: &std::path::Path,
+    name: &str,
+    url: &str,
+) -> anyhow::Result<()> {
+    document::Document::create_file(path, name, url)
 }

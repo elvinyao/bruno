@@ -608,6 +608,29 @@ pub const EDGEGRID_FIELDS: &[&str] = &[
     "maxBodySize",
 ];
 
+/// An OpenCollection (YAML) `auth` mapping of type `oauth2` as the same
+/// field names as a `.bru` `auth:oauth2` block (for the gRPC and
+/// WebSocket documents, which keep their own YAML).
+pub fn oauth2_yaml_fields(node: &serde_yaml_ng::Value) -> Result<Vec<Field>> {
+    yaml::oauth2_fields(node)
+}
+
+/// Whether an OpenCollection OAuth 2.0 `auth` mapping holds only keys
+/// Bruno's OAuth 2.0 fields map to, so switching away from it loses nothing.
+pub fn oauth2_yaml_known_only(node: &serde_yaml_ng::Value) -> bool {
+    yaml::oauth2_known_only(node)
+}
+
+/// Write OAuth 2.0 `new` fields into an OpenCollection `auth` mapping,
+/// changing only those that differ from `old`.
+pub fn oauth2_yaml_write(
+    node: &mut serde_yaml_ng::Value,
+    old: &[Field],
+    new: &[Field],
+) -> Result<()> {
+    yaml::oauth2_write(node, old, new)
+}
+
 /// The fields Bruno stores for an authentication mode, in file order.
 pub fn auth_fields(mode: &str) -> &'static [&'static str] {
     auth_keys(mode)

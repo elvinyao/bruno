@@ -20,6 +20,10 @@ use std::{
 };
 
 pub use format::{format_size, status_ok, status_text, stopwatch};
+// The editors' Ctrl/Cmd+click links (not used by the examples that
+// include this file).
+#[allow(unused_imports)]
+pub use format::links;
 pub use timeline::Outcome;
 
 pub struct Reply {

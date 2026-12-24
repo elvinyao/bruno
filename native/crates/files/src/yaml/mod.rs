@@ -151,6 +151,24 @@ fn scripts(node: &Value) -> Result<[String; 3]> {
     }
     Ok(found.map(Option::unwrap_or_default))
 }
+pub(super) fn oauth2_fields(node: &Value) -> Result<Vec<Field>> {
+    oauth2::read(node)
+}
+
+pub(super) fn oauth2_known_only(node: &Value) -> bool {
+    oauth2::known_only(node)
+}
+
+pub(super) fn oauth2_write(node: &mut Value, old: &[Field], new: &[Field]) -> Result<()> {
+    if !node.is_mapping() {
+        *node = Value::Mapping(Mapping::new());
+    }
+    if node.get("type").is_none() {
+        node["type"] = "oauth2".into();
+    }
+    oauth2::write(node, old, new)
+}
+
 const SCRIPTS: [&str; 3] = ["before-request", "after-response", "tests"];
 
 fn auth(v: &Value, default: &str) -> Result<(String, Vec<Field>)> {

@@ -328,6 +328,11 @@ fn create_file(path: &Path, text: &str) -> std::io::Result<()> {
     file.sync_all()
 }
 
+/// Create `path` holding `text`; fails if it exists.
+pub(crate) fn create_new(path: &Path, text: &str) -> Result<()> {
+    write_new(path, text)
+}
+
 fn write_new(path: &Path, text: &str) -> Result<()> {
     create_file(path, text).with_context(|| format!("Could not create {}", path.display()))
 }
@@ -471,6 +476,8 @@ pub enum RequestKind {
     #[default]
     Http,
     Graphql,
+    Grpc,
+    WebSocket,
 }
 
 /// Create a request in `dir`. A taken file name is numbered (`Users 1.bru`)
@@ -490,6 +497,9 @@ pub fn create_request(
     if let Some(error) = filename_error(filename, false, dir == root) {
         bail!(error);
     }
+    if matches!(kind, RequestKind::Grpc | RequestKind::WebSocket) {
+        return create_protocol_request(root, dir, name.trim(), filename, kind, url);
+    }
     let mut request = Request {
         name: name.trim().to_owned(),
         method: method.to_owned(),
@@ -502,6 +512,46 @@ pub fn create_request(
         request.method = "POST".into();
     }
     create_request_from(root, dir, filename, request)
+}
+
+/// A gRPC or WebSocket request file (`newGrpcRequest`, `newWsRequest`),
+/// numbered like the others when the name is taken, placed last.
+fn create_protocol_request(
+    root: &Path,
+    dir: &Path,
+    name: &str,
+    filename: &str,
+    kind: RequestKind,
+    url: &str,
+) -> Result<PathBuf> {
+    let base = filename.trim();
+    let extension = Format::of(root).extension();
+    guard(root, &dir.join(suffixed(base, extension, 0)))?;
+    let (items, _) = sibling_counts(root, dir);
+    for candidate in candidates(base, extension) {
+        let path = dir.join(candidate);
+        if fs::symlink_metadata(&path).is_ok() {
+            continue;
+        }
+        let created = if kind == RequestKind::Grpc {
+            crate::grpc::create_request_file(&path, name, url)
+        } else {
+            crate::ws::create_request_file(&path, name, url)
+        };
+        match created {
+            Ok(()) => {
+                let text = fs::read_to_string(&path)?;
+                let updated = bruno_files::set_meta(&path, &text, None, Some(items + 1))?;
+                if updated != text {
+                    replace(&path, &updated)?;
+                }
+                return Ok(path);
+            }
+            Err(_) if fs::symlink_metadata(&path).is_ok() => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(too_many(base))
 }
 
 /// Create a request file holding `request` (New Request › From cURL);

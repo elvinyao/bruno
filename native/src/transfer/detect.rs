@@ -180,7 +180,7 @@ pub fn is_zip_url(text: &str) -> bool {
     lower.split('?').next().unwrap_or("").ends_with(".zip")
 }
 
-fn is_zip_name(name: &str) -> bool {
+pub fn is_zip_name(name: &str) -> bool {
     name.to_ascii_lowercase().ends_with(".zip")
 }
 
@@ -257,8 +257,9 @@ pub fn read_file(path: &Path) -> Result<Source> {
     Ok(s)
 }
 
-/// Read several files: Bruno sends these to Bulk Import, which the native
-/// app does not have yet; the first one that reads is imported.
+/// Read picked or dropped files for the single Import Collection dialog:
+/// one file, or one ZIP. Several collection files go to Bulk Import
+/// (`bulk::read_several`) instead; the checks on ZIPs are Bruno's.
 pub fn read_files(paths: &[PathBuf]) -> Result<Source> {
     let zips = paths
         .iter()

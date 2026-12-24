@@ -7,6 +7,10 @@ mod b15_qa_tests;
 mod b15c_fix_tests;
 #[cfg(test)]
 mod b15c_qa_tests;
+#[cfg(test)]
+mod b15d_qa_tests;
+#[cfg(test)]
+mod b15d_tests;
 mod cachefs;
 mod codeedit;
 mod codegen;

@@ -61,7 +61,7 @@ fn yaml_docs_mapping_keeps_its_type() -> Result<()> {
     doc.save(&path)?;
     let text = fs::read_to_string(&path)?;
     assert!(
-        text.contains("type: text/markdown") && text.contains("content: \"two\""),
+        text.contains("type: text/markdown") && text.contains("content: two\n"),
         "{text}"
     );
     Ok(())

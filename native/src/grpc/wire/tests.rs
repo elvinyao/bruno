@@ -251,6 +251,7 @@ async fn exchange(method: Method, fail: bool, scripted: bool) -> Result<()> {
                 failed,
                 error,
                 text,
+                ..
             } = report
             {
                 assert_eq!(failed, 0, "{text}");

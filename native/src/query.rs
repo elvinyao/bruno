@@ -12,6 +12,26 @@ fn split_url(url: &str) -> (&str, Option<&str>, &str) {
 
 // URL and bulk edits carry no descriptions. Match duplicate names in order,
 // preferring an exact value when a user removes one of two duplicate keys.
+/// `URLSearchParams.set`: the first `key` takes `value` where it is, later
+/// ones go; with none, the pair is appended.
+pub fn search_params_set(url: &mut url::Url, key: &str, value: &str) {
+    let mut found = false;
+    let pairs: Vec<(String, String)> = url
+        .query_pairs()
+        .filter_map(|(k, v)| {
+            if k != key {
+                return Some((k.into_owned(), v.into_owned()));
+            }
+            (!std::mem::replace(&mut found, true)).then(|| (k.into_owned(), value.to_owned()))
+        })
+        .collect();
+    let mut query = url.query_pairs_mut();
+    query.clear().extend_pairs(pairs);
+    if !found {
+        query.append_pair(key, value);
+    }
+}
+
 pub fn preserve_descriptions(previous: &[Field], edits: &mut [Field]) {
     let mut by_name = std::collections::HashMap::<&str, Vec<&Field>>::new();
     for field in previous.iter().filter(|field| field.enabled) {

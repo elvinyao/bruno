@@ -26,7 +26,7 @@ mod callback;
 #[cfg(test)]
 mod tests;
 mod ui;
-pub use ui::{defaults, Controls, Panel};
+pub use ui::{defaults, protocol_settings, Controls, Panel};
 
 use crate::workspace::Selection;
 use anyhow::{bail, ensure, Context, Result};
@@ -159,6 +159,25 @@ fn endpoint(value: &str) -> Result<Url> {
         "OAuth endpoints require HTTPS or loopback HTTP"
     );
     Ok(url)
+}
+
+/// The token placement Bruno gives a gRPC call or a WebSocket handshake
+/// with OAuth 2.0 (`placeOAuth2Token`): fetched or refreshed as on Send,
+/// then an Authorization header or a query parameter.
+pub async fn protocol_auth(
+    tokens: &Tokens,
+    fields: &[Field],
+    vars: &BTreeMap<String, String>,
+    root: Option<&Path>,
+    selection: &Selection,
+    network: Option<bruno_http::Network>,
+) -> Result<Auth> {
+    let account = tokens.account(fields, vars, root, selection)?;
+    let account = match network {
+        Some(network) => account.with_network(network),
+        None => account,
+    };
+    account.placement().await
 }
 
 impl Tokens {

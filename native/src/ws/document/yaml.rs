@@ -56,6 +56,11 @@ fn auth(node: &Value) -> Result<(String, Vec<Field>)> {
             .context("Missing WebSocket authorization type")?,
         _ => bail!("Invalid WebSocket authorization"),
     };
+    if mode == "oauth2" {
+        let mut fields = bruno_files::oauth2_yaml_fields(node)?;
+        sort_oauth2(&mut fields);
+        return Ok((mode.into(), fields));
+    }
     let mut fields = Vec::new();
     for &key in auth_keys(mode) {
         fields.push(Field {
@@ -102,6 +107,27 @@ pub(super) fn canonical_setting(text: &str) -> String {
 }
 
 /// `docs` as text, or a `{ type, content }` mapping's content.
+/// A string as Bruno's `stringifyYml` writes it (yaml, `PLAIN` strings):
+/// plain where YAML reads it back as the same string, else quoted, double
+/// unless only single quotes avoid escaping. `flow` forbids `,[]{}` in a
+/// plain scalar.
+pub(crate) fn plain_scalar(text: &str, flow: bool) -> String {
+    let value = Value::String(text.to_owned());
+    let plain = serde_yaml_ng::to_string(&value).unwrap_or_default();
+    let plain = plain.strip_suffix('\n').unwrap_or(&plain);
+    let safe = !text.is_empty()
+        && plain == text
+        && !(flow && plain.contains([',', '[', ']', '{', '}']))
+        && serde_yaml_ng::from_str::<Value>(plain).ok() == Some(value);
+    if safe {
+        plain.to_owned()
+    } else if text.contains('"') && !text.contains('\'') && !text.chars().any(char::is_control) {
+        format!("'{text}'")
+    } else {
+        serde_json::to_string(text).unwrap_or_default()
+    }
+}
+
 pub(crate) fn docs(value: &Value) -> String {
     value
         .as_str()
@@ -410,6 +436,34 @@ fn update_auth(
 ) -> Result<()> {
     if old.auth_type == req.auth_type && old.auth == req.auth {
         return Ok(());
+    }
+    if req.auth_type == "oauth2" {
+        // OpenCollection nests OAuth 2.0: the auth mapping is written whole.
+        let previous: &[Field] = if old.auth_type == "oauth2" {
+            &old.auth
+        } else {
+            if ws["auth"].is_mapping() {
+                let mut keys = auth_keys(&old.auth_type).to_vec();
+                keys.extend(["type", "mode"]);
+                check_keys(&ws["auth"], &keys)?;
+            }
+            ws["auth"] = Value::Mapping(Default::default());
+            &[]
+        };
+        bruno_files::oauth2_yaml_write(&mut ws["auth"], previous, &req.auth)?;
+        ws["auth"]["type"] = "oauth2".into();
+        updates.push(("websocket", "auth"));
+        return Ok(());
+    }
+    if old.auth_type == "oauth2" {
+        // Leaving OAuth 2.0 replaces its nested mapping, so refuse when it
+        // holds keys Bruno's fields do not cover (like HTTP's `set_auth`).
+        if ws["auth"].is_mapping() && !bruno_files::oauth2_yaml_known_only(&ws["auth"]) {
+            return Err(
+                bruno_files::Error::Unsupported("switching auth with extra metadata").into(),
+            );
+        }
+        ws["auth"] = Value::Null;
     }
     if old.auth_type == req.auth_type && ws["auth"].is_mapping() {
         for &key in auth_keys(&req.auth_type) {
