@@ -562,6 +562,9 @@ fn replace_checked(path: &Path, source: &str, output: &str) -> Result<()> {
     if disk.0 != source.as_bytes() {
         return Err(Error::Stale);
     }
+    // Windows refuses to replace a file that is still open, so close the
+    // handle (and its lock) that checked the bytes before the rename.
+    drop(disk);
     if let Some(temp) = staged {
         if meta.permissions().readonly() {
             return Err(io::Error::from(io::ErrorKind::PermissionDenied).into());
