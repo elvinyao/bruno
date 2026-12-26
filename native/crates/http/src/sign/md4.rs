@@ -96,7 +96,7 @@ pub(crate) fn md4(input: &[u8]) -> [u8; 16] {
         message.push(0);
     }
     message.extend_from_slice(&bits.to_le_bytes());
-    for block in message.chunks_exact(64) {
+    for block in message.as_chunks::<64>().0 {
         compress(&mut state, block);
     }
     let mut out = [0u8; 16];
