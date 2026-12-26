@@ -142,9 +142,9 @@ Rust 侧对应：集合设置页 = `app/collection.rs` + `app/collection/setting
 | ST-135 | 集合证书 / 只读字段 Host, PFX File / Cert File, Key File（文件名 + 完整路径 tooltip） | ClientCertSettings CertField | 展示 | 已有 | B5：文件名 + 完整路径 tooltip |
 | ST-136 | 集合证书 / Passphrase 显示 + "Show passphrase"/"Hide passphrase" | ClientCertSettings | 遮罩切换 | 部分 | B5：只有 dotenv 引用可切换显示；明文口令始终遮罩并显示 dotenv 警告（网络模块规则：不回显明文密钥） |
 | ST-137 | 集合证书 / 弹窗 "Add Client Certificate" + 说明（相对路径存储） | ClientCertSettings Modal | | 已有 | B5：Modal + 相对路径说明 |
-| ST-138 | 集合证书 / 弹窗 "Domain"（https:// grpcs:// wss:// 前缀轮播，placeholder "example.org"） | ClientCertSettings | | 已有 | B5：前缀轮播；匹配同 cert-utils：可选 https/grpcs/wss 前缀限定协议，* 匹配任意文本（api-*.x），可选端口；Rust 要求整个主机匹配（JS 正则无尾锚）；无法使用的域名跳过该证书并在请求报告中警告，不影响其他请求；gRPC/WebSocket 连接同样按域名使用客户端证书 |
+| ST-138 | 集合证书 / 弹窗 "Domain"（https:// grpcs:// wss:// 前缀轮播，placeholder "example.org"） | ClientCertSettings | | 部分 | B5：前缀轮播；匹配同 cert-utils：可选 https/grpcs/wss 前缀限定协议，* 匹配任意文本（api-*.x），可选端口；Rust 要求整个主机匹配（JS 正则无尾锚）；无法使用的域名跳过该证书并在请求报告中警告，不影响其他请求；gRPC/WebSocket 连接同样按域名使用客户端证书。R3 复核：Rust 要求整个主机匹配，JS 正则无尾锚 |
 | ST-139 | 集合证书 / 弹窗 "Type" 单选 "Cert & Key" / "PFX" | ClientCertSettings | | 已有 | "PEM"/"PKCS#12" |
-| ST-140 | 集合证书 / 弹窗 "Cert file"、"Key file"、"PFX file" 选择 + "Remove file" | ClientCertSettings CertFileInput | | 已有 | B5：Choose file + Remove file，存相对路径（同 JS path.relative，两侧先解析真实路径）；文件在集合外时显示警告：引擎只在本机网络覆盖中使用集合外的密钥 |
+| ST-140 | 集合证书 / 弹窗 "Cert file"、"Key file"、"PFX file" 选择 + "Remove file" | ClientCertSettings CertFileInput | | 已有 | B5：Choose file + Remove file，存相对路径（同 JS path.relative，两侧先解析真实路径）；文件在集合外时显示警告：引擎只在本机网络覆盖中使用集合外的密钥（集合外密钥只在本机覆盖中使用，按 D5） |
 | ST-141 | 集合证书 / 弹窗 "Passphrase"（secret + SensitiveFieldWarning） | ClientCertSettings | | 部分 | B15：另显示 SensitiveFieldWarning（RQ-116）；B5：明文口令只提示不发送（dotenv 策略）；明文不可显示，dotenv 引用可显示 |
 | ST-142 | 集合证书 / 弹窗 "Add" / Cancel + 表单校验 | ClientCertSettings | 确认添加 | 已有 | B5：提交后显示校验错误 |
 | ST-143 | 集合证书 / "Save" | ClientCertSettings | 保存 bruno.json | 已有 | B5 |
@@ -167,7 +167,7 @@ Rust 侧对应：集合设置页 = `app/collection.rs` + `app/collection/setting
 | ST-160 | FolderSettings Auth / Inherit 态 "Auth inherited from {name}:" + 跳转源链接 | RequestPane/Auth/InheritedAuth | 显示并打开继承来源 | 部分 | B5：显示来源名 + 模式并可跳到集合/上级文件夹 Auth；不展示继承来的字段值 |
 | ST-161 | FolderSettings Docs / DocsEditor + 编辑态 "Save" | FolderSettings/Documentation | | 已有 | B5：Markdown 预览，双击进入编辑 |
 | ST-162 | FolderSettings Settings / 说明 "Configure settings for this folder." | FolderSettings/Settings | | 已有 | B5 |
-| ST-163 | FolderSettings Settings / Tags 输入（placeholder "e.g. Production ready"）+ 自动补全 + 标签 "Remove tag" + 继承标签显示 | FolderSettings/Settings/Tags + TagList | | 已有 | B5：复用请求 tag_list（自动补全、可删 chip、继承标签）；该页额外有 Save 按钮 |
+| ST-163 | FolderSettings Settings / Tags 输入（placeholder "e.g. Production ready"）+ 自动补全 + 标签 "Remove tag" + 继承标签显示 | FolderSettings/Settings/Tags + TagList | | 部分 | B5：复用请求 tag_list（自动补全、可删 chip、继承标签）；该页额外有 Save 按钮。R3 复核：该页多一个 JS 没有的 Save 按钮 |
 | ST-164 | Preferences / 入口：状态栏 "Open Preferences"、Cmd/Ctrl+,、LargeResponseWarning 链接 → preferences 标签页 | StatusBar, Hotkeys | 打开首选项 | 已有 | B9：状态栏齿轮、菜单 "Preferences"、Cmd/Ctrl+,、大响应警告链接 → Preferences 标签页（prefs/page.rs） |
 | ST-165 | Preferences / 左侧页签 "General" | Preferences/index.js |  | 已有 | B9 |
 | ST-166 | Preferences / 左侧页签 "Themes" | Preferences/index.js |  | 已有 | B9 |

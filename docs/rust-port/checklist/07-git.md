@@ -5,7 +5,7 @@ Rust 现状：已有 = 行为与文案基本一致；部分 = 有对应功能但
 
 | ID | 区域/元素 | JS 来源 | 行为 | Rust 现状 | Rust 位置/备注 |
 |---|---|---|---|---|---|
-| GT-001 | 入口 / 集合右键菜单 "Git" | Sidebar/Collections/Collection/CollectionRow/index.jsx (id `git`) | 确保集合已挂载，打开该集合的单例 Git tab | 已有 | B14：任一集合右键/… 菜单 "Git" 先切到该集合，再打开它自己的 Git 页（每个集合一个，切换集合时各自保留）；另有主菜单与顶栏 "Git" 入口 |
+| GT-001 | 入口 / 集合右键菜单 "Git" | Sidebar/Collections/Collection/CollectionRow/index.jsx (id `git`) | 确保集合已挂载，打开该集合的单例 Git tab | 部分 | B14：任一集合右键/… 菜单 "Git" 先切到该集合，再打开它自己的 Git 页（每个集合一个，切换集合时各自保留）；另有主菜单与顶栏 "Git" 入口。R3 复核：另有 JS 没有的主菜单与顶栏 "Git" 入口 |
 | GT-002 | 入口 / 集合区标题栏菜单 "Git (workspace)" | Sidebar/Sections/CollectionsSection/index.js (id `workspace-git`) | 非默认 workspace 且有路径时显示；打开 workspace 所在仓库的 Git tab | 已有 | src/app/chrome.rs `git_scope`：Git 页顶部 "Collection" / "Workspace" 两个切换 tab，保留各自状态；B14：More actions › "Git (workspace)"：非默认工作区时显示，打开工作区文件夹的 Git 页（Collection/Workspace 两个 tab 保留各自状态） |
 | GT-003 | 入口 / Git 特殊 tab（图标 + "Git"） | RequestTabs/RequestTab/SpecialTab.js；utils/tabs/git-panel.js | 每集合一个 tab（uid `${uid}-git`），可关闭 | 已有 | src/app/chrome.rs `strip`：`request_tab(ui, "", "Git", …)`，忙碌或弹窗时不可关闭 |
 | GT-004 | 入口 / Git tab 重启后恢复 | utils/snapshot/index.js（`git` 单例类型） | 重启后恢复 Git tab 且沿用同一 uid | 缺失 | Page::Git 不进入快照 |
@@ -20,7 +20,7 @@ Rust 现状：已有 = 行为与文案基本一致；部分 = 有对应功能但
 | GT-013 | "Retry" 按钮 | GitPanel/index.js | status 读取失败时清错并重读 | 已有 | B10：status 读取失败时内容区显示错误 + "Retry"，清错并重读 |
 | GT-014 | 成功提示 toast（"Repository initialized" "Fetched" "Pulled" "Pushed" "Committed" "Stashed" "Stash applied" "Stash popped" "Marked as resolved" "Switched to …" "Deleted …" "Updated …" "Added …" 等） | useGitPanel `run(..., {successMessage})` | 操作成功后 toast | 部分 | lib.rs `notice` → 底部绿色文字，文案来自 git/*.rs，与 JS 不同 |
 | GT-015 | 忙碌状态（按钮 loading） | 各组件 `loading={busyAction===…}` | 只在对应按钮上转圈 | 部分 | ui.rs 底部 Spinner + 动作名，整个面板禁用 |
-| GT-016 | 自动刷新：窗口重新获得焦点时刷新 | useGitPanel（window `focus` 事件） | 外部改动后回到应用即刷新 | 已有 | B10：窗口重新获得焦点时刷新（`ctx.input(focused)` 变化检测），与 JS 一样只在 Git 面板显示时监听（JS 面板标签卸载即移除 focus 监听；重新打开面板时刷新）；有确认框/弹窗打开时推迟到关闭后再刷新一次，以免确认失效 |
+| GT-016 | 自动刷新：窗口重新获得焦点时刷新 | useGitPanel（window `focus` 事件） | 外部改动后回到应用即刷新 | 已有 | B10：窗口重新获得焦点时刷新（`ctx.input(focused)` 变化检测），与 JS 一样只在 Git 面板显示时监听（JS 面板标签卸载即移除 focus 监听；重新打开面板时刷新）；有确认框/弹窗打开时推迟到关闭后再刷新一次，以免确认失效（确认框打开时推迟刷新，按 D5） |
 | GT-017 | 非仓库页：图标 + "This folder is not in a Git repository" + 路径 + 说明 "Creates a repository on branch main. Add a remote afterwards from the ⋯ menu." | GitPanel/NotARepo | 目标目录不在仓库内时显示 | 部分 | B10：说明改为 "Creates a repository on branch main. Add a remote afterwards from the ••• menu."（菜单图标为 •••）；初始化仍多一个确认框（D5） |
 | GT-018 | "Initialize repository" 按钮 | GitPanel/NotARepo | 直接 git init（分支 main） | 部分 | manager.rs：先弹 "Initialize repository" 确认框（"Create a Git repository on branch main in this folder?"）再执行 |
 | GT-019 | 工具栏 / 分支按钮（分支图标 + 当前分支，分离时 "detached HEAD"） | GitPanel/Toolbar | 打开 Branches 弹窗 | 已有 | ui.rs `branch_menu`：分离时显示 "Detached · {oid8}"，长名截断，tooltip "Branches · {name}" |
@@ -41,7 +41,7 @@ Rust 现状：已有 = 行为与文案基本一致；部分 = 有对应功能但
 | GT-034 | 操作横幅 / "Commit merge" / "Continue rebase" 按钮 | GitPanel/OperationBanner | 有冲突时禁用；继续操作 | 部分 | controls.rs 文案 "Continue"，确认框 "Continue with all staged repository changes?" |
 | GT-035 | 操作横幅 / "Abort" 按钮 | GitPanel/OperationBanner | 打开放弃确认 | 已有 | controls.rs "Abort…" |
 | GT-036 | 放弃确认框：标题 "Abort the {operation}?"，正文 "The repository goes back to how it was before the {operation} started. Conflict resolutions made so far are lost."，按钮 "Abort"（danger） | GitPanel/OperationBanner | 确认后 git merge/rebase --abort | 已有 | B10：确认框标题 "Abort the {merge|rebase}?"、JS 正文、红色 "Abort" |
-| GT-037 | 提交框 / 提交信息 textarea（placeholder "Commit message (Ctrl/Cmd+Enter to commit)"；被禁用时 placeholder 为禁用原因） | GitPanel/CommitBox | 3 行；操作进行中或有冲突时禁用 | 已有 | B10：placeholder "Commit message (Ctrl/Cmd+Enter to commit)"，3 行；操作进行中/有冲突时禁用并以原因作 placeholder；另有 8192 字符上限 |
+| GT-037 | 提交框 / 提交信息 textarea（placeholder "Commit message (Ctrl/Cmd+Enter to commit)"；被禁用时 placeholder 为禁用原因） | GitPanel/CommitBox | 3 行；操作进行中或有冲突时禁用 | 部分 | B10：placeholder "Commit message (Ctrl/Cmd+Enter to commit)"，3 行；操作进行中/有冲突时禁用并以原因作 placeholder；另有 8192 字符上限。R3 复核：另有 JS 没有的 8192 字符上限 |
 | GT-038 | 快捷键 Ctrl/Cmd+Enter 提交 | GitPanel/CommitBox | 在 textarea 内触发提交 | 已有 | B10：提交框获得焦点时 Ctrl/Cmd+Enter 提交 |
 | GT-039 | 提交框 / 范围外已暂存提示 "{n} file(s) is/are also staged outside this collection and will be committed too." | GitPanel/CommitBox | 提示但允许提交 | 部分 | ui.rs "{n} staged outside this collection"，且 `commit_guard` 阻止提交（"Unstage changes outside the collection first."） |
 | GT-040 | 提交按钮 "Commit {n} staged file(s)" / "Commit" | GitPanel/CommitBox | 有暂存且信息非空时可用；成功后清空信息 | 已有 | B10："Commit {n} staged file(s)" / "Commit"，成功后清空 |
@@ -69,7 +69,7 @@ Rust 现状：已有 = 行为与文案基本一致；部分 = 有对应功能但
 | GT-062 | Stash 条目按钮 "Pop (apply and remove)" | GitPanel/StashList | pop，无确认 | 部分 | B10：tooltip "Pop (apply and remove)"；保留确认框（D5） |
 | GT-063 | Stash 条目按钮 "Drop" + 确认框 "Drop stash?" / "“{message}” is deleted for good." / "Drop"（danger） | GitPanel/StashList | 确认后删除 stash | 已有 | B10：确认框 "Drop stash?" / "“{message}” is deleted for good." / 红色 "Drop"；按钮文字为 "Drop…" |
 | GT-064 | 详情区空状态 "Select a file to see its changes." | GitPanel/index.js | 未选文件时显示 | 已有 | B10："Select a file to see its changes." |
-| GT-065 | Diff 头部：文件路径 | GitPanel/FileDiff | 显示所选文件 | 已有 | ui.rs `diff_pane`；另有区域名 caption、窄屏 "Back" 按钮 |
+| GT-065 | Diff 头部：文件路径 | GitPanel/FileDiff | 显示所选文件 | 部分 | ui.rs `diff_pane`；另有区域名 caption、窄屏 "Back" 按钮。R3 复核：另有 JS 没有的区域名 caption 与窄屏 "Back" 按钮 |
 | GT-066 | Diff 视图切换 SegmentedControl "Visual" / "Text" | GitPanel/FileDiff | .bru/.yml 请求文件可切换可视化和文本 diff，默认 Visual | 已有 | B10：.bru/.yml 请求文件（排除 folder/collection 文件）右上 "Visual" / "Text" 切换，默认 Visual；两侧都解析失败时只有文本 diff（crates/git/src/ui/visual.rs） |
 | GT-067 | 可视化 diff 列头：staged 为 "HEAD" / "Staged"；changes 为 "Staged or HEAD" / "Working tree" | GitPanel/FileDiff + Git/VisualDiffViewer/VisualDiffContent | 左右两栏标题 | 已有 | B10：staged "HEAD" / "Staged"；changes "Staged or HEAD" / "Working tree" |
 | GT-068 | 可视化 diff 折叠分区 "URL" "Params" "Headers" "Auth" "Body"（▸/▾，未变化的默认折叠） | Git/VisualDiffViewer/VisualDiffContent、CollapsibleDiffRow | 点击标题展开/折叠 | 已有 | B10：▸/▾ 折叠分区 URL/Params/Headers/Auth/Body，未变化的默认折叠，切换文件后重置 |
@@ -99,7 +99,7 @@ Rust 现状：已有 = 行为与文案基本一致；部分 = 有对应功能但
 | GT-092 | 本地分支 "Switch" 按钮 | GitPanel/BranchesModal | 先做未保存确认，有改动时弹 stash 选择 | 已有 | manager.rs "Switch"，确认 "Switch to local branch {name}?" |
 | GT-093 | 删除分支图标（tooltip "Delete branch"）+ 确认框 "Delete {name}?" / "The local branch is deleted. The remote branch, if any, stays." / "Delete" | GitPanel/BranchesModal | 删除本地分支 | 部分 | B10：确认框 "Delete {name}?" / "The local branch is deleted. The remote branch, if any, stays." / 红色 "Delete"，tooltip "Delete branch"；按钮为红色文字而非图标，子目录/操作中时禁用（D5） |
 | GT-094 | 强制删除："{name} is not merged" / "Its commits are not on any other branch. Deleting it may lose them." / "Delete anyway" | GitPanel/BranchesModal | 普通删除报 not fully merged 时提供 -D | 已有 | B10：`branch -d` 报 not fully merged（或 HEAD 不包含该分支）时弹 "{name} is not merged" / "Its commits are not on any other branch. Deleting it may lose them." / 红色 "Delete anyway" → `branch -D`；失败时显示 Git 原文（如分支被其他 worktree 占用） |
-| GT-095 | 分区标题 "Remote" + 远程分支行 | GitPanel/BranchesModal | 列出远程分支 | 已有 | "REMOTE"，空时 "No remote branches"；标题旁多一个 "Fetch" 按钮 |
+| GT-095 | 分区标题 "Remote" + 远程分支行 | GitPanel/BranchesModal | 列出远程分支 | 部分 | "REMOTE"，空时 "No remote branches"；标题旁多一个 "Fetch" 按钮。R3 复核：标题旁多一个 JS 没有的 "Fetch" 按钮 |
 | GT-096 | 远程分支 "Check out" 按钮 | GitPanel/BranchesModal | 唯一匹配直接切换；冲突时弹选择框 | 已有 | manager.rs 相同判定逻辑 |
 | GT-097 | 跟踪选择框 "Check out {remote}"：Select "Choose a local branch tracking this remote branch"，按钮 "Switch" | GitPanel/BranchesModal | 多个本地分支跟踪同一远程分支时选择 | 已有 | manager.rs `tracking_choice`，用 selectable 列表替代下拉框；标题 "Check out remote branch" |
 | GT-098 | 跟踪名称输入 "Local branch name already in use. Choose a new name." + "Create and switch" | GitPanel/BranchesModal | 默认本地名被占用时输入新名 | 已有 | manager.rs `tracking_choice` |
@@ -113,7 +113,7 @@ Rust 现状：已有 = 行为与文案基本一致；部分 = 有对应功能但
 | GT-106 | 分区标题 "Add a remote" | GitPanel/RemotesModal | — | 已有 | "ADD A REMOTE" |
 | GT-107 | Name 输入框（label "Name"，无 remote 时默认 "origin"） | GitPanel/RemotesModal | 新 remote 名 | 已有 | manager.rs，hint "Name" |
 | GT-108 | URL 输入框（label "URL"，placeholder "https://github.com/team/collection.git or git@github.com:team/collection.git"） | GitPanel/RemotesModal | 新 remote URL | 部分 | B10：placeholder 与 JS 一致；仍拦截含 @、?、#、% 的值（凭据保护） |
-| GT-109 | "Add" 按钮 | GitPanel/RemotesModal | 名称和 URL 非空时可用；成功后清空 | 已有 | manager.rs，额外校验名称合法、不重名，经确认框 |
+| GT-109 | "Add" 按钮 | GitPanel/RemotesModal | 名称和 URL 非空时可用；成功后清空 | 已有 | manager.rs，额外校验名称合法、不重名，经确认框（额外校验与确认框，按 D5） |
 | GT-110 | Remotes 底注 "HTTPS remotes use the access token saved for their host, or your Git credential helper. SSH remotes use your SSH agent." | GitPanel/RemotesModal | 说明认证方式 | 部分 | manager.rs 文案 "Use a clean HTTPS, Git SSH or absolute local URL. Authentication uses your Git helper or SSH agent." |
 | GT-111 | Access tokens 弹窗：标题 "Access tokens" + 说明 "A token is used for HTTPS remotes on its host…" | GitPanel/CredentialsModal | 管理按 host 加密保存的 token | 缺失 | — |
 | GT-112 | token 列表行（host、username、删除图标 "Remove the token for {host}"） | GitPanel/CredentialsModal | 删除某 host 的 token | 缺失 | — |
@@ -130,7 +130,7 @@ Rust 现状：已有 = 行为与文案基本一致；部分 = 有对应功能但
 | GT-123 | "Clone to location" 只读输入框（点击选目录）+ 错误 "Location is required" | Sidebar/CloneGitRespository | 选择克隆位置，默认 workspace 位置 | 已有 | B10：只读输入框点击选目录（rfd），默认 Preferences 默认位置；"Location is required" |
 | GT-124 | "Browse" 链接 | Sidebar/CloneGitRespository | 打开系统目录选择 | 已有 | B10："Browse" 链接 |
 | GT-125 | "Branch" 可搜索下拉（placeholder "Loading branches..." / "Repository default"，"No branches match your search"，失败提示 "Branches could not be listed for this repository. Cloning will use the default branch."） | Sidebar/CloneGitRespository + useBranchListing | ls-remote 列出分支 | 已有 | B10：URL 停 500ms 后 `git ls-remote --symref`（10 秒超时）；可搜索下拉，"Loading branches..." / "Repository default" / "No branches match your search" / 失败提示一致 |
-| GT-126 | 进度步骤 "Cloning repository" / "Cloning failed"、"Scanning for Bruno files" / "Scan failed"（转圈/错误图标，进度信息框） | Sidebar/CloneGitRespository | 显示 clone 与扫描进度 | 已有 | B10：步骤 "Cloning repository" / "Cloning failed"、"Scanning for Bruno files" / "Scan failed"，转圈/错误图标，进度信息框显示 git --progress 最后一行；服务器 60 秒无响应（`http.lowSpeedLimit/Time` + 无输出计时，ssh `ConnectTimeout=30`）时以 "Cloning failed" 结束（JS 无此超时） |
+| GT-126 | 进度步骤 "Cloning repository" / "Cloning failed"、"Scanning for Bruno files" / "Scan failed"（转圈/错误图标，进度信息框） | Sidebar/CloneGitRespository | 显示 clone 与扫描进度 | 部分 | B10：步骤 "Cloning repository" / "Cloning failed"、"Scanning for Bruno files" / "Scan failed"，转圈/错误图标，进度信息框显示 git --progress 最后一行；服务器 60 秒无响应（`http.lowSpeedLimit/Time` + 无输出计时，ssh `ConnectTimeout=30`）时以 "Cloning failed" 结束（JS 无此超时）R3 复核：60 秒无响应即失败（JS 无此超时） |
 | GT-127 | toast "Repository cloned successfully" / "Repository scanned successfully"；失败时 IpcErrorModal | Sidebar/CloneGitRespository | — | 部分 | B10：成功 toast 文案一致；失败时在进度区红字显示 git 的 fatal 文本（非 IpcErrorModal toast） |
 | GT-128 | 扫描结果为空 "No Bruno collections were found in this repository." | Sidebar/CloneGitRespository | — | 已有 | B10：文案一致 |
 | GT-129 | 集合选择列表 "Collections"（搜索框 "Search Collections"/"Search collections"、全选、逐项勾选、相对路径） | Sidebar/CloneGitRespository（SelectionList） | 选择要打开的集合 | 已有 | B10："Collections" 列表 + "Search Collections" + 勾选 + 相对路径；B14：可多选，"Select all"（只作用于搜索后显示的行，部分勾选时显示半选） |

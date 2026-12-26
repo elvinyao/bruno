@@ -12,15 +12,15 @@
 
 | 分区 | 文件 | 行数 | 已有 | 部分 | 缺失 |
 |---|---|---|---|---|---|
-| 外壳、侧栏、菜单、快捷键 | [checklist/01-shell-sidebar.md](checklist/01-shell-sidebar.md) | 228 | 131 | 40 | 57 |
-| HTTP 请求编辑 | [checklist/02-http-request.md](checklist/02-http-request.md) | 162 | 88 | 51 | 23 |
-| GraphQL / gRPC / WebSocket / SSE | [checklist/03-protocols.md](checklist/03-protocols.md) | 213 | 186 | 24 | 3 |
-| 响应面板、Runner、Devtools、Cookies | [checklist/04-response-runner.md](checklist/04-response-runner.md) | 212 | 157 | 41 | 14 |
-| 环境、变量、.env | [checklist/05-environments.md](checklist/05-environments.md) | 180 | 129 | 23 | 28 |
-| 集合设置、文件夹设置、偏好设置 | [checklist/06-settings.md](checklist/06-settings.md) | 254 | 178 | 37 | 39 |
-| Git | [checklist/07-git.md](checklist/07-git.md) | 151 | 89 | 42 | 20 |
-| 其他（导入导出、API Spec、Mock、AI 等） | [checklist/08-misc.md](checklist/08-misc.md) | 340 | 151 | 55 | 134 |
-| **合计** | | **1740** | **1109** | **313** | **318** |
+| 外壳、侧栏、菜单、快捷键 | [checklist/01-shell-sidebar.md](checklist/01-shell-sidebar.md) | 228 | 119 | 52 | 57 |
+| HTTP 请求编辑 | [checklist/02-http-request.md](checklist/02-http-request.md) | 162 | 79 | 60 | 23 |
+| GraphQL / gRPC / WebSocket / SSE | [checklist/03-protocols.md](checklist/03-protocols.md) | 213 | 154 | 56 | 3 |
+| 响应面板、Runner、Devtools、Cookies | [checklist/04-response-runner.md](checklist/04-response-runner.md) | 212 | 151 | 47 | 14 |
+| 环境、变量、.env | [checklist/05-environments.md](checklist/05-environments.md) | 180 | 127 | 25 | 28 |
+| 集合设置、文件夹设置、偏好设置 | [checklist/06-settings.md](checklist/06-settings.md) | 254 | 176 | 39 | 39 |
+| Git | [checklist/07-git.md](checklist/07-git.md) | 151 | 84 | 47 | 20 |
+| 其他（导入导出、API Spec、Mock、AI 等） | [checklist/08-misc.md](checklist/08-misc.md) | 340 | 148 | 58 | 134 |
+| **合计** | | **1740** | **1038** | **384** | **318** |
 
 各分区文件末尾的 Notes 记录了 egui 难点和需要取舍的地方。
 
@@ -128,3 +128,4 @@
 | 2026-12-25 | B16 | f60b161 | 响应示例：.bru/.yml examples 读写（只改示例块，其他字节不变）；侧边栏示例子行与菜单（重命名、复制、删除）；Create Example；示例标签页（标题、描述、请求与响应区、Edit Example、保存与取消、Try、Generate Code）；退出、关闭集合、切换工作区时提示未保存的示例；D28 | 2107 通过、0 失败、26 忽略；clippy 0 警告；QA 新增 34 个测试；评审 2 个阻断（损坏的示例被覆盖或误删、退出不提示）与 QA 的严重问题（超长 yml 示例后无法保存）全部修复；跳过 Mock Server 相关示例行 |
 | 2026-12-26 | B17 | ec3f37c | Mock Server：侧栏分区与空状态、服务器行菜单（启停、重命名、复制、设置、删除）、仪表盘、设置（端口、主机、绑定集合、延迟）、按示例匹配并返回响应（方法、路径参数、查询、请求头规则，qs 解析与 JS 一致）、请求日志、端口占用等错误；只监听 127.0.0.1（与 JS 一致）；httparse 改为直接依赖（已在 Cargo.lock 中，包数不变）；D29 | 2238 通过、0 失败、26 忽略；clippy 0 警告；QA 新增 49 个测试；评审无阻断，7 条应修（超大或畸形请求可能崩溃或占满内存、切换工作区丢未保存的 Mock 响应等）与 23 处 JS 差异全部修复；API Spec 相关行未做 |
 | 2026-12-27 | B18 + 评审修复 1 | 2b70246 | OpenAPI 同步（来源设置、检查更新、差异审阅、按项应用、规格标签页）；严格评审第 1 轮：OpenAPI 本地来源限制在集合内并读取设上限，首次读取或联网前需本机确认；同步不再清空已有 OAuth2 密码；ZIP 导入 .git 过滤不分大小写；Mock 示例扫描不跟随链接且移出界面线程；gRPC proto 路径限制在集合内；自身写文件后已打开的标签自动同步，保存冲突时可 Reload / Overwrite；Mock 文件和 preferences.json 原子写入；在浏览器打开的 HTML 预览禁止脚本；md-5 改为直接依赖（已在 Cargo.lock）；D30–D34 | 2328 通过、0 失败、26 忽略；clippy 0 警告；四路严格评审（架构、数据安全、安全、测试与清单）发现的 12 项安全与数据问题全部修复，各有回归测试 |
+| 2026-12-27 | 评审修复 2+3 | (待填) | 第 2 轮：所有写文件改走同一个原子写入模块（WS、gRPC 保存也有了 Windows 修复和过期处理），5 个 YAML 输出合成 1 个（与 js-yaml 一致），全局快捷键统一检查是否有弹窗，文件对话框、Mock 文件检查、下载、删除移出界面线程，锁中毒可恢复，集合切换的检查在发布版也生效，Import from URL 用带代理和证书设置的客户端；第 3 轮：Windows 发版改为 macOS、Windows、Linux 测试都通过后才做，CI 加 Linux 和 PR 触发、三个系统都编译发布版，固定 Rust 1.97.0；复核清单，71 行"已有"改为"部分"并写明差异；新增 native/README.md | 2359 通过、0 失败、26 忽略；clippy 0 警告 |

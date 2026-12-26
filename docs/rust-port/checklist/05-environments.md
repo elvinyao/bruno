@@ -42,7 +42,7 @@ JS 根目录：`packages/bruno-app/src`（下文省略）。Rust 根目录：`na
 | EV-035 | 环境列表项（颜色圆点+名称） | EnvironmentList `collection-env-list-item` | 单击打开该环境详情；当前打开项高亮；已激活项有 activated 样式 | 已有 | B4：颜色圆点+名称，打开项高亮，多选项着色 |
 | EV-036 | 列表项 · 激活按钮（勾） | EnvironmentList `env-activate-btn` | "Activate environment"，toast `Environment "X" activated` | 已有 | B4：悬停显示勾按钮 Activate environment，toast Environment "X" activated / Failed to activate environment |
 | EV-037 | 列表项 · 已激活标记 | EnvironmentList `activated-checkmark` | 当前激活环境显示绿勾 "Active environment" | 已有 | Icon::Check GREEN + hover "Active environment" |
-| EV-038 | 列表 · 取消激活 | （JS 通过选择器 "No Environment"） | — | 已有 | Rust 额外有链接 "Deactivate environment" |
+| EV-038 | 列表 · 取消激活 | （JS 通过选择器 "No Environment"） | — | 部分 | Rust 额外有链接 "Deactivate environment"。R3 复核：多一个 JS 没有的 "Deactivate environment" 链接 |
 | EV-039 | 列表项 · 双击行内重命名 | EnvironmentList `handleEnvironmentDoubleClick` | 双击变输入框，Enter 保存/Esc 取消/点外面保存；校验 "Name is required"/重名 "Environment already exists"；toast "Environment renamed!" | 已有 | B4：双击行内重命名，Enter/点外保存，Esc 取消，JS 校验文案，toast Environment renamed! |
 | EV-040 | 行内重命名 · Save(✓)/Cancel(✕) 按钮 | EnvironmentList `inline-action-btn` | 保存或取消重命名 | 已有 | B4：✓/✕ 按钮 |
 | EV-041 | 行内新建 · 输入框 "Environment name..." | EnvironmentList `env-create-name-input` | Enter 创建、Esc/点外取消；toast "Environment created!" | 已有 | B4：行内输入 Environment name...，Enter 创建，Esc/点外取消，toast Environment created!；格式随集合（yml/bru） |
@@ -78,7 +78,7 @@ JS 根目录：`packages/bruno-app/src`（下文省略）。Rust 根目录：`na
 | EV-071 | 详情头部 · "Rename" | EnvironmentDetails `env-rename-action` | 标题变输入框；Enter/✓保存，Esc/✕取消；1–255 字符、重名校验 | 已有 | B4：标题变输入框，✓/✕、Enter/Esc，1–255 与重名校验，保留草稿 |
 | EV-072 | 详情头部 · "Copy" | EnvironmentDetails `env-copy-action` | 打开 Copy Environment 模态 | 已有 | B4：Copy 图标 → Copy Environment 模态 |
 | EV-073 | 详情头部 · "Delete" | EnvironmentDetails `env-delete-action` | 打开删除确认模态 | 已有 | B4：Delete 图标 → 删除模态；有子环境时 Rust 仍拒绝删除父环境 |
-| EV-074 | 详情头部 · "Reload from disk" | （JS 无，文件监视自动刷新） | — | 已有 | B4：Rust 额外 Reload from disk 图标，有草稿时禁用 |
+| EV-074 | 详情头部 · "Reload from disk" | （JS 无，文件监视自动刷新） | — | 部分 | B4：Rust 额外 Reload from disk 图标，有草稿时禁用。R3 复核：JS 无 "Reload from disk"（Rust 独有） |
 | EV-075 | 变量 Tab · "Variables"（含计数） | hooks/useEnvironmentTabs | 显示非 secret 变量；上标计数（启用的自有+继承），未保存时计数变色 | 已有 | B4：Variables Tab + 上标计数（启用自有+继承） |
 | EV-076 | 变量 Tab · "Secrets"（含计数） | hooks/useEnvironmentTabs | 只显示 secret 变量，新行默认 secret | 部分 | B4：Secrets Tab 只读（名称+遮罩），Rust 不存 secret 值 |
 | EV-077 | 变量搜索（"Search" 图标 → 输入框 "Search variables..."/"Search secrets..."） | EnvironmentDetails `env-search-action` | 展开搜索框，按名称/值/描述过滤（300ms 防抖），失焦且空时收起；"Clear search"；编辑过的行保持可见 | 已有 | B4：搜索图标展开 Search variables.../Search secrets...，Clear search，空且失焦收起，编辑行保持可见（无 300ms 防抖） |
@@ -124,7 +124,7 @@ JS 根目录：`packages/bruno-app/src`（下文省略）。Rust 根目录：`na
 | EV-117 | 导入 · 环境行复选框 | ImportEnvironmentModal/EnvironmentRow | 勾选要导入的环境 | 已有 | B4：行复选框，默认全选可导入项 |
 | EV-118 | 导入 · 重名处理按钮 "New" / "Replace" | EnvironmentRow `RESOLUTION_OPTIONS` | "Import as a new environment" 或 "Replace existing" | 已有 | B4：New / Replace，默认 New；Replace 只覆盖同名第一个，被覆盖环境在编辑器里有未保存草稿时拒绝并计入失败；导入名按 JS 清理（"Prod: EU"→"Prod- EU"）并校验（含 Windows 保留名） |
 | EV-119 | 导入 · 分组 "Could not be read" | ImportEnvironmentModal/InvalidEnvironmentGroup | 列出无法解析的文件名与错误 | 已有 | B4：Could not be read 组，文件名+错误 |
-| EV-120 | 导入 · "Cancel" / "Import (N)" | ReviewStep | 执行导入 | 已有 | B4：Cancel / Import (N)；父环境先建、extends 跟随改名；Bruno JSON 与 Postman；secret 只写名字不写值；失败 toast 带第一条错误；导入不中断运行中的请求 |
+| EV-120 | 导入 · "Cancel" / "Import (N)" | ReviewStep | 执行导入 | 已有 | B4：Cancel / Import (N)；父环境先建、extends 跟随改名；Bruno JSON 与 Postman；secret 只写名字不写值；失败 toast 带第一条错误；导入不中断运行中的请求（secret 只写名字不写值，按 D10） |
 | EV-121 | 设置页左栏 · 折叠区 ".env Files"（带数量徽标） | EnvironmentList `dotenv-files-section` | 默认收起，显示文件数 | 已有 | B4：设置页左栏 .ENV FILES 折叠区（默认收起）+ 数量徽标 |
 | EV-122 | .env 区头部 · "Create .env file"（+） | EnvironmentList `create-dotenv-file` | 行内新建；有未保存修改时拦截 | 已有 | B4：+ 行内新建；有未保存修改时弹 Unsaved changes |
 | EV-123 | .env 行内新建输入（预填 ".env"） | EnvironmentList `dotenv-name-input` | 不能删掉 ".env" 前缀；Enter 创建、Esc 取消；校验 "Name is required" / "File name must start with .env" / "Invalid file name" / "File already exists"；toast "<name> file created!" | 已有 | B4：预填 .env 且不能删前缀，Enter 创建、Esc/点别处取消，四种校验文案，toast X file created! |

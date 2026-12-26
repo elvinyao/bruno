@@ -21,8 +21,8 @@ Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `comp
 | RS-014 | StopWatch 组件 | StopWatch/index.js | 前 250ms 显示 "Loading..."，之后每 100ms 显示 "{s.s}s" | 已有 | B3：`stopwatch`：<250ms "Loading..."，之后每 100ms "{s.s}s" |
 | RS-015 | 跳过请求视图 SkippedRequest | SkippedRequest/index.js | 被跳过的请求显示禁用图标和 "Request skipped" | 缺失 | Rust 没有"跳过"状态 |
 | RS-016 | 请求错误显示 | QueryResult/index.js | 红色显示错误，去掉 "Error invoking remote method 'send-http-request':" 前缀；有脚本错误时隐藏 | 已有 | B3：`request_error` 去掉 IPC 前缀，红字可选中 |
-| RS-017 | 自签名证书提示 | QueryResult/index.js | 错误含 self signed certificate 时提示 "You can disable SSL verification in the Preferences…" | 已有 | B15：错误含 "self signed certificate" 时显示 "You can disable SSL verification in the Preferences. / To open the Preferences, click on the gear icon in the bottom left corner."（B9 已有该偏好，左下角齿轮）；rustls 把自签名证书报为 UnknownIssuer，也显示此提示（JS 对 unable to get local issuer 不显示） |
-| RS-018 | 格式下拉按钮 QueryResultTypeSelector | QueryResultTypeSelector/index.jsx | 右上角显示格式图标 + 名称 + 下拉箭头；不在编辑/预览 tab 时第一次点击只切回编辑器 | 已有 | B3：格式按钮（图标 + 名称 + ▾）弹出菜单；只在 Response tab 显示，故无"先切回编辑器"逻辑 |
+| RS-017 | 自签名证书提示 | QueryResult/index.js | 错误含 self signed certificate 时提示 "You can disable SSL verification in the Preferences…" | 部分 | B15：错误含 "self signed certificate" 时显示 "You can disable SSL verification in the Preferences. / To open the Preferences, click on the gear icon in the bottom left corner."（B9 已有该偏好，左下角齿轮）；rustls 把自签名证书报为 UnknownIssuer，也显示此提示（JS 对 unable to get local issuer 不显示）R3 复核：rustls 的 UnknownIssuer（含 unable to get local issuer）也显示此提示，JS 不显示 |
+| RS-018 | 格式下拉按钮 QueryResultTypeSelector | QueryResultTypeSelector/index.jsx | 右上角显示格式图标 + 名称 + 下拉箭头；不在编辑/预览 tab 时第一次点击只切回编辑器 | 部分 | B3：格式按钮（图标 + 名称 + ▾）弹出菜单；只在 Response tab 显示，故无"先切回编辑器"逻辑。R3 复核：只在 Response tab 显示（JS 在其他 tab 也显示，选择后切回 Response） |
 | RS-019 | 格式选项 "JSON" | QueryResult/index.js | 美化 JSON，使用 JSON 高亮 | 已有 | B3：保序美化 + 按 token 的 JSON 高亮 |
 | RS-020 | 格式选项 "HTML" | QueryResult/index.js | 按 HTML/XML 模式显示 | 已有 | B3：HTML 格式化（自闭合 " />"）+ 标签/属性高亮 |
 | RS-021 | 格式选项 "XML" | QueryResult/index.js | 格式化 XML 并高亮 | 已有 | B3：XML 格式化（4 空格）+ 高亮；不合法时原样显示 |
@@ -38,7 +38,7 @@ Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `comp
 | RS-031 | 预览 · JSON 树 | QueryResultPreview/JsonPreview.js | ReactJson 默认折叠到第 1 层，显示对象大小，每个节点可复制，点 http URL 值会打开新请求 | 部分 | B3：自绘可折叠 JSON 树（根展开、其余折叠、显示大小、悬停复制，虚拟滚动；大文本后台解析）；URL 值不建新请求 |
 | RS-032 | 预览 · JSON 解析失败横幅 | QueryResultPreview/JsonPreview.js | ErrorBanner "Cannot preview as JSON" + 原因 | 已有 | B3："Cannot preview as JSON" 横幅 + 原因 |
 | RS-033 | 预览 · XML 树 | QueryResultPreview/XmlPreview | 结构化 XML 预览，链接可点 | 已有 | B3：xmlToObject 同构树（_attr/_text/数组，CDATA 丢弃同 JS，空根显示解析失败），解析失败横幅 "Cannot preview as XML"；嵌套超过 256 层按解析失败处理；大文本后台解析 |
-| RS-034 | 预览 · 文本（链接化） | QueryResultPreview/TextPreview.js | 等宽换行文本，http(s) URL 下划线可点，大文本分块渲染 | 已有 | B3：文本预览按宽度折成等高行、虚拟滚动（只排版可见行，大文本后台准备），http(s) 链接一次扫描、下划线可点（保留成对的右括号）；按字符折行，不按单词 |
+| RS-034 | 预览 · 文本（链接化） | QueryResultPreview/TextPreview.js | 等宽换行文本，http(s) URL 下划线可点，大文本分块渲染 | 部分 | B3：文本预览按宽度折成等高行、虚拟滚动（只排版可见行，大文本后台准备），http(s) 链接一次扫描、下划线可点（保留成对的右括号）；按字符折行，不按单词。R3 复核：按字符折行，不按单词 |
 | RS-035 | 预览 · 图片 | QueryResultPreview/index.js | 按 data URL 显示图片 | 部分 | B3：无图片解码 crate，显示 "No Preview Available" + "Open in default app" |
 | RS-036 | 预览 · PDF | QueryResultPreview/index.js | react-pdf 逐页渲染 | 部分 | B3：决定 D3：显示 mime + "Open in default app"（临时文件，不经 shell；同 RS-030 的会话目录与删除） |
 | RS-037 | 预览 · 音频 | QueryResultPreview/index.js | `<audio controls>` 播放器 | 部分 | B3：决定 D3：同 RS-036 |
@@ -86,13 +86,13 @@ Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `comp
 | RS-079 | 错误详情 · 代码片段 | ErrorDetails/index.js + CodeSnippet | 高亮出错行附近代码 | 缺失 | B6：同 RS-078，无出错位置，无法显示代码片段 |
 | RS-080 | 错误详情 · "Show/Hide {stack trace}" | ErrorDetails/index.js | 展开或收起堆栈/详情 | 缺失 | B6：同 RS-078，脚本引擎不提供堆栈 |
 | RS-081 | 错误图标 ResponseErrorsIcon | ResponseErrorsIcon/index.js | 卡片关闭后在右上角显示警告图标 + 数量，提示 "Show error(s)"，点击重新打开卡片 | 已有 | B6：警告图标 + 红色数量，提示 "Show error(s)"，标签 "Show {n} errors"；不在 Response tab 时卡片视为关闭，点击切回 Response 并重开 |
-| RS-082 | 未解析变量提示条 | UnresolvedVariablesInfo/index.js | "This request uses variables that could not be resolved: a, b." | 已有 | B6/B6b：按 Bruno 插值顺序收集 URL（路径参数在编码前）/参数/头/GraphQL 查询与变量/正文/认证（含 OAuth1 字段）中无法解析的变量名，以及脚本 bru.getVar/getEnvVar/getProcessEnv 等读取不到的名字，去重；按 /{{([^}]+)}}/ 识别，{{}} 不算；名字合计 ≤40 字符时内联显示；Clear response 清除提示；不含 OAuth2 配置字段；{{$random…}} 动态变量未实现（会列出）；B7：已知动态变量 {{$…}} 不再列为未解析，未知 $名称仍列出 |
+| RS-082 | 未解析变量提示条 | UnresolvedVariablesInfo/index.js | "This request uses variables that could not be resolved: a, b." | 部分 | B6/B6b：按 Bruno 插值顺序收集 URL（路径参数在编码前）/参数/头/GraphQL 查询与变量/正文/认证（含 OAuth1 字段）中无法解析的变量名，以及脚本 bru.getVar/getEnvVar/getProcessEnv 等读取不到的名字，去重；按 /{{([^}]+)}}/ 识别，{{}} 不算；名字合计 ≤40 字符时内联显示；Clear response 清除提示；不含 OAuth2 配置字段；{{$random…}} 动态变量未实现（会列出）；B7：已知动态变量 {{$…}} 不再列为未解析，未知 $名称仍列出。R3 复核：不检查 OAuth2 配置字段中的变量 |
 | RS-083 | 未解析变量 · "{n} variables" 弹层 | UnresolvedVariablesInfo/index.js | 名字过长时折叠为计数按钮，悬停弹出 "Unresolved variables" 列表 | 已有 | B6：超长时显示 "{n} variables"，悬停弹出 "Unresolved variables" 列表 |
 | RS-084 | 未解析变量 · 复制名称 | UnresolvedVariablesInfo/index.js | 复制按钮，提示 "Copy variable names" → "Copied" | 已有 | B6：Copy variable names → Copied |
 | RS-085 | 未解析变量 · 关闭 | UnresolvedVariablesInfo/index.js | X 按钮，关闭提示条 | 已有 | B6：X "Dismiss unresolved variables info"，下次发送重新出现 |
 | RS-086 | HTTP 流式响应消息列表 | WsResponsePane/WSMessagesList（order=-1） | SSE/流式响应以消息列表显示，可展开 | 部分 | sse.rs：实时列表（序号 + id/event/data）、"SSE • Live/Stopped"、"Copy events"、最多 2048 条 |
 | RS-087 | Timeline · 过滤芯片 | Timeline/index.js、entryMeta.js | "All"、"Request"、"Pre-Request"、"Post-Response"、"OAuth" 带计数，只有存在非主请求条目时显示 | 部分 | B6：All/Request/Pre-Request/Post-Response/OAuth 带计数，仅有非主请求条目时显示，计数为 0 的芯片隐藏；Rust 脚本不能 bru.sendRequest/runRequest，Pre-Request/Post-Response 不会出现 |
-| RS-088 | Timeline · 条目行 | TimelineItem/index.js | 箭头、状态码、方法、URL、徽章（request/sendRequest/runRequest/oauth2.0）、相对时间；点击或 Enter/Space 展开；展开状态记忆 | 已有 | B6：箭头、彩色状态码、方法、URL、徽章、相对时间（Intl numeric:auto 规则，每秒刷新），点击/Enter/Space 展开，展开状态按标签页保留；悬停时间为 UTC ISO（JS 为本地 toLocaleString）；sendRequest/runRequest 徽章不会出现；每标签页保留最近 100 条 |
+| RS-088 | Timeline · 条目行 | TimelineItem/index.js | 箭头、状态码、方法、URL、徽章（request/sendRequest/runRequest/oauth2.0）、相对时间；点击或 Enter/Space 展开；展开状态记忆 | 部分 | B6：箭头、彩色状态码、方法、URL、徽章、相对时间（Intl numeric:auto 规则，每秒刷新），点击/Enter/Space 展开，展开状态按标签页保留；悬停时间为 UTC ISO（JS 为本地 toLocaleString）；sendRequest/runRequest 徽章不会出现；每标签页保留最近 100 条。R3 复核：悬停时间为 UTC ISO（JS 为本地 toLocaleString）；不出现 sendRequest/runRequest 徽章 |
 | RS-089 | Timeline · 详情头部与来源链接 | TimelineItem/index.js | 方法 + URL；脚本条目显示源文件 "Open {file}" ↗，跳到集合/文件夹/请求的脚本或测试 tab | 部分 | B6：方法 + URL 头部已有；无脚本请求条目，故无 "Open {file}" 来源链接 |
 | RS-090 | Timeline · 详情 tab "Request"/"Response"/"Network" | TimelineItem/index.js | 切换详情内容；有网络日志时才出现 "Network" | 已有 | B6：Request/Response/Network，有日志时才出现 Network（OAuth 条目无网络日志） |
 | RS-091 | Timeline · "Headers (n)" 折叠块 | Timeline/TimelineItem/Common/Headers | 请求/响应头表格，空时显示 "No Headers" | 已有 | B6：Headers (n) 折叠块，空时 "No Headers" |
@@ -181,7 +181,7 @@ Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `comp
 | RS-174 | Cookies · 弹窗与 "Search by domain" | Cookies/index.js | 标题 "Cookies"，按域名搜索 | 已有 | B11：标题 "Cookies"，"Search by domain" 不区分大小写 |
 | RS-175 | Cookies · 头部 "Add Cookie" | Cookies/index.js | 打开 "Add Cookie" 弹窗 | 已有 | B11：头部 "Add Cookie" 打开空表单 |
 | RS-176 | Cookies · 空状态 | Cookies/index.js | "No cookies found" / "Add cookies to get started" + "Add Cookie"；搜索无结果时 "No search results" / "Try a different search term" | 已有 | B11：两种空状态文案同 JS |
-| RS-177 | Cookies · 域名分组头 | Cookies/index.js | 域名 + "({n} cookie(s))"，右侧 + 添加 / 垃圾桶清空 | 已有 | B11：域名 + "(n cookie(s))"，右侧 + 预填域名添加、垃圾桶清空；第一个域名默认展开；域名按字母排序（JS 按存入顺序） |
+| RS-177 | Cookies · 域名分组头 | Cookies/index.js | 域名 + "({n} cookie(s))"，右侧 + 添加 / 垃圾桶清空 | 部分 | B11：域名 + "(n cookie(s))"，右侧 + 预填域名添加、垃圾桶清空；第一个域名默认展开；域名按字母排序（JS 按存入顺序）R3 复核：域名按字母排序（JS 按存入顺序） |
 | RS-178 | Cookies · Cookie 表格 | Cookies/index.js | 列 "Name"/"Value"/"Path"/"Expires"（无则 "Session"）/"Secure" ✓/"HTTP Only" ✓/"Actions"，单元格悬停显示全文 | 部分 | B11：七列同 JS，Expires 为本地时间（en-US toLocaleString 格式）或 "Session"，单元格截断并悬停显示全文；Windows 上 Expires 按 UTC 显示（现有依赖里没有可用的 Windows 本地时区接口） |
 | RS-179 | Cookies · 行编辑 | Cookies/index.js | 铅笔图标，打开 "Modify Cookie" | 已有 | B11：铅笔按钮打开 "Modify Cookie" |
 | RS-180 | Cookies · 行删除确认 | Cookies/index.js `DeleteCookieModal` | "Delete Cookie"、"Hold on.."、"Are you sure you want to delete the cookie {name}?"，"Close"/"Delete"；toast "Cookie deleted successfully" | 已有 | B11：确认框文案同 JS；删除后 toast "Cookie deleted successfully" |
