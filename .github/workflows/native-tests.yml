@@ -66,6 +66,9 @@ jobs:
 
       - name: Run tests
         run: |
+          # Keep rustup and cargo where they were installed before HOME moves.
+          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
           export HOME="$RUNNER_TEMP/home"
           mkdir -p "$HOME"
           cargo test --workspace --locked --no-fail-fast
