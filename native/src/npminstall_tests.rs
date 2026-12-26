@@ -2,7 +2,10 @@
 //! a small shell script in place of npm's CLI.
 use super::npminstall::*;
 use serde_json::json;
-use std::{fs, path::Path, time::Duration};
+use std::fs;
+// Only the Unix runs (a shell script stands in for npm) use these.
+#[cfg(unix)]
+use std::{path::Path, time::Duration};
 
 fn names(list: &[&str]) -> Vec<String> {
     list.iter().map(|s| (*s).to_owned()).collect()

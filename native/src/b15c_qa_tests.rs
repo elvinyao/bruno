@@ -5,7 +5,7 @@
 use crate::collnew::*;
 use crate::foldersearch::{self as fsearch, find_in_folders, Status};
 use crate::mycomputer::{self as mc, Kind, LocStatus, Location};
-use crate::npminstall::{self as npm, Invocation, Report};
+use crate::npminstall::{self as npm, Report};
 use crate::transfer::write::FileFormat;
 use std::{
     fs,
@@ -13,6 +13,9 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
+// Only the Unix runner tests use a stand-in Node.
+#[cfg(unix)]
+use crate::npminstall::Invocation;
 
 fn tmp() -> tempfile::TempDir {
     tempfile::Builder::new()
@@ -374,9 +377,10 @@ fn qa_search_stays_within_its_folder_budget_on_wide_and_deep_trees() {
     bru(&wide, "d299/e/zz", "Far");
     let found = find_in_folders(std::slice::from_ref(&wide), &AtomicBool::new(false), 50).unwrap();
     assert!(found.stopped_early);
-    // Deep: no recursion limit, the breadth-first walk reaches the bottom.
+    // Deep: no recursion limit, the breadth-first walk reaches the bottom
+    // (450 levels keep the full path inside macOS's 1024 bytes).
     let mut deep = dir.path().join("deep");
-    for _ in 0..600 {
+    for _ in 0..450 {
         deep.push("d");
     }
     fs::create_dir_all(&deep).unwrap();
@@ -389,6 +393,22 @@ fn qa_search_stays_within_its_folder_budget_on_wide_and_deep_trees() {
     .unwrap();
     assert_eq!(found.collections.len(), 1);
     assert_eq!(found.collections[0].1, "Bottom");
+}
+
+/// A tree deeper than the longest path the system takes: the folders
+/// past it cannot be read, which the search counts and gets past.
+#[cfg(unix)]
+#[test]
+fn qa_search_gets_past_folders_whose_path_is_too_long() {
+    let dir = tmp();
+    let deep = dir.path().join("deep");
+    fs::create_dir(&deep).unwrap();
+    // 2200 levels: 4400 bytes, past Linux's 4096 and macOS's 1024.
+    crate::test_fs::deep_chain(&deep, "d", 2200, "bruno.json", b"{}").unwrap();
+    bru(dir.path(), "near", "Near");
+    let found = find_in_folders(&[dir.path().to_owned()], &AtomicBool::new(false), 10_000).unwrap();
+    let names: Vec<&str> = found.collections.iter().map(|c| c.1.as_str()).collect();
+    assert_eq!(names, ["Near"], "{found:?}");
 }
 
 #[test]
@@ -422,7 +442,12 @@ fn qa_search_handles_unicode_and_non_utf8_names_without_panicking() {
     let dir = tmp();
     bru(dir.path(), "コレクション/中", "名前 🚀");
     let odd = dir.path().join(std::ffi::OsStr::from_bytes(b"bad\xffname"));
-    fs::create_dir_all(&odd).unwrap();
+    // APFS (macOS) refuses names that are not UTF-8; the unicode part
+    // still runs there.
+    match fs::create_dir_all(&odd) {
+        Err(e) if e.raw_os_error() == Some(libc::EILSEQ) => {}
+        made => made.unwrap(),
+    }
     let found = find_in_folders(&[dir.path().to_owned()], &AtomicBool::new(false), 100).unwrap();
     assert_eq!(found.collections.len(), 1);
     assert_eq!(found.collections[0].1, "名前 🚀");

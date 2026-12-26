@@ -44,14 +44,16 @@ fn linked(meta: &Metadata) -> bool {
     meta.is_symlink()
 }
 
+/// The collection's own folder must be a real folder, not a link. The
+/// folders above it are the user's business, as in Bruno: a home or temp
+/// folder reached through a link (macOS's /var, a moved /home, a Windows
+/// junction) is fine.
 fn check_root(root: &Path) -> Result<()> {
-    for dir in root.ancestors() {
-        let meta = fs::symlink_metadata(dir)?;
-        ensure!(
-            meta.is_dir() && !linked(&meta),
-            "Expected a collection folder without links."
-        );
-    }
+    let meta = fs::symlink_metadata(root)?;
+    ensure!(
+        meta.is_dir() && !linked(&meta),
+        "Expected a collection folder without links."
+    );
     Ok(())
 }
 
@@ -747,6 +749,31 @@ mod tests {
         let link = root.join("alias");
         symlink(root, &link)?;
         assert!(Manager::new(&link).is_err());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_above_the_collection_folder_is_fine() -> Result<()> {
+        // macOS's temp folders are under /var, a link to /private/var.
+        let dir = tempdir()?;
+        let real = dir.path().join("real");
+        fs::create_dir_all(real.join("api"))?;
+        let alias = dir.path().join("alias");
+        std::os::unix::fs::symlink(&real, &alias)?;
+        let root = alias.join("api");
+        fs::write(root.join(".env"), "KEY=one\n")?;
+        let mut manager = Manager::new(&root)?;
+        assert_eq!(manager.files, [".env"]);
+        let mut draft = Draft::open(&root, ".env".into())?;
+        draft.text = "KEY=two\n".into();
+        draft.save(&root)?;
+        assert_eq!(fs::read_to_string(real.join("api/.env"))?, "KEY=two\n");
+        // A link inside the collection is still left out.
+        fs::remove_file(root.join(".env"))?;
+        std::os::unix::fs::symlink(dir.path().join("elsewhere"), root.join(".env"))?;
+        manager = Manager::new(&root)?;
+        assert!(manager.files.is_empty());
         Ok(())
     }
 

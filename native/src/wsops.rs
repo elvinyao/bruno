@@ -13,7 +13,6 @@ use crate::workspaces as wsm;
 use anyhow::{anyhow, bail, Context, Result};
 use std::{
     fs,
-    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -322,7 +321,9 @@ pub fn collection_delete_check(
 }
 
 /// `%`-encode a path for a `.trashinfo` file (the freedesktop Trash spec's
-/// URL escaping: everything but unreserved characters and `/`).
+/// URL escaping: everything but unreserved characters and `/`). Only the
+/// Unix trash uses these helpers; tests check them on every system.
+#[cfg(any(unix, test))]
 pub fn trash_info_path(path: &Path) -> String {
     let bytes = path.as_os_str().as_encoded_bytes();
     let mut out = String::with_capacity(bytes.len());
@@ -337,6 +338,7 @@ pub fn trash_info_path(path: &Path) -> String {
 }
 
 /// `YYYY-MM-DDThh:mm:ss` of `ms` (UTC) shifted by `offset` seconds.
+#[cfg(any(unix, test))]
 pub fn trash_date(ms: u64, offset: i64) -> String {
     let secs = i64::try_from(ms / 1000).unwrap_or(i64::MAX);
     let local = u64::try_from(secs.saturating_add(offset)).unwrap_or(0);
@@ -353,6 +355,7 @@ pub fn trash_date(ms: u64, offset: i64) -> String {
 /// The local time zone's offset from UTC at `ms`, in seconds (0 where
 /// the system does not say).
 // `tm_gmtoff` is an i32 on 32-bit systems.
+#[cfg(any(unix, test))]
 #[allow(clippy::useless_conversion)]
 pub fn local_offset(ms: u64) -> i64 {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -378,6 +381,7 @@ pub fn local_offset(ms: u64) -> i64 {
 }
 
 /// The `.trashinfo` DeletionDate: local time, as the Trash spec asks.
+#[cfg(any(unix, test))]
 pub fn local_trash_date(ms: u64) -> String {
     trash_date(ms, local_offset(ms))
 }
@@ -558,6 +562,7 @@ fn private_dir(dir: &Path) -> Result<()> {
 #[cfg(unix)]
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 pub fn freedesktop_trash(path: &Path, trash: &Path, now_ms: u64) -> Result<PathBuf> {
+    use std::io::Write;
     let path = std::path::absolute(path)?;
     if !same_device(&path, trash) {
         bail!("The folder is on another drive than the trash");

@@ -53,6 +53,8 @@ mod runner;
 mod sensitive;
 mod sidebar;
 mod sse;
+#[cfg(all(test, unix))]
+mod test_fs;
 mod theme;
 mod toast;
 mod transfer;

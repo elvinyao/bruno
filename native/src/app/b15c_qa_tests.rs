@@ -459,6 +459,7 @@ fn child_install() -> Result<()> {
 // ------------------------------------------- Cancel and close (B15c fixes)
 
 /// Where the text `label` was drawn in the last frame.
+#[cfg(unix)]
 fn text_rect(output: &egui::FullOutput, label: &str) -> Option<Rect> {
     fn find(shape: &egui::Shape, label: &str) -> Option<Rect> {
         match shape {
@@ -472,6 +473,7 @@ fn text_rect(output: &egui::FullOutput, label: &str) -> Option<Rect> {
     output.shapes.iter().find_map(|c| find(&c.shape, label))
 }
 
+#[cfg(unix)]
 fn frame(app: &mut App, ctx: &egui::Context, events: Vec<egui::Event>) -> egui::FullOutput {
     ctx.run(screen(events), |ctx| {
         CentralPanel::default().show(ctx, |_| {});
@@ -480,6 +482,7 @@ fn frame(app: &mut App, ctx: &egui::Context, events: Vec<egui::Event>) -> egui::
 }
 
 /// Click the button labelled `label`.
+#[cfg(unix)]
 fn click(app: &mut App, ctx: &egui::Context, label: &str) {
     let output = frame(app, ctx, vec![]);
     let at = text_rect(&output, label)

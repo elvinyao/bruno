@@ -292,14 +292,25 @@ fn zip_writer_refuses_fields_that_overflow() {
 fn zip_export_too_deep_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("C");
-    let mut p = root.clone();
-    for _ in 0..=super::zip::MAX_ARCHIVE_DEPTH {
-        p = p.join("d");
+    let levels = super::zip::MAX_ARCHIVE_DEPTH + 1;
+    std::fs::create_dir(&root).unwrap();
+    // Made level by level: on macOS the bottom is past the longest path
+    // the system takes (1024 bytes).
+    #[cfg(unix)]
+    crate::test_fs::deep_chain(&root, "d", levels, "leaf.bru", b"x").unwrap();
+    #[cfg(not(unix))]
+    {
+        let p = (0..levels).fold(root.clone(), |p, _| p.join("d"));
+        std::fs::create_dir_all(&p).unwrap();
+        std::fs::write(p.join("leaf.bru"), "x").unwrap();
     }
-    std::fs::create_dir_all(&p).unwrap();
-    std::fs::write(p.join("leaf.bru"), "x").unwrap();
-    let err = super::zip::archive_dir(&root, &|_| false).unwrap_err();
-    assert!(err.to_string().contains("nested"), "{err}");
+    let err = super::zip::archive_dir(&root, &|_| false)
+        .unwrap_err()
+        .to_string();
+    // Where the path gets too long before the cap (macOS), the export
+    // still fails as a whole.
+    let too_long = cfg!(target_os = "macos") && err.contains("too long");
+    assert!(err.contains("nested") || too_long, "{err}");
 }
 
 /// "Replace" holds only for the file the export found: changing the

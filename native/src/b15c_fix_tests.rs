@@ -3,17 +3,24 @@
 //! names, PATH entries), My computer's skips and the mount table, the
 //! folder walk's level cap and Create Collection's rollback. Every test
 //! works in its own temp folder (under /tmp on Unix); no test runs npm (a shell script stands in).
-use crate::foldersearch::{self as fsearch, find_in_folders_with, Skips};
+use crate::foldersearch as fsearch;
 use crate::mounts::{self, MountKind};
 use crate::mycomputer::{self as mc, Kind, Location, Platform};
-use crate::npminstall::{self as npm, Invocation};
+use crate::npminstall as npm;
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
+    sync::atomic::AtomicBool,
+};
+// Only the Unix tests (processes, shells, links) use these.
+#[cfg(unix)]
+use crate::{
+    foldersearch::{find_in_folders_with, Skips},
+    npminstall::Invocation,
+};
+#[cfg(unix)]
+use std::{
+    sync::{atomic::Ordering, Arc},
     time::{Duration, Instant},
 };
 
@@ -39,6 +46,7 @@ fn bru(parent: &Path, folder: &str, name: &str) -> PathBuf {
     root
 }
 
+#[cfg(unix)]
 fn names(list: &[&str]) -> Vec<String> {
     list.iter().map(|s| (*s).to_owned()).collect()
 }
@@ -351,6 +359,7 @@ fn node_is_never_found_in_a_relative_path_entry() {
 }
 
 /// `to` relative to `from` (both absolute), with `..` parts.
+#[cfg(unix)]
 fn pathdiff(to: &Path, from: &Path) -> String {
     let ups = from.components().count() - 1;
     let mut out = "../".repeat(ups);

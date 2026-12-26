@@ -98,10 +98,19 @@ impl App {
         .then(|| {
             // A test never makes the default location or writes the sample
             // outside a temp folder (the child tests that check it give
-            // HOME one).
+            // HOME one, under /tmp on Unix; macOS's own temp folder is
+            // elsewhere, under /var, a link to /private/var).
             let home_in_temp = || {
-                directories::BaseDirs::new()
-                    .is_some_and(|d| d.home_dir().starts_with(std::env::temp_dir()))
+                let real = |p: PathBuf| p.canonicalize().unwrap_or(p);
+                let Some(home) = directories::BaseDirs::new() else {
+                    return false;
+                };
+                let home = real(home.home_dir().to_owned());
+                let mut temps = vec![std::env::temp_dir()];
+                if cfg!(unix) {
+                    temps.push(PathBuf::from("/tmp"));
+                }
+                temps.into_iter().any(|t| home.starts_with(real(t)))
             };
             if cfg!(test) && !home_in_temp() {
                 return None;

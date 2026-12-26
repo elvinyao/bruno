@@ -444,7 +444,9 @@ pub fn path_key(path: &Path) -> String {
     let path = match path.canonicalize() {
         // Compared without any verbatim prefix, also where a path needs it.
         Ok(real) => bruno_files::paths::key(&real),
-        Err(_) => normalize(&bruno_files::paths::key(&strip_verbatim(path.to_owned()))),
+        Err(_) => real_prefix(normalize(&bruno_files::paths::key(&strip_verbatim(
+            path.to_owned(),
+        )))),
     };
     let text = posix_path(&path);
     if cfg!(windows) {
@@ -452,6 +454,22 @@ pub fn path_key(path: &Path) -> String {
     } else {
         text
     }
+}
+
+/// A path that is not there, with its deepest existing folder resolved,
+/// so it keys like the same path once it exists (macOS's /var is a link
+/// to /private/var).
+fn real_prefix(path: PathBuf) -> PathBuf {
+    if !path.is_absolute() {
+        return path;
+    }
+    for above in path.ancestors().skip(1) {
+        if let Ok(real) = above.canonicalize() {
+            let rest = path.strip_prefix(above).unwrap_or(&path);
+            return bruno_files::paths::key(&real).join(rest);
+        }
+    }
+    path
 }
 
 /// Bruno's `resolveWorkspaceCollectionPaths`: entries with a path, made
