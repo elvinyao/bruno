@@ -1,7 +1,9 @@
 //! QA B15b: data safety of the workspace file operations (trash, import,
 //! export, move into workspace). Every test works in its own temp folder.
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 use super::*;
 use crate::transfer::zip::Writer;
+#[cfg(unix)]
 use std::os::unix::fs::{symlink, PermissionsExt};
 
 fn tmp() -> tempfile::TempDir {
@@ -123,6 +125,7 @@ fn zip_of(entries: &[(&str, &str)]) -> Vec<u8> {
 
 // ---------------------------------------------------------------- trash
 
+#[cfg(unix)]
 #[test]
 fn qa_trashinfo_is_the_freedesktop_format_with_escaped_path() {
     let t = tmp();
@@ -151,6 +154,7 @@ fn qa_trashinfo_is_the_freedesktop_format_with_escaped_path() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn qa_trash_info_path_escapes_non_utf8_and_reserved_bytes() {
     use std::os::unix::ffi::OsStrExt;
@@ -167,6 +171,7 @@ fn qa_trash_date_edges() {
     assert_eq!(trash_date(1_709_251_200_000, 0), "2024-03-01T00:00:00");
 }
 
+#[cfg(unix)]
 #[test]
 fn qa_trash_name_collisions_never_overwrite() {
     let t = tmp();
@@ -207,6 +212,7 @@ fn qa_trash_name_collisions_never_overwrite() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn qa_trash_moves_a_symlink_itself_never_its_target() {
     let t = tmp();
@@ -242,6 +248,7 @@ fn qa_trash_moves_a_symlink_itself_never_its_target() {
     assert!(target.join("bruno.json").is_file());
 }
 
+#[cfg(unix)]
 #[test]
 fn qa_trash_failures_leave_the_folder_and_no_info_behind() {
     let t = tmp();
@@ -284,6 +291,7 @@ fn qa_trash_failures_leave_the_folder_and_no_info_behind() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn qa_same_device_and_cross_device_error_mapping() {
     let t = tmp();
@@ -296,6 +304,7 @@ fn qa_same_device_and_cross_device_error_mapping() {
     assert!(!same_device(&t.path().join("missing"), t.path()));
 }
 
+#[cfg(unix)]
 #[test]
 fn qa_delete_check_guards() {
     let t = tmp();
@@ -327,6 +336,7 @@ fn qa_delete_check_guards() {
     assert!(delete_check(&ws, &[ws.clone(), team2], &default, None).is_ok());
 }
 
+#[cfg(unix)]
 #[test]
 fn qa_collection_delete_check_guards() {
     let t = tmp();
@@ -478,6 +488,7 @@ fn qa_import_names_stay_inside_the_location() {
     assert!(!listing(&loc).iter().any(|n| n.starts_with("_bruno_temp_")));
 }
 
+#[cfg(unix)]
 #[test]
 fn qa_import_does_not_follow_a_dangling_link_at_the_target() {
     let t = tmp();
@@ -544,6 +555,7 @@ fn qa_detection_matches_bruno_limits() {
 
 // --------------------------------------------------------------- export
 
+#[cfg(unix)]
 #[test]
 fn qa_export_round_trip_keeps_bytes_and_drops_env_and_links() {
     let t = tmp();
@@ -606,6 +618,7 @@ fn qa_export_skips_dotenv_in_any_case() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 #[ignore = "D24: the ZIP export skips symlinked files; JS packs the content a link points to, which can carry files from outside the collection"]
 fn qa_export_includes_symlinked_files_like_js() {
@@ -687,6 +700,7 @@ fn qa_move_refusals_move_nothing() {
     assert!(move_collection(&ws, &t.path().join("missing")).is_err());
 }
 
+#[cfg(unix)]
 #[test]
 fn qa_move_refuses_a_symlinked_collection_like_js() {
     let t = tmp();

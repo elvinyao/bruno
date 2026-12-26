@@ -2,6 +2,7 @@
 //! app, with collections open in more than one workspace, and the Welcome
 //! and drop helpers. Every test works in its own temp folder under /tmp,
 //! with a trash of its own.
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 use super::workspace_files::{classify_drop, confirmed, Deleted, Dropped};
 use super::*;
 use crate::{workspaces as wsm, wsops};
@@ -285,6 +286,7 @@ fn qa_delete_collection_trash_failure_keeps_everything() -> Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn qa_delete_workspace_through_a_link_and_nested_open_workspace() -> Result<()> {
     let ctx = egui::Context::default();
@@ -410,6 +412,7 @@ fn qa_onboarding_flags_round_trip_like_js() -> Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn qa_drop_classification_edges() -> Result<()> {
     use std::os::unix::fs::symlink;
