@@ -196,7 +196,7 @@
 | MS-190 | [API Spec] 空状态 "No API Specs found." + "Open" 链接 | Sidebar/ApiSpecs | 无规范时引导 | 缺失 |  |
 | MS-191 | [API Spec] 规范行（点击打开 API Spec 标签） | Sidebar/ApiSpecs/ApiSpecItem | 打开规范；非法文件 toast | 缺失 |  |
 | MS-192 | [API Spec] 行菜单 "Generate Collection" | ApiSpecItem/getApiSpecMenuItems | 从规范生成集合（走导入流程） | 缺失 |  |
-| MS-193 | [API Spec] 行菜单 "Create Mock Server" | getApiSpecMenuItems | 基于规范建 Mock | 缺失 |  |
+| MS-193 | [API Spec] 行菜单 "Create Mock Server" | getApiSpecMenuItems | 基于规范建 Mock | 缺失 | 依赖 API Spec 功能 |
 | MS-194 | [API Spec] 行菜单 "Clone" → "Clone API Spec" 模态框（Name、Clone） | CloneApiSpec | 复制规范 | 缺失 |  |
 | MS-195 | [API Spec] 行菜单 "Rename" → "Rename API Spec" 模态框（Name、Rename） | RenameApiSpec | 重命名 | 缺失 |  |
 | MS-196 | [API Spec] 行菜单 "Reveal in Finder / Show in Folder" | getRevealInFolderLabel | 在文件管理器中显示 | 缺失 |  |
@@ -252,50 +252,50 @@
 | MS-246 | [OpenAPI 同步] Connection Settings："Check interval" 5 / 15 / 30 / 60 min | ConnectionSettingsModal | 检查间隔 | 缺失 |  |
 | MS-247 | [OpenAPI 同步] Connection Settings：链接 "Disconnect sync" + "Cancel" / "Save" | ConnectionSettingsModal | 保存或断开 | 缺失 |  |
 | MS-248 | [OpenAPI 同步] "Disconnect Sync" 模态框 "Cancel" / "Disconnect" | DisconnectSyncModal | 确认断开 | 缺失 |  |
-| MS-249 | [Mock Server] 侧栏分区 "Mock Servers" + "Create mock server" | Sidebar/Sections/MockServersSection | 分区入口 | 缺失 |  |
-| MS-250 | [Mock Server] 空状态 "No mock servers yet." / "Use the + button to create one." | MockServer/Sidebar/MockServers | 无服务器时提示 | 缺失 |  |
-| MS-251 | [Mock Server] 服务器行（点击开仪表盘）+ "Toggle mock responses" 展开 | MockServer/Sidebar/MockServers | 列出 Mock 响应 | 缺失 |  |
-| MS-252 | [Mock Server] 服务器行菜单 "Start Server"/"Starting..." / "Stop Server"/"Stopping..." | MockServers | 启停 | 缺失 |  |
-| MS-253 | [Mock Server] 服务器行菜单 "Rename" / "Clone" / "Settings" / "Delete" | MockServers | 管理服务器 | 缺失 |  |
-| MS-254 | [Mock Server] 展开后空态 "No mock responses yet" | MockServers | 无响应 | 缺失 |  |
-| MS-255 | [Mock Server] Mock 响应行（点击开标签）+ 菜单 "Rename" / "Clone"/"Cloning..." / "Delete" | MockResponseSidebarItem | 管理响应；不支持的显示提示 | 缺失 |  |
-| MS-256 | [Mock Server] "Create Mock Server" / "Mock Server Settings" 模态框："Name" | CreateMockServerModal | 新建/编辑 | 缺失 |  |
-| MS-257 | [Mock Server] Create Mock：Source 单选 Collection / API Spec / Standalone | CreateMockServerModal | 来源类型 | 缺失 |  |
-| MS-258 | [Mock Server] Create Mock：Collection 下拉 "Select a collection"（"Loading collection…"） | CreateMockServerModal | 关联集合 | 缺失 |  |
-| MS-259 | [Mock Server] Create Mock："API Spec" 下拉 "Select an API spec" + "Browse" / "Choose an API spec file…" | CreateMockServerModal/SpecSourceField | 关联规范 | 缺失 |  |
-| MS-260 | [Mock Server] Create Mock：Standalone 说明 | CreateMockServerModal | 手动模式提示 | 缺失 |  |
-| MS-261 | [Mock Server] Create Mock：复选框 "Sync mock responses with collection examples" / "…with API spec" | CreateMockServerModal | 创建时同步响应 | 缺失 |  |
-| MS-262 | [Mock Server] Create Mock："Advanced settings" 折叠 → "Port" / "Response delay (ms)" + 自动端口提示 | CreateMockServerModal | 端口与延迟 | 缺失 |  |
-| MS-263 | [Mock Server] Create Mock：按钮 "Create" / "Save" / 编辑时 "Delete" | CreateMockServerModal | 提交 | 缺失 |  |
-| MS-264 | [Mock Server] "Clone Mock Server" 模态框（Name、Port、"Clone"） | CloneMockServerModal | 复制服务器 | 缺失 |  |
-| MS-265 | [Mock Server] "Rename Mock Server" 模态框（Name、"Rename"） | RenameMockServerModal | 重命名 | 缺失 |  |
-| MS-266 | [Mock Server] "Delete Mock Server" 确认 | DeleteMockServerModal, MockConfirmModal | 删除 | 缺失 |  |
-| MS-267 | [Mock Server] 仪表盘：名称内联输入 "Mock server name" + 来源标签 | MockServerDashboard | 改名、查看来源 | 缺失 |  |
-| MS-268 | [Mock Server] 仪表盘：图标 "Mock server settings" | MockServerDashboard | 打开设置模态框 | 缺失 |  |
-| MS-269 | [Mock Server] 仪表盘：URL + "Copy mock server URL" | MockServerDashboard | 复制基址 | 缺失 |  |
-| MS-270 | [Mock Server] 仪表盘："Delay (ms)" 输入 | MockServerDashboard | 全局延迟 | 缺失 |  |
-| MS-271 | [Mock Server] 仪表盘：按钮 "Start Server" / "Stop Server" + "Refresh routes" | MockServerDashboard | 启停与刷新路由 | 缺失 |  |
-| MS-272 | [Mock Server] 仪表盘标签 "Responses" / "Routes" / "Request Log"(计数) | MockServerDashboard | 切换视图 | 缺失 |  |
-| MS-273 | [Mock Server] Responses：按钮 "New Mock Response" | MockResponsesList | 新建响应 | 缺失 |  |
-| MS-274 | [Mock Server] Responses：按钮 "Sync with Examples" → 确认 "Sync with Collection Examples" | MockResponsesList | 从集合示例同步 | 缺失 |  |
-| MS-275 | [Mock Server] Responses：按钮 "Sync with Spec" → 确认 "Sync with API Spec" | MockResponsesList | 从规范同步 | 缺失 |  |
-| MS-276 | [Mock Server] Responses：搜索 "Search by name, method, or endpoint" | MockResponsesList, MockSearchInput | 过滤 | 缺失 |  |
-| MS-277 | [Mock Server] Responses：行 "Copy mock URL" / "Delete mock response" / 点击打开 / "Kept in the file, not served" | MockResponsesList | 逐条操作 | 缺失 |  |
-| MS-278 | [Mock Server] "Create Mock Response" 模态框：Name / Description / Status Code / Body Type(JSON/Text/XML/HTML) / 路径 / "Copy from a collection example" | CreateMockResponseModal | 新建响应 | 缺失 |  |
-| MS-279 | [Mock Server] Routes：搜索 "Search routes" + 方法过滤 | RouteTable | 过滤路由 | 缺失 |  |
-| MS-280 | [Mock Server] Routes：表格列 Method / Path（"Copy route URL"）/ Responses / Default / Source / Hits | RouteTable | 路由清单 | 缺失 |  |
-| MS-281 | [Mock Server] Request Log：过滤 "Match"（Matched/Unmatched）/ "Status"（2xx–5xx）+ "Clear" | RequestLog | 日志过滤与清空 | 缺失 |  |
-| MS-282 | [Mock Server] Request Log：表格 Time / Method / Path / Mock Response("No Match") / Status / Delay / Duration | RequestLog | 请求日志 | 缺失 |  |
-| MS-283 | [Mock Server] Request Log：行展开匹配追踪（Available routes、Responses considered、fallback/selected/matched, not selected、条件 got 值） | RequestLog | 调试匹配 | 缺失 |  |
-| MS-284 | [Mock Server] Mock 响应标签页：名称/描述编辑 "Mock response name"/"Description" + "Edit" / "Delete" / "Save" / "Cancel" | MockResponseTopBar | 编辑元信息 | 缺失 |  |
-| MS-285 | [Mock Server] Mock 响应：请求面板标签 "Rules"(计数) / "Demo Request" | MockResponseRequestPane | 规则与示例请求 | 缺失 |  |
-| MS-286 | [Mock Server] Mock 响应：规则表 Target(Header/Query/Body/Path) / Key / Operator / Value | MockResponseRules | 匹配规则编辑 | 缺失 |  |
-| MS-287 | [Mock Server] Mock 响应："Match" All rules (AND) / Any rule (OR) + "Add Rule" + "Learn more" + 空态 "No rules yet" | MockResponseRules | 规则组合 | 缺失 |  |
-| MS-288 | [Mock Server] Mock 响应：Demo Request（Headers / Query Params / URL / Path Params / Body） | MockResponseRequestPane | 按规则生成的示例请求 | 缺失 |  |
-| MS-289 | [Mock Server] Mock 响应：按钮 "Try"/"Trying..." / "Start Server" + "More try options" → "Open as New Request" | MockResponseRequestPane | 试发请求或开为新请求 | 缺失 |  |
-| MS-290 | [Mock Server] Mock 响应：响应编辑面板（状态、头、正文） | MockResponse → ResponseExampleResponsePane | 编辑返回内容 | 缺失 |  |
-| MS-291 | [Mock Server] Mock 响应标签：未保存关闭按钮 | MockServer/RequestTabs/MockResponseTab | 关闭时保存提示 | 缺失 |  |
-| MS-292 | [Mock Server] Rename / Delete Mock Response 模态框 | RenameMockResponseModal, DeleteMockResponseModal | 改名/删除 | 缺失 |  |
+| MS-249 | [Mock Server] 侧栏分区 "Mock Servers" + "Create mock server" | Sidebar/Sections/MockServersSection | 分区入口 | 已有 | B17：侧栏底部 "Mock Servers" 分区（标题可折叠）+ "+"（提示 "Create mock server"）打开 Create Mock Server；列出当前工作区 mocks/*.yml 的服务器，文件在磁盘上增删改约 1 秒内重读（替代 chokidar），运行中的服务器随文件更新路由，文件被删时停止 |
+| MS-250 | [Mock Server] 空状态 "No mock servers yet." / "Use the + button to create one." | MockServer/Sidebar/MockServers | 无服务器时提示 | 已有 | B17：两行空状态文案同 JS |
+| MS-251 | [Mock Server] 服务器行（点击开仪表盘）+ "Toggle mock responses" 展开 | MockServer/Sidebar/MockServers | 列出 Mock 响应 | 已有 | B17：行点击展开并打开仪表盘；chevron（"Toggle mock responses"）只展开；运行中绿点、响应数上标 |
+| MS-252 | [Mock Server] 服务器行菜单 "Start Server"/"Starting..." / "Stop Server"/"Stopping..." | MockServers | 启停 | 部分 | B17："Start Server" / "Stop Server" / "Stopping..."；端口检查、集合须已打开、toast 文案同 JS；Rust 同步启动，没有 "Starting..." 状态 |
+| MS-253 | [Mock Server] 服务器行菜单 "Rename" / "Clone" / "Settings" / "Delete" | MockServers | 管理服务器 | 已有 | B17：Rename / Clone / Settings / Delete（红色） |
+| MS-254 | [Mock Server] 展开后空态 "No mock responses yet" | MockServers | 无响应 | 已有 | B17 |
+| MS-255 | [Mock Server] Mock 响应行（点击开标签）+ 菜单 "Rename" / "Clone"/"Cloning..." / "Delete" | MockResponseSidebarItem | 管理响应；不支持的显示提示 | 部分 | B17：点击打开 Mock 响应页；菜单 Rename / Clone / Delete，不支持的路由只有 Delete、行不可点、悬停显示 "… · not supported in this version"；Clone 同步完成，无 "Cloning..." |
+| MS-256 | [Mock Server] "Create Mock Server" / "Mock Server Settings" 模态框："Name" | CreateMockServerModal | 新建/编辑 | 已有 | B17：标题 "Create Mock Server" / "Mock Server Settings"；Name 必填、≤255、工作区内不分大小写重名报 "A mock server with this name already exists"；文件名按 sanitizeName，冲突加 " 2" |
+| MS-257 | [Mock Server] Create Mock：Source 单选 Collection / API Spec / Standalone | CreateMockServerModal | 来源类型 | 部分 | B17：Collection（无打开集合时禁用）/ API Spec / Standalone；Rust 没有 API Spec 功能，选 API Spec 时提交报 "Select an API spec or browse for one"（D29） |
+| MS-258 | [Mock Server] Create Mock：Collection 下拉 "Select a collection"（"Loading collection…"） | CreateMockServerModal | 关联集合 | 已有 | B17：工作区已打开集合按名称排序；未打开集合时提示 "Open a collection in this workspace to link it here."；Rust 集合已在内存，无 "Loading collection…" 状态 |
+| MS-259 | [Mock Server] Create Mock："API Spec" 下拉 "Select an API spec" + "Browse" / "Choose an API spec file…" | CreateMockServerModal/SpecSourceField | 关联规范 | 缺失 | B17：依赖 API Spec（MS-193 等），下拉显示但禁用，无 Browse（D29） |
+| MS-260 | [Mock Server] Create Mock：Standalone 说明 | CreateMockServerModal | 手动模式提示 | 已有 | B17 |
+| MS-261 | [Mock Server] Create Mock：复选框 "Sync mock responses with collection examples" / "…with API spec" | CreateMockServerModal | 创建时同步响应 | 部分 | B17：集合来源创建时按 collectCollectionExamples 把示例复制为 Mock 响应（origin 记请求路径与示例名）；API spec 同步缺失（D29）；示例按文件名顺序遍历，JS 按集合排序 |
+| MS-262 | [Mock Server] Create Mock："Advanced settings" 折叠 → "Port" / "Response delay (ms)" + 自动端口提示 | CreateMockServerModal | 端口与延迟 | 已有 | B17：折叠时提示 "Bruno will pick the next available port automatically." 并在创建时自动选端口（suggestPort 连接探测）；展开后 Port 失焦检查范围与占用、Response delay 只收数字 |
+| MS-263 | [Mock Server] Create Mock：按钮 "Create" / "Save" / 编辑时 "Delete" | CreateMockServerModal | 提交 | 已有 | B17：Create / Save，编辑时左下 "Delete" 转删除确认 |
+| MS-264 | [Mock Server] "Clone Mock Server" 模态框（Name、Port、"Clone"） | CloneMockServerModal | 复制服务器 | 已有 | B17：Name 默认 "{name} copy"、Port 预填可用端口、重名与端口占用校验、"Clones mock responses and server settings."；复制设置与全部响应（新 uid）后打开新仪表盘 |
+| MS-265 | [Mock Server] "Rename Mock Server" 模态框（Name、"Rename"） | RenameMockServerModal | 重命名 | 已有 | B17 |
+| MS-266 | [Mock Server] "Delete Mock Server" 确认 | DeleteMockServerModal, MockConfirmModal | 删除 | 已有 | B17：先停服务器再删文件与 .backup 中的 v1 备份；API Spec 来源附注一句 |
+| MS-267 | [Mock Server] 仪表盘：名称内联输入 "Mock server name" + 来源标签 | MockServerDashboard | 改名、查看来源 | 已有 | B17：名称内联输入失焦/回车保存（空或未变还原、重名 toast）；"Source: …" 与 "Path: …" |
+| MS-268 | [Mock Server] 仪表盘：图标 "Mock server settings" | MockServerDashboard | 打开设置模态框 | 已有 | B17 |
+| MS-269 | [Mock Server] 仪表盘：URL + "Copy mock server URL" | MockServerDashboard | 复制基址 | 部分 | B17：运行时显示 http://localhost:{port}，点击复制（无 1.5 秒对勾）；"N routes" / "M responses" |
+| MS-270 | [Mock Server] 仪表盘："Delay (ms)" 输入 | MockServerDashboard | 全局延迟 | 已有 | B17：只收数字，失焦写入文件；运行中禁用 |
+| MS-271 | [Mock Server] 仪表盘：按钮 "Start Server" / "Stop Server" + "Refresh routes" | MockServerDashboard | 启停与刷新路由 | 已有 | B17：Start 前检查端口（端口错误时禁用）、"Running on port N" / "Stopped" / "Stopping..." / "Error"（启动失败的消息显示在栏下）；Refresh routes 重读文件并 toast "Routes refreshed: …"；配置端口与运行端口不同时提示 |
+| MS-272 | [Mock Server] 仪表盘标签 "Responses" / "Routes" / "Request Log"(计数) | MockServerDashboard | 切换视图 | 已有 | B17：Responses / Routes(路由数) / Request Log(日志数) |
+| MS-273 | [Mock Server] Responses：按钮 "New Mock Response" | MockResponsesList | 新建响应 | 已有 | B17 |
+| MS-274 | [Mock Server] Responses：按钮 "Sync with Examples" → 确认 "Sync with Collection Examples" | MockResponsesList | 从集合示例同步 | 已有 | B17：仅集合来源；确认框文案同 JS；按 origin 的请求+示例名或 METHOD path::status 合并，保留 uid 与规则，新的追加 |
+| MS-275 | [Mock Server] Responses：按钮 "Sync with Spec" → 确认 "Sync with API Spec" | MockResponsesList | 从规范同步 | 缺失 | B17：按钮显示但禁用（无 API Spec，D29） |
+| MS-276 | [Mock Server] Responses：搜索 "Search by name, method, or endpoint" | MockResponsesList, MockSearchInput | 过滤 | 已有 | B17：按名称、方法、URL 过滤；无响应时不显示 |
+| MS-277 | [Mock Server] Responses：行 "Copy mock URL" / "Delete mock response" / 点击打开 / "Kept in the file, not served" | MockResponsesList | 逐条操作 | 已有 | B17：名称、"METHOD url"、规则摘要（"No rules (default match)" / "n rule(s), AND"）；"Copy mock URL"（含启用的 query 参数）、"Delete mock response"；不支持的路由显示说明与 "Kept in the file, not served"；两种空状态文案同 JS |
+| MS-278 | [Mock Server] "Create Mock Response" 模态框：Name / Description / Status Code / Body Type(JSON/Text/XML/HTML) / 路径 / "Copy from a collection example" | CreateMockResponseModal | 新建响应 | 已有 | B17：Name（validateName、重名）、Description（≤1000）、Status Code（全部已知码）、Body Type、"Copy from a collection example"（选中后状态与类型取自示例并禁用，未选报 "Select a collection example"） |
+| MS-279 | [Mock Server] Routes：搜索 "Search routes" + 方法过滤 | RouteTable | 过滤路由 | 已有 | B17：搜索路径 + Method 过滤（All Methods） |
+| MS-280 | [Mock Server] Routes：表格列 Method / Path（"Copy route URL"）/ Responses / Default / Source / Hits | RouteTable | 路由清单 | 部分 | B17：Method / Path（运行时 "Copy route URL"）/ Responses / Default（第一个无规则的）/ Source / Hits（日志中命中数）；按 localeCompare 近似排序；列宽不可拖动 |
+| MS-281 | [Mock Server] Request Log：过滤 "Match"（Matched/Unmatched）/ "Status"（2xx–5xx）+ "Clear" | RequestLog | 日志过滤与清空 | 已有 | B17：Match（All Requests / Matched / Unmatched）、Status（2xx–5xx）、"{n} requests"、Clear |
+| MS-282 | [Mock Server] Request Log：表格 Time / Method / Path / Mock Response("No Match") / Status / Delay / Duration | RequestLog | 请求日志 | 已有 | B17：最新在上；本地时间 HH:MM:SS.mmm；未匹配显示红色 "No Match"；Delay 为 0 显示 "-"；服务器只保留最近 500 条，停止后清空（同 JS getLog） |
+| MS-283 | [Mock Server] Request Log：行展开匹配追踪（Available routes、Responses considered、fallback/selected/matched, not selected、条件 got 值） | RequestLog | 调试匹配 | 已有 | B17：点击行展开/收起，最新带追踪的行默认展开；路由键、Matched/失败原因、Available routes（最多 50）、Responses considered（fallback / selected / matched, not selected）、pass/fail 条件与 "got …"（敏感名脱敏为 <redacted>）、Rule group |
+| MS-284 | [Mock Server] Mock 响应标签页：名称/描述编辑 "Mock response name"/"Description" + "Edit" / "Delete" / "Save" / "Cancel" | MockResponseTopBar | 编辑元信息 | 已有 | B17：查看时标题、描述、"Copied from example: …"、Edit / Delete；编辑时 "Mock response name" / "Description" + 错误提示、Cancel / Save（有错时禁用，Ctrl/Cmd+S） |
+| MS-285 | [Mock Server] Mock 响应：请求面板标签 "Rules"(计数) / "Demo Request" | MockResponseRequestPane | 规则与示例请求 | 已有 | B17：编辑时只显示 Rules |
+| MS-286 | [Mock Server] Mock 响应：规则表 Target(Header/Query/Body/Path) / Key / Operator / Value | MockResponseRules | 匹配规则编辑 | 已有 | B17：Target 下拉、Key（Path 目标为路径参数下拉 "Select path param" / "No path params in URL"，URL 中没有时警告）、Operator（断言运算符 + isNotNull，equals/not_equals/regex 别名映射）、Value（一元运算符禁用）；编辑时可删行与 "+ Add Rule" |
+| MS-287 | [Mock Server] Mock 响应："Match" All rules (AND) / Any rule (OR) + "Add Rule" + "Learn more" + 空态 "No rules yet" | MockResponseRules | 规则组合 | 已有 | B17：All rules (AND) / Any rule (OR)；空状态 "No rules yet" + 说明 + Add Rule（进入编辑）+ Learn more（浏览器打开 Bruno 文档） |
+| MS-288 | [Mock Server] Mock 响应：Demo Request（Headers / Query Params / URL / Path Params / Body） | MockResponseRequestPane | 按规则生成的示例请求 | 已有 | B17：按 buildDemoRequestFromRules 生成（与 JS 输出逐条对照测试）；无规则时的提示文案同 JS |
+| MS-289 | [Mock Server] Mock 响应：按钮 "Try"/"Trying..." / "Start Server" + "More try options" → "Open as New Request" | MockResponseRequestPane | 试发请求或开为新请求 | 部分 | B17：运行中 "Try" / "Trying..."，否则 "Start Server"；"More try options" → "Open as New Request"（需工作区有打开的集合，在当前集合开新的未保存标签，JS 建临时请求文件）；Try 结果 toast "Mock returned …" 并切到 Try Result；无 "Starting..." |
+| MS-290 | [Mock Server] Mock 响应：响应编辑面板（状态、头、正文） | MockResponse → ResponseExampleResponsePane | 编辑返回内容 | 已有 | B17：Expected / Headers(计数) / Try Result 页签；状态（编辑时下拉）、响应头表格 + Bulk Edit、正文编辑器（json/xml/html/text）；Try Result 只读，按 content-type 着色 |
+| MS-291 | [Mock Server] Mock 响应标签：未保存关闭按钮 | MockServer/RequestTabs/MockResponseTab | 关闭时保存提示 | 部分 | B17：Rust 没有标签栏（D29），Mock 响应页右上 "×" 关闭；有未保存改动时弹 "Hold on.." / Save / Don't Save / Cancel，切换到其他 Mock 页同样提示，退出应用时计入未保存提示；切换工作区时丢弃未保存的 Mock 响应改动 |
+| MS-292 | [Mock Server] Rename / Delete Mock Response 模态框 | RenameMockResponseModal, DeleteMockResponseModal | 改名/删除 | 已有 | B17：Rename（validateName、重名，改名保留 uid）/ Delete 确认 |
 | MS-293 | [响应示例] "Create Example" 模态框（Name、Description） | ResponseExample/CreateExampleModal | 从响应保存示例 | 已有 | B16：见 SH-134 / RQ-162 |
 | MS-294 | [响应示例] 示例顶栏：名称/描述输入 + "Edit Example" / "Save" / "Cancel" | ResponseExampleTopBar | 编辑示例 | 已有 | B16：见 RQ-159 |
 | MS-295 | [响应示例] 示例顶栏："Generate Code" / "Try" | ResponseExampleTopBar | 生成代码、作为新请求发送 | 已有 | B16：见 RS-196 / RS-201 |
@@ -304,7 +304,7 @@
 | MS-298 | [响应示例] 示例请求面板：Headers 表 | ResponseExampleHeaders | 头编辑 | 已有 | B16：见 RQ-160 |
 | MS-299 | [响应示例] 示例请求面板：Body 模式 + 正文（raw/form-urlencoded/multipart/file） | ResponseExampleBodyMode/Body/FormUrlEncodedParams/MultipartFormParams/FileBody | 正文编辑 | 已有 | B16：见 RS-207 |
 | MS-300 | [响应示例] 示例请求面板：描述 "Enter example description..." | ResponseExampleDescription | 示例说明 | 已有 | B16：见 RS-208 |
-| MS-301 | [响应示例] 示例响应面板：状态下拉 "Select status" + 标签（预期响应 / Headers / Try Result） | ResponseExampleResponsePane, StatusInput | 响应状态/头/内容 | 部分 | B16：见 RQ-161（binary 预览缺；Try Result 属 Mock Server） |
+| MS-301 | [响应示例] 示例响应面板：状态下拉 "Select status" + 标签（预期响应 / Headers / Try Result） | ResponseExampleResponsePane, StatusInput | 响应状态/头/内容 | 部分 | B16：见 RQ-161（binary 预览缺；Try Result 属 Mock Server，B17 已在 Mock 响应页实现） |
 | MS-302 | [全局搜索 / 通知 / 支持 / 欢迎] "Global Search" 模态框输入 "Search collections, requests, or documentation..." + 清除 | GlobalSearchModal | 跨集合搜索集合/文件夹/请求/URL/文档 | 部分 | sidebar.rs 只有当前集合请求过滤 "Search requests" |
 | MS-303 | [全局搜索 / 通知 / 支持 / 欢迎] 全局搜索结果列表（类型、方法徽标）+ "Bruno Documentation" 条目 | GlobalSearchModal | 回车打开/挂载集合 | 缺失 |  |
 | MS-304 | [全局搜索 / 通知 / 支持 / 欢迎] 全局搜索空态与键盘提示（to navigate / to select / esc to close） | GlobalSearchModal | 提示 | 缺失 |  |

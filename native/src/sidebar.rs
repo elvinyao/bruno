@@ -105,6 +105,9 @@ pub enum Command {
     MoveToWorkspace,
     /// Bruno's "Create Example" on an HTTP request (B16).
     CreateExample,
+    /// Bruno's "Create Mock server": Create Mock Server linked to the
+    /// collection (B17).
+    CreateMockServer,
 }
 
 /// What an example row asks for (Bruno's ExampleItem, B16).
@@ -221,6 +224,7 @@ fn root_menu(ui: &mut Ui, can_paste: bool, external: bool) -> Option<Command> {
     add(ui, "Generate Docs", None, Command::GenerateDocs);
     add(ui, "Collapse", None, Command::Collapse);
     add(ui, crate::fsops::reveal_label(), None, Command::Reveal);
+    add(ui, "Create Mock server", None, Command::CreateMockServer);
     ui.separator();
     add(ui, "Settings", None, Command::Settings);
     let terminal = terminal_entry(ui);

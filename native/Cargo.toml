@@ -47,6 +47,8 @@ hyper-util = { version = "0.1.17", features = ["tokio"] }
 regex = "1"
 mime_guess = "2"
 flate2 = "1"
+# Already in Cargo.lock (through hyper): parses mock server requests (B17).
+httparse = "1.10"
 crc32fast = "1"
 
 [target.'cfg(unix)'.dependencies]

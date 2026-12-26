@@ -175,7 +175,7 @@ fn number(text: &str) -> Option<f64> {
 /// JavaScript `Number.prototype.toString()` (ECMAScript Number::toString
 /// with radix 10): the shortest digits that round-trip, in plain notation
 /// from 1e-6 up to 1e21 and in exponent notation outside it.
-fn js_number(n: f64) -> String {
+pub(crate) fn js_number(n: f64) -> String {
     if n.is_nan() {
         return "NaN".into();
     }

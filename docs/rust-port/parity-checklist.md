@@ -12,15 +12,15 @@
 
 | 分区 | 文件 | 行数 | 已有 | 部分 | 缺失 |
 |---|---|---|---|---|---|
-| 外壳、侧栏、菜单、快捷键 | [checklist/01-shell-sidebar.md](checklist/01-shell-sidebar.md) | 228 | 128 | 40 | 60 |
+| 外壳、侧栏、菜单、快捷键 | [checklist/01-shell-sidebar.md](checklist/01-shell-sidebar.md) | 228 | 130 | 40 | 58 |
 | HTTP 请求编辑 | [checklist/02-http-request.md](checklist/02-http-request.md) | 162 | 88 | 51 | 23 |
 | GraphQL / gRPC / WebSocket / SSE | [checklist/03-protocols.md](checklist/03-protocols.md) | 213 | 187 | 23 | 3 |
 | 响应面板、Runner、Devtools、Cookies | [checklist/04-response-runner.md](checklist/04-response-runner.md) | 212 | 157 | 41 | 14 |
 | 环境、变量、.env | [checklist/05-environments.md](checklist/05-environments.md) | 180 | 129 | 23 | 28 |
 | 集合设置、文件夹设置、偏好设置 | [checklist/06-settings.md](checklist/06-settings.md) | 254 | 178 | 37 | 39 |
 | Git | [checklist/07-git.md](checklist/07-git.md) | 151 | 89 | 42 | 20 |
-| 其他（导入导出、API Spec、Mock、AI 等） | [checklist/08-misc.md](checklist/08-misc.md) | 340 | 91 | 37 | 212 |
-| **合计** | | **1740** | **1047** | **294** | **399** |
+| 其他（导入导出、API Spec、Mock、AI 等） | [checklist/08-misc.md](checklist/08-misc.md) | 340 | 125 | 45 | 170 |
+| **合计** | | **1740** | **1083** | **302** | **355** |
 
 各分区文件末尾的 Notes 记录了 egui 难点和需要取舍的地方。
 
@@ -79,7 +79,7 @@
 | D14 | 导出 ZIP 时不打包 .env 文件（JS 会一起打包） | 用户 2026-12-21 选定不打包；B15 起工作区导出 ZIP 同样不打包 .env / .env.*（并且不跟随符号链接） |
 | D15 | gRPC 请求未指定 proto 文件时使用服务器反射（与 JS 一致），不再编译集合内全部 proto | 与 JS 一致 |
 | D16 | 侧栏同时打开多个集合、工作区与开始页（B14） | 用户 2026-12-21 选定要做 |
-| D17 | 正则查找用 Rust regex，不支持前瞻和反向引用（JS 支持） | Rust regex 不支持，保留 |
+| D17 | 正则查找用 Rust regex，不支持前瞻和反向引用（JS 支持）。Mock 规则的 matches/notMatches 先把 JS 正则（无 u 标志）转写：\d \w \b 只认 ASCII，\s 与 . 按 JS 的空白与行终止符，\p{L}、a{,3} 等按字面，[] / [^]、未知转义按原字符，(?i) 等内联标志按 JS 视为无效；仍不支持前瞻、后顾和反向引用（规则不成立），不区分大小写匹配依旧没有（JS 规则也不带标志） | Rust regex 不支持，保留 |
 | D18 | Cookies 按集合分开保存（JS 所有集合共用一个 Cookie 罐） | 保留 Rust 的做法，用户可要求改为共用 |
 | D19 | Open in Terminal：JS 打开内置 Devtools 终端，Rust 打开系统终端（macOS Terminal，Windows cmd，Linux $TERMINAL 或常见终端），文件夹只作工作目录传入，不经 shell；程序用完整路径（/usr/bin/open、%SystemRoot%\System32\cmd.exe），$TERMINAL 只接受绝对路径或在 PATH 的绝对目录中找到的程序名，相对路径不用 | 内置终端（RS-151）需新依赖，暂用系统终端 |
 | D20 | 工作区列表、置顶、Recents 存在 Rust 的 preferences.json（JS 存 electron-store 与 sqlite）；默认工作区在 Rust 自己的配置目录（同 B4）；workspace.yml 与 JS 逐字节相同 | 保留 Rust 的做法 |
@@ -91,6 +91,7 @@
 | D26 | Install packages：Rust 没有脚本沙箱的 Developer Mode 设置，不显示 "Switch to Developer Mode" 按钮与安装后的 Safe Mode 提示；npm 只在用户点击 Install 后运行；运行中不能 Skip（JS 可让 npm 在后台继续），改为 Cancel，关闭弹窗或退出应用时结束 npm 及其子进程 | 保留，待有 Developer Mode 设置时补上 |
 | D27 | Bulk Import：JS 转换失败的文件只记日志、该行一直没有状态图标；Rust 把它显示为失败行（"See error" 可看原因）并计入 "(x/n failed)" 与结束 toast；导入进行中不能关闭弹窗（同 Rust 单个导入，JS 可随时关闭，导入在后台继续）；导入的集合在全部结束后一次打开（JS 每个结束时打开），问题汇总 toast 也在全部结束后显示（JS 在转换后、写盘前）；WSDL 文件被跳过（Rust 无 WSDL 导入） | 保留 Rust 的做法：失败可见，避免关闭后后台写盘无人知晓 |
 | D28 | 响应示例：①新建、改名、克隆、删除示例与示例页 Save 只改写文件里的示例块（.yml 为 `examples` 列表），请求标签里未保存的改动保持未保存、其文件基准随之更新；JS 用 saveRequest 把请求草稿一起写盘。②.bru 示例块里只含空白的行，JS 读取时保留块缩进（每存一次多两个空格），Rust 读取时同样去掉缩进，原样往返。③`mode:` 行决定正文模式，JS 让其后的每个正文块覆盖它（同时存有多种正文时读成最后一种）。④写不回的内容（值含换行、响应正文含 `'''` 等）拒绝保存并提示，JS 会写出读不回的文件；解析失败的示例原样保留、只读、可删除。⑤只有已保存的 HTTP 请求可存示例；Try 在新的未保存标签中立即发送，按钮无 loading。⑥.yml 中改动的标量按补丁器写成 JSON 引号（语义同 filestore），新增的 `examples` 追加在文件末尾。⑦存为示例时 XML/HTML 正文保存原文（JS 先格式化），二进制正文显示为 base64 文本、无媒体预览 | 保留 Rust 的做法：不丢未保存的请求改动、不写坏文件 |
+| D29 | Mock Server：①文件、uid、v1 迁移与备份、端口检查、匹配规则、日志与 JS 相同，服务器同样只监听 127.0.0.1（JS 亦然，未暴露到局域网）；Rust 用自带的 HTTP/1.1 服务器（httparse，Cargo.lock 已有，不加 hyper server 特性以免新增 httpdate），按 Express 4 的行为作答（CORS、express.json 严格模式与 express.text、res.send 的 charset/ETag/304、X-Powered-By），不支持 HTTP/2；query 按 qs 6.15 解析（allowPrototypes，下标 <20 成数组、超出转对象、深度 5、1000 个参数，与 Node 输出逐条对照）；请求读取按 Node 22 实测：CRLF 行尾、只收 http.METHODS（小写或未知方法 400、CONNECT 直接断开）、请求目标只收可见 ASCII、头部计数（目标+名+值）满 16 KiB 或超过 1000 行 431、重复 Content-Length 与 CL+TE 400、chunked 须为最后一个编码、块大小溢出 400、块扩展超 16 KiB 413、trailer 计入头部上限、Expect: 100-continue 先答 100（其他 417）、headersTimeout 60 秒与 requestTimeout 300 秒后 408、空闲 keep-alive 5 秒；坏请求按 Node 回裸 400/408/413/431 并关闭连接；超过 10 MB（含 gzip/deflate 解压后）的正文按 Express 回 413 错误页（带 CORS）；没有合法 Content-Type 的正文不读、不限大小；不处理 Last-Modified 的 304；1xx 状态的 Mock 响应写出后立即关闭连接（Node 等 5 秒 keep-alive 超时）；错误页只有错误名与消息、没有调用栈。②没有 API Spec 功能：API Spec 来源可选但不能提交、Sync with Spec 禁用、Start 报 JS 的 "Selected API spec is not available…"。③Rust 没有标签栏：仪表盘与 Mock 响应页一次一个占据主区，右上 "×" 关闭（未保存时提示），重启后不恢复；退出应用时未保存的 Mock 响应计入未保存提示。④Open as New Request 在当前集合开未保存的新标签（JS 建临时请求文件）。⑤关闭集合或切换工作区不停止服务器（同 JS），切换期间别的工作区的服务器不在侧栏中显示（同 JS 只列当前工作区），但端口仍算被 Bruno 占用；切回后照常显示为运行中并可停止；切换时打开的 Mock 响应页（含未保存修改）随原工作区保留，切回后从侧栏再打开，退出时计入未保存提示；退出应用全部停止。⑥同步示例按文件名顺序遍历集合（JS 按集合排序）；路由表排序近似 localeCompare；Try 用 reqwest（不走代理） | 保留 Rust 的做法 |
 
 ## 进度记录
 
@@ -120,3 +121,4 @@
 | 2026-12-23 | B15c | b008017 | 新建集合：Create Collection 弹窗（Name、Location、Folder Name、Options › File Format，写盘与 renderer:create-collection 一致：bruno.json 同 JSON.stringify、opencollection.yml 按 yaml 包输出、DEFAULT_GITIGNORE、空目录复用/非空编号）、侧栏 + 与空状态的行内创建（"Untitled Collection" 自动编号、Enter/Escape/点击别处、Advanced options）、欢迎弹窗卡片、开始页与工作区概览入口；新用户示例集合（取自 bruno-electron/resources/data）；Choose folder 拖放区与多选目录后台搜索（移植 find-in-folders / walk / folder-results，拖入文件夹同样走搜索，提示动作 Import it / Open (as) workspace / Add to search locations）；My computer 页与 Locations 子页（D25）；Install packages 弹窗（只在点击后运行 node npm-cli.js，D26）；D25、D26；29 项改为已有、1 项改为部分 | 1946 通过、0 失败、26 忽略；clippy 0 警告；QA 新增约 40 个测试，评审 5 条应修全部修复（npm 超时或取消时结束整个进程组、zip 检查只读目录、跳过网络盘与云同步目录、读取登录 shell 的 PATH） |
 | 2026-12-24 | B15d | 5b5028b | 批量导入（多文件转换、重名处理、失败行与 Error Details、结束时的问题提示与控制台日志）；gRPC/WS OAuth2（bru 与 yml，令牌放 header 或 query）、gRPC/WS 每条消息的测试结果；New Request 可选 gRPC 与 WebSocket，新建文件与 JS 字节一致；编辑器状态栏、表格拖动排序、Ctrl/Cmd+点击打开链接（跳过含 {{变量}} 的链接）；D27 | 2033 通过、0 失败、26 忽略；clippy 0 警告；QA 新增 39 个测试；评审无阻断，4 条应修与 QA 的 1 个严重问题（gRPC yml 改令牌位置存不了）全部修复；跳过 MS-098/320、EV-174/176/178、RQ-144/153 |
 | 2026-12-25 | B16 | f60b161 | 响应示例：.bru/.yml examples 读写（只改示例块，其他字节不变）；侧边栏示例子行与菜单（重命名、复制、删除）；Create Example；示例标签页（标题、描述、请求与响应区、Edit Example、保存与取消、Try、Generate Code）；退出、关闭集合、切换工作区时提示未保存的示例；D28 | 2107 通过、0 失败、26 忽略；clippy 0 警告；QA 新增 34 个测试；评审 2 个阻断（损坏的示例被覆盖或误删、退出不提示）与 QA 的严重问题（超长 yml 示例后无法保存）全部修复；跳过 Mock Server 相关示例行 |
+| 2026-12-26 | B17 | (待填) | Mock Server：侧栏分区与空状态、服务器行菜单（启停、重命名、复制、设置、删除）、仪表盘、设置（端口、主机、绑定集合、延迟）、按示例匹配并返回响应（方法、路径参数、查询、请求头规则，qs 解析与 JS 一致）、请求日志、端口占用等错误；只监听 127.0.0.1（与 JS 一致）；httparse 改为直接依赖（已在 Cargo.lock 中，包数不变）；D29 | 2238 通过、0 失败、26 忽略；clippy 0 警告；QA 新增 49 个测试；评审无阻断，7 条应修（超大或畸形请求可能崩溃或占满内存、切换工作区丢未保存的 Mock 响应等）与 23 处 JS 差异全部修复；API Spec 相关行未做 |

@@ -90,7 +90,10 @@ pub fn yaml_string(value: &str) -> String {
             '\u{7}' => out.push_str("\\a"),
             '\u{b}' => out.push_str("\\v"),
             '\u{1b}' => out.push_str("\\e"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\x{:02x}", c as u32)),
+            '\u{85}' => out.push_str("\\N"),
+            '\u{2028}' => out.push_str("\\L"),
+            '\u{2029}' => out.push_str("\\P"),
+            c if control(c) => out.push_str(&format!("\\x{:02x}", c as u32)),
             c => out.push(c),
         }
     }
@@ -98,10 +101,12 @@ pub fn yaml_string(value: &str) -> String {
     out
 }
 
-/// A control character other than the tab, which plain and single-quoted
-/// scalars cannot carry here.
+/// A character plain and single-quoted scalars cannot carry here: a
+/// control character other than the tab, DEL and the C1 controls (not
+/// printable to libyaml), and NEL, LS and PS (line breaks to it).
 fn control(c: char) -> bool {
-    (c as u32) < 0x20 && c != '\t'
+    let n = c as u32;
+    (n < 0x20 && c != '\t') || (0x7f..=0x9f).contains(&n) || n == 0x2028 || n == 0x2029
 }
 
 fn scalar_patterns() -> &'static [regex::Regex] {

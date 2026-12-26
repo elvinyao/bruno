@@ -252,3 +252,19 @@ fn the_sample_collection_is_bruno_s() -> anyhow::Result<()> {
     assert!(!sample_disabled(Some("1")) && !sample_disabled(None));
     Ok(())
 }
+
+#[test]
+fn del_c1_and_unicode_line_breaks_are_escaped_and_read_back() {
+    for (value, quoted) in [
+        ("\u{7f}del", "\"\\x7fdel\""),
+        ("\u{85}nel", "\"\\Nnel\""),
+        ("a\u{9f}b", "\"a\\x9fb\""),
+        ("\u{2028}ls", "\"\\Lls\""),
+        ("a\u{2029}b", "\"a\\Pb\""),
+        ("it's \u{2028}", "\"it's \\L\""),
+    ] {
+        assert_eq!(yaml_string(value), quoted, "{value:?}");
+        let back: String = serde_yaml_ng::from_str(&yaml_string(value)).unwrap();
+        assert_eq!(back, value);
+    }
+}

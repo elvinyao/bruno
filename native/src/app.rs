@@ -22,6 +22,10 @@ mod b16_qa_tests;
 #[cfg(test)]
 mod b16_tests;
 #[cfg(test)]
+mod b17_qa_tests;
+#[cfg(test)]
+mod b17_tests;
+#[cfg(test)]
 mod b6b_qa_tests;
 #[cfg(test)]
 mod b9_qa_tests;
@@ -39,6 +43,7 @@ mod examples;
 mod folder;
 mod install_packages;
 mod items;
+mod mocks;
 mod open_pages;
 mod preferences;
 mod slots;
@@ -396,6 +401,10 @@ pub struct App {
     /// Whether a parked workspace's collections are in the fields now.
     workspace_background: bool,
     workspace_ui: workspace_ui::WorkspaceUi,
+    /// The workspace's mock servers and the running ones (B17).
+    mocks: crate::mock::ui::Mocks,
+    /// The open collections' roots and names, for mock servers.
+    mock_refs: (Vec<PathBuf>, Vec<crate::mock::ui::CollectionRef>),
 }
 
 /// Bruno's "Switch to tab N" actions, by position.
@@ -479,6 +488,8 @@ impl App {
             ghosts: Vec::new(),
             workspace_background: false,
             workspace_ui: Default::default(),
+            mocks: Default::default(),
+            mock_refs: Default::default(),
         };
         app.workspace = app.default_workspace.clone();
         // Each test's app starts in its own default workspace, whatever an
@@ -1303,6 +1314,21 @@ impl App {
     }
     fn side(&mut self, ui: &mut Ui) {
         self.adopt_current();
+        TopBottomPanel::bottom("mock-servers-section")
+            .resizable(true)
+            .default_height(160.)
+            .height_range(30.0..=(ui.available_height() * 0.7).max(30.))
+            .frame(
+                Frame::new()
+                    .fill(rail())
+                    .inner_margin(Margin::symmetric(4, 4)),
+            )
+            .show_inside(ui, |ui| {
+                ScrollArea::vertical()
+                    .id_salt("mock-servers-scroll")
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| self.mock_section(ui));
+            });
         let current: Option<PathBuf> = match self.c.page {
             Page::WebSocket => self.c.ws.doc.path.clone(),
             Page::Grpc => self.c.grpc.doc.path.clone(),
@@ -1395,6 +1421,7 @@ impl App {
         ) {
             self.workspace_ui.home = None;
             self.workspace_ui.manage = false;
+            self.mocks.shown = false;
         }
         match action {
             Some(Action::Open(i, path)) => {
@@ -2000,6 +2027,7 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.apply_preferences(ctx);
         self.receive(ctx);
+        self.mock_frame(ctx);
         self.check_files(ctx);
         // Idle parked collections stay parked: only one whose file check
         // is due is swapped in.
@@ -2037,6 +2065,8 @@ impl eframe::App for App {
             && self.confirm.is_none()
             && self.removal.is_none()
             && self.dialog.is_none()
+            && self.mocks.dialog.is_none()
+            && !self.mock_page_shown()
             && !self.curl.open
             && self.c.env_dialog.is_none()
             && self.c.env_io.is_none()
@@ -2107,8 +2137,19 @@ impl eframe::App for App {
         }
         let previous = self.c.selection.clone();
         let switches = self.switches;
-        // Manage Workspace and the workspace's own tabs take the main area.
-        if self.workspace_ui.manage || self.workspace_ui.home.is_some() {
+        // A mock server page takes the main area (B17).
+        if self.mock_page_shown() {
+            CentralPanel::default()
+                .frame(
+                    Frame::new()
+                        .fill(bg())
+                        .inner_margin(Margin::symmetric(20, 14)),
+                )
+                .show(ctx, |ui| {
+                    ui.add_enabled_ui(!switching, |ui| self.mock_page(ui));
+                });
+        } else if self.workspace_ui.manage || self.workspace_ui.home.is_some() {
+            // Manage Workspace and the workspace's own tabs take the main area.
             CentralPanel::default()
                 .frame(
                     Frame::new()
@@ -2187,6 +2228,7 @@ impl eframe::App for App {
             self.removal_dialog(ctx);
             self.dialogs(ctx);
             self.example_dialogs(ctx);
+            self.mock_dialogs(ctx);
             self.env_dialogs(ctx);
             self.env_io(ctx);
             self.tool_dialogs(ctx);
@@ -2218,6 +2260,8 @@ impl eframe::App for App {
         self.follow_view();
     }
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // Bruno's quit flow stops every mock server.
+        self.mocks.servers.stop_all();
         // Files written for "Open in browser" / "Open in default app".
         let clear = |app: &mut App| {
             app.each_collection(|app| {

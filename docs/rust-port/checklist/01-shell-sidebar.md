@@ -49,7 +49,7 @@
 | SH-041 | 侧栏拖拽到阈值以下自动折叠/拖回展开；点击手柄展开 | Sidebar/index.js | COLLAPSE_THRESHOLD=150 | 缺失 |  |
 | SH-042 | 折叠侧栏手柄 tooltip "Show sidebar" / "Drag to resize" + 快捷键显示 | Sidebar/index.js | 提示 | 缺失 |  |
 | SH-043 | 侧栏宽度/折叠状态持久化 | Sidebar/index.js；localStorage | 重启后保持 | 缺失 | hide_sidebar 不持久化 |
-| SH-044 | 侧栏分区手风琴（Collections / API Specs / Mock Servers 折叠展开、下方分区固定到底部） | Sidebar/SidebarContent.js；SidebarSection | 多分区展开/收起 | 部分 | sidebar.rs 只有 Collections 头部，不可折叠 |
+| SH-044 | 侧栏分区手风琴（Collections / API Specs / Mock Servers 折叠展开、下方分区固定到底部） | Sidebar/SidebarContent.js；SidebarSection | 多分区展开/收起 | 部分 | sidebar.rs 只有 Collections 头部，不可折叠；B17：Mock Servers 分区固定在侧栏底部（可折叠、可拖动高度），API Specs 分区缺失 |
 | SH-045 | Collections 分区标题（盒子图标 + "Collections"） | Sidebar/Sections/CollectionsSection | 分区头 | 已有 | sidebar.rs `draw()` |
 | SH-046 | 分区头 "Search requests" 按钮 | CollectionsSection | 切换侧栏搜索框 | 已有 | sidebar.rs `Icon::Search` |
 | SH-047 | 分区头 "New collection" (+) 按钮 | CollectionsSection | 显示行内创建 collection | 已有 | Rust 的 + 为 "New request"；B15：分区头 + 改为 "New collection"（同 JS），显示行内创建框；原 Rust 独有的 + New request 去掉（新建请求仍有 Cmd/Ctrl+N 与开始页） |
@@ -88,7 +88,7 @@
 | SH-080 | Collection 菜单 "Generate Docs" | CollectionRow | 打开 GenerateDocumentation 弹窗 | 已有 | B12：sidebar.rs Command::GenerateDocs |
 | SH-081 | Collection 菜单 "Collapse" | CollectionRow | 折叠整个 collection 所有层级 | 已有 | B1：Collapse 折叠全部层级 |
 | SH-082 | Collection 菜单 "Reveal in Finder" / "Reveal in File Explorer" / "Reveal in File Manager" | CollectionRow；utils/common/platform.js | 系统文件管理器中显示 | 已有 | B1：fsops::reveal，按系统显示 Finder / File Explorer / File Manager |
-| SH-083 | Collection 菜单 "Create Mock server"（功能开关） | CollectionRow | 打开 CreateMockServerModal | 缺失 | 功能开关控制 |
+| SH-083 | Collection 菜单 "Create Mock server"（功能开关） | CollectionRow | 打开 CreateMockServerModal | 已有 | B17：集合菜单 "Create Mock server"（Reveal 之后、Settings 之前），打开 Create Mock Server 并选中该集合（同 defaultCollectionUid）；JS 的功能开关恒为开 |
 | SH-084 | Collection 菜单 "Settings" | CollectionRow | 打开 Collection Settings 标签 | 已有 | B1：菜单 Settings 打开集合设置页 |
 | SH-085 | Collection 菜单 "Open in Terminal"（Cmd+T） | CollectionRow | Devtools 终端切到 collection 目录 | 已有 | B14：集合菜单 "Open in Terminal"（显示 Cmd/Ctrl+T）在集合目录打开系统终端（D19） |
 | SH-086 | Collection 菜单 "Move into Workspace" | CollectionRow | 打开 MoveToWorkspace 弹窗 | 已有 | B15：集合在工作区文件夹外时，集合菜单 Open in Terminal 下方 "Move into Workspace"（wsops::is_external，只比较路径文本，每帧无文件操作）；集合就是工作区文件夹本身或包含它时不显示（JS 会显示并在移动时报错） |
@@ -156,7 +156,7 @@
 | SH-148 | PostmanPackageReport "Install packages"（依赖包列表、复制安装命令、Developer Mode / Safe Mode） | Sidebar/PostmanPackageReport | 导入后依赖提示 | 缺失 | B12：包检测已移植（postman.rs package_report），无 UI |
 | SH-149 | API Specs 分区："Add new API Spec" 菜单（"Create API Spec" / "Open API Spec"） | Sidebar/Sections/ApiSpecsSection | 管理 API 规格 | 缺失 | 与 API Spec 清单重叠 |
 | SH-150 | API Spec 项菜单："Generate Collection" / "Create Mock Server" / "Clone" / "Rename" / Reveal / "Remove" / "Delete" | Sidebar/ApiSpecs/ApiSpecItem | 规格操作 | 缺失 | 与 API Spec 清单重叠 |
-| SH-151 | Mock Servers 分区（"Create mock server"） | Sidebar/Sections/MockServersSection | 功能开关控制 | 缺失 | 功能开关 |
+| SH-151 | Mock Servers 分区（"Create mock server"） | Sidebar/Sections/MockServersSection | 功能开关控制 | 已有 | B17：见 MS-249 |
 | SH-152 | OpenCollectionModal 外壳：左侧菜单 "Open collection" 页面 Recents / Choose folder / Import file or URL / Sources: My computer / Git | OpenCollectionModal/sidebar/pages.js；ModalMenu | 多页打开/导入向导 | 部分 | Rust 直接调用 rfd 目录选择；B14：Open collection 弹窗：左侧 "Open collection"，Recents / Choose folder / Import file or URL，"Sources" 下 Git；记住上次页面，Esc/背景关闭；Import 与 Git 直接转到 Import 与 Clone 弹窗；无 My computer 页；B15：菜单加 "Sources" › "My computer"（含 Locations 子页，带返回）；Import 与 Git 仍转到各自弹窗 |
 | SH-153 | Recents 页（最近添加/移除的 collection 列表，空状态） | sidebar/RecentsPage | 快速重开 | 已有 | 工作区下拉列出历史 collection；B14：Recents：用户打开或移除集合时记录（最多 50 条，新的在前，名称最长 256），列出名称、路径、"5m ago" 等相对时间，已打开的显示 "Opened"；搜索、勾选多选、"Open"/"Cancel"、双击打开；空状态 "No Recent collections here.." + "Choose folder"；文件夹已删除的行自动去掉；B14b 返修：再次记录时没有可用名称则保留原名；判断文件夹已删除时按 JS 向上找最近存在的文件夹（非空即删除），断开的链接、/media、/mnt、/Volumes 等未挂载的盘保留 |
 | SH-154 | Choose folder 页："Drop Bruno collection folders here" 拖放区、"Choose folder" 按钮、发现列表 | sidebar/ChooseFolderPage；DropZone | 选择/拖入目录 | 已有 | 仅 rfd "Open Bruno collection" 目录对话框；无拖放；B15：foldersearch.rs 移植 find-in-folders/walk/folder-results：拖放区 "Drop Bruno collection folders here"、"Or choose folders"（多选）+ openCollection 快捷键、提示文字；后台线程广度优先搜索（跳过隐藏/依赖/构建目录，链接集合按目标打开，最多 50000 个文件夹），"Looking for collections in …" + Cancel；结果按 JS 规则直接打开、切换、转 Import 或列出（"Selected folder(s)"、"N collections found in ~/…"、搜索、Select all、逐行 Open、"Open N collections"、Cancel、← 返回），各种提示文字同 JS |

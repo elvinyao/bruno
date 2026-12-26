@@ -716,6 +716,8 @@ impl App {
         dirty |= self.global.dirty() || self.collection_drafts();
         // The workspace's Docs being edited (B15b).
         dirty |= self.docs_draft_of(&self.workspace);
+        // The open mock response being edited (B17).
+        dirty |= self.mocks.any_page_dirty();
         // Workspaces switched away from keep their drafts (B14b).
         dirty || self.parked_workspace_drafts()
     }

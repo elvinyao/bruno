@@ -37,6 +37,7 @@ mod globalenv;
 mod graphql;
 mod grpc;
 mod markdown;
+mod mock;
 mod mounts;
 mod mycomputer;
 mod network;

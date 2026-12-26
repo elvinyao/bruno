@@ -74,7 +74,7 @@ impl Toasts {
         self.push(Kind::Info, text)
     }
     #[cfg(test)]
-    fn texts(&self) -> Vec<&str> {
+    pub fn texts(&self) -> Vec<&str> {
         self.items.iter().map(|t| t.text.as_str()).collect()
     }
     /// Whether a toast with this text is up, for tests elsewhere.

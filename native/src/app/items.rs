@@ -392,6 +392,7 @@ impl App {
             | Command::CreateExample => {}
             Command::Remove => self.request_remove(vec![root]),
             Command::MoveToWorkspace => self.request_move(root),
+            Command::CreateMockServer => self.create_mock_for(root),
         }
     }
 
@@ -484,7 +485,8 @@ impl App {
             | Command::Share
             | Command::GenerateDocs
             | Command::Remove
-            | Command::MoveToWorkspace => {}
+            | Command::MoveToWorkspace
+            | Command::CreateMockServer => {}
         }
     }
 

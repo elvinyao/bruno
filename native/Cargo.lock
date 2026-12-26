@@ -639,6 +639,7 @@ dependencies = [
  "graphql-parser",
  "h2",
  "http",
+ "httparse",
  "hyper-util",
  "libc",
  "mime_guess",
