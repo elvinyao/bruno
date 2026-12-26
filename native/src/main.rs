@@ -84,12 +84,15 @@ fn main() -> eframe::Result {
             .with_min_inner_size([940., 620.]),
         ..Default::default()
     };
-    eframe::run_native(
+    let result = eframe::run_native(
         "Bruno Native",
         options,
         Box::new(|cc| {
             theme::install(&cc.egui_ctx);
             Ok(Box::new(app::App::new(&cc.egui_ctx)?))
         }),
-    )
+    );
+    // The last preferences saved go to disk before the process ends.
+    workspace::Preferences::flush();
+    result
 }

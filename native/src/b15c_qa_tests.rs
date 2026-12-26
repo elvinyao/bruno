@@ -400,15 +400,37 @@ fn qa_search_stays_within_its_folder_budget_on_wide_and_deep_trees() {
 #[cfg(unix)]
 #[test]
 fn qa_search_gets_past_folders_whose_path_is_too_long() {
+    // 2200 levels: 4400 bytes, past Linux's 4096 and macOS's 1024.
+    search_past_a_chain_of(2200);
+}
+
+/// The same on a thread with a small stack and a deeper tree: neither the
+/// search nor the test's setup and cleanup may use stack per level (std's
+/// `remove_dir_all`, behind `TempDir`'s drop, does, and overflowed a
+/// macOS test thread's 2 MB at 2200 levels, aborting the whole binary).
+#[cfg(unix)]
+#[test]
+fn qa_search_and_cleanup_of_a_deep_tree_fit_a_small_stack() {
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(|| search_past_a_chain_of(6000))
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[cfg(unix)]
+fn search_past_a_chain_of(levels: usize) {
     let dir = tmp();
     let deep = dir.path().join("deep");
     fs::create_dir(&deep).unwrap();
-    // 2200 levels: 4400 bytes, past Linux's 4096 and macOS's 1024.
-    crate::test_fs::deep_chain(&deep, "d", 2200, "bruno.json", b"{}").unwrap();
+    let chain = crate::test_fs::deep_chain(&deep, "d", levels, "bruno.json", b"{}").unwrap();
     bru(dir.path(), "near", "Near");
     let found = find_in_folders(&[dir.path().to_owned()], &AtomicBool::new(false), 10_000).unwrap();
     let names: Vec<&str> = found.collections.iter().map(|c| c.1.as_str()).collect();
     assert_eq!(names, ["Near"], "{found:?}");
+    chain.remove().unwrap();
+    assert_eq!(fs::read_dir(&deep).unwrap().count(), 0);
 }
 
 #[test]

@@ -81,8 +81,8 @@ config:
             == ClientCertificate::new(
                 "localhost",
                 IdentityFiles::Pem {
-                    certificate: root.join("cert.pem").canonicalize()?,
-                    key: root.join("key.pem").canonicalize()?,
+                    certificate: bruno_files::paths::canonical(&root.join("cert.pem"))?,
+                    key: bruno_files::paths::canonical(&root.join("key.pem"))?,
                 },
                 String::new()
             )?

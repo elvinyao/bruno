@@ -430,6 +430,7 @@ impl Preferences {
     }
 
     pub(crate) fn load_from(path: &Path) -> (Self, Option<String>) {
+        writer::flush();
         let bytes = match fs::read(path) {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Self::default(), None),
@@ -472,22 +473,128 @@ impl Preferences {
         path.with_file_name(name)
     }
 
+    /// Queue the preferences for the writer thread and return at once:
+    /// the app saves them on every collection switch, and a synced replace
+    /// takes tens of milliseconds on Windows, which the UI thread must not
+    /// wait for. A write that failed since the last save is reported here.
     pub fn save(&self) -> Result<()> {
         let path = Self::path().context("No configuration folder")?;
-        self.save_to(&path)
+        let bytes = serde_json::to_vec(self)?;
+        if let Some(error) = writer::queue(path, bytes) {
+            bail!(error);
+        }
+        Ok(())
     }
 
-    /// Staged, synced to disk, then renamed over the file, so a crash
-    /// leaves the old preferences or the new ones.
+    /// Wait until every queued save is on disk (before quitting).
+    pub fn flush() {
+        writer::flush();
+    }
+
+    /// Write now, on this thread (tests).
+    #[cfg(test)]
     pub(crate) fn save_to(&self, path: &Path) -> Result<()> {
-        let dir = path.parent().context("No configuration folder")?;
-        fs::create_dir_all(dir)?;
-        bruno_files::atomic::replace(
-            path,
-            &serde_json::to_vec(self)?,
-            bruno_files::atomic::Access::Private,
-        )?;
-        Ok(())
+        write_preferences(path, &serde_json::to_vec(self)?)
+    }
+}
+
+/// Staged, synced to disk, then renamed over the file, so a crash leaves
+/// the old preferences or the new ones.
+fn write_preferences(path: &Path, bytes: &[u8]) -> Result<()> {
+    let dir = path.parent().context("No configuration folder")?;
+    fs::create_dir_all(dir)?;
+    bruno_files::atomic::replace(path, bytes, bruno_files::atomic::Access::Private)?;
+    Ok(())
+}
+
+/// The preferences' writer thread. Only the newest bytes for a file are
+/// kept while an older write runs; reads in this process and quitting wait
+/// for the queue, so nothing reads or leaves behind a stale file.
+mod writer {
+    use std::{
+        collections::BTreeMap,
+        path::PathBuf,
+        sync::{Condvar, Mutex, MutexGuard, PoisonError},
+    };
+
+    struct Queue {
+        pending: BTreeMap<PathBuf, Vec<u8>>,
+        writing: bool,
+        started: bool,
+        /// The last failed write of each file, until its next save.
+        errors: BTreeMap<PathBuf, String>,
+    }
+
+    static QUEUE: Mutex<Queue> = Mutex::new(Queue {
+        pending: BTreeMap::new(),
+        writing: false,
+        started: false,
+        errors: BTreeMap::new(),
+    });
+    static CHANGED: Condvar = Condvar::new();
+
+    fn lock() -> MutexGuard<'static, Queue> {
+        QUEUE.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Queue `bytes` for `path`; the error of a write of `path` that
+    /// failed since its last save, if any.
+    pub(super) fn queue(path: PathBuf, bytes: Vec<u8>) -> Option<String> {
+        let mut queue = lock();
+        let error = queue.errors.remove(&path);
+        queue.pending.insert(path, bytes);
+        if !queue.started {
+            let spawned = std::thread::Builder::new()
+                .name("preferences".into())
+                .spawn(run);
+            match spawned {
+                Ok(_) => queue.started = true,
+                Err(_) => {
+                    // No thread: write here rather than lose the save.
+                    let pending = std::mem::take(&mut queue.pending);
+                    drop(queue);
+                    let failed = pending.iter().find_map(|(path, bytes)| {
+                        super::write_preferences(path, bytes)
+                            .err()
+                            .map(|error| format!("{error:#}"))
+                    });
+                    return error.or(failed);
+                }
+            }
+        }
+        CHANGED.notify_all();
+        error
+    }
+
+    pub(super) fn flush() {
+        let mut queue = lock();
+        while queue.started && (queue.writing || !queue.pending.is_empty()) {
+            queue = CHANGED.wait(queue).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    fn run() {
+        let mut queue = lock();
+        loop {
+            let Some((path, bytes)) = queue.pending.pop_first() else {
+                queue = CHANGED.wait(queue).unwrap_or_else(PoisonError::into_inner);
+                continue;
+            };
+            queue.writing = true;
+            drop(queue);
+            let result = super::write_preferences(&path, &bytes);
+            queue = lock();
+            queue.writing = false;
+            match result {
+                Ok(()) => {
+                    queue.errors.remove(&path);
+                }
+                Err(error) => {
+                    queue.errors.insert(path, format!("{error:#}"));
+                }
+            }
+            CHANGED.notify_all();
+        }
     }
 }
 
@@ -1424,5 +1531,51 @@ mod tests {
         assert_eq!(tree.title, "root");
         assert!(tree.rows.is_empty());
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod writer_tests {
+    use super::{writer, Preferences};
+
+    /// Saves return before the disk write; the newest one wins, and a
+    /// read in this process sees it.
+    #[test]
+    fn queued_saves_land_newest_last_and_reads_wait_for_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sub").join("preferences.json");
+        for i in 0..50 {
+            let prefs = Preferences {
+                last: Some(format!("/c{i}").into()),
+                ..Default::default()
+            };
+            assert!(writer::queue(path.clone(), serde_json::to_vec(&prefs).unwrap()).is_none());
+        }
+        let (back, problem) = Preferences::load_from(&path);
+        assert!(problem.is_none(), "{problem:?}");
+        assert_eq!(back.last, Some("/c49".into()));
+        let names: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(names.len(), 1, "{names:?}");
+    }
+
+    /// A write that fails is reported by the next save.
+    #[test]
+    fn a_failed_write_is_reported_by_the_next_save() {
+        let dir = tempfile::tempdir().unwrap();
+        // A folder where the file should be: the replace refuses it.
+        let path = dir.path().join("preferences.json");
+        std::fs::create_dir(&path).unwrap();
+        assert!(writer::queue(path.clone(), b"{}".to_vec()).is_none());
+        writer::flush();
+        let error = writer::queue(path, b"{}".to_vec());
+        writer::flush();
+        assert!(
+            error.as_ref().is_some_and(|e| e.contains("folder")),
+            "{error:?}"
+        );
     }
 }

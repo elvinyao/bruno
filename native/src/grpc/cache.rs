@@ -55,7 +55,8 @@ pub fn key(reflection: bool, url: &str, proto: &str, root: Option<&Path>) -> Opt
     }
 }
 
-fn file(dir: &Path, key: &str) -> PathBuf {
+/// Where `key`'s methods are kept.
+pub(super) fn file(dir: &Path, key: &str) -> PathBuf {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for b in key.as_bytes() {
         hash ^= u64::from(*b);

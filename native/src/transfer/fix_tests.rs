@@ -297,7 +297,7 @@ fn zip_export_too_deep_is_an_error() {
     // Made level by level: on macOS the bottom is past the longest path
     // the system takes (1024 bytes).
     #[cfg(unix)]
-    crate::test_fs::deep_chain(&root, "d", levels, "leaf.bru", b"x").unwrap();
+    let _chain = crate::test_fs::deep_chain(&root, "d", levels, "leaf.bru", b"x").unwrap();
     #[cfg(not(unix))]
     {
         let p = (0..levels).fold(root.clone(), |p, _| p.join("d"));

@@ -97,13 +97,15 @@ fn methods_are_kept_per_url_and_proto() {
     // A broken file is dropped.
     let broken = cache::key(true, "grpc://broken", "", None).unwrap();
     cache::save(&store, &broken, &methods).unwrap();
-    for entry in std::fs::read_dir(&store).unwrap() {
-        let path = entry.unwrap().path();
-        if cache::load(&store, &broken).is_some() && path.extension().is_some_and(|e| e == "pb") {
-            std::fs::write(&path, b"\xff\xff\xff").unwrap();
-        }
-    }
-    let _ = cache::load(&store, &broken);
+    assert!(cache::load(&store, &broken).is_some());
+    // Only the broken key's file: which file `read_dir` lists first
+    // differs between file systems.
+    let broken_file = cache::file(&store, &broken);
+    assert_ne!(broken_file, cache::file(&store, &key));
+    std::fs::write(&broken_file, b"\xff\xff\xff").unwrap();
+    assert!(cache::load(&store, &broken).is_none());
+    assert!(!broken_file.exists());
+    assert_eq!(cache::load(&store, &key).unwrap().len(), 2);
 
     // `restore`: the cached methods only while they hold the saved method.
     assert_eq!(cache::restore(&store, &key, "/p.S/Get").unwrap().len(), 2);

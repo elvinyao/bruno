@@ -2424,5 +2424,6 @@ impl eframe::App for App {
             self.with_workspace(i, clear);
         }
         crate::response::remove_temp_files();
+        crate::workspace::Preferences::flush();
     }
 }
