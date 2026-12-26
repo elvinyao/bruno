@@ -16,6 +16,11 @@ Research, license findings and the porting map: `docs/fork/RESEARCH.md`. Per-fea
 - Never copy code from narado (AGPL-3.0) or from Bruno's paid builds — ideas only.
 - Keep internal names (`@usebruno/*`, `.bru`, `bruno.json`, `bru.*` script API) so upstream merges stay clean.
 
+## Bruno Native (Rust port)
+
+On the `rust-port` branch, `native/` holds a Rust/egui port of the app. Its rules are in
+`native/CLAUDE.md`; check a change there with the `verify` skill.
+
 ## Quick Commands
 
 ```bash

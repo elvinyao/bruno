@@ -1,0 +1,68 @@
+name: Bruno Native tests
+
+on:
+  push:
+    branches: [rust-port]
+    paths:
+      - 'native/**'
+      - '.github/workflows/native-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal -c clippy,rustfmt
+          rustup default stable
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Check that Cargo.lock is unchanged
+        run: cargo metadata --locked --format-version 1 > /dev/null
+
+      - name: Run tests
+        run: |
+          export HOME="$RUNNER_TEMP/home"
+          mkdir -p "$HOME"
+          cargo test --workspace --locked
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Build release (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          cargo build --locked --release -p bruno-native
+          mkdir -p ../release
+          tar -C target/release -czf ../release/Bruno-Native-macOS-$(uname -m).tar.gz bruno-native
+
+      - uses: actions/upload-artifact@v6
+        if: runner.os == 'macOS'
+        with:
+          name: bruno-native-macos
+          path: release/*.tar.gz
+          if-no-files-found: error
