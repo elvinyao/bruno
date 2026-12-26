@@ -12,15 +12,15 @@
 
 | 分区 | 文件 | 行数 | 已有 | 部分 | 缺失 |
 |---|---|---|---|---|---|
-| 外壳、侧栏、菜单、快捷键 | [checklist/01-shell-sidebar.md](checklist/01-shell-sidebar.md) | 228 | 130 | 40 | 58 |
+| 外壳、侧栏、菜单、快捷键 | [checklist/01-shell-sidebar.md](checklist/01-shell-sidebar.md) | 228 | 131 | 40 | 57 |
 | HTTP 请求编辑 | [checklist/02-http-request.md](checklist/02-http-request.md) | 162 | 88 | 51 | 23 |
-| GraphQL / gRPC / WebSocket / SSE | [checklist/03-protocols.md](checklist/03-protocols.md) | 213 | 187 | 23 | 3 |
+| GraphQL / gRPC / WebSocket / SSE | [checklist/03-protocols.md](checklist/03-protocols.md) | 213 | 186 | 24 | 3 |
 | 响应面板、Runner、Devtools、Cookies | [checklist/04-response-runner.md](checklist/04-response-runner.md) | 212 | 157 | 41 | 14 |
 | 环境、变量、.env | [checklist/05-environments.md](checklist/05-environments.md) | 180 | 129 | 23 | 28 |
 | 集合设置、文件夹设置、偏好设置 | [checklist/06-settings.md](checklist/06-settings.md) | 254 | 178 | 37 | 39 |
 | Git | [checklist/07-git.md](checklist/07-git.md) | 151 | 89 | 42 | 20 |
-| 其他（导入导出、API Spec、Mock、AI 等） | [checklist/08-misc.md](checklist/08-misc.md) | 340 | 125 | 45 | 170 |
-| **合计** | | **1740** | **1083** | **302** | **355** |
+| 其他（导入导出、API Spec、Mock、AI 等） | [checklist/08-misc.md](checklist/08-misc.md) | 340 | 151 | 55 | 134 |
+| **合计** | | **1740** | **1109** | **313** | **318** |
 
 各分区文件末尾的 Notes 记录了 egui 难点和需要取舍的地方。
 
@@ -92,6 +92,11 @@
 | D27 | Bulk Import：JS 转换失败的文件只记日志、该行一直没有状态图标；Rust 把它显示为失败行（"See error" 可看原因）并计入 "(x/n failed)" 与结束 toast；导入进行中不能关闭弹窗（同 Rust 单个导入，JS 可随时关闭，导入在后台继续）；导入的集合在全部结束后一次打开（JS 每个结束时打开），问题汇总 toast 也在全部结束后显示（JS 在转换后、写盘前）；WSDL 文件被跳过（Rust 无 WSDL 导入） | 保留 Rust 的做法：失败可见，避免关闭后后台写盘无人知晓 |
 | D28 | 响应示例：①新建、改名、克隆、删除示例与示例页 Save 只改写文件里的示例块（.yml 为 `examples` 列表），请求标签里未保存的改动保持未保存、其文件基准随之更新；JS 用 saveRequest 把请求草稿一起写盘。②.bru 示例块里只含空白的行，JS 读取时保留块缩进（每存一次多两个空格），Rust 读取时同样去掉缩进，原样往返。③`mode:` 行决定正文模式，JS 让其后的每个正文块覆盖它（同时存有多种正文时读成最后一种）。④写不回的内容（值含换行、响应正文含 `'''` 等）拒绝保存并提示，JS 会写出读不回的文件；解析失败的示例原样保留、只读、可删除。⑤只有已保存的 HTTP 请求可存示例；Try 在新的未保存标签中立即发送，按钮无 loading。⑥.yml 中改动的标量按补丁器写成 JSON 引号（语义同 filestore），新增的 `examples` 追加在文件末尾。⑦存为示例时 XML/HTML 正文保存原文（JS 先格式化），二进制正文显示为 base64 文本、无媒体预览 | 保留 Rust 的做法：不丢未保存的请求改动、不写坏文件 |
 | D29 | Mock Server：①文件、uid、v1 迁移与备份、端口检查、匹配规则、日志与 JS 相同，服务器同样只监听 127.0.0.1（JS 亦然，未暴露到局域网）；Rust 用自带的 HTTP/1.1 服务器（httparse，Cargo.lock 已有，不加 hyper server 特性以免新增 httpdate），按 Express 4 的行为作答（CORS、express.json 严格模式与 express.text、res.send 的 charset/ETag/304、X-Powered-By），不支持 HTTP/2；query 按 qs 6.15 解析（allowPrototypes，下标 <20 成数组、超出转对象、深度 5、1000 个参数，与 Node 输出逐条对照）；请求读取按 Node 22 实测：CRLF 行尾、只收 http.METHODS（小写或未知方法 400、CONNECT 直接断开）、请求目标只收可见 ASCII、头部计数（目标+名+值）满 16 KiB 或超过 1000 行 431、重复 Content-Length 与 CL+TE 400、chunked 须为最后一个编码、块大小溢出 400、块扩展超 16 KiB 413、trailer 计入头部上限、Expect: 100-continue 先答 100（其他 417）、headersTimeout 60 秒与 requestTimeout 300 秒后 408、空闲 keep-alive 5 秒；坏请求按 Node 回裸 400/408/413/431 并关闭连接；超过 10 MB（含 gzip/deflate 解压后）的正文按 Express 回 413 错误页（带 CORS）；没有合法 Content-Type 的正文不读、不限大小；不处理 Last-Modified 的 304；1xx 状态的 Mock 响应写出后立即关闭连接（Node 等 5 秒 keep-alive 超时）；错误页只有错误名与消息、没有调用栈。②没有 API Spec 功能：API Spec 来源可选但不能提交、Sync with Spec 禁用、Start 报 JS 的 "Selected API spec is not available…"。③Rust 没有标签栏：仪表盘与 Mock 响应页一次一个占据主区，右上 "×" 关闭（未保存时提示），重启后不恢复；退出应用时未保存的 Mock 响应计入未保存提示。④Open as New Request 在当前集合开未保存的新标签（JS 建临时请求文件）。⑤关闭集合或切换工作区不停止服务器（同 JS），切换期间别的工作区的服务器不在侧栏中显示（同 JS 只列当前工作区），但端口仍算被 Bruno 占用；切回后照常显示为运行中并可停止；切换时打开的 Mock 响应页（含未保存修改）随原工作区保留，切回后从侧栏再打开，退出时计入未保存提示；退出应用全部停止。⑥同步示例按文件名顺序遍历集合（JS 按集合排序）；路由表排序近似 localeCompare；Try 用 reqwest（不走代理） | 保留 Rust 的做法 |
+| D30 | OpenAPI 同步：①配置格式与 JS 相同（bruno.json 的 openapi[0] / opencollection.yml 的 extensions.bruno.openapi，本地来源存为相对集合的 posix 路径，键顺序同 normalizeOpenApiSyncConfigs，specHash 为 JSON.stringify 的 md5），规范文件与 metadata.json 格式同 JS，但放在 Rust 自己的配置目录 specs/ 下，不与 JS 的 userData 共用（同 D20），两个应用各自记录上次同步的规范。②同步时只改请求文件中同步涉及的块（名称、方法、URL、参数、请求头、文档、当前 body 模式与 auth），其他块与非当前 body 模式的内容原样保留（JS 整个重写文件并丢掉非当前模式）；脚本、测试、断言、变量、设置照旧不动。③URL 获取不使用集合的代理、客户端证书与环境变量插值（JS 走集合的网络配置）。④YAML 规范的时间戳等标量按 serde_yaml 解析，个别值的 specHash 可能与 JS 的 js-yaml 不同（只会多报一次“有更新”）。⑤端点 diff 为按区逐行对比的简化视图；Spec Diff 为行级 Myers diff，超过 2000 处编辑整体视为变更；API Spec 标签为只读文本，没有 SpecViewer 的大纲面板。⑥“重置到规范”时恢复规范类型只看当前 auth 模式；扫描集合按文件名排序并跳过符号链接目录，gRPC/WebSocket 请求不参与同步。⑦API Spec 标签内容在打开或同步后读取，不监视规范文件。 | 保留 Rust 的做法 |
+| D31 | 来源确认（JS 无此步）：①OpenAPI 同步：集合里写的本地规范路径必须是相对路径，且（跟随链接后）是集合内的普通文件，读取上限 100 MB；绝对、UNC、设备路径在碰磁盘前拒绝（"The spec file must be inside the collection…"）；只有在本应用里选过或输入过的文件（Connect、Connection Settings、导入时的 Check for Spec Updates）可在集合外，这一选择记在应用配置目录 specs/confirmed-sources.json，不写进集合。②集合自带的来源（URL 或文件）在本机确认一次前不获取：打开同步标签、Check for updates、API Spec 标签、轮询都只显示 "Fetch this collection's OpenAPI spec on this computer?" 与 "Allow and check"（JS 打开即获取、到期即轮询）；确认同样只记在本机。③规范 URL 最多跟随 5 次重定向，不从 https 降到 http，正文上限 100 MB。④gRPC：集合或请求里写的 proto 文件与 import 路径必须在集合内（跟随链接后），只有通过本应用 Browse 选过的可在集合外（记在 picked-proto-paths.json）；UNC 路径从不访问 | 保留：克隆来的集合不能让应用读集合外的文件或自动访问其写的 URL |
+| D32 | Response 的 "Open in browser"：写出的 HTML 最前面加 CSP meta（script-src/object-src/frame-src/worker-src/form-action 均为 'none'），在用户浏览器里不运行响应中的脚本（JS 在 Electron webview 里预览） | 保留 |
+| D33 | 写盘加固：①OpenAPI 同步改写已有文件时保留其中字面量的 OAuth2 密码/client secret（D5 只用于导入），合并结果为空时保留文件原值，写不出的项作为提示 toast 显示（JS 只记日志）。②集合中有未保存的请求标签（或 WS/gRPC 草稿）时，同步、Reset/Restore/Delete 等写操作暂不执行并提示保存（同 Git 的做法）。③每次扫描后，打开的标签以文件新内容为基准（请求未变时保留未保存改动，没有改动的标签重新读取）；保存时文件已被改动则询问 Reload / Overwrite / Cancel（JS 直接覆盖）。④ZIP 导入/导出对 .git 的判断不区分大小写，并包括 8.3 短名 GIT~1、末尾点/空格与 NTFS 流后缀。⑤Mock 文件与备份先写临时文件、fsync 后改名（链接被替换而不是写穿）；同步示例的扫描不跟随链接，跳过超过 16 MB 的文件，且在后台线程读取（读完前 Create/Sync 等待）。⑥preferences.json 写入前 fsync；读不出时另存为 preferences.json.bak 并提示，而不是直接用默认值覆盖。⑦同步生成的文件夹与文件名按 255 字节截断（JS 按字符） | 保留 Rust 的做法 |
+| D34 | 保持与 JS 相同、不改：Mock 服务器的 CORS 为 *（前端开发调用 Mock 需要，且只监听 127.0.0.1，见 D29）；OAuth2 允许自定义 state（JS 同样，回调只接受与发出完全相同的 state） | 保持 JS 行为 |
 
 ## 进度记录
 
@@ -122,3 +127,4 @@
 | 2026-12-24 | B15d | 5b5028b | 批量导入（多文件转换、重名处理、失败行与 Error Details、结束时的问题提示与控制台日志）；gRPC/WS OAuth2（bru 与 yml，令牌放 header 或 query）、gRPC/WS 每条消息的测试结果；New Request 可选 gRPC 与 WebSocket，新建文件与 JS 字节一致；编辑器状态栏、表格拖动排序、Ctrl/Cmd+点击打开链接（跳过含 {{变量}} 的链接）；D27 | 2033 通过、0 失败、26 忽略；clippy 0 警告；QA 新增 39 个测试；评审无阻断，4 条应修与 QA 的 1 个严重问题（gRPC yml 改令牌位置存不了）全部修复；跳过 MS-098/320、EV-174/176/178、RQ-144/153 |
 | 2026-12-25 | B16 | f60b161 | 响应示例：.bru/.yml examples 读写（只改示例块，其他字节不变）；侧边栏示例子行与菜单（重命名、复制、删除）；Create Example；示例标签页（标题、描述、请求与响应区、Edit Example、保存与取消、Try、Generate Code）；退出、关闭集合、切换工作区时提示未保存的示例；D28 | 2107 通过、0 失败、26 忽略；clippy 0 警告；QA 新增 34 个测试；评审 2 个阻断（损坏的示例被覆盖或误删、退出不提示）与 QA 的严重问题（超长 yml 示例后无法保存）全部修复；跳过 Mock Server 相关示例行 |
 | 2026-12-26 | B17 | ec3f37c | Mock Server：侧栏分区与空状态、服务器行菜单（启停、重命名、复制、设置、删除）、仪表盘、设置（端口、主机、绑定集合、延迟）、按示例匹配并返回响应（方法、路径参数、查询、请求头规则，qs 解析与 JS 一致）、请求日志、端口占用等错误；只监听 127.0.0.1（与 JS 一致）；httparse 改为直接依赖（已在 Cargo.lock 中，包数不变）；D29 | 2238 通过、0 失败、26 忽略；clippy 0 警告；QA 新增 49 个测试；评审无阻断，7 条应修（超大或畸形请求可能崩溃或占满内存、切换工作区丢未保存的 Mock 响应等）与 23 处 JS 差异全部修复；API Spec 相关行未做 |
+| 2026-12-27 | B18 + 评审修复 1 | (待填) | OpenAPI 同步（来源设置、检查更新、差异审阅、按项应用、规格标签页）；严格评审第 1 轮：OpenAPI 本地来源限制在集合内并读取设上限，首次读取或联网前需本机确认；同步不再清空已有 OAuth2 密码；ZIP 导入 .git 过滤不分大小写；Mock 示例扫描不跟随链接且移出界面线程；gRPC proto 路径限制在集合内；自身写文件后已打开的标签自动同步，保存冲突时可 Reload / Overwrite；Mock 文件和 preferences.json 原子写入；在浏览器打开的 HTML 预览禁止脚本；md-5 改为直接依赖（已在 Cargo.lock）；D30–D34 | 2328 通过、0 失败、26 忽略；clippy 0 警告；四路严格评审（架构、数据安全、安全、测试与清单）发现的 12 项安全与数据问题全部修复，各有回归测试 |

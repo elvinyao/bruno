@@ -3,6 +3,7 @@ mod collection;
 mod document;
 mod editor;
 mod hooks;
+pub(crate) mod picked;
 pub(crate) mod pickers;
 mod response;
 mod sample;
@@ -1024,6 +1025,8 @@ mod b15d_qa_tests;
 mod b15d_tests;
 #[cfg(test)]
 mod cache_qa_tests;
+#[cfg(test)]
+mod fix1_tests;
 
 #[cfg(test)]
 impl Workspace {

@@ -179,6 +179,7 @@ impl Protobuf {
     }
 
     /// The enabled import directories, resolved against the collection.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn include_dirs(&self, root: &Path) -> Vec<PathBuf> {
         self.import_paths
             .iter()
@@ -190,12 +191,19 @@ impl Protobuf {
 
 /// Whether a stored proto file path names a file, as Bruno checks on load.
 pub fn proto_file_exists(root: &Path, path: &str) -> bool {
-    root.join(path).is_file()
+    // A UNC or device path is never touched (on Windows that alone would
+    // reach out to the network).
+    !unc_like(path) && root.join(path).is_file()
 }
 
 /// Whether a stored import path names a directory.
 pub fn import_path_exists(root: &Path, path: &str) -> bool {
-    root.join(path).is_dir()
+    !unc_like(path) && root.join(path).is_dir()
+}
+
+fn unc_like(path: &str) -> bool {
+    let p = path.trim();
+    p.starts_with("\\\\") || p.starts_with("//")
 }
 
 /// The file or directory name Bruno shows for a stored path: the last part

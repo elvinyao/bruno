@@ -351,15 +351,28 @@ pub fn archive_dir(dir: &Path, skip: &dyn Fn(&str) -> bool) -> Result<Vec<u8>> {
     archive_dir_with(dir, &|name, _| skip(name))
 }
 
+/// Whether a path part names a `.git` folder as Windows or macOS would
+/// open it: in any case, with the trailing dots and spaces Windows drops,
+/// with an NTFS stream suffix (`.git::$INDEX_ALLOCATION`), or as its 8.3
+/// short name (`GIT~1`). One check for every archive import and export.
+pub fn is_git_name(name: &str) -> bool {
+    let name = name.split(':').next().unwrap_or("");
+    let lower = name.trim_end_matches(['.', ' ']).to_ascii_lowercase();
+    lower == ".git"
+        || lower
+            .strip_prefix("git~")
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// Whether a collection ZIP export leaves an entry out: `node_modules` and
 /// `.git` (as Bruno does) and, unlike Bruno, every `.env` / `.env.*` file at
 /// any level, so secrets never travel with a shared archive (decision D14).
 pub fn export_skips(name: &str, is_dir: bool) -> bool {
     let lower = name.to_lowercase();
     if is_dir {
-        return matches!(lower.as_str(), "node_modules" | ".git");
+        return lower == "node_modules" || is_git_name(name);
     }
-    matches!(lower.as_str(), "node_modules" | ".git") || is_dotenv_name(name)
+    lower == "node_modules" || is_git_name(name) || is_dotenv_name(name)
 }
 
 /// `.env` or `.env.<anything>` (`.env.local`, `.env.production`, …), in

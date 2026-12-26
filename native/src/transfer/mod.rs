@@ -23,6 +23,8 @@ mod b15d_qa_tests;
 #[cfg(test)]
 mod bulk_tests;
 #[cfg(test)]
+mod fix1_tests;
+#[cfg(test)]
 mod fix_tests;
 #[cfg(test)]
 mod fs_qa_tests;

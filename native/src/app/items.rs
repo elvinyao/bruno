@@ -393,6 +393,7 @@ impl App {
             Command::Remove => self.request_remove(vec![root]),
             Command::MoveToWorkspace => self.request_move(root),
             Command::CreateMockServer => self.create_mock_for(root),
+            Command::OpenApiSync => self.open_openapi_sync(),
         }
     }
 
@@ -486,7 +487,8 @@ impl App {
             | Command::GenerateDocs
             | Command::Remove
             | Command::MoveToWorkspace
-            | Command::CreateMockServer => {}
+            | Command::CreateMockServer
+            | Command::OpenApiSync => {}
         }
     }
 

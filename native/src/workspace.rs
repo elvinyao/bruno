@@ -412,19 +412,75 @@ impl Preferences {
             )
         }
     }
+    #[cfg(test)]
     pub fn load() -> Self {
         Self::path()
-            .and_then(|p| fs::read(p).ok())
-            .and_then(|b| serde_json::from_slice(&b).ok())
+            .map(|p| Self::load_from(&p).0)
             .unwrap_or_default()
     }
+
+    /// The preferences and, when the file could not be read as
+    /// preferences, a message: the file is kept as `preferences.json.bak`
+    /// before the defaults are ever saved over it.
+    pub fn load_reporting() -> (Self, Option<String>) {
+        match Self::path() {
+            Some(p) => Self::load_from(&p),
+            None => (Self::default(), None),
+        }
+    }
+
+    pub(crate) fn load_from(path: &Path) -> (Self, Option<String>) {
+        let bytes = match fs::read(path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Self::default(), None),
+            Err(e) => {
+                return (
+                    Self::default(),
+                    Some(format!(
+                        "Could not read your preferences ({e}); defaults are used."
+                    )),
+                )
+            }
+        };
+        match serde_json::from_slice(&bytes) {
+            Ok(prefs) => (prefs, None),
+            Err(_) => {
+                let backup = Self::backup_path(path);
+                let kept = fs::write(&backup, &bytes).is_ok();
+                let message = if kept {
+                    format!(
+                        "Your preferences could not be read and were reset; the old file is kept as {}.",
+                        backup.display()
+                    )
+                } else {
+                    "Your preferences could not be read and were reset.".into()
+                };
+                (Self::default(), Some(message))
+            }
+        }
+    }
+
+    /// Where an unreadable preferences file is kept.
+    pub(crate) fn backup_path(path: &Path) -> PathBuf {
+        let mut name = path.file_name().unwrap_or_default().to_owned();
+        name.push(".bak");
+        path.with_file_name(name)
+    }
+
     pub fn save(&self) -> Result<()> {
         let path = Self::path().context("No configuration folder")?;
-        let dir = path.parent().unwrap();
+        self.save_to(&path)
+    }
+
+    /// Staged, synced to disk, then renamed over the file, so a crash
+    /// leaves the old preferences or the new ones.
+    pub(crate) fn save_to(&self, path: &Path) -> Result<()> {
+        let dir = path.parent().context("No configuration folder")?;
         fs::create_dir_all(dir)?;
         let mut file = tempfile::NamedTempFile::new_in(bruno_files::paths::long(dir))?;
         file.write_all(&serde_json::to_vec(self)?)?;
-        file.persist(bruno_files::paths::long(&path))?;
+        file.as_file().sync_all()?;
+        file.persist(bruno_files::paths::long(path))?;
         Ok(())
     }
 }

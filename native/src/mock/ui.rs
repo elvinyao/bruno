@@ -547,16 +547,11 @@ impl Mocks {
             .and_then(|slot| slot.lock().unwrap_or_else(|e| e.into_inner()).clone())
     }
 
-    /// A collection's examples: those read off the thread, or (when none
-    /// were asked for, as from a test) read now.
-    fn examples_now(&mut self, root: &Path) -> Vec<ExampleEntry> {
-        if let Some(found) = self.scanned(root) {
-            return found;
-        }
-        let found = collect_examples(root);
-        self.scans
-            .insert(root.to_owned(), Arc::new(Mutex::new(Some(found.clone()))));
-        found
+    /// A collection's examples once read off the UI thread; until then
+    /// `None`, with the read started.
+    fn examples_now(&mut self, root: &Path) -> Option<Vec<ExampleEntry>> {
+        self.ensure_scan(root);
+        self.scanned(root)
     }
 
     /// The open mock response has unsaved edits.
@@ -728,7 +723,10 @@ impl Mocks {
             );
             return false;
         };
-        let entries = self.examples_now(&root.root);
+        let Some(entries) = self.examples_now(&root.root) else {
+            self.toast(Kind::Info, "Still reading the collection's examples…");
+            return false;
+        };
         let next: Vec<HttpRoute> = entries
             .iter()
             .map(|e| routes::from_example(&e.example, Some(&e.path), Some(&e.request)))
@@ -1018,6 +1016,23 @@ fn stamp(workspace: &Path) -> Vec<(PathBuf, Option<SystemTime>, u64)> {
         .collect()
 }
 
+/// The largest request file read for its examples.
+pub const MAX_EXAMPLE_FILE: u64 = 16 * 1024 * 1024;
+
+/// A request file's text, at most [`MAX_EXAMPLE_FILE`] bytes.
+fn read_small(path: &Path) -> Option<String> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take(MAX_EXAMPLE_FILE + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_EXAMPLE_FILE {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
 /// The HTTP examples of a collection's requests (`collectCollectionExamples`),
 /// by file path.
 pub fn collect_examples(root: &Path) -> Vec<ExampleEntry> {
@@ -1033,15 +1048,21 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<ExampleEntry>, depth: usize) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
-    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
-    paths.sort();
-    for path in paths {
+    // Links are not followed (as the collection scan does): a link could
+    // lead out of the collection or loop.
+    let mut paths: Vec<(PathBuf, std::fs::FileType)> = entries
+        .flatten()
+        .filter_map(|e| e.file_type().ok().map(|t| (e.path(), t)))
+        .filter(|(_, t)| !t.is_symlink())
+        .collect();
+    paths.sort_by(|a, b| a.0.cmp(&b.0));
+    for (path, kind) in paths {
         let name = path
             .file_name()
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        if path.is_dir() {
+        if kind.is_dir() {
             if name.starts_with('.')
                 || name == "node_modules"
                 || (dir == root && name == "environments")
@@ -1062,10 +1083,10 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<ExampleEntry>, depth: usize) {
                         | "opencollection.yml"
                         | "opencollection.yaml"
                 );
-        if !request_file {
+        if !request_file || !kind.is_file() {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        let Some(text) = read_small(&path) else {
             continue;
         };
         let Ok(request) = bruno_files::parse_request(&path, &text) else {
@@ -2122,6 +2143,14 @@ impl Mocks {
             }
             _ => None,
         };
+        // The examples to sync are read off the UI thread first.
+        let examples = match (&collection, editing.is_none() && form.sync) {
+            (Some(c), true) => match self.examples_now(&c.root) {
+                Some(found) => Some(found),
+                None => return false,
+            },
+            _ => None,
+        };
         let input = InstanceInput {
             uid: exclude.clone(),
             name: form.name.trim().into(),
@@ -2142,8 +2171,7 @@ impl Mocks {
         };
         let mut sync_error = None;
         if editing.is_none() && form.sync {
-            if let Some(c) = &collection {
-                let entries = self.examples_now(&c.root);
+            if let Some(entries) = examples {
                 if !entries.is_empty() {
                     let next: Vec<HttpRoute> = entries
                         .iter()

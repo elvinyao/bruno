@@ -309,14 +309,25 @@ impl Store {
         fs::create_dir_all(dir)?;
         let backup = backup_path(&entry.path);
         if let Some(legacy) = &entry.legacy {
-            if !backup.exists() {
+            if fs::symlink_metadata(&backup).is_err() {
                 let backup_dir = backup.parent().unwrap_or(dir);
                 fs::create_dir_all(backup_dir)?;
-                fs::write(backup_dir.join(".gitignore"), "*\n")?;
-                fs::write(&backup, legacy)?;
+                let ignore = backup_dir.join(".gitignore");
+                if fs::symlink_metadata(&ignore).is_err() {
+                    crate::fsops::replace(&ignore, "*\n")?;
+                }
+                // Staged and synced, and never over a backup that is there.
+                let mut temp =
+                    tempfile::NamedTempFile::new_in(bruno_files::paths::long(backup_dir))?;
+                std::io::Write::write_all(&mut temp, legacy.as_bytes())?;
+                temp.as_file().sync_all()?;
+                temp.persist_noclobber(bruno_files::paths::long(&backup))
+                    .map_err(|e| e.error)?;
             }
         }
-        fs::write(&entry.path, file::stringify(&entry.data))
+        // Staged, synced and renamed over the file: a crash leaves the old
+        // file or the new one, never half of it.
+        crate::fsops::replace(&entry.path, &file::stringify(&entry.data))
             .with_context(|| format!("Could not write {}", entry.path.display()))?;
         entry.legacy = None;
         Ok(())

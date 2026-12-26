@@ -2982,7 +2982,6 @@ fn requests(spec: &Value, swagger: bool) -> Vec<Req> {
 }
 
 /// `openApiToBruno` (Swagger 2 specs go to the Swagger converter).
-#[cfg(test)]
 pub fn to_bruno(spec: &Value, options: &Options) -> Result<Value> {
     to_bruno_with_issues(spec, options).map(|(c, _)| c)
 }

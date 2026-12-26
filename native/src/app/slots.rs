@@ -49,6 +49,9 @@ pub(super) struct CollectionState {
     pub(super) sidebar: Sidebar,
     pub(super) git: Option<GitPanel>,
     pub(super) other_git: Option<GitPanel>,
+    /// The OpenAPI tab and the API Spec tab (B18).
+    pub(super) openapi: Option<crate::openapi_sync::ui::SyncTab>,
+    pub(super) api_spec: Option<crate::openapi_sync::ui::SpecTab>,
     pub(super) page: Page,
     pub(super) ws: crate::ws::Workspace,
     pub(super) grpc: crate::grpc::Workspace,
@@ -98,6 +101,8 @@ impl CollectionState {
             sidebar: Sidebar::default(),
             git: None,
             other_git: None,
+            openapi: None,
+            api_spec: None,
             page: Page::Requests,
             ws: Default::default(),
             grpc: Default::default(),
@@ -1287,7 +1292,7 @@ impl App {
 
     /// Close the collections, with Bruno's toast: from the drafts dialog
     /// it counts them.
-    fn finish_removal(&mut self, roots: &[PathBuf], from_drafts: bool) {
+    pub(super) fn finish_removal(&mut self, roots: &[PathBuf], from_drafts: bool) {
         self.removal = None;
         // Recents lists closed collections too.
         let closed: Vec<(PathBuf, String)> = roots
@@ -1302,6 +1307,7 @@ impl App {
         self.record_recent(&closed);
         for root in roots {
             self.remove_now(root);
+            self.openapi_forget(root);
         }
         let word = plural("Collection", roots.len());
         if from_drafts {

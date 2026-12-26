@@ -80,7 +80,7 @@
 | SH-072 | Collection 菜单 "New App" | CollectionRow | 打开 NewApp 弹窗 | 缺失 | App 功能整体缺失（见 SH-196） |
 | SH-073 | Collection 菜单 "Run" | CollectionRow | 打开 Collection Runner 标签 | 已有 | B1：侧栏菜单 Run 打开 runner |
 | SH-074 | Collection 菜单 "Clone"（Cmd+D） | CollectionRow | 打开 CloneCollection 弹窗 | 缺失 |  |
-| SH-075 | Collection 菜单 "OpenAPI" | CollectionRow | 打开 OpenAPI Sync 标签 | 缺失 |  |
+| SH-075 | Collection 菜单 "OpenAPI" | CollectionRow | 打开 OpenAPI Sync 标签 | 已有 | B18：集合右键/⋯ 菜单 "Run" 与 "Git" 之间（同 JS 顺序）"OpenAPI"，打开该集合唯一的 OpenAPI 标签 |
 | SH-076 | Collection 菜单 "Git" | CollectionRow | 打开 Git 面板标签 | 已有 | B1：侧栏菜单 Git |
 | SH-077 | Collection 菜单 "Paste"（有复制项时出现，Cmd+V） | CollectionRow | 粘贴到 collection 根 | 已有 | B1：内部剪贴板粘贴 |
 | SH-078 | Collection 菜单 "Rename"（Cmd+R） | CollectionRow | 打开 RenameCollection 弹窗 | 已有 | B1：fsops::rename_collection |

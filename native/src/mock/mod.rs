@@ -13,6 +13,8 @@ pub mod ui;
 #[cfg(test)]
 mod file_tests;
 #[cfg(test)]
+mod fix1_tests;
+#[cfg(test)]
 mod qa_tests;
 #[cfg(test)]
 mod qs_tests;

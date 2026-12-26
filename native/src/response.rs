@@ -460,6 +460,31 @@ fn html_document(raw: &[u8], url: &str) -> String {
     }
 }
 
+/// The policy of a response opened in the browser: no scripts, plugins,
+/// frames, workers or form posts (decision D-csp; Bruno's preview is an
+/// Electron webview, not the user's browser).
+pub const BROWSER_CSP: &str =
+    "script-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'";
+
+/// [`html_document`] for the user's browser: the policy meta comes first
+/// (after a doctype), before anything the page could run.
+fn browser_document(raw: &[u8], url: &str) -> String {
+    let html = html_document(raw, url);
+    let meta = format!("<meta http-equiv=\"Content-Security-Policy\" content=\"{BROWSER_CSP}\">");
+    let start = html.len() - html.trim_start().len();
+    let rest = &html[start..];
+    if rest
+        .get(..9)
+        .is_some_and(|p| p.eq_ignore_ascii_case("<!doctype"))
+    {
+        if let Some(end) = rest.find('>') {
+            let at = start + end + 1;
+            return format!("{}{meta}{}", &html[..at], &html[at..]);
+        }
+    }
+    format!("{meta}{html}")
+}
+
 fn line_ranges(text: &str) -> Vec<Range<usize>> {
     let mut out = Vec::new();
     let mut start = 0;
@@ -2213,7 +2238,7 @@ fn open_externally(reply: &Reply, detected: Option<&str>, web: bool) -> anyhow::
     use std::io::Write;
     let html;
     let (bytes, extension): (&[u8], &str) = if web {
-        html = html_document(&reply.raw, &reply.url);
+        html = browser_document(&reply.raw, &reply.url);
         (html.as_bytes(), "html")
     } else {
         let mime = detected
@@ -2364,6 +2389,23 @@ mod tests {
         );
         assert_eq!(copy_text(b"plain", Format::Hex, true), "plain");
         assert_eq!(line_ranges("a\r\nbc\n"), [0..2, 3..5, 6..6]);
+    }
+
+    #[test]
+    fn a_response_opened_in_the_browser_runs_no_scripts() {
+        let csp =
+            format!("<meta http-equiv=\"Content-Security-Policy\" content=\"{BROWSER_CSP}\">");
+        // First, before a script that comes ahead of the head.
+        assert_eq!(
+            browser_document(b"<script>alert(1)</script><html><head></head></html>", "u"),
+            format!("{csp}<script>alert(1)</script><html><head><base href=\"u\"></head></html>")
+        );
+        // After a doctype, so the page keeps its mode.
+        assert_eq!(
+            browser_document(b"<!DOCTYPE html><html><head></head></html>", "u"),
+            format!("<!DOCTYPE html>{csp}<html><head><base href=\"u\"></head></html>")
+        );
+        assert!(BROWSER_CSP.contains("script-src 'none'"));
     }
 
     #[test]

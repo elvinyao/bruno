@@ -36,7 +36,7 @@ pub fn set_docs(dir: &Path, docs: &str) -> Result<()> {
 /// archive. Links are not followed (the archive writer skips them).
 pub fn export_skips(name: &str, is_dir: bool) -> bool {
     if is_dir {
-        matches!(name.to_lowercase().as_str(), "node_modules" | ".git")
+        name.eq_ignore_ascii_case("node_modules") || zip::is_git_name(name)
     } else {
         zip::is_dotenv_name(name)
     }
@@ -57,9 +57,7 @@ pub fn export(dir: &Path) -> Result<Vec<u8>> {
 }
 
 fn is_git_part(part: std::path::Component) -> bool {
-    part.as_os_str()
-        .to_str()
-        .is_some_and(|p| p.eq_ignore_ascii_case(".git"))
+    part.as_os_str().to_str().is_some_and(zip::is_git_name)
 }
 
 /// The folder of the archive that holds the workspace: the one top-level
@@ -118,7 +116,7 @@ pub fn workspace_entry_ok(bytes: &[u8], entries: &[zip::Listed]) -> bool {
     let first = |name: &str| name.split('/').next().unwrap_or("").to_owned();
     let content: Vec<&zip::Listed> = entries
         .iter()
-        .filter(|e| !first(&e.name).eq_ignore_ascii_case(".git"))
+        .filter(|e| !zip::is_git_name(&first(&e.name)))
         .collect();
     let tops: std::collections::HashSet<String> = content.iter().map(|e| first(&e.name)).collect();
     let wanted = match tops.iter().next() {

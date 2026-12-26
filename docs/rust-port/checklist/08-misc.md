@@ -48,7 +48,7 @@
 | MS-042 | [导入集合] "Options" 菜单 → "Show file format" / "Hide file format" | Sidebar/ImportSettings/ImportOptionsMenu | 显示/隐藏文件格式选择 | 已有 | B12 |
 | MS-043 | [导入集合] "File Format" 下拉：OpenCollection (YAML) / BRU Format (.bru) + 帮助 | ImportCollectionLocation | 选择导入后存储格式 | 已有 | B12：write.rs FileFormat（yml 默认） |
 | MS-044 | [导入集合] "Folder arrangement" 下拉：Tags / Paths（OpenAPI） | ImportSettings/FolderArrangementOption | OpenAPI 导入按 tag 或路径分组 | 已有 | B12：openapi.rs group_by tags/path |
-| MS-045 | [导入集合] 开关 "Check for Spec Updates"（Swagger2 禁用并提示） | ImportSettings/CheckForSpecUpdatesOption | 导入后建立 OpenAPI 同步 | 部分 | B12：开关与 Swagger2 禁用同 JS，开启时写 brunoConfig.openapi；Rust 无 OpenAPI 同步功能本身 |
+| MS-045 | [导入集合] 开关 "Check for Spec Updates"（Swagger2 禁用并提示） | ImportSettings/CheckForSpecUpdatesOption | 导入后建立 OpenAPI 同步 | 已有 | B12：开关与 Swagger2 禁用同 JS，开启时写 brunoConfig.openapi；B18：导入后本地规范路径改存为相对集合的路径，并按 JS 保存规范文件、lastSyncDate 与 specHash（openapi_sync::engine::after_import），导入的集合即进入 OpenAPI 同步 |
 | MS-046 | [导入集合] 折叠区（Advanced）切换按钮 | ImportSettings/ImportAdvancedSection | 展开高级导入设置 | 已有 | B12 |
 | MS-047 | [导入集合] "Naming requests" 下拉：Summary / OperationId / Description / Path | ImportSettings/RequestNameSourceOption | OpenAPI 请求命名来源 | 已有 | B12：Summary → OperationId → Description → Path 回退 |
 | MS-048 | [导入集合] 开关 "Inherit authentication from collection folder" | ImportSettings/AuthPlacementOption | OpenAPI 认证放置方式 | 已有 | B12：auth_placement request/collection |
@@ -216,42 +216,42 @@
 | MS-210 | [API Spec] API Spec 标签页：Swagger UI 预览（含 "Generating preview…"、解析错误、超时） | ApiSpecPanel/Renderers/Swagger | 右侧渲染交互文档 | 缺失 | 需要 HTML 渲染/webview |
 | MS-211 | [API Spec] Swagger 预览 "Try it out" 请求体序列化（File upload / Multipart form data 等） | Renderers/Swagger/serializeBody.js | 预览中发请求 | 缺失 |  |
 | MS-212 | [API Spec] 加载态 "Loading API spec..." | ApiSpecTab | 加载中 | 缺失 |  |
-| MS-213 | [API Spec] OpenAPI 规范只读标签页（"Loading spec..."、"No spec file found. Sync your collection first."、"Showing spec file from {url}."） | OpenAPISpecTab | 查看同步集合的规范文件，本地缺失时远程获取 | 缺失 |  |
-| MS-214 | [OpenAPI 同步] 入口：头部 "OpenAPI" 图标 / 设置菜单项 "OpenAPI" | RequestTabs/CollectionHeader | 打开同步标签 | 缺失 | 入口在 CollectionHeader |
-| MS-215 | [OpenAPI 同步] 连接页 "Connect to OpenAPI Spec" + 说明 | OpenAPISyncTab/ConnectSpecForm | 未配置时显示 | 缺失 |  |
-| MS-216 | [OpenAPI 同步] 来源标签 Workspace / URL / File | OpenAPISyncTab/SpecSourcePicker | 选择规范来源方式 | 缺失 |  |
-| MS-217 | [OpenAPI 同步] URL 输入 "https://api.example.com/openapi.json" | SpecSourcePicker | 规范 URL | 缺失 |  |
-| MS-218 | [OpenAPI 同步] 文件选择按钮 | SpecSourcePicker/SpecFilePicker | 选本地规范文件 | 缺失 |  |
-| MS-219 | [OpenAPI 同步] 工作区规范下拉 | SpecSourcePicker/WorkspaceSpecSelect | 选工作区 API Spec | 缺失 |  |
-| MS-220 | [OpenAPI 同步] 按钮 "Connect" | ConnectSpecForm | 建立同步，toast "OpenAPI sync connected" | 缺失 |  |
-| MS-221 | [OpenAPI 同步] 同步页标签 "Overview" / "Collection Changes"(计数) / "Spec Updates"(计数) | OpenAPISyncTab | 切换视图 | 缺失 |  |
-| MS-222 | [OpenAPI 同步] 头部：来源 URL/路径 + 复制按钮 "Copy URL"/"Copy path" + "Reveal in file manager" | OpenAPISyncHeader | 查看/复制来源 | 缺失 |  |
-| MS-223 | [OpenAPI 同步] 头部：按钮 "Check for updates" | OpenAPISyncHeader | 立即检查远端规范 | 缺失 |  |
-| MS-224 | [OpenAPI 同步] 头部：按钮 "View spec" | OpenAPISyncHeader | 打开只读规范标签 | 缺失 |  |
-| MS-225 | [OpenAPI 同步] 头部：更多菜单 "Edit connection settings" / "Disconnect Sync" | OpenAPISyncHeader | 设置或断开 | 缺失 |  |
-| MS-226 | [OpenAPI 同步] 头部状态 "Collection is up to date with the spec" / "…is not up to date…" + "Linked Collection:" | OpenAPISyncHeader | 同步状态 | 缺失 |  |
-| MS-227 | [OpenAPI 同步] Overview 摘要卡片 Total in Collection / In Sync with Spec / Changed in Collection / Spec Updates Pending（可点击跳转 + Help） | OverviewSection | 端点统计 | 缺失 |  |
-| MS-228 | [OpenAPI 同步] Overview 按钮 "View Collection Changes" / "Review and Sync Collection" / "Go to Spec Updates" / "Update connection settings" | OverviewSection | 按状态引导下一步 | 缺失 |  |
-| MS-229 | [OpenAPI 同步] Overview "Last Synced Spec Details"（Spec Version、Endpoints in Spec、Last Synced At、Folder Grouping、Request Naming、Auth Placement） | OverviewSection | 上次同步信息 | 缺失 |  |
-| MS-230 | [OpenAPI 同步] Collection Changes：分区 Modified / Deleted / Added in Collection（可展开端点行 + 可视化 diff） | CollectionStatusSection, EndpointChangeSection | 本地相对规范的变更 | 缺失 |  |
-| MS-231 | [OpenAPI 同步] Collection Changes：行按钮 "Open" / "Reset" / "Restore" / "Delete" | CollectionStatusSection | 逐端点处理 | 缺失 |  |
-| MS-232 | [OpenAPI 同步] Collection Changes：批量 "Reset All" / "Restore All" / "Delete All" / "Revert All to Spec" | CollectionStatusSection | 批量处理 | 缺失 |  |
-| MS-233 | [OpenAPI 同步] Collection Changes：确认模态框 "Cancel" / "Confirm" + 空态/检查中态 | CollectionStatusSection | 确认破坏性操作 | 缺失 |  |
-| MS-234 | [OpenAPI 同步] Spec Updates："Review Changes" + 开关 "Preserve values" | SyncReviewPage | 同步时保留本地值 | 缺失 |  |
-| MS-235 | [OpenAPI 同步] Spec Updates：按钮 "View Spec Diff" | SyncReviewPage | 打开 Spec Diff 模态框 | 缺失 |  |
-| MS-236 | [OpenAPI 同步] Spec Updates：批量 "Skip All" / "Accept All" | SyncReviewPage | 批量决策 | 缺失 |  |
-| MS-237 | [OpenAPI 同步] Spec Updates：分区 Updated in Spec / New in Spec / Removed from Spec + "Conflict" 标记 | SyncReviewPage, ExpandableEndpointRow | 远端变更列表 | 缺失 |  |
-| MS-238 | [OpenAPI 同步] Spec Updates：行决策 "Keep Mine" / "Accept Spec" | ExpandableEndpointRow | 逐端点决策 | 缺失 |  |
-| MS-239 | [OpenAPI 同步] Spec Updates：应用按钮 "Sync Collection" / "Resolve n conflicts and sync" / "Restore Spec File" | SyncReviewPage | 执行同步 | 缺失 |  |
-| MS-240 | [OpenAPI 同步] SpecStatusSection 错误/无更新态 + "Restore Spec File" + "Update connection settings" | SpecStatusSection | 异常与无更新处理 | 缺失 |  |
-| MS-241 | [OpenAPI 同步] "Confirm Sync" 模态框（分组可折叠 New endpoints to add / Endpoints to update / Endpoints to delete） | ConfirmSyncModal | 同步前确认 | 缺失 |  |
-| MS-242 | [OpenAPI 同步] Confirm Sync 按钮 "Cancel" / "Confirm & Sync Collection" / "Restore Spec File" | ConfirmSyncModal | 确认执行 | 缺失 |  |
-| MS-243 | [OpenAPI 同步] "Spec Diff" 模态框（"Endpoint Changes:"、"Previous change"/"Next change"、左右栏 "Updated Spec"） | SpecDiffModal | 文本 diff 浏览 | 缺失 |  |
-| MS-244 | [OpenAPI 同步] "Connection Settings" 模态框："Spec Source" | ConnectionSettingsModal | 修改来源 | 缺失 |  |
-| MS-245 | [OpenAPI 同步] Connection Settings：开关 "Auto-check for updates" | ConnectionSettingsModal | 定时检查 | 缺失 |  |
-| MS-246 | [OpenAPI 同步] Connection Settings："Check interval" 5 / 15 / 30 / 60 min | ConnectionSettingsModal | 检查间隔 | 缺失 |  |
-| MS-247 | [OpenAPI 同步] Connection Settings：链接 "Disconnect sync" + "Cancel" / "Save" | ConnectionSettingsModal | 保存或断开 | 缺失 |  |
-| MS-248 | [OpenAPI 同步] "Disconnect Sync" 模态框 "Cancel" / "Disconnect" | DisconnectSyncModal | 确认断开 | 缺失 |  |
+| MS-213 | [API Spec] OpenAPI 规范只读标签页（"Loading spec..."、"No spec file found. Sync your collection first."、"Showing spec file from {url}."） | OpenAPISpecTab | 查看同步集合的规范文件，本地缺失时远程获取 | 部分 | B18：openapi_sync/ui.rs SpecTab，三句文案同 JS；先读已存规范，缺失时按 sourceUrl 远程获取并显示 "Showing spec file from {url}."；JSON 缩进美化、YAML 原样。内容为只读代码文本，没有 JS SpecViewer 的左侧大纲/可调宽度（D30） |
+| MS-214 | [OpenAPI 同步] 入口：头部 "OpenAPI" 图标 / 设置菜单项 "OpenAPI" | RequestTabs/CollectionHeader | 打开同步标签 | 已有 | B18：配置后集合栏出现 OpenAPI 图标（绘制 JS 的 OpenAPISync 图形），提示 "OpenAPI" / "OpenAPI Updates Available" / "OpenAPI Error" 并带警告/错误色小圆点；未配置时集合菜单有 "OpenAPI" 项（同 JS 仅未配置时显示） |
+| MS-215 | [OpenAPI 同步] 连接页 "Connect to OpenAPI Spec" + 说明 | OpenAPISyncTab/ConnectSpecForm | 未配置时显示 | 已有 | B18：ConnectSpecForm 标题、两行说明、四条功能列表与 JS 相同 |
+| MS-216 | [OpenAPI 同步] 来源标签 Workspace / URL / File | OpenAPISyncTab/SpecSourcePicker | 选择规范来源方式 | 已有 | B18：Workspace / URL / File 三个来源标签，切换清空输入与错误，提示文案同 JS |
+| MS-217 | [OpenAPI 同步] URL 输入 "https://api.example.com/openapi.json" | SpecSourcePicker | 规范 URL | 已有 | B18：占位符同 JS；只有 http/https 可连接（isSpecSourceReady） |
+| MS-218 | [OpenAPI 同步] 文件选择按钮 | SpecSourcePicker/SpecFilePicker | 选本地规范文件 | 已有 | B18：系统文件对话框（json/yaml/yml），选中后按 JS 校验（解析失败 "Failed to parse the file – ensure it is valid JSON or YAML"、非 3.x、Swagger 2.0 提示） |
+| MS-219 | [OpenAPI 同步] 工作区规范下拉 | SpecSourcePicker/WorkspaceSpecSelect | 选工作区 API Spec | 已有 | B18：读取工作区 workspace.yml 的 specs 列表，无规范时禁用显示 "No API specs in this workspace"；不合规的规范选中时报错 |
+| MS-220 | [OpenAPI 同步] 按钮 "Connect" | ConnectSpecForm | 建立同步，toast "OpenAPI sync connected" | 已有 | B18：URL 先校验是有效 3.x（"The URL does not point to a valid OpenAPI 3.x specification"），写入配置（groupBy tags 等默认值），集合已与规范一致时立即保存规范；toast "OpenAPI sync connected" |
+| MS-221 | [OpenAPI 同步] 同步页标签 "Overview" / "Collection Changes"(计数) / "Spec Updates"(计数) | OpenAPISyncTab | 切换视图 | 已有 | B18：三个视图标签，后两个带计数 |
+| MS-222 | [OpenAPI 同步] 头部：来源 URL/路径 + 复制按钮 "Copy URL"/"Copy path" + "Reveal in file manager" | OpenAPISyncHeader | 查看/复制来源 | 已有 | B18："Source URL:"/"Source File:"，URL 为链接、文件为在文件管理器中显示；复制按钮与 toast 同 JS |
+| MS-223 | [OpenAPI 同步] 头部：按钮 "Check for updates" | OpenAPISyncHeader | 立即检查远端规范 | 部分 | B18：后台线程拉取（URL 带 cache-bust 参数与 no-cache 头，30 秒超时），检查中显示 "Checking…"；集合自带的来源在本机确认前不获取（先显示 "Allow and check"），集合外的本地文件除非在本应用选过否则拒绝，重定向最多 5 次（D31） |
+| MS-224 | [OpenAPI 同步] 头部：按钮 "View spec" | OpenAPISyncHeader | 打开只读规范标签 | 已有 | B18：打开 "API Spec" 标签（每集合一个） |
+| MS-225 | [OpenAPI 同步] 头部：更多菜单 "Edit connection settings" / "Disconnect Sync" | OpenAPISyncHeader | 设置或断开 | 已有 | B18：⋯ 菜单两项同 JS |
+| MS-226 | [OpenAPI 同步] 头部状态 "Collection is up to date with the spec" / "…is not up to date…" + "Linked Collection:" | OpenAPISyncHeader | 同步状态 | 已有 | B18：状态图标与两句提示、"Linked Collection:" 同 JS 的 syncStatus 判定 |
+| MS-227 | [OpenAPI 同步] Overview 摘要卡片 Total in Collection / In Sync with Spec / Changed in Collection / Spec Updates Pending（可点击跳转 + Help） | OverviewSection | 端点统计 | 已有 | B18：四张卡片、冲突计数、提示文案同 JS，数量非零的两张可点击跳转 |
+| MS-228 | [OpenAPI 同步] Overview 按钮 "View Collection Changes" / "Review and Sync Collection" / "Go to Spec Updates" / "Update connection settings" | OverviewSection | 按状态引导下一步 | 部分 | B18：错误、首次同步、规范更新（含版本 vX → vY）、规范文件缺失、仅本地变更五种横幅与按钮同 JS 的判定顺序；另有 JS 没有的来源确认横幅 "Fetch this collection's OpenAPI spec on this computer?"（D31） |
+| MS-229 | [OpenAPI 同步] Overview "Last Synced Spec Details"（Spec Version、Endpoints in Spec、Last Synced At、Folder Grouping、Request Naming、Auth Placement） | OverviewSection | 上次同步信息 | 已有 | B18：六项与 Auto-check 徽标、提示文案同 JS；时间用 moment fromNow 阈值，悬停显示 "MMMM D, YYYY at h:mm A" |
+| MS-230 | [OpenAPI 同步] Collection Changes：分区 Modified / Deleted / Added in Collection（可展开端点行 + 可视化 diff） | CollectionStatusSection, EndpointChangeSection | 本地相对规范的变更 | 部分 | B18：三个分区与 "What's tracked" 说明同 JS，行可展开并在后台读取 diff；可视化 diff 为按区（Name/URL/Parameters/Headers/Authentication/Body/Docs，只显示有变化的区）左右两栏逐行标色，比 JS EndpointVisualDiff 的表格简化（D30） |
+| MS-231 | [OpenAPI 同步] Collection Changes：行按钮 "Open" / "Reset" / "Restore" / "Delete" | CollectionStatusSection | 逐端点处理 | 部分 | B18：Open 在请求标签中打开文件；Reset/Restore/Delete 先确认再执行，toast 同 JS；集合有未保存的请求时 Reset/Restore/Delete 暂不执行并提示（D33） |
+| MS-232 | [OpenAPI 同步] Collection Changes：批量 "Reset All" / "Restore All" / "Delete All" / "Revert All to Spec" | CollectionStatusSection | 批量处理 | 部分 | B18：三个批量按钮与 "Revert All to Spec"（重置+恢复+删除，值不保留）同 JS；集合有未保存的请求时批量操作暂不执行并提示（D33） |
+| MS-233 | [OpenAPI 同步] Collection Changes：确认模态框 "Cancel" / "Confirm" + 空态/检查中态 | CollectionStatusSection | 确认破坏性操作 | 已有 | B18：确认框标题与消息同 useEndpointActions；空态 "No changes in collection"、"Waiting for initial sync"、"Cannot track collection changes"、检查中态同 JS |
+| MS-234 | [OpenAPI 同步] Spec Updates："Review Changes" + 开关 "Preserve values" | SyncReviewPage | 同步时保留本地值 | 已有 | B18：开关默认开；切换时已展开行的 diff 重新读取 |
+| MS-235 | [OpenAPI 同步] Spec Updates：按钮 "View Spec Diff" | SyncReviewPage | 打开 Spec Diff 模态框 | 已有 | B18：有文本 diff 时显示 |
+| MS-236 | [OpenAPI 同步] Spec Updates：批量 "Skip All" / "Accept All" | SyncReviewPage | 批量决策 | 已有 | B18：对所有可决策端点（更新/新增/删除）设置决策，全选时高亮 |
+| MS-237 | [OpenAPI 同步] Spec Updates：分区 Updated in Spec / New in Spec / Removed from Spec + "Conflict" 标记 | SyncReviewPage, ExpandableEndpointRow | 远端变更列表 | 已有 | B18：三个分区默认展开，折叠时显示冲突数；Conflict 标记与提示同 JS；分类按 categorizeEndpoints |
+| MS-238 | [OpenAPI 同步] Spec Updates：行决策 "Keep Mine" / "Accept Spec" | ExpandableEndpointRow | 逐端点决策 | 已有 | B18：每分区按 JS 的文字（Keep Current/Update、Skip/Add、Keep/Delete）；冲突默认未决，其余默认接受 |
+| MS-239 | [OpenAPI 同步] Spec Updates：应用按钮 "Sync Collection" / "Resolve n conflicts and sync" / "Restore Spec File" | SyncReviewPage | 执行同步 | 部分 | B18：未解决冲突时禁用并显示 "Resolve n conflict(s) and sync"；无端点变更时直接同步（更新规范文件）；toast "Collection synced successfully"；集合有未保存的请求时不同步并提示，写不出的项以 toast 提示（JS 只记日志）（D33） |
+| MS-240 | [OpenAPI 同步] SpecStatusSection 错误/无更新态 + "Restore Spec File" + "Update connection settings" | SpecStatusSection | 异常与无更新处理 | 部分 | B18：文件不存在、获取/解析错误、规范无效、无更新、规范文件缺失时的 "Restore Spec File" 同 JS；Restore Spec File 同样在有未保存请求时等待（D33） |
+| MS-241 | [OpenAPI 同步] "Confirm Sync" 模态框（分组可折叠 New endpoints to add / Endpoints to update / Endpoints to delete） | ConfirmSyncModal | 同步前确认 | 已有 | B18：七个分组（新增/更新/删除/保留本地/保留已删除/跳过新增/跳过更新）可折叠，同 ConfirmSyncModal |
+| MS-242 | [OpenAPI 同步] Confirm Sync 按钮 "Cancel" / "Confirm & Sync Collection" / "Restore Spec File" | ConfirmSyncModal | 确认执行 | 部分 | B18：已同步时文案与按钮 "Restore Spec File" 同 JS；有未保存请求时 Confirm 不执行并提示（D33） |
+| MS-243 | [OpenAPI 同步] "Spec Diff" 模态框（"Endpoint Changes:"、"Previous change"/"Next change"、左右栏 "Updated Spec"） | SpecDiffModal | 文本 diff 浏览 | 部分 | B18：Myers 行级 diff（上限 2000 处编辑，超出整体视为变更），并排显示、@@ 块头、"n of m changes" 与 Previous/Next 循环跳转并滚动到块；规范文件缺失时左栏为空并显示 JS 的说明；行级 diff 有 2000 处编辑上限，超出整体视为变更，比 JS 的 diff 简化（D30⑤） |
+| MS-244 | [OpenAPI 同步] "Connection Settings" 模态框："Spec Source" | ConnectionSettingsModal | 修改来源 | 已有 | B18：打开时按当前来源选中 URL / Workspace / File 标签；URL 变更时先校验 |
+| MS-245 | [OpenAPI 同步] Connection Settings：开关 "Auto-check for updates" | ConnectionSettingsModal | 定时检查 | 部分 | B18：开启后按集合的间隔由轮询检查（JS useOpenAPISyncPolling：启动 10 秒后首查，之后每 5 分钟检查到期的集合），发现 specHash 变化即在集合栏图标显示更新点；集合自带的来源在本机确认一次前不轮询（D31） |
+| MS-246 | [OpenAPI 同步] Connection Settings："Check interval" 5 / 15 / 30 / 60 min | ConnectionSettingsModal | 检查间隔 | 已有 | B18：四个间隔 |
+| MS-247 | [OpenAPI 同步] Connection Settings：链接 "Disconnect sync" + "Cancel" / "Save" | ConnectionSettingsModal | 保存或断开 | 已有 | B18：保存写 bruno.json/opencollection.yml（只收允许的键并校验取值，错误文案同 JS），toast "Settings saved"/"Failed to save settings" |
+| MS-248 | [OpenAPI 同步] "Disconnect Sync" 模态框 "Cancel" / "Disconnect" | DisconnectSyncModal | 确认断开 | 已有 | B18：两句说明同 JS；断开只删配置与已存规范，请求文件保留，同时关闭 API Spec 标签；toast "OpenAPI sync disconnected" |
 | MS-249 | [Mock Server] 侧栏分区 "Mock Servers" + "Create mock server" | Sidebar/Sections/MockServersSection | 分区入口 | 已有 | B17：侧栏底部 "Mock Servers" 分区（标题可折叠）+ "+"（提示 "Create mock server"）打开 Create Mock Server；列出当前工作区 mocks/*.yml 的服务器，文件在磁盘上增删改约 1 秒内重读（替代 chokidar），运行中的服务器随文件更新路由，文件被删时停止 |
 | MS-250 | [Mock Server] 空状态 "No mock servers yet." / "Use the + button to create one." | MockServer/Sidebar/MockServers | 无服务器时提示 | 已有 | B17：两行空状态文案同 JS |
 | MS-251 | [Mock Server] 服务器行（点击开仪表盘）+ "Toggle mock responses" 展开 | MockServer/Sidebar/MockServers | 列出 Mock 响应 | 已有 | B17：行点击展开并打开仪表盘；chevron（"Toggle mock responses"）只展开；运行中绿点、响应数上标 |

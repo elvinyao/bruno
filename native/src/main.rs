@@ -28,6 +28,8 @@ mod engine;
 mod envio;
 mod envmodel;
 mod example_page;
+#[cfg(test)]
+mod fix1_tests;
 mod folderconfig;
 mod foldersearch;
 #[cfg(test)]
@@ -45,6 +47,7 @@ mod npminstall;
 #[cfg(test)]
 mod npminstall_tests;
 mod oauth2;
+mod openapi_sync;
 mod palettes;
 mod prefs;
 mod prettify;

@@ -225,6 +225,11 @@ impl App {
             if ui.button("Git").clicked() {
                 self.show_git();
             }
+            // Bruno's settings menu offers OpenAPI only before it is set
+            // up; then the header's own icon opens it.
+            if !self.openapi_configured() && ui.button("OpenAPI").clicked() {
+                self.open_openapi_sync();
+            }
             if ui.button("Refresh collection").clicked() {
                 self.scan(ui.ctx(), self.c.root.clone().unwrap());
             }
@@ -402,6 +407,9 @@ impl App {
                 }
                 if ui.available_width() > 28. && Icon::GitBranch.button(ui, "Git").clicked() {
                     self.show_git();
+                }
+                if ui.available_width() > 28. {
+                    self.openapi_header_icon(ui);
                 }
             });
         });
@@ -725,6 +733,24 @@ impl App {
                             self.close_runner_tab();
                         } else if clicked {
                             self.c.page = Page::Runner;
+                        }
+                    }
+                    if self.c.openapi.is_some() {
+                        let active = self.c.page == Page::OpenApiSync;
+                        let (clicked, closed, _) = request_tab(ui, "", "OpenAPI", active, false);
+                        if closed {
+                            self.close_openapi_sync();
+                        } else if clicked {
+                            self.c.page = Page::OpenApiSync;
+                        }
+                    }
+                    if self.c.api_spec.is_some() {
+                        let active = self.c.page == Page::ApiSpec;
+                        let (clicked, closed, _) = request_tab(ui, "", "API Spec", active, false);
+                        if closed {
+                            self.close_api_spec();
+                        } else if clicked {
+                            self.c.page = Page::ApiSpec;
                         }
                     }
                     if let Some(panel) = &self.c.git {

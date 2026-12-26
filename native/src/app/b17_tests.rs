@@ -378,6 +378,14 @@ fn a_collection_server_needs_its_collection_open_and_syncs_examples() {
         advanced: true,
         ..Default::default()
     };
+    // The examples are read off the UI thread first: Create waits for them.
+    assert!(!with_host(&mut app, |mocks, host| mocks.submit_server(host, &mut form)));
+    assert!(app.mocks.instances.is_empty());
+    let start = std::time::Instant::now();
+    while app.mocks.scanned(&root).is_none() {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(20));
+    }
     assert!(with_host(&mut app, |mocks, host| mocks.submit_server(host, &mut form)));
     let uid = app.mocks.instances[0].uid.clone();
     let routes = app.mocks.routes_of(&uid).to_vec();

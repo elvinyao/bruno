@@ -273,12 +273,35 @@ fn oauth2_fields(o: &Value, issues: &mut Vec<String>) -> Vec<Field> {
     finish_oauth2(rows, issues)
 }
 
+thread_local! {
+    /// Set while a request merged over an existing file is converted: the
+    /// import-only rule D5 does not apply to what the file already holds.
+    static EXISTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// [`request_of`] for an item merged over a file that is already there (an
+/// OpenAPI sync): a literal OAuth 2 secret or password the file holds is
+/// kept, as D5 is about imports only.
+pub fn request_of_existing(item: &Value, format: FileFormat) -> (Request, Vec<String>) {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            EXISTING.with(|e| e.set(false));
+        }
+    }
+    EXISTING.with(|e| e.set(true));
+    let _reset = Reset;
+    request_of(item, format)
+}
+
 /// The native app saves an OAuth 2 secret or password only as a variable
-/// reference (D5); a literal one is left out and reported.
+/// reference (D5); a literal one is left out and reported. Not for a file
+/// that is already there ([`request_of_existing`]).
 fn finish_oauth2(rows: Vec<(&str, String)>, issues: &mut Vec<String>) -> Vec<Field> {
+    let existing = EXISTING.with(std::cell::Cell::get);
     rows.into_iter()
         .map(|(name, value)| {
-            let secret = matches!(name, "client_secret" | "password");
+            let secret = !existing && matches!(name, "client_secret" | "password");
             let variable = value
                 .trim()
                 .strip_prefix("{{")
@@ -1267,7 +1290,11 @@ pub fn write_zip(bytes: &[u8], fallback_name: &str, location: &Path) -> Result<W
             path: strip(&f.path),
             contents: f.contents,
         })
-        .filter(|f| !f.path.components().any(|c| c.as_os_str() == ".git"))
+        .filter(|f| {
+            !f.path
+                .components()
+                .any(|c| super::zip::is_git_name(&c.as_os_str().to_string_lossy()))
+        })
         .collect();
     let find = |name: &str| files.iter().find(|f| f.path == Path::new(name));
     let name = if let Some(f) = find("opencollection.yml") {
@@ -1315,6 +1342,24 @@ pub fn import(
         _ => {
             let (collection, mut issues) = super::detect::convert(source, options)?;
             let mut written = write_collection(&collection, location, options.format)?;
+            if source.kind == Kind::OpenApi && at(&collection["brunoConfig"], "openapi").is_array()
+            {
+                // B18: the synced spec and its sync metadata, as Bruno
+                // stores them after an import with Check for Spec Updates.
+                let content = source.raw.as_deref().map_or_else(
+                    || crate::openapi_sync::merge::js_json(&source.data, 2),
+                    str::to_owned,
+                );
+                let specs = crate::openapi_sync::store::default_specs_dir()
+                    .map(crate::openapi_sync::store::Specs::new);
+                if let Err(e) = crate::openapi_sync::engine::after_import(
+                    specs.as_ref(),
+                    &written.root,
+                    &content,
+                ) {
+                    issues.push(Issue::warning("", &format!("OpenAPI sync: {e:#}")));
+                }
+            }
             issues.append(&mut written.issues);
             written.issues = issues;
             written.packages = collection.get("packageReport").cloned();

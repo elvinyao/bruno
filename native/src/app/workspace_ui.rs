@@ -296,7 +296,11 @@ pub(super) fn owns(slot: &CollectionState, event: &Event) -> bool {
     match event {
         Event::Files(id, _) => slot.checking(*id),
         Event::Scan(id, ..) => slot.scanning(*id),
-        Event::Saved(id, _) | Event::Response(id, ..) | Event::Schema(id, ..) => slot.has_tab(*id),
+        Event::Saved(id, _)
+        | Event::StaleResolved(id, ..)
+        | Event::Response(id, ..)
+        | Event::Schema(id, ..) => slot.has_tab(*id),
+        Event::TabsRefreshed(found) => found.iter().any(|(id, ..)| slot.has_tab(*id)),
         Event::Example(done) => done.root().is_some() && done.root() == slot.root.as_deref(),
         _ => false,
     }

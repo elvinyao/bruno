@@ -108,6 +108,8 @@ pub enum Command {
     /// Bruno's "Create Mock server": Create Mock Server linked to the
     /// collection (B17).
     CreateMockServer,
+    /// Bruno's "OpenAPI": the collection's OpenAPI sync tab (B18).
+    OpenApiSync,
 }
 
 /// What an example row asks for (Bruno's ExampleItem, B16).
@@ -215,6 +217,7 @@ fn root_menu(ui: &mut Ui, can_paste: bool, external: bool) -> Option<Command> {
     add(ui, "New Request", Some(Key::N), Command::NewRequest);
     add(ui, "New Folder", None, Command::NewFolder);
     add(ui, "Run", None, Command::Run);
+    add(ui, "OpenAPI", None, Command::OpenApiSync);
     add(ui, "Git", None, Command::Git);
     if can_paste {
         add(ui, "Paste", Some(Key::V), Command::Paste);
@@ -1197,6 +1200,25 @@ mod tests {
         let mut view = Sidebar::default();
         view.replace(Tree::scan(dir.path()).unwrap());
         (dir, view)
+    }
+
+    #[test]
+    fn the_collection_menu_offers_openapi_between_run_and_git() {
+        let ctx = Context::default();
+        let mut labels = Vec::new();
+        let output = ctx.run(Default::default(), |ctx| {
+            CentralPanel::default().show(ctx, |ui| root_menu(ui, false, false));
+        });
+        for shape in &output.shapes {
+            if let epaint::Shape::Text(t) = &shape.shape {
+                labels.push(t.galley.job.text.clone());
+            }
+        }
+        let at = |l: &str| labels.iter().position(|x| x == l).unwrap();
+        assert!(
+            at("Run") < at("OpenAPI") && at("OpenAPI") < at("Git"),
+            "{labels:?}"
+        );
     }
 
     #[test]

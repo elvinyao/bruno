@@ -524,6 +524,10 @@ impl Workspace {
         let Some(file) = dialog.pick_file() else {
             return false;
         };
+        // Picked here: allowed even outside the collection, on this machine.
+        if let Some(dir) = &base {
+            let _ = super::picked::remember(dir, &file);
+        }
         let stored = match &collection.root {
             Some(root) => match add_to_collection(root, |protobuf| {
                 let path = crate::collconfig::relative_path(root, &file);
@@ -640,6 +644,7 @@ impl Workspace {
         let Some(dir) = rfd::FileDialog::new().set_directory(root).pick_folder() else {
             return;
         };
+        let _ = super::picked::remember(root, &dir);
         match add_to_collection(root, |protobuf| {
             protobuf.add_import_path(crate::collconfig::relative_path(root, &dir))
         }) {

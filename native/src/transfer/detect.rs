@@ -36,6 +36,8 @@ pub struct Source {
     /// A ZIP archive's bytes.
     pub zip: Option<std::sync::Arc<Vec<u8>>>,
     pub zip_name: String,
+    /// The text the spec was read from, stored for OpenAPI sync (B18).
+    pub raw: Option<std::sync::Arc<str>>,
 }
 
 fn is_open_collection(data: &Value) -> bool {
@@ -129,6 +131,7 @@ fn source(kind: Kind, data: Value) -> Source {
         source_url: None,
         zip: None,
         zip_name: String::new(),
+        raw: None,
     }
 }
 
@@ -145,7 +148,9 @@ pub fn read_text(text: &str) -> Result<Source> {
         bail!("Could not parse the text as JSON or YAML");
     }
     let kind = detect(&data).ok_or_else(|| unsupported(&data))?;
-    Ok(source(kind, data))
+    let mut s = source(kind, data);
+    s.raw = Some(text.into());
+    Ok(s)
 }
 
 /// `tidyPastedText`.
@@ -254,6 +259,7 @@ pub fn read_file(path: &Path) -> Result<Source> {
     let kind = detect(&data).ok_or_else(|| unsupported(&data))?;
     let mut s = source(kind, data);
     s.file_path = Some(path.to_owned());
+    s.raw = Some(text.as_str().into());
     Ok(s)
 }
 
@@ -312,6 +318,7 @@ pub async fn fetch_url(client: &reqwest::Client, url: &str) -> Result<Source> {
     let kind = detect(&data).ok_or_else(|| unsupported(&data))?;
     let mut s = source(kind, data);
     s.source_url = Some(url.to_owned());
+    s.raw = Some(text.as_ref().into());
     Ok(s)
 }
 

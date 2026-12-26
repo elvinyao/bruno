@@ -642,6 +642,7 @@ dependencies = [
  "httparse",
  "hyper-util",
  "libc",
+ "md-5",
  "mime_guess",
  "prost-reflect",
  "protox",

@@ -411,6 +411,16 @@ impl Document {
         Ok(())
     }
 
+    /// Take the file as it is on disk now as the base, whatever changed
+    /// in it, so the next save writes this request over it (the user chose
+    /// Overwrite). Bytes of the file the request does not hold are kept.
+    pub fn take_disk_base(&mut self) -> Result<()> {
+        let source = read(&self.path)?;
+        self.original = parse(&self.path, &source)?;
+        self.source = source;
+        Ok(())
+    }
+
     /// The request as last read from or written to the file.
     pub fn saved(&self) -> &Request {
         &self.original

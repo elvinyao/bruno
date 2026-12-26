@@ -26,6 +26,8 @@ mod b17_qa_tests;
 #[cfg(test)]
 mod b17_tests;
 #[cfg(test)]
+mod b18_tests;
+#[cfg(test)]
 mod b6b_qa_tests;
 #[cfg(test)]
 mod b9_qa_tests;
@@ -40,14 +42,18 @@ mod env_space;
 mod env_table;
 mod environment;
 mod examples;
+#[cfg(test)]
+mod fix1_tests;
 mod folder;
 mod install_packages;
 mod items;
 mod mocks;
 mod open_pages;
+mod openapi;
 mod preferences;
 mod slots;
 mod snapshot;
+mod stale;
 mod tab_close;
 mod tools;
 mod welcome;
@@ -234,6 +240,10 @@ enum Page {
     Preferences,
     /// A response example's tab (B16).
     Example,
+    /// The collection's OpenAPI sync tab (B18).
+    OpenApiSync,
+    /// The collection's read-only API Spec tab (B18).
+    ApiSpec,
 }
 
 pub(crate) enum FileAction {
@@ -276,6 +286,10 @@ enum Event {
     Surroundings(SurroundingsKey, Surroundings),
     /// A read or write of a request file's examples finished (B16).
     Example(Box<examples::ExampleDone>),
+    /// Open tabs' files read again after a scan (fix round 1).
+    TabsRefreshed(Vec<stale::TabRefresh>),
+    /// A stale save was reloaded or overwritten.
+    StaleResolved(u64, bool, Result<Box<Document>>),
 }
 
 /// The collection root, the request path (empty for an unsaved tab) and
@@ -332,6 +346,10 @@ pub struct App {
     file_pending: bool,
     error: Option<String>,
     confirm: Option<Confirm>,
+    /// A tab whose save found its file changed on disk.
+    stale_save: Option<u64>,
+    /// Tab refreshes applied (tests wait on it).
+    tab_refreshes: u64,
     quitting: bool,
     toasts: crate::toast::Toasts,
     dialog: Option<items::Dialog>,
@@ -405,6 +423,8 @@ pub struct App {
     mocks: crate::mock::ui::Mocks,
     /// The open collections' roots and names, for mock servers.
     mock_refs: (Vec<PathBuf>, Vec<crate::mock::ui::CollectionRef>),
+    /// OpenAPI sync's stored specs and polling (B18).
+    openapi: openapi::OpenApi,
 }
 
 /// Bruno's "Switch to tab N" actions, by position.
@@ -447,13 +467,15 @@ impl App {
             tx,
             rx,
             sequence: 1,
-            prefs: Preferences::load(),
+            prefs: Default::default(),
             runners: Vec::new(),
             network: None,
             git_clone: None,
             file_pending: false,
             error: None,
             confirm: None,
+            stale_save: None,
+            tab_refreshes: 0,
             curl: Default::default(),
             quitting: false,
             toasts: Default::default(),
@@ -490,7 +512,13 @@ impl App {
             workspace_ui: Default::default(),
             mocks: Default::default(),
             mock_refs: Default::default(),
+            openapi: openapi::OpenApi::new(),
         };
+        let (prefs, problem) = Preferences::load_reporting();
+        app.prefs = prefs;
+        if let Some(problem) = problem {
+            app.toasts.push(crate::toast::Kind::Error, problem);
+        }
         app.workspace = app.default_workspace.clone();
         // Each test's app starts in its own default workspace, whatever an
         // earlier test left in the shared preferences.
@@ -719,7 +747,12 @@ impl App {
                                 self.c.root = Some(path);
                                 self.c.git = None;
                                 self.c.other_git = None;
-                                if self.c.page == Page::Git {
+                                self.c.openapi = None;
+                                self.c.api_spec = None;
+                                if matches!(
+                                    self.c.page,
+                                    Page::Git | Page::OpenApiSync | Page::ApiSpec
+                                ) {
                                     self.c.page = Page::Overview;
                                 }
                                 self.c.collection_section = Default::default();
@@ -750,6 +783,9 @@ impl App {
                             if let Some(tabs) = tabs {
                                 self.restore_tabs(*tabs);
                             }
+                            // The app's own writes (a renumbering, a
+                            // sync) leave open tabs saveable.
+                            self.refresh_open_tabs(ctx);
                         }
                         Err(e) => self.error = Some(format!("{e:#}")),
                     }
@@ -779,6 +815,19 @@ impl App {
                 Event::GrpcSaved(result) => {
                     let saved = result.map(|doc| self.c.grpc.doc = *doc);
                     self.after_save(ctx, saved);
+                }
+                Event::Saved(id, Err(error))
+                    if matches!(
+                        error.downcast_ref::<bruno_files::Error>(),
+                        Some(bruno_files::Error::Stale)
+                    ) =>
+                {
+                    self.file_pending = false;
+                    self.save_was_stale(id);
+                }
+                Event::TabsRefreshed(found) => self.tabs_refreshed(found),
+                Event::StaleResolved(id, overwrite, result) => {
+                    self.stale_resolved(ctx, id, overwrite, result)
                 }
                 Event::Saved(id, result) => {
                     let saved = result.map(|doc| {
@@ -1566,6 +1615,22 @@ impl App {
             }
             return;
         }
+        if self.c.page == Page::OpenApiSync {
+            if self.c.openapi.is_some() {
+                self.openapi_page(ui);
+            } else {
+                self.c.page = Page::Overview;
+            }
+            return;
+        }
+        if self.c.page == Page::ApiSpec {
+            if self.c.api_spec.is_some() {
+                self.api_spec_page(ui);
+            } else {
+                self.c.page = Page::Overview;
+            }
+            return;
+        }
         if self.c.page == Page::Git {
             self.git_scope(ui);
             let dirty = self.has_drafts();
@@ -2028,6 +2093,7 @@ impl eframe::App for App {
         self.apply_preferences(ctx);
         self.receive(ctx);
         self.mock_frame(ctx);
+        self.openapi_frame(ctx);
         self.check_files(ctx);
         // Idle parked collections stay parked: only one whose file check
         // is due is swapped in.
@@ -2232,6 +2298,7 @@ impl eframe::App for App {
             self.env_dialogs(ctx);
             self.env_io(ctx);
             self.tool_dialogs(ctx);
+            self.stale_dialog(ctx);
         }
         if matches!(self.confirm, Some(Confirm::CloseTabs(_))) {
             self.unsaved_dialog(ctx);

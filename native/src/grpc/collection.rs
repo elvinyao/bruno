@@ -95,11 +95,13 @@ impl Collection {
             .unwrap_or(Path::new("."));
         let mut files = Vec::new();
         let mut includes = Vec::new();
+        // Paths the collection or the request names stay inside it, unless
+        // the user picked them in this app (decision D-consent).
         if !include.trim().is_empty() {
-            includes.push(base.join(include.trim()));
+            includes.push(super::picked::allowed(base, include)?);
         }
         if !proto.trim().is_empty() {
-            files.push(base.join(proto.trim()));
+            files.push(super::picked::allowed(base, proto)?);
         }
         if let Some(root) = &self.root {
             // The collection's enabled import paths. A request with no
@@ -107,12 +109,12 @@ impl Collection {
             // D15), so the collection's own proto files are not compiled
             // here. Like Bruno, a listed directory that is gone is skipped.
             let protobuf = crate::collconfig::read(root)?.protobuf;
-            includes.extend(
-                protobuf
-                    .include_dirs(root)
-                    .into_iter()
-                    .filter(|d| d.is_dir()),
-            );
+            for listed in protobuf.import_paths.iter().filter(|p| p.enabled) {
+                let dir = super::picked::allowed(root, &listed.path)?;
+                if dir.is_dir() {
+                    includes.push(dir);
+                }
+            }
         }
         ensure!(!files.is_empty(), "No proto file selected");
         for file in &mut files {
