@@ -35,13 +35,31 @@ pub fn valid_remote(name: &str) -> bool {
         && !name.ends_with(".lock")
 }
 
+/// The drive path of a `file://` URL's rest on Windows: `/C:/repo` is
+/// `C:/repo` and `/C:` is `C:`; anything else (`xC:/repo`, `/C:repo`,
+/// `/1:/repo`) is no drive path. Plain string work, the same everywhere.
+pub(crate) fn file_drive_path(rest: &str) -> Option<&str> {
+    let bytes = rest.as_bytes();
+    (bytes.len() >= 3
+        && bytes[0] == b'/'
+        && bytes[1].is_ascii_alphabetic()
+        && bytes[2] == b':'
+        && (bytes.len() == 3 || bytes[3] == b'/'))
+        .then(|| &rest[1..])
+}
+
 // Permit ordinary HTTPS, Git-over-SSH and absolute local repository paths.
 // Treat unrecognized or credential-bearing configured URLs as opaque.
 pub fn clean_url(url: &str) -> bool {
     if url.is_empty() || url.contains(['?', '#', '%', '\0']) || url.chars().any(char::is_control) {
         return false;
     }
-    let local = url.strip_prefix("file://").unwrap_or(url);
+    let local = match url.strip_prefix("file://") {
+        // file:///C:/repo on Windows names the drive path C:/repo.
+        Some(rest) if cfg!(windows) => file_drive_path(rest).unwrap_or(rest),
+        Some(rest) => rest,
+        None => url,
+    };
     if Path::new(local).is_absolute() {
         return !local.contains('@') && !local.contains("://") && !local.starts_with("//");
     }
@@ -206,6 +224,23 @@ impl Repo {
                 Ok("Remote removed")
             }
             _ => Err(STALE),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::file_drive_path;
+
+    #[test]
+    fn file_urls_name_a_drive_only_after_a_slash() {
+        assert_eq!(file_drive_path("/C:/repo"), Some("C:/repo"));
+        assert_eq!(file_drive_path("/d:/"), Some("d:/"));
+        assert_eq!(file_drive_path("/C:"), Some("C:"));
+        for no in [
+            "xC:/repo", "C:/repo", "/C:repo", "/1:/repo", "//C:/x", "/", "", "/C",
+        ] {
+            assert_eq!(file_drive_path(no), None, "{no}");
         }
     }
 }

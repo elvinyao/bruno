@@ -2,6 +2,7 @@
 //! command checked against Bruno's own code. The expected outputs in
 //! `workspaces_qa_fixtures/` came from running Bruno's
 //! `utils/workspace-config.js` under node (see the README there).
+use super::tests::abs;
 use super::*;
 use serde_json::Value as Json;
 use std::fs;
@@ -10,6 +11,7 @@ const CASES: &str = include_str!("workspaces_qa_fixtures/cases.json");
 const EXPECTED: &str = include_str!("workspaces_qa_fixtures/expected.json");
 const GIT_SCENARIOS: &str = include_str!("workspaces_qa_fixtures/gitscen.json");
 const GIT_EXPECTED: &str = include_str!("workspaces_qa_fixtures/gitexp.json");
+#[cfg(unix)]
 const RELATIVE: &str = include_str!("workspaces_qa_fixtures/rel.json");
 
 fn opt(v: &Json) -> Option<String> {
@@ -171,6 +173,8 @@ fn qa_numeric_name_is_invalid_like_js() {
     );
 }
 
+// The expected values are node's POSIX `path.relative`.
+#[cfg(unix)]
 #[test]
 fn qa_make_relative_matches_bruno_path_relative() {
     let cases: Vec<(String, String)> = serde_json::from_str(RELATIVE).unwrap();
@@ -283,7 +287,8 @@ fn qa_members_resolve_relative_absolute_parent_and_dedupe() {
     let outside = dir.path().join("outside");
     let text = format!(
         "opencollection: 1.0.0\ninfo:\n  name: W\n  type: workspace\ncollections:\n  - name: a\n    path: collections/a\n  - name: a-again\n    path: ./collections/a/\n  - name: up\n    path: ../outside\n  - name: abs\n    path: \"{}\"\n  - name: win\n    path: \"collections\\\\b\"\n  - name: \"\"\n    path: collections/unnamed\n  - name: gone\n    path: collections/gone\n  - name: nopath\n",
-        outside.display()
+        // A double-quoted YAML string: Windows' backslashes escaped.
+        outside.display().to_string().replace('\\', "\\\\")
     );
     fs::create_dir_all(&ws).unwrap();
     fs::write(ws.join(FILE), text).unwrap();
@@ -325,7 +330,7 @@ fn qa_set_members_keeps_unlisted_ghosts_and_names_new_ones() {
     ];
     write(ws, &config).unwrap();
     // Sidebar order: a new one far away, then the listed one.
-    let far = PathBuf::from("/q/a/b/c/far 远");
+    let far = abs("/q/a/b/c/far 远");
     let changed = set_members(
         ws,
         &[ws.join("collections/kept")],
@@ -545,10 +550,18 @@ fn qa_known_hides_bad_files_and_the_default_once() -> Result<()> {
     Ok(())
 }
 
+/// Rows for `paths`; one starting with `/` is absolute (see `abs`).
 fn recents(paths: &[&str]) -> Vec<(PathBuf, String)> {
     paths
         .iter()
-        .map(|p| (PathBuf::from(p), p.rsplit('/').next().unwrap().to_owned()))
+        .map(|p| {
+            let path = if p.starts_with('/') {
+                abs(p)
+            } else {
+                PathBuf::from(p)
+            };
+            (path, p.rsplit('/').next().unwrap().to_owned())
+        })
         .collect()
 }
 
@@ -557,12 +570,12 @@ fn qa_recents_order_cap_dedupe_and_relative_paths() {
     let mut list = Vec::new();
     assert!(record(&mut list, &recents(&["/c/a", "/c/b"]), 1000));
     // The first given is on top.
-    assert_eq!(list[0].path, PathBuf::from("/c/a"));
+    assert_eq!(list[0].path, abs("/c/a"));
     assert_eq!(list[0].updated_at, 1001);
     assert_eq!(list[1].updated_at, 1000);
     // A clock that went back still puts the new one on top.
     assert!(record(&mut list, &recents(&["/c/b"]), 5));
-    assert_eq!(list[0].path, PathBuf::from("/c/b"));
+    assert_eq!(list[0].path, abs("/c/b"));
     assert_eq!(list.len(), 2);
     // Spellings of one path share a row; relative ones are never stored.
     assert!(record(
@@ -571,43 +584,39 @@ fn qa_recents_order_cap_dedupe_and_relative_paths() {
         6
     ));
     assert_eq!(list.len(), 2);
-    assert_eq!(list[0].path, PathBuf::from("/c/a"));
+    assert_eq!(list[0].path, abs("/c/a"));
     assert!(!record(&mut list, &recents(&["rel/only"]), 7));
     // Seventy opens keep the newest fifty.
     let many: Vec<String> = (0..70).map(|i| format!("/m/{i}")).collect();
     let refs: Vec<&str> = many.iter().map(String::as_str).collect();
     record(&mut list, &recents(&refs), 10_000);
     assert_eq!(list.len(), MAX_RECENTS);
-    assert_eq!(list[0].path, PathBuf::from("/m/0"));
-    assert_eq!(list[49].path, PathBuf::from("/m/49"));
+    assert_eq!(list[0].path, abs("/m/0"));
+    assert_eq!(list[49].path, abs("/m/49"));
     // A root folder's row is named after its path.
     let mut root = Vec::new();
-    record(&mut root, &[(PathBuf::from("/"), String::new())], 1);
-    assert_eq!(root[0].label(), "/");
+    record(&mut root, &[(abs("/"), String::new())], 1);
+    assert_eq!(root[0].label(), normalize(&abs("/")).to_string_lossy());
     // Names over 256 UTF-16 units are cut, whole characters kept.
     let mut long = Vec::new();
-    record(&mut long, &[(PathBuf::from("/l"), "字".repeat(300))], 1);
+    record(&mut long, &[(abs("/l"), "字".repeat(300))], 1);
     assert_eq!(
         long[0].name.as_deref().map(|n| n.chars().count()),
         Some(256)
     );
     // forget and rename by any spelling.
-    assert!(forget(&mut list, &[PathBuf::from("/m/0/")]));
-    assert!(!forget(&mut list, &[PathBuf::from("/m/0")]));
-    assert!(rename_recent(&mut list, Path::new("/m/1/."), "New"));
-    assert!(!rename_recent(&mut list, Path::new("/m/1"), "New"));
-    assert!(!rename_recent(&mut list, Path::new("/m/1"), "   "));
+    assert!(forget(&mut list, &[abs("/m/0/")]));
+    assert!(!forget(&mut list, &[abs("/m/0")]));
+    assert!(rename_recent(&mut list, &abs("/m/1/."), "New"));
+    assert!(!rename_recent(&mut list, &abs("/m/1"), "New"));
+    assert!(!rename_recent(&mut list, &abs("/m/1"), "   "));
 }
 
 #[test]
 fn qa_recents_keep_the_old_name_when_none_is_given() {
     let mut list = Vec::new();
-    record(
-        &mut list,
-        &[(PathBuf::from("/c/orders"), "Orders API".into())],
-        1,
-    );
-    record(&mut list, &[(PathBuf::from("/c/orders"), "  ".into())], 2);
+    record(&mut list, &[(abs("/c/orders"), "Orders API".into())], 1);
+    record(&mut list, &[(abs("/c/orders"), "  ".into())], 2);
     assert_eq!(list[0].label(), "Orders API");
 }
 
@@ -702,7 +711,8 @@ fn qa_terminal_launch_never_gives_the_folder_to_a_shell() -> Result<()> {
         "osascript",
     ];
     for dir in odd {
-        let dir = Path::new(dir);
+        let dir = abs(dir);
+        let dir = dir.as_path();
         for platform in [Platform::Mac, Platform::Windows, Platform::Linux] {
             for terminal in [
                 None,
@@ -749,21 +759,23 @@ fn qa_terminal_launch_never_gives_the_folder_to_a_shell() -> Result<()> {
     assert!(terminal_launches(Path::new("-rf"), Platform::Mac, None).is_err());
     assert!(terminal_launches(Path::new("dir"), Platform::Linux, None).is_err());
     // Opening a folder that is not there fails before anything starts.
-    assert!(open_terminal(Path::new("/no/such/folder/qa-b14b")).is_err());
+    assert!(open_terminal(&abs("/no/such/folder/qa-b14b")).is_err());
     Ok(())
 }
 
 #[test]
 fn qa_relative_terminal_program_is_not_taken() -> Result<()> {
     for relative in ["./run.sh", "bin/term", "..\\x.exe", "sub\\t"] {
-        let launches = terminal_launches(Path::new("/tmp/col"), Platform::Linux, Some(relative))?;
+        let launches = terminal_launches(&abs("/tmp/col"), Platform::Linux, Some(relative))?;
         assert_eq!(launches[0].program, OsString::from("x-terminal-emulator"));
         assert!(launches.iter().all(|l| l.program != relative));
     }
     // An absolute one and a bare name are taken.
-    let launches = terminal_launches(Path::new("/tmp/col"), Platform::Linux, Some("/opt/t/term"))?;
-    assert_eq!(launches[0].program, OsString::from("/opt/t/term"));
-    let launches = terminal_launches(Path::new("/tmp/col"), Platform::Linux, Some("foot"))?;
+    let term = abs("/opt/t/term");
+    let term = term.to_str().unwrap();
+    let launches = terminal_launches(&abs("/tmp/col"), Platform::Linux, Some(term))?;
+    assert_eq!(launches[0].program, OsString::from(term));
+    let launches = terminal_launches(&abs("/tmp/col"), Platform::Linux, Some("foot"))?;
     assert_eq!(launches[0].program, OsString::from("foot"));
     Ok(())
 }
@@ -783,6 +795,7 @@ fn qa_bare_terminal_names_are_found_only_in_absolute_path_folders() -> Result<()
     let relative = std::env::join_paths([PathBuf::from("."), PathBuf::from("bin")])?;
     assert_eq!(in_path(&"myterm".into(), Some(&relative)), None);
     assert_eq!(in_path(&"missing".into(), Some(&path)), None);
-    assert_eq!(in_path(&"/abs/t".into(), None), Some("/abs/t".into()));
+    let t = abs("/abs/t").into_os_string();
+    assert_eq!(in_path(&t, None), Some(t.clone()));
     Ok(())
 }

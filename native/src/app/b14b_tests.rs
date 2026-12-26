@@ -16,7 +16,7 @@ fn collection(parent: &Path, name: &str) -> Result<PathBuf> {
         root.join("ping.bru"),
         format!("meta {{\n  name: ping {name}\n  seq: 1\n}}\n\nget {{\n  url: http://localhost:1/{name}\n}}\n"),
     )?;
-    Ok(root.canonicalize()?)
+    Ok(bruno_files::paths::canonical(&root)?)
 }
 
 fn app(ctx: &egui::Context) -> Result<App> {
@@ -70,7 +70,7 @@ fn js_workspace(
         });
     }
     fs::write(ws.join(wsm::FILE), config.generate())?;
-    Ok(ws.canonicalize()?)
+    Ok(bruno_files::paths::canonical(&ws)?)
 }
 
 fn roots(app: &App) -> Vec<PathBuf> {
@@ -310,7 +310,10 @@ fn creating_renaming_and_removing_workspaces() -> Result<()> {
         ..Default::default()
     };
     let made = app.create_workspace(&ctx, &form)?;
-    assert_eq!(made, dir.path().canonicalize()?.join("工作区 API"));
+    assert_eq!(
+        made,
+        bruno_files::paths::canonical(dir.path())?.join("工作区 API")
+    );
     assert_eq!(app.workspace, made);
     assert_eq!(app.active_workspace().display_name(), "工作区 API");
     assert_eq!(

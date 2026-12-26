@@ -36,7 +36,8 @@ fn directory(path: &Path) -> Result<&Path> {
     let dir = path
         .parent()
         .ok_or(Invalid("missing environment directory"))?;
-    if !dir.symlink_metadata()?.is_dir() || dir.canonicalize()? != dir {
+    if !dir.symlink_metadata()?.is_dir() || !crate::paths::same(&crate::paths::canonical(dir)?, dir)
+    {
         return Err(Unsupported("linked environment directory"));
     }
     Ok(dir)
@@ -56,7 +57,9 @@ fn location(root: &Path, filename: &str) -> Result<PathBuf> {
     {
         return Err(Invalid("expected a collection environment filename"));
     }
-    Ok(root.canonicalize()?.join("environments").join(path))
+    Ok(crate::paths::canonical(root)?
+        .join("environments")
+        .join(path))
 }
 
 fn stem(path: &Path) -> Result<&str> {

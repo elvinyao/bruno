@@ -14,7 +14,11 @@ const CHILD: &str = "QA_B15C_CHILD";
 fn tmp() -> tempfile::TempDir {
     tempfile::Builder::new()
         .prefix("qa-b15c-app-")
-        .tempdir_in("/tmp")
+        .tempdir_in(if cfg!(unix) {
+            PathBuf::from("/tmp")
+        } else {
+            std::env::temp_dir()
+        })
         .unwrap()
 }
 
@@ -44,6 +48,7 @@ fn scanned(app: &mut App) -> bool {
 }
 
 /// Every file under `dir` with its bytes.
+#[cfg(unix)]
 fn snapshot(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_owned()];
@@ -62,6 +67,7 @@ fn snapshot(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
 }
 
 /// A home folder whose XDG Documents folder is `~/Documents`.
+#[cfg(unix)]
 fn home_with_documents() -> tempfile::TempDir {
     let home = tmp();
     fs::create_dir_all(home.path().join(".config")).unwrap();
@@ -116,12 +122,16 @@ fn home() -> PathBuf {
 
 // ------------------------------------------------------------ first start
 
+// HOME and XDG user-dirs choose the Documents folder only on Unix.
+#[cfg(unix)]
 #[test]
 fn qa_a_new_user_gets_the_sample_once_in_documents_bruno() {
     let home = home_with_documents();
     run_child("child_first_start", "new", home.path(), &[]);
 }
 
+// HOME and XDG user-dirs choose the Documents folder only on Unix.
+#[cfg(unix)]
 #[test]
 fn qa_an_existing_documents_bruno_folder_is_never_overwritten() {
     let home = home_with_documents();
@@ -147,6 +157,8 @@ fn qa_an_existing_documents_bruno_folder_is_never_overwritten() {
         .is_file());
 }
 
+// HOME and XDG user-dirs choose the Documents folder only on Unix.
+#[cfg(unix)]
 #[test]
 fn qa_an_existing_user_gets_no_sample_and_no_folder() {
     let home = home_with_documents();
@@ -154,6 +166,8 @@ fn qa_an_existing_user_gets_no_sample_and_no_folder() {
     assert!(!home.path().join("Documents/bruno").exists());
 }
 
+// HOME and XDG user-dirs choose the Documents folder only on Unix.
+#[cfg(unix)]
 #[test]
 fn qa_disable_sample_collection_import_writes_nothing() {
     let home = home_with_documents();
@@ -416,7 +430,7 @@ fn child_install() -> Result<()> {
             assert_eq!(
                 lines,
                 [
-                    root.canonicalize()?.to_str().unwrap(),
+                    bruno_files::paths::canonical(&root)?.to_str().unwrap(),
                     "[install]",
                     "[--save]",
                     "[left-pad]",

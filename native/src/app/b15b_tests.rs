@@ -1,6 +1,8 @@
 //! B15b: workspace Docs, Export / Import, Delete to the trash, Move into
 //! Workspace, Delete collection and the Import collection hand-over.
-use super::workspace_files::{confirmed, Deleted, WsAction};
+#[cfg(unix)]
+use super::workspace_files::Deleted;
+use super::workspace_files::{confirmed, WsAction};
 use super::workspace_ui::{Home, WsDialog};
 use super::*;
 use crate::{workspaces as wsm, wsops};
@@ -17,7 +19,7 @@ fn collection(parent: &Path, name: &str) -> Result<PathBuf> {
         root.join("ping.bru"),
         format!("meta {{\n  name: ping {name}\n  seq: 1\n}}\n\nget {{\n  url: http://localhost:1/{name}\n}}\n"),
     )?;
-    Ok(root.canonicalize()?)
+    Ok(bruno_files::paths::canonical(&root)?)
 }
 
 fn app(ctx: &egui::Context) -> Result<App> {
@@ -56,7 +58,7 @@ fn workspace(parent: &Path, folder: &str, title: &str, names: &[&str]) -> Result
         });
     }
     fs::write(ws.join(wsm::FILE), config.generate())?;
-    Ok(ws.canonicalize()?)
+    Ok(bruno_files::paths::canonical(&ws)?)
 }
 
 fn listed(ws: &Path) -> Vec<String> {
@@ -192,7 +194,10 @@ fn export_and_import_a_workspace_through_the_app() -> Result<()> {
     fs::create_dir(&dest)?;
     let imported = app.import_workspace(&ctx, &zip, &dest)?;
     pump(&mut app, &ctx, scanned);
-    assert_eq!(imported, dest.join("Team 团队").canonicalize()?);
+    assert_eq!(
+        imported,
+        bruno_files::paths::canonical(&dest.join("Team 团队"))?
+    );
     assert_eq!(app.workspace, imported);
     assert!(app
         .prefs
@@ -278,6 +283,8 @@ fn the_import_collection_page_hands_a_workspace_zip_over() -> Result<()> {
     Ok(())
 }
 
+// Delete moves to the trash, which this version has only on Unix (D22).
+#[cfg(unix)]
 #[test]
 fn deleting_a_workspace_moves_its_folder_to_the_trash() -> Result<()> {
     let ctx = egui::Context::default();
@@ -352,18 +359,26 @@ fn the_delete_dialog_waits_for_the_keyword() -> Result<()> {
     app.workspace_ui.home = Some(Home::Overview);
     app.workspace_action(&ctx, WsAction::Delete);
     let text = frame(&mut app, &ctx);
-    for label in [
-        "Delete Workspace",
-        "Are you sure you want to delete ",
-        "\"Team\"",
-        "? It goes to the trash.",
-        super::workspace_files::DELETE_WARNING,
-        "Type ",
-        "delete",
-        " to confirm",
-        "Delete",
-        "Cancel",
-    ] {
+    // Without a trash (Windows, D22) Delete shows a hint, not the dialog.
+    let labels: &[&str] = if wsops::TRASH_AVAILABLE {
+        &[
+            "Delete Workspace",
+            "Are you sure you want to delete ",
+            "\"Team\"",
+            "? It goes to the trash.",
+            super::workspace_files::DELETE_WARNING,
+            "Type ",
+            "delete",
+            " to confirm",
+            "Delete",
+            "Cancel",
+        ]
+    } else {
+        assert!(app.workspace_ui.dialog.is_none());
+        assert!(app.toasts.contains(wsops::NO_TRASH_HINT));
+        &[]
+    };
+    for label in labels {
         assert!(text.contains(label), "{label}: {text}");
     }
     // Typing something else and pressing Enter deletes nothing.
@@ -488,6 +503,8 @@ fn a_failed_move_opens_the_collection_where_it_was() -> Result<()> {
     Ok(())
 }
 
+// Delete moves to the trash, which this version has only on Unix (D22).
+#[cfg(unix)]
 #[test]
 fn deleting_a_collection_moves_it_to_the_trash() -> Result<()> {
     let ctx = egui::Context::default();
@@ -530,6 +547,8 @@ fn deleting_a_collection_moves_it_to_the_trash() -> Result<()> {
     Ok(())
 }
 
+// Delete moves to the trash, which this version has only on Unix (D22).
+#[cfg(unix)]
 #[test]
 fn deleting_a_collection_closes_it_in_every_workspace() -> Result<()> {
     let ctx = egui::Context::default();
@@ -701,7 +720,7 @@ fn the_import_dialog_imports_off_the_ui_thread() -> Result<()> {
         frame(&mut app, &ctx);
         std::thread::sleep(Duration::from_millis(5));
     }
-    let imported = dest.join("Team").canonicalize()?;
+    let imported = bruno_files::paths::canonical(&dest.join("Team"))?;
     assert_eq!(app.workspace, imported);
     assert!(app.workspace_ui.dialog.is_none());
     assert!(app

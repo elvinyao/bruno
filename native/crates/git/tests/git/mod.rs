@@ -43,6 +43,9 @@ fn fixture() -> TempDir {
     );
     git(root, &["config", "--local", "commit.gpgSign", "false"]);
     git(root, &["config", "--local", "core.hooksPath", ".git/hooks"]);
+    // Windows runners check out with CRLF (core.autocrlf=true); the tests
+    // compare bytes, so keep them as written.
+    git(root, &["config", "--local", "core.autocrlf", "false"]);
     fs::create_dir(root.join("api")).unwrap();
     dir
 }

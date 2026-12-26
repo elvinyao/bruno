@@ -466,6 +466,7 @@ fn bare_with_collections(dir: &Path) -> std::path::PathBuf {
     git(&work, &["config", "user.name", "Fixture"]);
     git(&work, &["config", "user.email", "fixture@example.invalid"]);
     git(&work, &["config", "commit.gpgSign", "false"]);
+    git(&work, &["config", "core.autocrlf", "false"]);
     fs::write(
         work.join("apis/users/bruno.json"),
         r#"{"version":"1","name":"Users API","type":"collection"}"#,
@@ -723,6 +724,7 @@ fn discard_all_leaves_a_submodule_and_discards_the_rest() {
     git(&sub, &["config", "user.name", "Fixture"]);
     git(&sub, &["config", "user.email", "fixture@example.invalid"]);
     git(&sub, &["config", "commit.gpgSign", "false"]);
+    git(&sub, &["config", "core.autocrlf", "false"]);
     fs::write(sub.join("x.bru"), "x\n").unwrap();
     git(&sub, &["add", "."]);
     git(&sub, &["commit", "-qm", "one"]);

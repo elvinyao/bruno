@@ -51,7 +51,9 @@ fn frame(ctx: &egui::Context, panel: &mut GitPanel, focused: bool) -> egui::Full
     })
 }
 
-/// Names that a Git CLI without `--` would read as options or globs.
+/// Names that a Git CLI without `--` would read as options or globs
+/// (Windows has no `*` in file names).
+#[cfg(unix)]
 const HOSTILE: [&str; 6] = [
     "--output=pwned.bru",
     "-rf.bru",
@@ -59,6 +61,14 @@ const HOSTILE: [&str; 6] = [
     "用户 登录.bru",
     "[v2] users.bru",
     "*.bru",
+];
+#[cfg(not(unix))]
+const HOSTILE: [&str; 5] = [
+    "--output=pwned.bru",
+    "-rf.bru",
+    "a b.bru",
+    "用户 登录.bru",
+    "[v2] users.bru",
 ];
 
 #[test]
@@ -99,7 +109,8 @@ fn qa_stage_and_unstage_all_treat_dash_and_glob_names_as_paths() {
     assert!(files(&s, Area::Staged).is_empty());
     assert_eq!(files(&s, Area::Working).len(), HOSTILE.len() + 3);
     // Unstaging kept the working versions.
-    assert_eq!(fs::read_to_string(api.join("*.bru")).unwrap(), "two\n");
+    let glob = HOSTILE[HOSTILE.len() - 1];
+    assert_eq!(fs::read_to_string(api.join(glob)).unwrap(), "two\n");
     assert!(api.join("--new.bru").exists());
 }
 
@@ -153,13 +164,16 @@ fn qa_discard_all_handles_dash_and_glob_names_without_injection() {
     let dir = fixture();
     let root = dir.path();
     let api = root.join("api");
-    let names = ["a b.bru", "用户 登录.bru", "[v2] users.bru", "*.bru"];
-    for name in names {
+    let names = ["a b.bru", "用户 登录.bru", "[v2] users.bru", "*.bru"]
+        .into_iter()
+        .filter(|name| cfg!(unix) || !name.contains('*'))
+        .collect::<Vec<_>>();
+    for name in &names {
         fs::write(api.join(name), "one\n").unwrap();
     }
     fs::write(api.join("v users.bru"), "keep\n").unwrap();
     record(root);
-    for name in names {
+    for name in &names {
         fs::write(api.join(name), "two\n").unwrap();
     }
     fs::write(api.join("[v2] new.bru"), "untracked\n").unwrap();
@@ -170,7 +184,7 @@ fn qa_discard_all_handles_dash_and_glob_names_without_injection() {
         repo.change(&s, &Action::Discard(reviewed)),
         Ok("Discarded changes")
     );
-    for name in names {
+    for name in &names {
         assert_eq!(fs::read_to_string(api.join(name)).unwrap(), "one\n");
     }
     assert!(!api.join("[v2] new.bru").exists());
@@ -477,8 +491,16 @@ fn qa_clone_url_validation_refuses_transports_and_credentials() {
         "ssh://git@github.com/org/repo.git",
         "ssh://git@github.com:2222/org/repo.git",
         "git@github.com:org/repo.git",
+        #[cfg(unix)]
         "file:///srv/git/repo.git",
+        #[cfg(unix)]
         "/srv/git/repo.git",
+        #[cfg(windows)]
+        "file:///C:/srv/git/repo.git",
+        #[cfg(windows)]
+        "C:/srv/git/repo.git",
+        #[cfg(windows)]
+        "C:\\srv\\git\\repo.git",
     ] {
         assert!(clone::valid_url(url), "refused {url:?}");
     }
@@ -501,6 +523,7 @@ fn origin(dir: &Path) -> std::path::PathBuf {
     git(&work, &["config", "user.name", "Fixture"]);
     git(&work, &["config", "user.email", "fixture@example.invalid"]);
     git(&work, &["config", "commit.gpgSign", "false"]);
+    git(&work, &["config", "core.autocrlf", "false"]);
     fs::write(
         work.join("col/bruno.json"),
         r#"{"version":"1","name":"Col","type":"collection"}"#,
@@ -814,9 +837,15 @@ fn qa_rows_parser_edge_cases() {
 fn qa_visual_diff_for_yml_bru_added_removed_binary_and_large() {
     let dir = fixture();
     let api = dir.path().join("api");
+    // Windows has no `:` in file names (it would name a data stream).
+    let colon = if cfg!(unix) {
+        "-sub/a:b.bru"
+    } else {
+        "-sub/a=b.bru"
+    };
     fs::create_dir(api.join("-sub")).unwrap();
     fs::write(api.join("users.yml"), YML).unwrap();
-    fs::write(api.join("-sub/a:b.bru"), REQUEST).unwrap();
+    fs::write(api.join(colon), REQUEST).unwrap();
     fs::write(api.join("gone.bru"), REQUEST).unwrap();
     fs::write(api.join("folder.bru"), "meta {\n  name: f\n}\n").unwrap();
     record(dir.path());
@@ -827,7 +856,7 @@ fn qa_visual_diff_for_yml_bru_added_removed_binary_and_large() {
     )
     .unwrap();
     fs::write(
-        api.join("-sub/a:b.bru"),
+        api.join(colon),
         REQUEST.replace("Accept: application/json", "Accept: text/plain"),
     )
     .unwrap();
@@ -857,7 +886,7 @@ fn qa_visual_diff_for_yml_bru_added_removed_binary_and_large() {
     assert!(sections.iter().any(|s| s.title == "URL" && s.changed));
 
     let colon = repo
-        .visual(super::file(&s, "-sub/a:b.bru", Area::Working))
+        .visual(super::file(&s, colon, Area::Working))
         .expect("colon and dash paths read from the index");
     assert_ne!(colon.old, colon.new);
 

@@ -144,7 +144,7 @@ impl Report {
         };
         let init_root = match (&repo, &status) {
             (Ok(repo), Err(reason)) if *reason == git::NO_REPO && repo.can_init() => {
-                root.canonicalize().ok()
+                bruno_files::paths::canonical(root).ok()
             }
             _ => None,
         };

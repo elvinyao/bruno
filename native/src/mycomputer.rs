@@ -99,10 +99,12 @@ pub fn cloud_folders(
                     ));
                 }
             }
+            // Either slash: `join` puts `\` after a value written with `/`.
             let key = |p: &Path| {
                 p.to_string_lossy()
                     .to_lowercase()
-                    .trim_end_matches(['\\', '/'])
+                    .replace('\\', "/")
+                    .trim_end_matches('/')
                     .to_owned()
             };
             let mut out: Vec<PathBuf> = Vec::new();

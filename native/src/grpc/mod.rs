@@ -361,7 +361,7 @@ impl Workspace {
                     .iter()
                     .map(|row| bruno_http::interpolate(&row.value, &vars))
                     .collect();
-                let proto = proto.map(|p| p.canonicalize().unwrap_or(p));
+                let proto = proto.map(|p| bruno_files::paths::canonical(&p).unwrap_or(p));
                 Ok(sample::grpcurl(&sample::Curl {
                     url: &request.url,
                     method: &request.method,

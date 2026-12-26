@@ -547,10 +547,10 @@ impl Workspace {
                 }
             },
             None => {
-                let file = file.canonicalize().unwrap_or(file);
+                let file = bruno_files::paths::canonical(&file).unwrap_or(file);
                 base.as_deref()
-                    .and_then(|dir| file.strip_prefix(dir).ok())
-                    .unwrap_or(&file)
+                    .and_then(|dir| bruno_files::paths::relative_to(&file, dir))
+                    .unwrap_or(file)
                     .to_string_lossy()
                     .into_owned()
             }

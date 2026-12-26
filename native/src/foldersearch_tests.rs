@@ -317,7 +317,8 @@ fn linked_collections_open_at_their_target() {
 #[test]
 fn rows_match_by_name_and_tilde_path() {
     let home = PathBuf::from("/home/me");
-    let path = PathBuf::from("/home/me/work/api");
+    // Joined, so Windows spells it with its own separator as real paths do.
+    let path = home.join("work").join("api");
     assert_eq!(
         tildify(&path, Some(&home)),
         format!(

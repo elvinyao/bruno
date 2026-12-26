@@ -13,7 +13,7 @@ pub struct CollectionSettings {
 impl CollectionSettings {
     /// Missing collections get a collection.bru on the first changed save.
     pub fn open(root: &Path) -> Result<Self> {
-        let root = root.canonicalize()?;
+        let root = crate::paths::canonical(root)?;
         let existing = collection_auth::location(&root)?;
         let source = existing.as_deref().map(read).transpose()?;
         let path = existing.unwrap_or_else(|| root.join("collection.bru"));

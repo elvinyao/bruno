@@ -141,7 +141,7 @@ pub struct Repo {
 
 impl Repo {
     pub fn open(root: &Path) -> Result<Self> {
-        let root = root.canonicalize().map_err(|_| NO_REPO)?;
+        let root = bruno_files::paths::canonical(root).map_err(|_| NO_REPO)?;
         Ok(Self { root, index: None })
     }
 

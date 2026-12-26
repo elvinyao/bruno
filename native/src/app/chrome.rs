@@ -903,7 +903,7 @@ mod tests {
             }
         });
         let dir = tempfile::tempdir()?;
-        let root = dir.path().canonicalize()?;
+        let root = bruno_files::paths::canonical(dir.path())?;
         fs::write(
             root.join("a.bru"),
             format!("meta {{\n  name: a\n  seq: 1\n}}\n\nget {{\n  url: {url}\n}}\n"),

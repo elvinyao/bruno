@@ -236,7 +236,11 @@ fn editing_can_turn_secure_off_and_change_expiry() {
 #[test]
 fn a_past_or_far_expiry_does_not_panic() {
     let client = Client::new();
-    let far = SystemTime::UNIX_EPOCH + Duration::from_secs(8_000_000_000_000);
+    // Windows' clock ends in the year 30828, so take the farthest it holds.
+    let far = SystemTime::UNIX_EPOCH
+        .checked_add(Duration::from_secs(8_000_000_000_000))
+        .or_else(|| SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(900_000_000_000)))
+        .unwrap();
     client
         .put_cookie(&CookieInput {
             expires: Some(far),

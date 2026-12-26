@@ -96,21 +96,22 @@ fn js_layouts_bruno_accepts_are_read() {
 
 #[test]
 fn paths_are_stored_relative_unless_far_away() {
-    let ws = Path::new("/home/u/ws");
+    let ws = &abs("/home/u/ws");
     assert_eq!(
-        make_relative(ws, Path::new("/home/u/ws/collections/api")),
+        make_relative(ws, &abs("/home/u/ws/collections/api")),
         "collections/api"
     );
-    assert_eq!(make_relative(ws, Path::new("/home/u/other")), "../other");
-    assert_eq!(make_relative(ws, Path::new("/home/x")), "../../x");
-    assert_eq!(make_relative(ws, Path::new("/a/b")), "/a/b");
-    assert_eq!(make_relative(ws, Path::new("/home/u/ws")), ".");
+    assert_eq!(make_relative(ws, &abs("/home/u/other")), "../other");
+    assert_eq!(make_relative(ws, &abs("/home/x")), "../../x");
+    let far = abs("/a/b");
+    assert_eq!(make_relative(ws, &far), far.to_string_lossy());
+    assert_eq!(make_relative(ws, &abs("/home/u/ws")), ".");
     assert_eq!(
         resolve(ws, "collections\\api"),
-        Path::new("/home/u/ws/collections/api")
+        abs("/home/u/ws/collections/api")
     );
-    assert_eq!(resolve(ws, "./a/../b"), Path::new("/home/u/ws/b"));
-    assert_eq!(resolve(ws, "/abs/c"), Path::new("/abs/c"));
+    assert_eq!(resolve(ws, "./a/../b"), abs("/home/u/ws/b"));
+    assert_eq!(resolve(ws, "/abs/c"), abs("/abs/c"));
 }
 
 #[test]
@@ -348,36 +349,45 @@ fn recents_put_new_opens_on_top_and_keep_fifty() {
     let mut list = Vec::new();
     assert!(record(
         &mut list,
-        &[("/c/a".into(), "A".into()), ("/c/b".into(), "".into())],
+        &[(abs("/c/a"), "A".into()), (abs("/c/b"), "".into())],
         1_000
     ));
     // The first given is the newest.
     let paths: Vec<_> = list.iter().map(|r| r.path.clone()).collect();
-    assert_eq!(paths, [PathBuf::from("/c/a"), "/c/b".into()]);
+    assert_eq!(paths, [abs("/c/a"), abs("/c/b")]);
     assert_eq!(list[1].label(), "b", "no name: the folder name");
     // Again with an older clock: still on top, never at the same time.
-    record(&mut list, &[("/c/b/../b".into(), "B".into())], 10);
-    assert_eq!(list[0].path, Path::new("/c/b"));
+    record(&mut list, &[(abs("/c/b/../b"), "B".into())], 10);
+    assert_eq!(list[0].path, abs("/c/b"));
     assert_eq!(list[0].label(), "B");
     assert!(list[0].updated_at > list[1].updated_at);
     assert!(!record(&mut list, &[("relative".into(), "x".into())], 5));
     for i in 0..60 {
         record(
             &mut list,
-            &[(format!("/many/{i}").into(), format!("n{i}"))],
+            &[(abs(&format!("/many/{i}")), format!("n{i}"))],
             2_000 + i,
         );
     }
     assert_eq!(list.len(), MAX_RECENTS);
     assert_eq!(list[0].label(), "n59");
     assert_eq!(list.last().unwrap().label(), "n10");
-    assert!(forget(&mut list, &["/many/59".into()]));
+    assert!(forget(&mut list, &[abs("/many/59")]));
     assert_eq!(list[0].label(), "n58");
     // A long CJK name is cut at 256 UTF-16 units.
-    record(&mut list, &[("/long".into(), "名".repeat(300))], 9_999_999);
+    record(&mut list, &[(abs("/long"), "名".repeat(300))], 9_999_999);
     assert_eq!(list[0].label().chars().count(), 256);
-    assert!(rename_recent(&mut list, Path::new("/long"), "短"));
+    assert!(rename_recent(&mut list, &abs("/long"), "短"));
     assert_eq!(list[0].label(), "短");
+}
+
+/// `path` ("/x/y") as an absolute path here: on drive C: under Windows.
+pub(super) fn abs(path: &str) -> PathBuf {
+    if cfg!(windows) {
+        PathBuf::from(format!("C:{path}"))
+    } else {
+        PathBuf::from(path)
+    }
 }
 
 /// A collection on a removable drive that is not connected.
@@ -429,7 +439,8 @@ fn relative_times_read_like_bruno() {
 
 #[test]
 fn terminal_commands_never_put_the_folder_through_a_shell() -> Result<()> {
-    let evil = Path::new("/tmp/x\"; rm -rf ~; echo \"$(id)`id`&|;");
+    let evil = abs("/tmp/x\"; rm -rf ~; echo \"$(id)`id`&|;");
+    let evil = evil.as_path();
     let mac = terminal_launches(evil, Platform::Mac, None)?;
     assert_eq!(mac.len(), 1);
     assert_eq!(mac[0].program, "/usr/bin/open");
@@ -553,49 +564,6 @@ fn set_members_touches_only_what_changed_and_keeps_entries_added_elsewhere() -> 
         ["collections/c", "collections/b", "collections/pulled"]
     );
     Ok(())
-}
-
-#[test]
-fn verbatim_windows_paths_are_simplified_as_text() {
-    // Pure string work: the same on every system.
-    assert_eq!(
-        simplified_str(r"\\?\C:\Users\me\ws").as_deref(),
-        Some(r"C:\Users\me\ws")
-    );
-    assert_eq!(simplified_str(r"\\?\d:").as_deref(), Some("d:"));
-    assert_eq!(
-        simplified_str(r"\\?\UNC\server\share\ws").as_deref(),
-        Some(r"\\server\share\ws")
-    );
-    // The same with forward slashes (a posixified stored path).
-    assert_eq!(simplified_str("//?/C:/ws/a").as_deref(), Some("C:/ws/a"));
-    assert_eq!(
-        simplified_str("//?/UNC/server/share").as_deref(),
-        Some("//server/share")
-    );
-    // Not verbatim, or a path that needs the prefix: left alone.
-    for keep in [
-        r"C:\Users\me",
-        "/home/me",
-        r"\\server\share",
-        r"\\?\Volume{0b1c}\x",
-        r"\\?\C:\dir\CON",
-        r"\\?\C:\dir\lpt1.txt",
-        r"\\?\C:\trailing.",
-        r"\\?\C:\space ",
-        r"\\?\C:\a\..\b",
-        r"\\?\UNC\",
-        r"\\.\C:\x",
-    ] {
-        assert_eq!(simplified_str(keep), None, "{keep}");
-    }
-    let long = format!(r"\\?\C:\{}", "a".repeat(300));
-    assert_eq!(simplified_str(&long), None);
-    assert_eq!(
-        simplified(PathBuf::from(r"\\?\C:\x")),
-        PathBuf::from(r"C:\x")
-    );
-    assert_eq!(simplified(PathBuf::from("/a/b")), PathBuf::from("/a/b"));
 }
 
 #[test]

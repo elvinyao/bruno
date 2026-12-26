@@ -1131,8 +1131,11 @@ pub fn cert_errors(cert: &Cert) -> Vec<(&'static str, &'static str)> {
 pub fn relative_path(root: &Path, file: &Path) -> String {
     // Compare real paths, so a symlinked or differently spelled root still
     // gives the short relative path. Either both sides or neither.
-    let (root, file) = match (root.canonicalize(), file.canonicalize()) {
-        (Ok(root), Ok(file)) => (root, file),
+    let canonical = bruno_files::paths::canonical;
+    let key = bruno_files::paths::key;
+    let (root, file) = match (canonical(root), canonical(file)) {
+        // Compared without any verbatim prefix, which a deep path keeps.
+        (Ok(root), Ok(file)) => (key(&root), key(&file)),
         _ => (root.to_owned(), file.to_owned()),
     };
     let root: Vec<_> = root.components().collect();
@@ -1160,11 +1163,12 @@ pub fn outside_collection(root: &Path, stored: &str) -> bool {
     if stored.is_empty() || stored.contains("{{") {
         return false;
     }
-    let Ok(root) = root.canonicalize() else {
+    let canonical = bruno_files::paths::canonical;
+    let Ok(root) = canonical(root) else {
         return false;
     };
-    match root.join(stored).canonicalize() {
-        Ok(file) => !file.starts_with(&root),
+    match canonical(&root.join(stored)) {
+        Ok(file) => !bruno_files::paths::within(&file, &root),
         Err(_) => {
             let path = Path::new(stored);
             path.is_absolute()

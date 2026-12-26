@@ -25,7 +25,7 @@ fn collection_at(parent: &Path, name: &str, url: &str) -> Result<PathBuf> {
              vars:post-response {{\n  token: res.body.token\n}}\n"
         ),
     )?;
-    Ok(root.canonicalize()?)
+    Ok(bruno_files::paths::canonical(&root)?)
 }
 
 fn collection(parent: &Path, name: &str) -> Result<PathBuf> {

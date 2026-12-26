@@ -19,7 +19,7 @@ fn bru(parent: &Path, folder: &str, name: &str) -> PathBuf {
         format!(r#"{{"version":"1","name":"{name}","type":"collection"}}"#),
     )
     .unwrap();
-    root.canonicalize().unwrap()
+    bruno_files::paths::canonical(&root).unwrap()
 }
 
 fn painted(output: &egui::FullOutput) -> String {
@@ -93,7 +93,7 @@ fn the_choose_folder_page_shows_bruno_s_drop_zone() -> Result<()> {
 #[test]
 fn a_dropped_folder_is_searched_and_its_collections_listed() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let base = dir.path().canonicalize()?;
+    let base = bruno_files::paths::canonical(dir.path())?;
     let a = bru(&base.join("group"), "a", "Alpha");
     let b = bru(&base.join("group/x"), "b", "Beta 東京");
     let ctx = egui::Context::default();
@@ -130,7 +130,7 @@ fn a_dropped_folder_is_searched_and_its_collections_listed() -> Result<()> {
 #[test]
 fn a_dropped_collection_opens_and_an_empty_folder_gets_a_note() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let base = dir.path().canonicalize()?;
+    let base = bruno_files::paths::canonical(dir.path())?;
     let api = bru(&base, "api", "API");
     let empty = base.join("empty");
     fs::create_dir(&empty)?;
@@ -185,7 +185,7 @@ fn a_running_search_can_be_cancelled() -> Result<()> {
 #[test]
 fn my_computer_scans_the_default_and_workspace_folders() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let base = dir.path().canonicalize()?;
+    let base = bruno_files::paths::canonical(dir.path())?;
     let default = base.join("default");
     let found = bru(&default, "found", "Found");
     let ctx = egui::Context::default();
@@ -280,7 +280,7 @@ fn my_computer_s_empty_state() -> Result<()> {
 #[test]
 fn adding_a_found_list_s_folders_to_the_search() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let base = dir.path().canonicalize()?;
+    let base = bruno_files::paths::canonical(dir.path())?;
     bru(&base.join("group"), "a", "A");
     let ctx = egui::Context::default();
     let mut app = app(&ctx)?;

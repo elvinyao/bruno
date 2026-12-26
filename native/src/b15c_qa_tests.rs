@@ -1,7 +1,7 @@
 //! QA B15c: Create Collection's files and checks, the sample collection,
 //! the Choose folder search, My computer's scan and the Install packages
-//! runner, against Bruno's JS. Every test works in its own folder under
-//! /tmp; no test runs npm (a small shell script stands in for Node).
+//! runner, against Bruno's JS. Every test works in its own folder (under
+//! /tmp on Unix); no test runs npm (a small shell script stands in for Node).
 use crate::collnew::*;
 use crate::foldersearch::{self as fsearch, find_in_folders, Status};
 use crate::mycomputer::{self as mc, Kind, LocStatus, Location};
@@ -17,7 +17,11 @@ use std::{
 fn tmp() -> tempfile::TempDir {
     tempfile::Builder::new()
         .prefix("qa-b15c-")
-        .tempdir_in("/tmp")
+        .tempdir_in(if cfg!(unix) {
+            PathBuf::from("/tmp")
+        } else {
+            std::env::temp_dir()
+        })
         .unwrap()
 }
 
@@ -103,14 +107,19 @@ fn qa_reserved_device_names_are_refused_any_case_but_not_with_an_extension() -> 
             create("x", reserved, dir.path(), FileFormat::Yml).is_err(),
             "{reserved}"
         );
-        assert!(!dir.path().join(reserved).exists(), "{reserved}");
+        // Nothing was made (on Windows `con` names a device in any folder).
+        assert_eq!(fs::read_dir(dir.path())?.count(), 0, "{reserved}");
         assert!(
             !create_errors("x", reserved, "/tmp").is_empty(),
             "{reserved}"
         );
     }
-    // Bruno's regex is anchored: "con.txt" and "COM10" are allowed.
-    assert!(create("x", "con.txt", dir.path(), FileFormat::Yml).is_ok());
+    // Bruno's regex is anchored: "con.txt" and "COM10" are allowed (older
+    // Windows itself still takes "con.txt" for the device).
+    assert!(create_errors("x", "con.txt", "/tmp").is_empty());
+    if cfg!(unix) {
+        assert!(create("x", "con.txt", dir.path(), FileFormat::Yml).is_ok());
+    }
     assert!(create("x", "COM10", dir.path(), FileFormat::Yml).is_ok());
     Ok(())
 }
@@ -303,7 +312,7 @@ fn qa_sample_import_never_touches_an_existing_folder_or_file() -> anyhow::Result
     let root = import_sample(dir.path())?;
     assert_eq!(
         root,
-        dir.path().canonicalize()?.join("Sample API Collection - 2")
+        bruno_files::paths::canonical(dir.path())?.join("Sample API Collection - 2")
     );
     let after: Vec<_> = snapshot(dir.path())
         .into_iter()

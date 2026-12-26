@@ -2,7 +2,8 @@ use std::path::PathBuf;
 
 use super::{fs, io, Area, File, Repo, Result, Status, Stdio, Write, FAILED, MISSING, STALE};
 
-/// Paths per Git invocation, well inside every platform's argument limits.
+/// Paths per Git invocation on the command line, well inside every
+/// platform's argument limits.
 const CHUNK: usize = 200;
 
 pub(crate) const SUBMODULE: &str =
@@ -204,12 +205,9 @@ impl Repo {
             .partition(|f| f.kind == '?');
         // Bruno restores tracked files first (`checkout --`), then deletes
         // untracked ones (`clean -f --`).
-        for chunk in tracked.chunks(CHUNK) {
-            // Restore from the index so staged edits to these files survive.
-            let mut args = vec!["restore", "--worktree", "--"];
-            args.extend(chunk.iter().map(|f| f.path.as_str()));
-            self.run(&args)?;
-        }
+        // Restore from the index so staged edits to these files survive.
+        let paths: Vec<&str> = tracked.iter().map(|f| f.path.as_str()).collect();
+        self.run_paths(&["restore", "--worktree"], &paths)?;
         for file in &untracked {
             // Removes a link itself, never its target.
             let path = self.root.join(&file.path);
@@ -250,16 +248,87 @@ impl Repo {
             }
             self.check_file(file)?;
         }
-        for chunk in files.chunks(CHUNK) {
-            // The path-only reset changes only the index, including on unborn branches.
-            let mut args = if stage {
-                vec!["add", "-A", "--"]
-            } else {
-                vec!["reset", "-q", "--"]
-            };
-            args.extend(chunk.iter().map(|f| f.path.as_str()));
-            self.run(&args)?;
-        }
+        // The path-only reset changes only the index, including on unborn branches.
+        let args: &[&str] = if stage {
+            &["add", "-A"]
+        } else {
+            &["reset", "-q"]
+        };
+        let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+        self.run_paths(args, &paths)?;
         Ok(if stage { "Staged" } else { "Unstaged" })
+    }
+
+    /// `git <args> -- <paths>` for any number of paths. One process reads
+    /// them all from its input (a process each costs most on Windows);
+    /// only a Git without `--pathspec-from-file` (before 2.25) gets them on
+    /// the command line in chunks. Rerunning is safe: each command only
+    /// sets the paths to a state.
+    fn run_paths(&self, args: &[&str], paths: &[&str]) -> Result<()> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let mut full = args.to_vec();
+        full.extend(["--pathspec-from-file=-", "--pathspec-file-nul"]);
+        let mut child = self
+            .command(&full)
+            .stdin(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|_| MISSING)?;
+        let mut input = child.stdin.take().ok_or(FAILED)?;
+        let mut list = Vec::with_capacity(paths.iter().map(|p| p.len() + 1).sum());
+        for path in paths {
+            list.extend_from_slice(path.as_bytes());
+            list.push(0);
+        }
+        // Only a short error comes back, so writing first cannot block on it.
+        let written = input.write_all(&list);
+        drop(input);
+        let output = child.wait_with_output().map_err(|_| FAILED)?;
+        if output.status.success() {
+            return if written.is_ok() { Ok(()) } else { Err(FAILED) };
+        }
+        if !pathspec_file_unknown(&String::from_utf8_lossy(&output.stderr)) {
+            return Err(FAILED);
+        }
+        for chunk in paths.chunks(CHUNK) {
+            let mut command = args.to_vec();
+            command.push("--");
+            command.extend(chunk);
+            self.run(&command)?;
+        }
+        Ok(())
+    }
+}
+
+/// Whether Git refused `--pathspec-from-file` as an option it does not
+/// know (Git before 2.25; `LC_ALL=C` keeps the text English), the one
+/// failure that falls back to paths on the command line.
+fn pathspec_file_unknown(stderr: &str) -> bool {
+    stderr
+        .lines()
+        .any(|line| line.contains("unknown option") && line.contains("pathspec-from-file"))
+}
+
+#[cfg(test)]
+mod pathspec_tests {
+    use super::pathspec_file_unknown;
+
+    #[test]
+    fn only_an_old_git_falls_back_to_command_line_paths() {
+        // Git 2.23/2.24, which have `restore` but not the option.
+        assert!(pathspec_file_unknown(
+            "error: unknown option `pathspec-from-file=-'\nusage: git restore [<options>] [--source=<branch>] <file>...\n"
+        ));
+        for other in [
+            "",
+            "fatal: Unable to create '/r/.git/index.lock': File exists.\n",
+            "error: pathspec 'a.bru' did not match any file(s) known to git\n",
+            "error: unknown option `staged'\n",
+            "fatal: --pathspec-from-file is incompatible with pathspec arguments\n",
+        ] {
+            assert!(!pathspec_file_unknown(other), "{other}");
+        }
     }
 }

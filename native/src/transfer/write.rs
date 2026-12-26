@@ -580,11 +580,9 @@ impl Writer {
     }
 
     fn inside(&self, path: &Path) -> Result<()> {
-        let parent = path
-            .parent()
-            .ok_or_else(|| anyhow!("no parent"))?
-            .canonicalize()?;
-        if !parent.starts_with(&self.root) {
+        let parent = path.parent().ok_or_else(|| anyhow!("no parent"))?;
+        let parent = bruno_files::paths::canonical(parent)?;
+        if !bruno_files::paths::within(&parent, &self.root) {
             bail!(
                 "refusing to write outside the collection: {}",
                 path.display()
@@ -896,8 +894,7 @@ fn into_new_folder(
     requested: &str,
     fill: impl FnOnce(&Path, &str) -> Result<Vec<Issue>>,
 ) -> Result<Written> {
-    let location = location
-        .canonicalize()
+    let location = bruno_files::paths::canonical(location)
         .with_context(|| format!("The location {} does not exist", location.display()))?;
     if !location.is_dir() {
         bail!("The location {} is not a folder", location.display());
@@ -909,8 +906,7 @@ fn into_new_folder(
     let (name, folder) = collection_folder(&location, &requested);
     let root = child(&location, &folder)?;
     fs::create_dir(&root).with_context(|| format!("create {}", root.display()))?;
-    let result = root
-        .canonicalize()
+    let result = bruno_files::paths::canonical(&root)
         .map_err(anyhow::Error::from)
         .and_then(|root| Ok((fill(&root, &name)?, root)));
     match result {
@@ -1245,8 +1241,7 @@ pub fn write_opencollection(
 /// Extract a Bruno collection ZIP into a new folder of `location`
 /// (`renderer:import-collection-zip`); `.git` is left out.
 pub fn write_zip(bytes: &[u8], fallback_name: &str, location: &Path) -> Result<Written> {
-    let location = location
-        .canonicalize()
+    let location = bruno_files::paths::canonical(location)
         .with_context(|| format!("The location {} does not exist", location.display()))?;
     let files = super::zip::read(bytes)?;
     let tops: HashSet<String> = files

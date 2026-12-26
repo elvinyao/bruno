@@ -25,7 +25,7 @@ fn collection(dir: &Path, with_example: bool) -> Result<(PathBuf, PathBuf)> {
         REQUEST.to_owned()
     };
     fs::write(&request, text)?;
-    let root = root.canonicalize()?;
+    let root = bruno_files::paths::canonical(&root)?;
     Ok((root.clone(), root.join("user.bru")))
 }
 

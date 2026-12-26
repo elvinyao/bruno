@@ -200,7 +200,7 @@ impl Walker<'_> {
 
     /// Breadth first from `root`, like CollectionWalker.walk.
     fn walk(&mut self, root: &Path) {
-        let Ok(real) = fs::canonicalize(root) else {
+        let Ok(real) = bruno_files::paths::canonical(root) else {
             self.unreadable += 1;
             return;
         };
@@ -300,7 +300,7 @@ impl Walker<'_> {
     /// (Bruno's addIfCollection).
     fn add_if_collection(&mut self, path: &Path, real: &Path, link: bool) {
         let target = if link {
-            match fs::canonicalize(path) {
+            match bruno_files::paths::canonical(path) {
                 Ok(t) => t,
                 Err(_) => return,
             }
@@ -333,7 +333,8 @@ impl Walker<'_> {
 }
 
 pub(crate) fn key_of(real: &Path) -> String {
-    let text = real.to_string_lossy().into_owned();
+    // One key for a path with or without Windows' verbatim prefix.
+    let text = bruno_files::paths::key(real).to_string_lossy().into_owned();
     if cfg!(windows) {
         text.to_lowercase()
     } else {

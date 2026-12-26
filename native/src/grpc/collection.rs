@@ -117,8 +117,7 @@ impl Collection {
         }
         ensure!(!files.is_empty(), "No proto file selected");
         for file in &mut files {
-            *file = file
-                .canonicalize()
+            *file = bruno_files::paths::canonical(file)
                 .with_context(|| format!("Cannot load {}", file.display()))?;
             includes.push(
                 file.parent()

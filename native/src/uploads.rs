@@ -27,8 +27,8 @@ impl Uploads {
         let file = File::open(picked)?;
         ensure!(file.metadata()?.is_file(), "Choose a regular file");
         let relative = root.and_then(|root| {
-            let path = picked.canonicalize().ok()?;
-            path.strip_prefix(root).ok().map(Path::to_owned)
+            let path = bruno_files::paths::canonical(picked).ok()?;
+            bruno_files::paths::relative_to(&path, root)
         });
         let mut key = relative
             .as_deref()

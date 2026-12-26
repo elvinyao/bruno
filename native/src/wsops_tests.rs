@@ -369,7 +369,8 @@ fn move_collection_into_workspace() {
     let tmp = tempfile::tempdir().unwrap();
     let ws = wsm::canonical(&workspace(tmp.path(), "Team"));
     let outside = tmp.path().join("outside");
-    let api = outside.join("my:api");
+    // Windows has no `:` in names, so there the folder needs no change.
+    let api = outside.join(if cfg!(windows) { "my-api" } else { "my:api" });
     fs::create_dir_all(api.join("sub")).unwrap();
     fs::write(api.join("bruno.json"), "{\"name\":\"API\"}").unwrap();
     fs::write(api.join("sub/r.bru"), "r").unwrap();

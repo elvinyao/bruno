@@ -222,7 +222,10 @@ pub fn import(bytes: &[u8], location: &Path, now_ms: u64) -> Result<PathBuf> {
 /// by the paths' text alone (no file system access: the sidebar asks
 /// every frame). Case is ignored on Windows.
 pub fn inside(folder: &Path, inner: &Path) -> bool {
-    let (folder, inner) = (wsm::normalize(folder), wsm::normalize(inner));
+    // Compared without any verbatim prefix (`\\?\`), which a deep or
+    // reserved-name canonical path keeps.
+    let key = |p: &Path| wsm::normalize(&bruno_files::paths::key(p));
+    let (folder, inner) = (key(folder), key(inner));
     if cfg!(windows) {
         let lower = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
         lower(&inner).starts_with(lower(&folder))
@@ -242,16 +245,17 @@ pub fn delete_check(
     default: &Path,
     home: Option<&Path>,
 ) -> Result<PathBuf> {
-    let real = fs::canonicalize(path).context("Workspace path does not exist")?;
-    let real_of = |p: &Path| fs::canonicalize(p).ok();
-    if real_of(default).is_some_and(|d| d == real) {
+    let real = bruno_files::paths::canonical(path).context("Workspace path does not exist")?;
+    let real_of = |p: &Path| bruno_files::paths::canonical(p).ok();
+    let same = bruno_files::paths::same;
+    if real_of(default).is_some_and(|d| same(&d, &real)) {
         bail!("Cannot delete the default workspace");
     }
     let open: Vec<PathBuf> = open.iter().filter_map(|p| real_of(p)).collect();
-    if !open.contains(&real) {
+    if !open.iter().any(|p| same(p, &real)) {
         bail!("Only an open workspace can be deleted");
     }
-    if let Some(nested) = open.iter().find(|p| **p != real && inside(&real, p)) {
+    if let Some(nested) = open.iter().find(|p| !same(p, &real) && inside(&real, p)) {
         bail!(
             "Another open workspace is inside this folder: {}. Remove it first.",
             nested.display()
@@ -290,7 +294,7 @@ pub fn collection_delete_check(
     if !wsm::is_collection_dir(root) {
         bail!("Collection: {} does not exist", root.display());
     }
-    let real = fs::canonicalize(root)?;
+    let real = bruno_files::paths::canonical(root)?;
     if real.parent().is_none() {
         bail!("A drive's root folder cannot be deleted");
     }
@@ -299,14 +303,14 @@ pub fn collection_delete_check(
         (Some(workspace), "the workspace"),
         (Some(default), "the default workspace"),
     ] {
-        if let Some(real_held) = holds.and_then(|h| fs::canonicalize(h).ok()) {
+        if let Some(real_held) = holds.and_then(|h| bruno_files::paths::canonical(h).ok()) {
             if inside(&real, &real_held) {
                 bail!("The collection's folder holds {what} and cannot be deleted");
             }
         }
     }
     for ws in workspaces {
-        let held = fs::canonicalize(ws).unwrap_or_else(|_| ws.clone());
+        let held = bruno_files::paths::canonical(ws).unwrap_or_else(|_| ws.clone());
         if inside(&real, &held) {
             bail!(
                 "The collection's folder holds the workspace {} and cannot be deleted. Remove that workspace first.",
@@ -383,7 +387,15 @@ pub fn local_trash_date(ms: u64) -> String {
 fn free(path: &Path) -> std::io::Result<bool> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(false),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        // Windows calls a path under a file missing too; Unix says ENOTDIR.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            match path.parent().map(fs::metadata) {
+                Some(Ok(parent)) if !parent.is_dir() => {
+                    Err(std::io::ErrorKind::NotADirectory.into())
+                }
+                _ => Ok(true),
+            }
+        }
         Err(e) => Err(e),
     }
 }

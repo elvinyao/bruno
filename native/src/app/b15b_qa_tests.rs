@@ -11,7 +11,11 @@ use std::{fs, time::Duration};
 fn tmp() -> tempfile::TempDir {
     tempfile::Builder::new()
         .prefix("qa-b15b-app-")
-        .tempdir_in("/tmp")
+        .tempdir_in(if cfg!(unix) {
+            PathBuf::from("/tmp")
+        } else {
+            std::env::temp_dir()
+        })
         .unwrap()
 }
 
@@ -26,7 +30,7 @@ fn collection(parent: &Path, name: &str) -> Result<PathBuf> {
         root.join("ping.bru"),
         format!("meta {{\n  name: ping {name}\n  seq: 1\n}}\n\nget {{\n  url: http://localhost:1/{name}\n}}\n"),
     )?;
-    Ok(root.canonicalize()?)
+    Ok(bruno_files::paths::canonical(&root)?)
 }
 
 fn app(ctx: &egui::Context) -> Result<App> {
@@ -58,7 +62,7 @@ fn workspace(parent: &Path, folder: &str, title: &str) -> Result<PathBuf> {
     let ws = parent.join(folder);
     fs::create_dir_all(ws.join("collections"))?;
     fs::write(ws.join(wsm::FILE), wsm::Config::new(title).generate())?;
-    Ok(ws.canonicalize()?)
+    Ok(bruno_files::paths::canonical(&ws)?)
 }
 
 fn listed(ws: &Path) -> Vec<String> {

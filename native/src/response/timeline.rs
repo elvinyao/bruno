@@ -138,11 +138,18 @@ impl Exchange {
 /// The status text Bruno gives a failed send: REQUEST_CANCELLED for a
 /// cancel, otherwise the Node error code (`error.code`) of what failed.
 pub fn failure_code(error: &str) -> Option<&'static str> {
-    const CODES: [(&str, &str); 14] = [
+    const CODES: [(&str, &str); 20] = [
         ("request cancelled", "REQUEST_CANCELLED"),
         // axios rejects its own timeout with ECONNABORTED.
         ("request timed out", "ECONNABORTED"),
         ("connection refused", "ECONNREFUSED"),
+        // Windows' socket errors, by number: their text is translated.
+        ("os error 10061)", "ECONNREFUSED"),
+        ("os error 10054)", "ECONNRESET"),
+        ("os error 10053)", "ECONNABORTED"),
+        ("os error 10051)", "ENETUNREACH"),
+        ("os error 10065)", "EHOSTUNREACH"),
+        ("os error 10060)", "ETIMEDOUT"),
         ("dns error", "ENOTFOUND"),
         ("failed to lookup address", "ENOTFOUND"),
         ("connection reset", "ECONNRESET"),
@@ -1170,6 +1177,14 @@ mod tests {
                 Some("ENOTFOUND"),
             ),
             ("tcp connect error: Connection timed out (os error 110)", Some("ETIMEDOUT")),
+            (
+                "error sending request: client error (Connect): tcp connect error: No connection could be made because the target machine actively refused it. (os error 10061)",
+                Some("ECONNREFUSED"),
+            ),
+            (
+                "tcp connect error: Une connexion existante a dû être fermée par l’hôte distant. (os error 10054)",
+                Some("ECONNRESET"),
+            ),
             ("connection reset by peer", Some("ECONNRESET")),
             ("invalid peer certificate: NotValidForName", Some("ERR_TLS_CERT_ALTNAME_INVALID")),
             ("Cannot connect to proxy or host", None),

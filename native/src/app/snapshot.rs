@@ -185,7 +185,7 @@ mod tests {
     #[test]
     fn reopens_current_files_and_workspace_without_duplicating_tabs() -> Result<()> {
         let tmp = tempfile::tempdir()?;
-        let workspace = tmp.path().canonicalize()?;
+        let workspace = bruno_files::paths::canonical(tmp.path())?;
         let root = workspace.join("api");
         fs::create_dir(&root)?;
         fs::write(

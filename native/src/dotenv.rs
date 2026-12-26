@@ -164,6 +164,9 @@ impl Draft {
                 read_text(&current)? == *original,
                 "File changed on disk. Reload to review the disk version."
             );
+            // Windows refuses to replace a file that is still open, so the
+            // checked handle (and its lock) goes before the rename.
+            drop(current);
             staged.as_file().set_permissions(permissions)?;
             staged.persist(path).map_err(|e| e.error)?;
         } else {

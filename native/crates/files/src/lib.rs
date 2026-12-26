@@ -9,6 +9,7 @@ mod environment;
 mod example;
 mod folder_settings;
 mod oauth1;
+pub mod paths;
 mod scope;
 pub mod unicode;
 mod yaml;
@@ -542,6 +543,14 @@ fn replace_checked(path: &Path, source: &str, output: &str) -> Result<()> {
         let dir = File::open(path.parent().ok_or(Invalid("missing directory"))?)?;
         dir.lock()?;
         dir
+    };
+    // A directory cannot be opened as a file on Windows, and the file's own
+    // lock has to go before the rename, so saves in this process take turns
+    // here: a second handle waiting on the file would make the rename fail.
+    #[cfg(windows)]
+    let _turn = {
+        static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        TURN.lock().unwrap_or_else(|err| err.into_inner())
     };
     let meta = regular(path).map_err(stale_if_gone)?;
     #[cfg(windows)]

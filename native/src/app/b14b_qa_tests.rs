@@ -21,7 +21,7 @@ fn collection(parent: &Path, name: &str) -> Result<PathBuf> {
         root.join("ping.bru"),
         format!("meta {{\n  name: ping {name}\n  seq: 1\n}}\n\nget {{\n  url: http://localhost:1/{name}\n}}\n"),
     )?;
-    Ok(root.canonicalize()?)
+    Ok(bruno_files::paths::canonical(&root)?)
 }
 
 fn app(ctx: &egui::Context) -> Result<App> {
@@ -77,7 +77,7 @@ fn js_workspace(parent: &Path, folder: &str, title: &str, names: &[&str]) -> Res
         .map(|(n, p)| (*n, p.as_str()))
         .collect();
     workspace_file(&ws, title, &entries)?;
-    Ok(ws.canonicalize()?)
+    Ok(bruno_files::paths::canonical(&ws)?)
 }
 
 fn roots(app: &App) -> Vec<PathBuf> {
@@ -145,7 +145,7 @@ fn qa_unopenable_entries_stay_listed_in_bruno_workspace_file() -> Result<()> {
         "Team",
         &[("api", "collections/api"), ("gone", "collections/gone")],
     )?;
-    let ws = ws.canonicalize()?;
+    let ws = bruno_files::paths::canonical(&ws)?;
     let mut app = app(&ctx)?;
     app.open_workspace(&ctx, &ws)?;
     pump(&mut app, &ctx, scanned);
@@ -175,7 +175,7 @@ fn qa_a_listed_folder_that_is_no_collection_stays_listed() -> Result<()> {
         "Team",
         &[("api", "collections/api"), ("plain", "collections/plain")],
     )?;
-    let ws = ws.canonicalize()?;
+    let ws = bruno_files::paths::canonical(&ws)?;
     let mut app = app(&ctx)?;
     app.open_workspace(&ctx, &ws)?;
     pump(&mut app, &ctx, |app| {

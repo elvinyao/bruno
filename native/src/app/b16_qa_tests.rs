@@ -54,7 +54,7 @@ fn collection(dir: &Path, examples: usize) -> Result<(PathBuf, PathBuf)> {
         ));
     }
     fs::write(root.join("user.bru"), text)?;
-    let root = root.canonicalize()?;
+    let root = bruno_files::paths::canonical(&root)?;
     Ok((root.clone(), root.join("user.bru")))
 }
 

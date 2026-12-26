@@ -302,7 +302,7 @@ fn enter_in_the_inline_creator_creates() -> Result<()> {
     frame(&mut app, &ctx, vec![]);
     assert!(app.shell.creating.is_none());
     pump(&mut app, &ctx, scanned);
-    let root = dir.path().canonicalize()?.join("Pets 東京");
+    let root = bruno_files::paths::canonical(dir.path())?.join("Pets 東京");
     assert_eq!(app.c.root.as_deref(), Some(root.as_path()));
     assert_eq!(app.c.sidebar.tree.title, "Pets 東京");
     Ok(())

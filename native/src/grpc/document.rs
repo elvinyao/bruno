@@ -235,7 +235,7 @@ impl Document {
         Ok(Self {
             request: request.clone(),
             original: request,
-            path: Some(path.canonicalize()?),
+            path: Some(bruno_files::paths::canonical(path)?),
             source,
         })
     }
@@ -261,8 +261,11 @@ impl Document {
         let bru = is_bru(path)?;
         let creating = self.path.is_none();
         if !creating {
+            let real = bruno_files::paths::canonical(path)?;
             ensure!(
-                self.path.as_ref() == Some(&path.canonicalize()?),
+                self.path
+                    .as_deref()
+                    .is_some_and(|p| bruno_files::paths::same(p, &real)),
                 "Save to the original file"
             );
             if !self.dirty() {
@@ -319,7 +322,7 @@ impl Document {
         self.request = desired;
         self.original = parsed;
         self.source = output;
-        self.path = Some(path.canonicalize().unwrap_or_else(|_| path.into()));
+        self.path = Some(bruno_files::paths::canonical(path).unwrap_or_else(|_| path.into()));
         Ok(())
     }
 }

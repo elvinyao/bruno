@@ -15,7 +15,7 @@ fn collection(parent: &Path, name: &str) -> Result<PathBuf> {
         root.join("ping.bru"),
         format!("meta {{\n  name: ping {name}\n  seq: 1\n}}\n\nget {{\n  url: http://localhost:1/{name}\n}}\n"),
     )?;
-    Ok(root.canonicalize()?)
+    Ok(bruno_files::paths::canonical(&root)?)
 }
 
 fn app(ctx: &egui::Context) -> Result<App> {

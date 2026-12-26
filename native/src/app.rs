@@ -1078,7 +1078,7 @@ impl App {
             .c
             .root
             .as_ref()
-            .is_some_and(|root| !parent.starts_with(root))
+            .is_some_and(|root| !bruno_files::paths::within(&parent, root))
         {
             anyhow::bail!("Choose a path inside the active collection")
         }

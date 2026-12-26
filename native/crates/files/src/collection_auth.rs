@@ -60,7 +60,7 @@ fn projection(path: &Path, text: &str) -> Result<Request> {
 impl CollectionAuth {
     /// An absent Bruno collection file is created only on the first edit.
     pub fn open(root: &Path) -> Result<Self> {
-        let root = root.canonicalize()?;
+        let root = crate::paths::canonical(root)?;
         let existing = location(&root)?;
         let exists = existing.is_some();
         let path = existing.unwrap_or_else(|| root.join("collection.bru"));

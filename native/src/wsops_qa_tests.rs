@@ -9,7 +9,11 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 fn tmp() -> tempfile::TempDir {
     tempfile::Builder::new()
         .prefix("qa-b15b-")
-        .tempdir_in("/tmp")
+        .tempdir_in(if cfg!(unix) {
+            PathBuf::from("/tmp")
+        } else {
+            std::env::temp_dir()
+        })
         .unwrap()
 }
 
@@ -47,7 +51,12 @@ fn tree(dir: &Path) -> Vec<String> {
         for e in fs::read_dir(&d).unwrap() {
             let e = e.unwrap();
             let p = e.path();
-            out.push(p.strip_prefix(dir).unwrap().to_string_lossy().into_owned());
+            let relative = p.strip_prefix(dir).unwrap().to_string_lossy().into_owned();
+            out.push(if cfg!(windows) {
+                relative.replace('\\', "/")
+            } else {
+                relative
+            });
             if fs::symlink_metadata(&p).unwrap().is_dir() {
                 stack.push(p);
             }
@@ -320,7 +329,7 @@ fn qa_delete_check_guards() {
     let ws_link = t.path().join("team-link");
     symlink(&ws, &ws_link).unwrap();
     let real = delete_check(&ws_link, std::slice::from_ref(&ws_link), &default, None).unwrap();
-    assert_eq!(real, fs::canonicalize(&ws).unwrap());
+    assert_eq!(real, bruno_files::paths::canonical(&ws).unwrap());
     // A folder that holds the home folder.
     let home = ws.join("home/me");
     fs::create_dir_all(&home).unwrap();
@@ -477,7 +486,10 @@ fn qa_import_names_stay_inside_the_location() {
     ] {
         let text = format!("info:\n  name: {name:?}\n  type: workspace\n");
         let dir = import(&zip_of(&[("workspace.yml", &text)]), &loc, 1).unwrap();
-        assert_eq!(dir.parent().unwrap(), fs::canonicalize(&loc).unwrap());
+        assert_eq!(
+            dir.parent().unwrap(),
+            bruno_files::paths::canonical(&loc).unwrap()
+        );
         let got = dir.file_name().unwrap().to_string_lossy().into_owned();
         assert!(
             got == folder || got.starts_with(&format!("{folder} (")),
@@ -651,7 +663,7 @@ fn qa_move_numbers_on_collision_and_keeps_git() {
     let moved = move_collection(&ws, &a).unwrap();
     assert_eq!(
         moved,
-        fs::canonicalize(ws.join("collections/api - 2")).unwrap()
+        bruno_files::paths::canonical(&ws.join("collections/api - 2")).unwrap()
     );
     assert_eq!(tree(&moved), before);
     assert_eq!(

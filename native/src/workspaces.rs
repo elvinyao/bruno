@@ -295,63 +295,7 @@ pub fn normalize(path: &Path) -> PathBuf {
     out
 }
 
-/// Windows' verbatim prefix taken off a path's text, as `dunce` does:
-/// `\\?\C:\x` is `C:\x` and `\\?\UNC\server\share` is
-/// `\\server\share`, with either slash. `None` when there is no such prefix
-/// or the path needs it (another kind of volume, a name Windows reserves,
-/// a part ending in a dot or a space, or a path too long without it).
-/// Plain string work, so it is the same on every system.
-pub fn simplified_str(text: &str) -> Option<String> {
-    let verbatim = |sep: char| format!("{sep}{sep}?{sep}");
-    let (rest, sep) = [('\\', verbatim('\\')), ('/', verbatim('/'))]
-        .into_iter()
-        .find_map(|(sep, prefix)| text.strip_prefix(&prefix).map(|rest| (rest, sep)))?;
-    let parts_ok = |path: &str| {
-        path.split(['\\', '/'])
-            .filter(|p| !p.is_empty())
-            .all(|part| {
-                let stem = part
-                    .split('.')
-                    .next()
-                    .unwrap_or("")
-                    .trim_end()
-                    .to_ascii_uppercase();
-                let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-                    || (stem.len() == 4
-                        && (stem.starts_with("COM") || stem.starts_with("LPT"))
-                        && stem.as_bytes()[3].is_ascii_digit());
-                !reserved && !part.ends_with('.') && !part.ends_with(' ') && part != ".."
-            })
-    };
-    let unc = format!("UNC{sep}");
-    let out = if let Some(share) = rest.strip_prefix(&unc) {
-        if share.is_empty() || !parts_ok(share) {
-            return None;
-        }
-        format!("{sep}{sep}{share}")
-    } else {
-        let bytes = rest.as_bytes();
-        let drive = bytes.len() >= 2
-            && bytes[0].is_ascii_alphabetic()
-            && bytes[1] == b':'
-            && (bytes.len() == 2 || bytes[2] == b'\\' || bytes[2] == b'/');
-        if !drive || !parts_ok(&rest[2..]) {
-            return None;
-        }
-        rest.to_owned()
-    };
-    // MAX_PATH less the terminating NUL.
-    (out.encode_utf16().count() < 260).then_some(out)
-}
-
-/// A path without Windows' verbatim prefix where it can do without
-/// (`canonicalize` adds it on Windows).
-pub fn simplified(path: PathBuf) -> PathBuf {
-    match path.to_str().and_then(simplified_str) {
-        Some(text) => PathBuf::from(text),
-        None => path,
-    }
-}
+pub use bruno_files::paths::{simplified, simplified_str, strip_verbatim};
 
 /// `canonicalize` without the verbatim prefix; the path as given when it
 /// cannot be read.
@@ -385,6 +329,10 @@ pub fn resolve(workspace: &Path, stored: &str) -> PathBuf {
     let path = Path::new(&stored);
     if path.is_absolute() {
         normalize(path)
+    } else if stored.starts_with('/') {
+        // Windows: a path from the root is on the workspace's drive, as
+        // node's `path.resolve` takes it.
+        normalize(&simplified(workspace.to_owned()).join(path))
     } else {
         push_parts(normalize(&simplified(workspace.to_owned())), &stored)
     }
@@ -393,8 +341,9 @@ pub fn resolve(workspace: &Path, stored: &str) -> PathBuf {
 /// Bruno's `makeRelativePath`: relative to the workspace unless that
 /// climbs more than two folders up.
 pub fn make_relative(workspace: &Path, path: &Path) -> String {
-    let workspace = simplified(workspace.to_owned());
-    let path = simplified(path.to_owned());
+    // Stored text: never a verbatim prefix, on any system.
+    let workspace = strip_verbatim(workspace.to_owned());
+    let path = strip_verbatim(path.to_owned());
     if !path.is_absolute() {
         return posix_path(&path);
     }
@@ -493,8 +442,9 @@ impl Member {
 /// read (links followed, no verbatim prefix), else the path normalized.
 pub fn path_key(path: &Path) -> String {
     let path = match path.canonicalize() {
-        Ok(real) => simplified(real),
-        Err(_) => normalize(&simplified(path.to_owned())),
+        // Compared without any verbatim prefix, also where a path needs it.
+        Ok(real) => bruno_files::paths::key(&real),
+        Err(_) => normalize(&bruno_files::paths::key(&strip_verbatim(path.to_owned()))),
     };
     let text = posix_path(&path);
     if cfg!(windows) {
@@ -849,7 +799,7 @@ pub fn ensure_default(dir: &Path, migrate: &[PathBuf]) -> Result<bool> {
                     .to_string_lossy()
                     .into_owned(),
             ),
-            path: Some(posix_path(&simplified(path.clone()))),
+            path: Some(posix_path(&strip_verbatim(path.clone()))),
             remote: None,
         });
     }

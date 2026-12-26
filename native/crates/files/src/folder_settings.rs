@@ -52,7 +52,7 @@ impl FolderSettings {
     /// text of a folder file to create on the first changed save, used only
     /// when the folder has none yet.
     pub fn open(dir: &Path, seed: (&str, String)) -> Result<Self> {
-        let dir = dir.canonicalize()?;
+        let dir = crate::paths::canonical(dir)?;
         if !NAMES.contains(&seed.0) {
             return Err(Invalid("expected folder.bru or folder.yml"));
         }

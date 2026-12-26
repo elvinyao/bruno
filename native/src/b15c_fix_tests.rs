@@ -2,7 +2,7 @@
 //! runner (process group, Cancel, readers, login shell PATH, package
 //! names, PATH entries), My computer's skips and the mount table, the
 //! folder walk's level cap and Create Collection's rollback. Every test
-//! works under /tmp; no test runs npm (a shell script stands in).
+//! works in its own temp folder (under /tmp on Unix); no test runs npm (a shell script stands in).
 use crate::foldersearch::{self as fsearch, find_in_folders_with, Skips};
 use crate::mounts::{self, MountKind};
 use crate::mycomputer::{self as mc, Kind, Location, Platform};
@@ -20,7 +20,11 @@ use std::{
 fn tmp() -> tempfile::TempDir {
     tempfile::Builder::new()
         .prefix("fix-b15c-")
-        .tempdir_in("/tmp")
+        .tempdir_in(if cfg!(unix) {
+            PathBuf::from("/tmp")
+        } else {
+            std::env::temp_dir()
+        })
         .unwrap()
 }
 
@@ -556,7 +560,10 @@ fn my_computer_skips_cloud_mount_and_package_folders() {
     let dropbox = h.join("Dropbox");
     fs::write(
         h.join(".dropbox/info.json"),
-        format!(r#"{{"personal":{{"path":"{}"}}}}"#, dropbox.display()),
+        format!(
+            r#"{{"personal":{{"path":{}}}}}"#,
+            serde_json::to_string(&dropbox).unwrap()
+        ),
     )
     .unwrap();
     bru(&dropbox, "synced", "In Dropbox");
@@ -598,8 +605,11 @@ fn a_link_into_a_skipped_folder_is_not_listed() {
 #[test]
 fn my_computer_stops_at_bruno_s_depth_limit() {
     let dir = tmp();
-    let real = fs::canonicalize(dir.path()).unwrap();
-    let base_depth = real.components().count() - 1;
+    let real = bruno_files::paths::canonical(dir.path()).unwrap();
+    let base_depth = real
+        .components()
+        .filter(|c| matches!(c, std::path::Component::Normal(_)))
+        .count();
     let mut at_limit = real.clone();
     for _ in base_depth..mc::MAX_FOLDER_DEPTH - 1 {
         at_limit.push("d");

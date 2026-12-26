@@ -98,6 +98,8 @@ fn node_and_npm_cli_are_found_like_bruno() {
     let shim = dir.path().join("a/b/shim");
     let on_path = dir.path().join("bin");
     fs::create_dir_all(&shim).unwrap();
+    // Windows takes `bin/..` without `bin`, so make it first.
+    fs::create_dir_all(&on_path).unwrap();
     fs::create_dir_all(on_path.join("../lib/node_modules/npm/bin")).unwrap();
     fs::write(on_path.join(node_name), "").unwrap();
     fs::write(on_path.join("../lib/node_modules/npm/bin/npm-cli.js"), "").unwrap();
