@@ -19,7 +19,7 @@ use crate::{
 use anyhow::Result;
 use collection::Collection;
 use document::Row;
-use eframe::egui::{self, Button, Key, ScrollArea, TextEdit, Ui};
+use eframe::egui::{self, Button, Id, Key, ScrollArea, TextEdit, Ui};
 use response::Response;
 use std::{
     path::Path,
@@ -99,6 +99,9 @@ pub struct Workspace {
     oauth: crate::oauth2::Panel,
     pub(crate) doc: Document,
     pub(crate) file_action: Option<FileAction>,
+    /// What waits for "Discard changes to the current gRPC request?": a
+    /// new request (None) or this document.
+    discard: Option<Option<Box<Document>>>,
     /// Set when the user asks for the collection's Protobuf settings.
     pub(crate) open_protobuf_settings: bool,
     methods: Vec<Method>,
@@ -135,6 +138,7 @@ impl Default for Workspace {
             engine: None,
             oauth: Default::default(),
             file_action: None,
+            discard: None,
             open_protobuf_settings: false,
             methods: Vec::new(),
             reflection: true,
@@ -166,50 +170,104 @@ impl Workspace {
         self.response = self.response.carry(Response::default());
     }
 
-    fn can_replace(&self) -> bool {
-        !self.dirty()
-            || rfd::MessageDialog::new()
-                .set_title("Unsaved gRPC request")
-                .set_description("Discard changes to the current gRPC request?")
-                .set_buttons(rfd::MessageButtons::YesNo)
-                .show()
-                == rfd::MessageDialogResult::Yes
+    /// Replace the page with `doc` (or a new request), once unsaved
+    /// changes are discarded: with edits, the page asks first.
+    fn replace(&mut self, doc: Option<Document>) {
+        if self.dirty() {
+            self.discard = Some(doc.map(Box::new));
+            return;
+        }
+        let Some(doc) = doc else {
+            *self = Self {
+                session: self.session.clone(),
+                ..Default::default()
+            };
+            return;
+        };
+        let proto = !doc.request.proto.is_empty();
+        *self = Self {
+            session: self.session.clone(),
+            auto_load: proto || !doc.request.url.trim().is_empty(),
+            reflection: !proto,
+            doc,
+            ..Default::default()
+        };
     }
 
     pub fn open(&mut self, doc: Document) {
-        if self.can_replace() {
-            let proto = !doc.request.proto.is_empty();
-            *self = Self {
-                session: self.session.clone(),
-                auto_load: proto || !doc.request.url.trim().is_empty(),
-                reflection: !proto,
-                doc,
-                ..Default::default()
-            };
+        self.replace(Some(doc));
+    }
+
+    /// Whether "Discard changes to the current gRPC request?" is up.
+    pub fn discard_open(&self) -> bool {
+        self.discard.is_some()
+    }
+
+    fn discard_dialog(&mut self, ctx: &egui::Context) {
+        if self.discard.is_none() {
+            return;
+        }
+        let mut choice = None;
+        let modal = egui::Modal::new(Id::new("grpc-discard")).show(ctx, |ui| {
+            ui.heading("Unsaved gRPC request");
+            ui.label("Discard changes to the current gRPC request?");
+            ui.horizontal(|ui| {
+                if ui.button("Keep editing").clicked() {
+                    choice = Some(false);
+                }
+                if ui.button("Discard").clicked() {
+                    choice = Some(true);
+                }
+            });
+        });
+        if modal.should_close() {
+            choice.get_or_insert(false);
+        }
+        match choice {
+            Some(true) => {
+                if let Some(doc) = self.discard.take() {
+                    // Dropping the edits first, so the replace goes ahead.
+                    self.doc = Document::new();
+                    self.replace(doc.map(|d| *d));
+                }
+            }
+            Some(false) => self.discard = None,
+            None => {}
         }
     }
 
-    fn save(&mut self, root: Option<&Path>) -> Result<()> {
-        let path = if let Some(path) = &self.doc.path {
-            path.clone()
-        } else {
+    /// Save to the request's file, or ask where (off the UI thread; the
+    /// answer arrives in [`Self::picked`]).
+    fn save(&mut self, ctx: &egui::Context, root: Option<&Path>) -> Result<()> {
+        let Some(path) = &self.doc.path else {
             let yaml = root.is_some_and(|dir| {
                 dir.join("opencollection.yml").exists() || dir.join("opencollection.yaml").exists()
             });
             let suffix = if yaml { "yml" } else { "bru" };
             let dialog =
                 request_dialog(root).set_file_name(format!("{}.{suffix}", self.doc.request.name));
-            let Some(mut path) = dialog.save_file() else {
-                return Ok(());
-            };
-            if path.extension().is_none() {
-                path.set_extension(suffix);
-            }
-            path
+            crate::picker::open(ctx, Id::new("grpc-save-request"), move || {
+                let mut path = dialog.save_file()?;
+                if path.extension().is_none() {
+                    path.set_extension(suffix);
+                }
+                Some(FileAction::Save(path))
+            });
+            return Ok(());
         };
-        self.file_action = Some(FileAction::Save(path));
+        self.file_action = Some(FileAction::Save(path.clone()));
         self.error.clear();
         Ok(())
+    }
+
+    /// The Save and Open… dialogs' answers.
+    fn picked(&mut self, ctx: &egui::Context) {
+        for id in ["grpc-save-request", "grpc-open-request"] {
+            if let Some(action) = crate::picker::answer::<FileAction>(ctx, Id::new(id)) {
+                self.file_action = Some(action);
+                self.error.clear();
+            }
+        }
     }
 
     fn spawn_job(&mut self, task: JoinHandle<()>, events: mpsc::Receiver<Event>, kind: JobKind) {
@@ -632,22 +690,21 @@ impl Workspace {
 
     fn controls(&mut self, ui: &mut Ui, rt: &Runtime, root: Option<&Path>, selection: &Selection) {
         let idle = self.job.is_none();
+        self.picked(ui.ctx());
         ui.horizontal_wrapped(|ui| {
-            if ui.add_enabled(idle, Button::new("New")).clicked() && self.can_replace() {
-                *self = Self {
-                    session: self.session.clone(),
-                    ..Default::default()
-                };
+            if ui.add_enabled(idle, Button::new("New")).clicked() {
+                self.replace(None);
             }
             if ui.add_enabled(idle, Button::new("Open…")).clicked() {
-                if let Some(path) = request_dialog(root).pick_file() {
-                    self.file_action = Some(FileAction::Open(path));
-                }
+                let dialog = request_dialog(root);
+                crate::picker::open(ui.ctx(), Id::new("grpc-open-request"), move || {
+                    dialog.pick_file().map(FileAction::Open)
+                });
             }
             ui.add(TextEdit::singleline(&mut self.doc.request.name).desired_width(150.));
             if ui.add_enabled(idle, Button::new("Save")).clicked() || (idle && shortcut(ui, Key::S))
             {
-                if let Err(e) = self.save(root) {
+                if let Err(e) = self.save(ui.ctx(), root) {
                     self.error = format!("{e:#}");
                 }
             }
@@ -660,6 +717,7 @@ impl Workspace {
             }
         });
         let collection = self.collection(root, selection);
+        self.protobuf_picked(ui.ctx(), rt, &collection);
         let environment = Some(selection.environment.clone());
         if self.environment.is_none() {
             self.environment = environment;
@@ -823,6 +881,7 @@ impl Workspace {
         selection: &Selection,
     ) {
         self.poll(ui);
+        self.discard_dialog(ui.ctx());
         self.controls(ui, rt, root, selection);
         if !self.error.is_empty() {
             ui.horizontal(|ui| {

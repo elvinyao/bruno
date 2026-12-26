@@ -130,10 +130,13 @@ fn path_field(ui: &mut Ui, label: &str, text: &mut String) {
     ui.horizontal(|ui| {
         ui.add_sized([110., 24.], egui::Label::new(label));
         ui.add(TextEdit::singleline(text).desired_width(ui.available_width() - 90.));
+        let id = Id::new(("network-path-field", label));
         if ui.button("Browse…").clicked() {
-            if let Some(file) = rfd::FileDialog::new().pick_file() {
-                *text = file.to_string_lossy().into_owned();
-            }
+            let dialog = rfd::FileDialog::new();
+            crate::picker::open(ui.ctx(), id, move || dialog.pick_file());
+        }
+        if let Some(file) = crate::picker::answer::<std::path::PathBuf>(ui.ctx(), id) {
+            *text = file.to_string_lossy().into_owned();
         }
     });
 }

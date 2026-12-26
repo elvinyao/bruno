@@ -107,25 +107,11 @@ pub(super) fn canonical_setting(text: &str) -> String {
 }
 
 /// `docs` as text, or a `{ type, content }` mapping's content.
-/// A string as Bruno's `stringifyYml` writes it (yaml, `PLAIN` strings):
-/// plain where YAML reads it back as the same string, else quoted, double
-/// unless only single quotes avoid escaping. `flow` forbids `,[]{}` in a
-/// plain scalar.
+/// A string as Bruno's `stringifyYml` writes it (yaml, `PLAIN` strings),
+/// on one line ([`bruno_files::yaml_text::inline`]). `flow` forbids
+/// `,[]{}` in a plain scalar.
 pub(crate) fn plain_scalar(text: &str, flow: bool) -> String {
-    let value = Value::String(text.to_owned());
-    let plain = serde_yaml_ng::to_string(&value).unwrap_or_default();
-    let plain = plain.strip_suffix('\n').unwrap_or(&plain);
-    let safe = !text.is_empty()
-        && plain == text
-        && !(flow && plain.contains([',', '[', ']', '{', '}']))
-        && serde_yaml_ng::from_str::<Value>(plain).ok() == Some(value);
-    if safe {
-        plain.to_owned()
-    } else if text.contains('"') && !text.contains('\'') && !text.chars().any(char::is_control) {
-        format!("'{text}'")
-    } else {
-        serde_json::to_string(text).unwrap_or_default()
-    }
+    bruno_files::yaml_text::inline(text, flow)
 }
 
 pub(crate) fn docs(value: &Value) -> String {

@@ -93,6 +93,11 @@ fn operation_picker(ui: &mut Ui, body: &mut Graphql) -> bool {
     edited
 }
 
+/// Where Load from File's dialog answers.
+fn schema_file_id() -> Id {
+    Id::new("graphql-schema-file")
+}
+
 impl Panel {
     pub fn take_fetch(&mut self) -> bool {
         let fetch = std::mem::take(&mut self.fetch);
@@ -170,15 +175,13 @@ impl Panel {
         }
     }
 
+    /// Ask for a schema file off the UI thread; [`Self::poll_file`] reads
+    /// the one picked.
     fn load_file(&mut self, ctx: &Context) {
-        let Some(path) = rfd::FileDialog::new()
+        let dialog = rfd::FileDialog::new()
             .add_filter("GraphQL schema", &["graphql", "graphqls", "gql", "json"])
-            .add_filter("All files", &["*"])
-            .pick_file()
-        else {
-            return;
-        };
-        self.load_path(ctx, path);
+            .add_filter("All files", &["*"]);
+        crate::picker::open(ctx, schema_file_id(), move || dialog.pick_file());
     }
 
     /// Read and parse a schema file on a worker thread; [`Self::poll_file`]
@@ -310,6 +313,10 @@ impl Panel {
         self.poll_cache();
         if !running {
             self.loading = false;
+        }
+        if let Some(path) = crate::picker::answer::<std::path::PathBuf>(ui.ctx(), schema_file_id())
+        {
+            self.load_path(ui.ctx(), path);
         }
         let reading = self.poll_file();
         for (kind, text) in self.toasts.drain(..) {

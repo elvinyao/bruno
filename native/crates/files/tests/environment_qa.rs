@@ -138,7 +138,7 @@ fn yaml_import_keeps_every_part_when_read_back() {
     let doc = Env::create_seeded(root.path(), "My Env.yml", &seed).unwrap();
     let text = written(root.path(), "My Env.yml");
     assert!(
-        text.starts_with("name: \"My Env\"\nextends: \"Base\"\ncolor: \"#CE4F3B\"\n"),
+        text.starts_with("name: My Env\nextends: Base\ncolor: \"#CE4F3B\"\n"),
         "{text}"
     );
     assert_eq!(doc.variables().cloned().collect::<Vec<_>>(), seed.fields);
@@ -295,7 +295,7 @@ fn rename_repoints_direct_children_only_like_electron() {
         );
         if ext == "yml" {
             let text = fs::read_to_string(file("core")).unwrap();
-            assert!(text.starts_with("name: \"core\"\n"), "{text}");
+            assert!(text.starts_with("name: core\n"), "{text}");
             let text = fs::read_to_string(file("child")).unwrap();
             assert!(text.starts_with("name: child\n"), "{text}");
         }

@@ -32,6 +32,12 @@ pub(in crate::app) struct Page {
 }
 
 impl Page {
+    /// Whether the Add Client Certificate or Change Collection Version
+    /// dialog is up.
+    pub(in crate::app) fn dialog_open(&self) -> bool {
+        self.add.is_some() || self.version.is_some()
+    }
+
     pub(in crate::app) fn dirty(&self) -> bool {
         self.file.as_ref().is_some_and(ConfigFile::is_dirty)
     }
@@ -1018,11 +1024,14 @@ fn cert_field(ui: &mut Ui, label: &str, value: &str, title: &str) {
 /// Bruno's certificate file input: Choose file, or the chosen file's name
 /// with a Remove file button. The path is stored relative to the collection.
 fn file_input(ui: &mut Ui, root: &Path, label: &str, path: &mut String) {
+    let id = Id::new(("cert-file-input", label));
+    if let Some(file) = crate::picker::answer::<PathBuf>(ui.ctx(), id) {
+        *path = collconfig::relative_path(root, &file);
+    }
     if path.is_empty() {
         if ui.button("⬆  Choose file").on_hover_text(label).clicked() {
-            if let Some(file) = rfd::FileDialog::new().set_directory(root).pick_file() {
-                *path = collconfig::relative_path(root, &file);
-            }
+            let dialog = rfd::FileDialog::new().set_directory(root);
+            crate::picker::open(ui.ctx(), id, move || dialog.pick_file());
         }
         return;
     }

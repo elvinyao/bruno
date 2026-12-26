@@ -349,10 +349,23 @@ pub(super) struct Removal {
 }
 
 impl App {
+    /// Only the active collection's own code changes the open
+    /// collections' list, never code running for a parked collection
+    /// (that would swap the wrong collection's state in): checked in
+    /// release builds too.
+    pub(super) fn assert_list_owner(&self) {
+        assert!(
+            !self.background,
+            "only the active collection's own code changes the list"
+        );
+    }
+
     /// Swap the active collection's state with a parked one: one move of
     /// a box, whatever the collection holds.
     fn swap_slot(&mut self, slot: &mut Box<CollectionState>) {
-        debug_assert_eq!(self.env_space, env_space::Space::Collection);
+        // Swapping inside `with_space` would hand one collection's
+        // environments to another: never, in release builds too.
+        assert_eq!(self.env_space, env_space::Space::Collection);
         std::mem::swap(&mut self.c, slot);
     }
 
@@ -422,10 +435,7 @@ impl App {
     /// Git panel and settings pages come on screen; the previous one's
     /// state is parked as it was.
     pub(super) fn activate(&mut self, i: usize) {
-        debug_assert!(
-            !self.background,
-            "only the active collection's own code changes the list"
-        );
+        self.assert_list_owner();
         self.adopt_current();
         if self.current == Some(i) || i >= self.collections.len() {
             return;
@@ -453,10 +463,7 @@ impl App {
         requested: Option<PathBuf>,
     ) {
         self.adopt_current();
-        debug_assert!(
-            !self.background,
-            "only the active collection's own code changes the list"
-        );
+        self.assert_list_owner();
         let root = crate::workspaces::canonical(&path);
         // Bruno records every open the user starts in Recents.
         let name = super::workspace_ui::collection_name(&root);
@@ -740,10 +747,7 @@ impl App {
     /// Close an open collection now: its tabs, runs and pages go; its
     /// runner keeps its settings for a later open, as when switching.
     pub(super) fn remove_now(&mut self, root: &Path) {
-        debug_assert!(
-            !self.background,
-            "only the active collection's own code changes the list"
-        );
+        self.assert_list_owner();
         let Some(i) = self.collection_index(root) else {
             return;
         };
@@ -859,10 +863,7 @@ impl App {
 
     /// Bruno's collection drag and drop.
     pub(super) fn move_collection(&mut self, from: usize, to: usize) {
-        debug_assert!(
-            !self.background,
-            "only the active collection's own code changes the list"
-        );
+        self.assert_list_owner();
         let current = self.current.map(|i| self.collections[i].root.clone());
         reorder(&mut self.collections, from, to);
         self.current = current.and_then(|root| self.collection_index(&root));

@@ -317,10 +317,13 @@ impl App {
                 });
             });
         });
+        let browse_id = Id::new("welcome-location");
         if browse {
-            if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                welcome.location = dir.to_string_lossy().into_owned();
-            }
+            let dialog = rfd::FileDialog::new();
+            crate::picker::open(ctx, browse_id, move || dialog.pick_folder());
+        }
+        if let Some(dir) = crate::picker::answer::<PathBuf>(ctx, browse_id) {
+            welcome.location = dir.to_string_lossy().into_owned();
         }
         if self.prefs.app.theme != theme_before {
             self.save_preferences();

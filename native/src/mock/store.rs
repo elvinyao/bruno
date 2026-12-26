@@ -181,7 +181,7 @@ fn name_key(name: &str, occurrence: usize) -> String {
 /// The route uids of each file, by name (mock-server-store's
 /// `routeUidsByFile`), so that a route keeps its uid while it is renamed
 /// and a new route never takes a used one.
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct Store {
     uids: HashMap<PathBuf, HashMap<String, String>>,
 }
@@ -317,12 +317,11 @@ impl Store {
                     crate::fsops::replace(&ignore, "*\n")?;
                 }
                 // Staged and synced, and never over a backup that is there.
-                let mut temp =
-                    tempfile::NamedTempFile::new_in(bruno_files::paths::long(backup_dir))?;
-                std::io::Write::write_all(&mut temp, legacy.as_bytes())?;
-                temp.as_file().sync_all()?;
-                temp.persist_noclobber(bruno_files::paths::long(&backup))
-                    .map_err(|e| e.error)?;
+                bruno_files::atomic::write_new(
+                    &backup,
+                    legacy.as_bytes(),
+                    bruno_files::atomic::Access::Private,
+                )?;
             }
         }
         // Staged, synced and renamed over the file: a crash leaves the old

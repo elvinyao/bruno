@@ -2,6 +2,7 @@
 //! path rows are independent, as stored on disk. Save both URL and query
 //! rows when the editor synchronizes them. Body and script strings use LF.
 //! Reading a file never expands variables or executes scripts.
+pub mod atomic;
 mod bru;
 mod collection_auth;
 mod collection_settings;
@@ -13,6 +14,7 @@ pub mod paths;
 mod scope;
 pub mod unicode;
 mod yaml;
+pub mod yaml_text;
 
 pub use bru::valid_list_item;
 pub use collection_auth::CollectionAuth;
@@ -27,7 +29,7 @@ pub use example::{change_examples, load_examples, StoredExamples};
 pub use folder_settings::FolderSettings;
 pub use oauth1::OAUTH1_FIELDS;
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
@@ -537,64 +539,11 @@ pub fn write_checked(path: &Path, previous: Option<&str>, output: &str) -> Resul
 }
 
 fn stage(path: &Path, source: &str) -> Result<NamedTempFile> {
-    // In long form, as the rename that persists it needs past MAX_PATH.
-    let dir = path.parent().ok_or(Invalid("missing directory"))?;
-    let mut tmp = NamedTempFile::new_in(paths::long(dir))?;
-    tmp.write_all(source.as_bytes())?;
-    tmp.as_file().sync_all()?;
-    Ok(tmp)
+    atomic::stage(path, source.as_bytes(), atomic::Access::Private)
 }
 
 fn replace_checked(path: &Path, source: &str, output: &str) -> Result<()> {
-    let staged = if source != output {
-        Some(stage(path, output)?)
-    } else {
-        None
-    };
-    #[cfg(unix)]
-    let _lock = {
-        let dir = File::open(path.parent().ok_or(Invalid("missing directory"))?)?;
-        dir.lock()?;
-        dir
-    };
-    // A directory cannot be opened as a file on Windows, and the file's own
-    // lock has to go before the rename, so saves in this process take turns
-    // here: a second handle waiting on the file would make the rename fail.
-    #[cfg(windows)]
-    let _turn = {
-        static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        TURN.lock().unwrap_or_else(|err| err.into_inner())
-    };
-    let meta = regular(path).map_err(stale_if_gone)?;
-    #[cfg(windows)]
-    let disk = {
-        use std::io::Read;
-        let mut file = File::open(path)?;
-        file.lock()?;
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)?;
-        let handle = same_file::Handle::from_file(file)?;
-        if handle != same_file::Handle::from_path(path)? {
-            return Err(Error::Stale);
-        }
-        (bytes, handle)
-    };
-    #[cfg(not(windows))]
-    let disk = (fs::read(path).map_err(|e| stale_if_gone(e.into()))?, ());
-    if disk.0 != source.as_bytes() {
-        return Err(Error::Stale);
-    }
-    // Windows refuses to replace a file that is still open, so close the
-    // handle (and its lock) that checked the bytes before the rename.
-    drop(disk);
-    if let Some(temp) = staged {
-        if meta.permissions().readonly() {
-            return Err(io::Error::from(io::ErrorKind::PermissionDenied).into());
-        }
-        temp.as_file().set_permissions(meta.permissions())?;
-        temp.persist(paths::long(path)).map_err(|e| e.error)?;
-    }
-    Ok(())
+    atomic::replace_checked(path, source.as_bytes(), output.as_bytes())
 }
 
 fn stale_if_gone(e: Error) -> Error {

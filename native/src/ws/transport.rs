@@ -154,16 +154,19 @@ impl Log {
         text: String,
         raw: Option<Arc<[u8]>>,
     ) {
-        self.history.lock().unwrap().push(Event {
-            elapsed: self.start.elapsed(),
-            direction,
-            label,
-            text,
-            seq: 0,
-            at: Instant::now(),
-            time: std::time::SystemTime::now(),
-            raw,
-        });
+        self.history
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(Event {
+                elapsed: self.start.elapsed(),
+                direction,
+                label,
+                text,
+                seq: 0,
+                at: Instant::now(),
+                time: std::time::SystemTime::now(),
+                raw,
+            });
         self.ctx.request_repaint_after(Duration::from_millis(16));
     }
 
@@ -200,7 +203,10 @@ impl Log {
     }
 
     fn set_state(&self, state: State) {
-        let mut history = self.history.lock().unwrap();
+        let mut history = self
+            .history
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if history.state != State::Closing || state == State::Closed {
             history.state = state;
         }
@@ -303,7 +309,11 @@ impl Session {
     }
 
     pub fn disconnect(&self) {
-        let mut history = self.log.history.lock().unwrap();
+        let mut history = self
+            .log
+            .history
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if history.state != State::Closed {
             history.state = State::Closing;
             self.cancel.cancel();
@@ -311,18 +321,31 @@ impl Session {
     }
 
     pub fn snapshot(&self) -> History {
-        self.log.history.lock().unwrap().clone()
+        self.log
+            .history
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     pub fn clear(&self) {
-        let mut history = self.log.history.lock().unwrap();
+        let mut history = self
+            .log
+            .history
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         history.events.clear();
         history.removed = 0;
     }
 
     pub fn send(&self, payload: &Payload) -> Result<()> {
         ensure!(
-            self.log.history.lock().unwrap().state == State::Connected,
+            self.log
+                .history
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .state
+                == State::Connected,
             "Connect before sending"
         );
         ensure!(
@@ -798,7 +821,10 @@ async fn run(
         _ = cancel.cancelled() => { log.info("Connection cancelled"); return Ok(()); }
         result = limited => result?,
     };
-    log.history.lock().unwrap().headers = response
+    log.history
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .headers = response
         .headers()
         .iter()
         .map(|(name, value)| {
@@ -833,7 +859,7 @@ async fn run(
                     Some(Message::Close(frame)) => {
                         let _ = timeout(Duration::from_millis(500),socket.flush()).await;
                         let code = frame.as_ref().map_or(1005, |f| u16::from(f.code));
-                        log.history.lock().unwrap().close_code = Some(code);
+                        log.history.lock().unwrap_or_else(std::sync::PoisonError::into_inner).close_code = Some(code);
                         let detail = frame.map(|f| f.to_string()).unwrap_or_default();
                         log.info(&format!("Peer closed {detail}"));
                         return Ok(());

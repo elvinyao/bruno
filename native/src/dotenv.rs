@@ -4,13 +4,13 @@ use crate::{
     workspace::Selection,
 };
 use anyhow::{ensure, Context as _, Result};
+use bruno_files::atomic::Access;
 use eframe::egui::{self, *};
 use std::{
     fs::{self, File, Metadata, OpenOptions},
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
 };
-use tempfile::NamedTempFile;
 
 pub struct Manager {
     root: PathBuf,
@@ -145,41 +145,32 @@ impl Draft {
             }
             _ => self.text.clone(),
         };
-        let mut staged = NamedTempFile::new_in(bruno_files::paths::long(root))?;
-        staged.write_all(source.as_bytes())?;
-        staged.as_file().sync_all()?;
         if let Some(original) = &self.original {
-            // Coordinate with native writers and compare the exact source just before rename.
-            #[cfg(unix)]
-            let _lock = {
-                let dir = File::open(root)?;
-                dir.try_lock()
-                    .context("Collection busy. Try saving again.")?;
-                dir
-            };
+            // A link or a read-only file is refused before the save turn;
+            // the bytes are compared again just before the rename.
             let current = open_regular(root, &self.name)?;
-            #[cfg(windows)]
-            current.try_lock().context("File busy. Try saving again.")?;
-            let permissions = current.metadata()?.permissions();
-            ensure!(!permissions.readonly(), "This file is read-only.");
             ensure!(
-                read_text(&current)? == *original,
-                "File changed on disk. Reload to review the disk version."
+                !current.metadata()?.permissions().readonly(),
+                "This file is read-only."
             );
-            // Windows refuses to replace a file that is still open, so the
-            // checked handle (and its lock) goes before the rename.
             drop(current);
-            staged.as_file().set_permissions(permissions)?;
-            staged
-                .persist(bruno_files::paths::long(&path))
-                .map_err(|e| e.error)?;
+            bruno_files::atomic::replace_checked(&path, original.as_bytes(), source.as_bytes())
+                .map_err(|e| {
+                    let message = match e {
+                        bruno_files::Error::Stale => {
+                            "File changed on disk. Reload to review the disk version."
+                        }
+                        bruno_files::Error::Unsupported(_) => {
+                            "Expected a regular file without links."
+                        }
+                        _ => "Could not save the file.",
+                    };
+                    anyhow::Error::new(e).context(message)
+                })?;
         } else {
-            staged
-                .persist_noclobber(bruno_files::paths::long(&path))
-                .map_err(|e| e.error)
-                .context(
-                    "Could not create file. Check for an existing name or a read-only folder.",
-                )?;
+            bruno_files::atomic::write_new(&path, source.as_bytes(), Access::Private).context(
+                "Could not create file. Check for an existing name or a read-only folder.",
+            )?;
         }
         self.original = Some(source.clone());
         self.text = source;

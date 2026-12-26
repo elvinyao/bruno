@@ -125,11 +125,11 @@ pub fn cloud_folders(
 fn key_without_opening(path: &Path) -> String {
     let is_link = std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
     if is_link {
-        return key_of(&std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned()));
+        return key_of(&bruno_files::paths::canonical(path).unwrap_or_else(|_| path.to_owned()));
     }
     match (path.parent(), path.file_name()) {
         (Some(parent), Some(name)) => key_of(
-            &std::fs::canonicalize(parent)
+            &bruno_files::paths::canonical(parent)
                 .unwrap_or_else(|_| parent.to_owned())
                 .join(name),
         ),
@@ -149,7 +149,7 @@ fn key_under_real_parent(path: &Path) -> String {
     let mut base = path;
     while let (Some(parent), Some(name)) = (base.parent(), base.file_name()) {
         rest.push(name);
-        if let Ok(real) = std::fs::canonicalize(parent) {
+        if let Ok(real) = bruno_files::paths::canonical(parent) {
             let mut real = real;
             real.extend(rest.iter().rev());
             return key_of(&real);

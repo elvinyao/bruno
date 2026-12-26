@@ -44,10 +44,13 @@ mod environment;
 mod examples;
 #[cfg(test)]
 mod fix1_tests;
+#[cfg(test)]
+mod fix2_tests;
 mod folder;
 mod install_packages;
 mod items;
 mod mocks;
+mod modal;
 mod open_pages;
 mod openapi;
 mod preferences;
@@ -290,6 +293,14 @@ enum Event {
     TabsRefreshed(Vec<stale::TabRefresh>),
     /// A stale save was reloaded or overwritten.
     StaleResolved(u64, bool, Result<Box<Document>>),
+    /// The WebSocket or gRPC page's file read again after a scan: the
+    /// document as it was sent and what it became, and whether it was
+    /// read again (it had no edits and its request changed).
+    ProtocolRefreshed(Box<(stale::ProtocolDoc, stale::ProtocolDoc)>, bool),
+    /// A stale WebSocket or gRPC save was reloaded or overwritten.
+    ProtocolStaleResolved(stale::Protocol, bool, Result<stale::ProtocolDoc>),
+    /// A sidebar item's Delete finished.
+    ItemDeleted(Box<items::ItemDeleted>),
 }
 
 /// The collection root, the request path (empty for an unsaved tab) and
@@ -348,6 +359,8 @@ pub struct App {
     confirm: Option<Confirm>,
     /// A tab whose save found its file changed on disk.
     stale_save: Option<u64>,
+    /// The WebSocket or gRPC page whose save found its file changed.
+    stale_protocol: Option<stale::Protocol>,
     /// Tab refreshes applied (tests wait on it).
     tab_refreshes: u64,
     quitting: bool,
@@ -475,6 +488,7 @@ impl App {
             error: None,
             confirm: None,
             stale_save: None,
+            stale_protocol: None,
             tab_refreshes: 0,
             curl: Default::default(),
             quitting: false,
@@ -786,6 +800,7 @@ impl App {
                             // The app's own writes (a renumbering, a
                             // sync) leave open tabs saveable.
                             self.refresh_open_tabs(ctx);
+                            self.refresh_protocol_docs(ctx);
                         }
                         Err(e) => self.error = Some(format!("{e:#}")),
                     }
@@ -808,14 +823,24 @@ impl App {
                         Err(error) => self.error = Some(format!("{} — {error:#}", path.display())),
                     }
                 }
-                Event::SocketSaved(result) => {
-                    let saved = result.map(|doc| self.c.ws.doc = *doc);
-                    self.after_save(ctx, saved);
+                Event::SocketSaved(result) => self.protocol_saved(
+                    ctx,
+                    stale::Protocol::Ws,
+                    result.map(stale::ProtocolDoc::Ws),
+                ),
+                Event::GrpcSaved(result) => self.protocol_saved(
+                    ctx,
+                    stale::Protocol::Grpc,
+                    result.map(stale::ProtocolDoc::Grpc),
+                ),
+                Event::ProtocolRefreshed(docs, reloaded) => {
+                    let (seen, new) = *docs;
+                    self.protocol_refreshed(seen, new, reloaded)
                 }
-                Event::GrpcSaved(result) => {
-                    let saved = result.map(|doc| self.c.grpc.doc = *doc);
-                    self.after_save(ctx, saved);
+                Event::ProtocolStaleResolved(which, overwrite, result) => {
+                    self.protocol_stale_resolved(ctx, which, overwrite, result)
                 }
+                Event::ItemDeleted(deleted) => self.item_deleted(ctx, *deleted),
                 Event::Saved(id, Err(error))
                     if matches!(
                         error.downcast_ref::<bruno_files::Error>(),
@@ -1114,8 +1139,9 @@ impl App {
         request
     }
 
-    /// Ask where to save an untitled request. None when cancelled.
-    fn untitled_path(&self) -> Result<Option<PathBuf>> {
+    /// The save dialog for an untitled request and the extension its
+    /// file gets.
+    fn untitled_dialog(&self) -> (rfd::FileDialog, &'static str) {
         let extension = if self.c.root.as_deref().is_some_and(is_yaml_collection) {
             "yml"
         } else {
@@ -1127,13 +1153,14 @@ impl App {
         if let Some(root) = &self.c.root {
             dialog = dialog.set_directory(root);
         }
-        let Some(mut path) = dialog.save_file() else {
-            return Ok(None);
-        };
+        (dialog, extension)
+    }
+
+    /// The file an untitled request goes to, for `path` chosen in
+    /// [`App::untitled_dialog`]: inside the active collection.
+    fn untitled_target(&self, mut path: PathBuf, extension: &str) -> Result<PathBuf> {
         path.set_extension(extension);
-        let parent = crate::workspaces::simplified(
-            path.parent().context("No parent folder")?.canonicalize()?,
-        );
+        let parent = bruno_files::paths::canonical(path.parent().context("No parent folder")?)?;
         if self
             .c
             .root
@@ -1142,28 +1169,83 @@ impl App {
         {
             anyhow::bail!("Choose a path inside the active collection")
         }
-        Ok(Some(
-            parent.join(path.file_name().context("Missing file name")?),
-        ))
+        Ok(parent.join(path.file_name().context("Missing file name")?))
+    }
+
+    /// Ask where to save an untitled request, waiting for the answer.
+    /// None when cancelled. Only the save-before-closing questions use it;
+    /// Save itself asks off the UI thread.
+    fn untitled_path(&self) -> Result<Option<PathBuf>> {
+        let (dialog, extension) = self.untitled_dialog();
+        let Some(path) = dialog.save_file() else {
+            return Ok(None);
+        };
+        self.untitled_target(path, extension).map(Some)
+    }
+
+    /// Where Save's dialog for an untitled tab answers.
+    fn untitled_save_id() -> Id {
+        Id::new("untitled-save")
+    }
+
+    /// Save's dialog for an untitled tab answered: save the tab there.
+    fn untitled_chosen(&mut self, ctx: &egui::Context) {
+        let Some((id, path)) =
+            crate::picker::answer::<(u64, PathBuf)>(ctx, Self::untitled_save_id())
+        else {
+            return;
+        };
+        let Some(index) = self.c.tabs.iter().position(|t| t.id == id) else {
+            return;
+        };
+        if self.c.tabs[index].file.is_some() {
+            return;
+        }
+        let (_, extension) = self.untitled_dialog();
+        let path = match self.untitled_target(path, extension) {
+            Ok(path) => path,
+            Err(e) => {
+                self.error = Some(format!("{e:#}"));
+                return;
+            }
+        };
+        let mut request = Self::prepared(&self.c.tabs[index]);
+        request.name = path
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        self.spawn_save(ctx, id, path, request, None);
     }
 
     fn save(&mut self, ctx: &egui::Context) -> Result<()> {
         let tab = &self.c.tabs[self.c.active];
         let id = tab.id;
-        let mut request = Self::prepared(tab);
-        let (path, existing) = if let Some((path, doc)) = &tab.file {
-            (path.clone(), Some(doc.clone()))
-        } else {
-            let Some(path) = self.untitled_path()? else {
-                return Ok(());
-            };
-            request.name = path
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-            (path, None)
+        let request = Self::prepared(tab);
+        let Some((path, doc)) = &tab.file else {
+            // Where to save it is asked off the UI thread; the answer
+            // arrives in `untitled_chosen`.
+            let (dialog, _) = self.untitled_dialog();
+            crate::picker::open(ctx, Self::untitled_save_id(), move || {
+                dialog.save_file().map(|path| (id, path))
+            });
+            return Ok(());
         };
+        let (path, existing) = (path.clone(), Some(doc.clone()));
+        self.spawn_save(ctx, id, path, request, existing);
+        Ok(())
+    }
+
+    /// Write a request tab's request off the UI thread: over `existing`,
+    /// or to a new file at `path`.
+    fn spawn_save(
+        &mut self,
+        ctx: &egui::Context,
+        id: u64,
+        path: PathBuf,
+        request: Request,
+        existing: Option<Document>,
+    ) {
         self.file_pending = true;
         let tx = self.tx.clone();
         let ctx = ctx.clone();
@@ -1177,7 +1259,6 @@ impl App {
             let _ = tx.send(Event::Saved(id, result.map(Box::new)));
             ctx.request_repaint();
         });
-        Ok(())
     }
     fn send(&mut self, ctx: &egui::Context, resend: bool, introspect: bool) {
         let job = self.next();
@@ -1351,14 +1432,37 @@ impl App {
         tab.dirty = false;
     }
 
+    /// Where the Open Collection folder dialog answers.
+    fn choose_id() -> Id {
+        Id::new("open-collection-folder")
+    }
+
     fn choose(&mut self, ctx: &egui::Context) {
         let mut dialog = rfd::FileDialog::new().set_title("Open Bruno collection");
         let location = &self.prefs.app.general.default_location;
         if !location.is_empty() && Path::new(location).is_dir() {
             dialog = dialog.set_directory(location);
         }
-        if let Some(path) = dialog.pick_folder() {
+        crate::picker::open(ctx, Self::choose_id(), move || dialog.pick_folder());
+    }
+
+    /// Native dialogs opened by the app itself that answered.
+    fn picked(&mut self, ctx: &egui::Context) {
+        use crate::picker::answer;
+        if let Some(path) = answer::<PathBuf>(ctx, Self::choose_id()) {
             self.request_open(ctx, path);
+        }
+        self.untitled_chosen(ctx);
+        if let Some(path) = answer::<PathBuf>(ctx, Self::open_workspace_id()) {
+            self.workspace_chosen(ctx, &path);
+        }
+        if let Some(folders) = answer::<Vec<PathBuf>>(ctx, Self::collection_folders_id()) {
+            self.collection_folders_chosen(ctx, folders);
+        }
+        match answer::<Result<(), String>>(ctx, Self::export_workspace_id()) {
+            Some(Ok(())) => self.toasts.success("Workspace exported successfully"),
+            Some(Err(error)) => self.toasts.error(error),
+            None => {}
         }
     }
     fn side(&mut self, ui: &mut Ui) {
@@ -2092,6 +2196,7 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.apply_preferences(ctx);
         self.receive(ctx);
+        self.picked(ctx);
         self.mock_frame(ctx);
         self.openapi_frame(ctx);
         self.check_files(ctx);
@@ -2109,7 +2214,6 @@ impl eframe::App for App {
         self.sync_global(ctx);
         self.toasts.show(ctx);
         let switching = self.c.git.as_ref().is_some_and(GitPanel::switching);
-        let git_dialog = self.c.git.as_ref().is_some_and(GitPanel::dialog_open);
         if (self.file_pending || switching) && ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         }
@@ -2122,29 +2226,7 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.confirm = Some(Confirm::Quit);
         }
-        if !switching
-            && !git_dialog
-            && self.c.manager.is_none()
-            && !self.c.runner.as_ref().is_some_and(Runner::dialog_open)
-            && self.network.is_none()
-            && self.git_clone.is_none()
-            && self.confirm.is_none()
-            && self.removal.is_none()
-            && self.dialog.is_none()
-            && self.mocks.dialog.is_none()
-            && !self.mock_page_shown()
-            && !self.curl.open
-            && self.c.env_dialog.is_none()
-            && self.c.env_io.is_none()
-            && self.workspace_ui.dialog.is_none()
-            && !self.workspace_ui.open_modal
-            && !self.file_pending
-            && self.c.scan.is_none()
-            && !self.tool_open()
-            && !(self.c.page == Page::Preferences && self.preferences.recording())
-        {
-            self.shortcuts(ctx);
-        }
+        self.global_shortcuts(ctx);
         self.open_requested_preferences(ctx);
         self.auto_save(ctx);
         for i in self.parked_indices() {

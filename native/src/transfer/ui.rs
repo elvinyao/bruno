@@ -237,23 +237,20 @@ pub struct Transfer {
     bulk_opened: Vec<PathBuf>,
     tx: Sender<Work>,
     rx: Receiver<Work>,
-    client: reqwest::Client,
 }
+
+/// How long Import from URL waits for the whole response.
+const FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 impl Default for Transfer {
     fn default() -> Self {
         let (tx, rx) = channel();
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(30))
-            .build()
-            .unwrap_or_default();
         Self {
             dialog: None,
             open_names: vec![],
             bulk_opened: vec![],
             tx,
             rx,
-            client,
         }
     }
 }
@@ -516,9 +513,8 @@ impl Transfer {
         if detect::is_http_url(text.trim()) {
             let tx = self.tx.clone();
             let ctx = ctx.clone();
-            let client = self.client.clone();
             runtime.spawn(async move {
-                let _ = tx.send(Work::Read(detect::fetch_url(&client, text.trim()).await));
+                let _ = tx.send(Work::Read(fetch_configured(text.trim()).await));
                 ctx.request_repaint();
             });
         } else {
@@ -777,15 +773,19 @@ impl Transfer {
             return self.dialog.take();
         }
         if pick && !page.loading {
-            if let Some(files) = rfd::FileDialog::new()
+            let picker = rfd::FileDialog::new()
                 .set_title("Import collection")
-                .add_filter("Collections", &ACCEPTED_EXTENSIONS)
-                .pick_files()
-            {
-                self.dialog = Some(Dialog::Import(page));
-                self.read_paths(runtime, ctx, files);
-                return self.dialog.take();
-            }
+                .add_filter("Collections", &ACCEPTED_EXTENSIONS);
+            crate::picker::open(ctx, Id::new("transfer-import-files"), move || {
+                picker.pick_files()
+            });
+        }
+        if let Some(files) =
+            crate::picker::answer::<Vec<PathBuf>>(ctx, Id::new("transfer-import-files"))
+        {
+            self.dialog = Some(Dialog::Import(page));
+            self.read_paths(runtime, ctx, files);
+            return self.dialog.take();
         }
         Some(Dialog::Import(page))
     }
@@ -979,12 +979,15 @@ impl Transfer {
             return None;
         }
         if browse {
-            if let Some(dir) = rfd::FileDialog::new()
-                .set_title("Select a location")
-                .pick_folder()
-            {
-                l.location = dir.display().to_string();
-            }
+            let picker = rfd::FileDialog::new().set_title("Select a location");
+            crate::picker::open(ctx, Id::new("transfer-import-location"), move || {
+                picker.pick_folder()
+            });
+        }
+        if let Some(dir) =
+            crate::picker::answer::<PathBuf>(ctx, Id::new("transfer-import-location"))
+        {
+            l.location = dir.display().to_string();
         }
         if submit && !l.importing {
             l.touched = true;
@@ -1381,12 +1384,14 @@ impl Transfer {
             return None;
         }
         if browse {
-            if let Some(dir) = rfd::FileDialog::new()
-                .set_title("Select a location")
-                .pick_folder()
-            {
-                b.location = dir.display().to_string();
-            }
+            let picker = rfd::FileDialog::new().set_title("Select a location");
+            crate::picker::open(ctx, Id::new("transfer-bulk-location"), move || {
+                picker.pick_folder()
+            });
+        }
+        if let Some(dir) = crate::picker::answer::<PathBuf>(ctx, Id::new("transfer-bulk-location"))
+        {
+            b.location = dir.display().to_string();
         }
         self.dialog = Some(Dialog::Bulk(b));
         if submit {
@@ -1501,45 +1506,53 @@ impl Transfer {
                 }
                 ShareFormat::Zip => {
                     let default = format!("{}.zip", crate::fsops::sanitize_name(&s.name));
-                    if let Some(file) = rfd::FileDialog::new()
+                    let picker = rfd::FileDialog::new()
                         .set_title("Export Collection as ZIP")
                         .set_file_name(&default)
-                        .add_filter("Zip Files", &["zip"])
-                        .save_file()
-                    {
-                        s.exporting = true;
-                        let root = s.root.clone();
-                        self.spawn(runtime, ctx, move || {
-                            let bytes = super::zip::archive_collection(&root);
-                            Work::Exported(
-                                bytes
-                                    .and_then(|b| Ok(std::fs::write(&file, b)?))
-                                    .map(|_| "Collection exported successfully".into()),
-                                "Failed to export collection",
-                                None,
-                            )
-                        });
-                    }
+                        .add_filter("Zip Files", &["zip"]);
+                    crate::picker::open(ctx, share_id(), move || {
+                        picker.save_file().map(|file| (ShareFormat::Zip, file))
+                    });
                 }
                 ShareFormat::Yaml => {
-                    if let Some(file) = rfd::FileDialog::new()
+                    let picker = rfd::FileDialog::new()
                         .set_title("Export Collection as YAML")
                         .set_file_name(super::export::yaml_file_name(&s.name))
-                        .add_filter("YAML Files", &["yml", "yaml"])
-                        .save_file()
-                    {
-                        s.exporting = true;
-                        let root = s.root.clone();
-                        self.spawn(runtime, ctx, move || {
-                            let result = super::export::opencollection(&root, &|_| true, None)
-                                .and_then(|v| Ok(serde_yaml_ng::to_string(&v)?))
-                                .and_then(|text| Ok(std::fs::write(&file, text)?))
-                                .map(|_| "Collection exported successfully".to_owned());
-                            Work::Exported(result, "Failed to export collection", None)
-                        });
-                    }
+                        .add_filter("YAML Files", &["yml", "yaml"]);
+                    crate::picker::open(ctx, share_id(), move || {
+                        picker.save_file().map(|file| (ShareFormat::Yaml, file))
+                    });
                 }
             }
+        }
+        // The save dialog runs off the UI thread; its file arrives here.
+        match crate::picker::answer::<(ShareFormat, PathBuf)>(ctx, share_id()) {
+            Some((ShareFormat::Zip, file)) => {
+                s.exporting = true;
+                let root = s.root.clone();
+                self.spawn(runtime, ctx, move || {
+                    let bytes = super::zip::archive_collection(&root);
+                    Work::Exported(
+                        bytes
+                            .and_then(|b| crate::fsops::export(&file, &b))
+                            .map(|_| "Collection exported successfully".into()),
+                        "Failed to export collection",
+                        None,
+                    )
+                });
+            }
+            Some((ShareFormat::Yaml, file)) => {
+                s.exporting = true;
+                let root = s.root.clone();
+                self.spawn(runtime, ctx, move || {
+                    let result = super::export::opencollection(&root, &|_| true, None)
+                        .and_then(|v| Ok(serde_yaml_ng::to_string(&v)?))
+                        .and_then(|text| crate::fsops::export(&file, text.as_bytes()))
+                        .map(|_| "Collection exported successfully".to_owned());
+                    Work::Exported(result, "Failed to export collection", None)
+                });
+            }
+            _ => {}
         }
         Some(Dialog::Share(s))
     }
@@ -1634,12 +1647,15 @@ impl Transfer {
             return None;
         }
         if browse {
-            if let Some(dir) = rfd::FileDialog::new()
-                .set_title("Select a location")
-                .pick_folder()
-            {
-                p.location = dir.display().to_string();
-            }
+            let picker = rfd::FileDialog::new().set_title("Select a location");
+            crate::picker::open(ctx, Id::new("transfer-postman-location"), move || {
+                picker.pick_folder()
+            });
+        }
+        if let Some(dir) =
+            crate::picker::answer::<PathBuf>(ctx, Id::new("transfer-postman-location"))
+        {
+            p.location = dir.display().to_string();
         }
         if submit && !p.exporting {
             p.touched = true;
@@ -1764,49 +1780,51 @@ impl Transfer {
             return None;
         }
         if generate && !d.generating {
-            if let Some(file) = rfd::FileDialog::new()
+            let picker = rfd::FileDialog::new()
                 .set_title("Save documentation")
                 .set_file_name(super::docs::file_name(&d.name))
-                .add_filter("HTML", &["html"])
-                .save_file()
-            {
-                d.generating = true;
-                let options = super::docs::DocsOptions {
-                    include_tags: if d.filter_by_tags {
-                        split_tags(&d.include)
-                    } else {
-                        vec![]
-                    },
-                    exclude_tags: if d.filter_by_tags {
-                        split_tags(&d.exclude)
-                    } else {
-                        vec![]
-                    },
-                    environments: d
-                        .environments
-                        .iter()
-                        .zip(&d.selected)
-                        .filter(|(_, s)| **s)
-                        .map(|(e, _)| e.clone())
-                        .collect(),
-                    git_url: d.git_url.clone().filter(|_| d.include_git),
-                    version: crate::collconfig::read(&d.root)
-                        .map(|c| c.version)
-                        .unwrap_or_default(),
-                    exported_at: crate::envio::iso8601(std::time::SystemTime::now()),
-                };
-                let root = d.root.clone();
-                let open = Some(file.display().to_string());
-                self.spawn(runtime, ctx, move || {
-                    let result = super::docs::generate(&root, &options)
-                        .and_then(|html| Ok(std::fs::write(&file, html)?));
-                    Work::Exported(
-                        result.map(|_| "Documentation generated successfully".to_owned()),
-                        "Failed to generate documentation",
-                        open,
-                    )
-                });
-            }
+                .add_filter("HTML", &["html"]);
+            crate::picker::open(ctx, Id::new("transfer-docs-file"), move || {
+                picker.save_file()
+            });
+        }
+        if let Some(file) = crate::picker::answer::<PathBuf>(ctx, Id::new("transfer-docs-file")) {
+            d.generating = true;
+            let options = super::docs::DocsOptions {
+                include_tags: if d.filter_by_tags {
+                    split_tags(&d.include)
+                } else {
+                    vec![]
+                },
+                exclude_tags: if d.filter_by_tags {
+                    split_tags(&d.exclude)
+                } else {
+                    vec![]
+                },
+                environments: d
+                    .environments
+                    .iter()
+                    .zip(&d.selected)
+                    .filter(|(_, s)| **s)
+                    .map(|(e, _)| e.clone())
+                    .collect(),
+                git_url: d.git_url.clone().filter(|_| d.include_git),
+                version: crate::collconfig::read(&d.root)
+                    .map(|c| c.version)
+                    .unwrap_or_default(),
+                exported_at: crate::envio::iso8601(std::time::SystemTime::now()),
+            };
+            let root = d.root.clone();
+            let open = Some(file.display().to_string());
+            self.spawn(runtime, ctx, move || {
+                let result = super::docs::generate(&root, &options)
+                    .and_then(|html| crate::fsops::export(&file, html.as_bytes()));
+                Work::Exported(
+                    result.map(|_| "Documentation generated successfully".to_owned()),
+                    "Failed to generate documentation",
+                    open,
+                )
+            });
         }
         Some(Dialog::Docs(d))
     }
@@ -1873,7 +1891,7 @@ pub fn export_postman(
     if !dir.is_dir() {
         anyhow::bail!("Export location does not exist");
     }
-    let dir = dir.canonicalize()?;
+    let dir = bruno_files::paths::canonical(dir)?;
     let name = target
         .file_name()
         .ok_or_else(|| anyhow::anyhow!("Invalid file name"))?;
@@ -1887,6 +1905,43 @@ pub fn export_postman(
     let read = super::export::read_collection(root)?;
     let collection =
         super::postman_export::to_postman_with(&read.collection, preserve_scripts, true)?;
-    std::fs::write(&target, crate::transfer::js::stringify(&collection, 2))?;
+    crate::fsops::export(
+        &target,
+        crate::transfer::js::stringify(&collection, 2).as_bytes(),
+    )?;
     Ok("Collection exported successfully".into())
+}
+
+/// Where Share Collection's save dialog answers.
+fn share_id() -> Id {
+    Id::new("transfer-share-file")
+}
+
+/// Import from URL with the app's network settings (Preferences > Proxy
+/// and Certificates, the same client single requests use outside a
+/// collection), within [`FETCH_TIMEOUT`].
+async fn fetch_configured(url: &str) -> anyhow::Result<Source> {
+    let configured =
+        tokio::task::spawn_blocking(|| crate::network::interactive(None, &Default::default()))
+            .await;
+    let client = match configured {
+        Ok(Ok(client)) => client,
+        Ok(Err(e)) => return Err(e.context("Could not apply the network settings")),
+        Err(e) => return Err(anyhow::anyhow!(e)),
+    };
+    match tokio::time::timeout(FETCH_TIMEOUT, detect::fetch_url(client.inner(), url)).await {
+        Ok(result) => result,
+        Err(_) => {
+            let host = url::Url::parse(url)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_owned))
+                .unwrap_or_else(|| "that URL".to_owned());
+            Err(anyhow::anyhow!(detect::fetch_error(
+                "timed out",
+                &host,
+                true,
+                false
+            )))
+        }
+    }
 }

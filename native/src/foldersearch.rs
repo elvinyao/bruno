@@ -522,7 +522,7 @@ pub fn find_in_folders_with(
             Ok(_) => match fs::read_dir(path) {
                 Err(e) => Err(io_status(&e)),
                 Ok(_) => Ok((
-                    key_of(&fs::canonicalize(path).unwrap_or_else(|_| path.clone())),
+                    key_of(&bruno_files::paths::canonical(path).unwrap_or_else(|_| path.clone())),
                     crate::workspaces::open(path).is_ok(),
                 )),
             },

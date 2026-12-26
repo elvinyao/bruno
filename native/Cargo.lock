@@ -561,6 +561,7 @@ dependencies = [
 name = "bruno-files"
 version = "0.1.0"
 dependencies = [
+ "regex",
  "same-file",
  "serde_json",
  "serde_yaml_ng",

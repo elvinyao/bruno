@@ -1178,12 +1178,7 @@ impl Writer {
 }
 
 fn write_new(path: &Path, text: &str) -> Result<()> {
-    use std::io::Write;
-    let mut f = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)?;
-    f.write_all(text.as_bytes())?;
+    crate::fsops::create_file(path, text)?;
     Ok(())
 }
 

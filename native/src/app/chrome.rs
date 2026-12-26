@@ -37,18 +37,17 @@ impl App {
         if self.workspace_ui.clone_origin.is_none() {
             self.workspace_ui.clone_origin = Some(self.workspace.clone());
         }
+        if let Some(dir) = crate::picker::answer::<PathBuf>(ctx, Id::new("clone-location")) {
+            dialog.set_location(&dir);
+        }
         let event = dialog.show(ctx);
         for text in dialog.take_toasts() {
             self.toasts.success(text);
         }
         match event {
             Some(bruno_git::CloneEvent::Browse) => {
-                if let Some(dir) = rfd::FileDialog::new()
-                    .set_title("Clone to location")
-                    .pick_folder()
-                {
-                    dialog.set_location(&dir);
-                }
+                let picker = rfd::FileDialog::new().set_title("Clone to location");
+                crate::picker::open(ctx, Id::new("clone-location"), move || picker.pick_folder());
             }
             Some(bruno_git::CloneEvent::Close) => {
                 self.git_clone = None;

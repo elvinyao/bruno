@@ -347,26 +347,22 @@ impl App {
     }
 
     /// Bruno's Export: the workspace folder as a ZIP where the user saves it.
-    pub(super) fn export_workspace(&mut self, workspace: &Known) {
-        let Some(target) = rfd::FileDialog::new()
+    /// The dialog, the ZIP and its write run off the UI thread; the
+    /// outcome arrives in [`App::picked`].
+    pub(super) fn export_workspace(&mut self, ctx: &egui::Context, workspace: &Known) {
+        let dialog = rfd::FileDialog::new()
             .set_title("Export Workspace")
             .set_file_name(wsops::export_file_name(workspace.display_name()))
-            .add_filter("Zip Files", &["zip"])
-            .save_file()
-        else {
-            return;
-        };
-        match self.export_workspace_to(&workspace.path, &target) {
-            Ok(()) => self.toasts.success("Workspace exported successfully"),
-            Err(error) => self.toasts.error(format!("{error:#}")),
-        }
+            .add_filter("Zip Files", &["zip"]);
+        let path = workspace.path.clone();
+        crate::picker::open(ctx, Self::export_workspace_id(), move || {
+            let target = dialog.save_file()?;
+            Some(export_workspace_to(&path, &target).map_err(|e| format!("{e:#}")))
+        });
     }
 
-    pub(super) fn export_workspace_to(&mut self, workspace: &Path, target: &Path) -> Result<()> {
-        let bytes = wsops::export(workspace)?;
-        std::fs::write(target, bytes)
-            .with_context(|| format!("Could not write {}", target.display()))?;
-        Ok(())
+    pub(super) fn export_workspace_id() -> Id {
+        Id::new("export-workspace")
     }
 
     /// Open Bruno's ImportWorkspace, with a file already chosen when the
@@ -730,7 +726,7 @@ impl App {
                 }
             }
             WsAction::Terminal => self.open_in_terminal(&workspace.path),
-            WsAction::Export => self.export_workspace(&workspace),
+            WsAction::Export => self.export_workspace(ctx, &workspace),
             WsAction::Remove if workspace.default => {
                 self.toasts.error("Cannot remove the default workspace")
             }
@@ -1101,22 +1097,27 @@ impl App {
         if modal.should_close() && !busy {
             close = true;
         }
+        let (choose_id, browse_id) = (
+            Id::new("import-workspace-zip"),
+            Id::new("import-workspace-location"),
+        );
         if choose {
-            if let Some(path) = rfd::FileDialog::new()
-                .add_filter("Zip Files", &["zip"])
-                .pick_file()
-            {
-                if is_zip_path(&path) {
-                    *file = Some(path);
-                } else {
-                    self.toasts.error("Please select a valid zip file");
-                }
+            let dialog = rfd::FileDialog::new().add_filter("Zip Files", &["zip"]);
+            crate::picker::open(ctx, choose_id, move || dialog.pick_file());
+        }
+        if let Some(path) = crate::picker::answer::<PathBuf>(ctx, choose_id) {
+            if is_zip_path(&path) {
+                *file = Some(path);
+            } else {
+                self.toasts.error("Please select a valid zip file");
             }
         }
         if browse {
-            if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                *location = dir.to_string_lossy().into_owned();
-            }
+            let dialog = rfd::FileDialog::new();
+            crate::picker::open(ctx, browse_id, move || dialog.pick_folder());
+        }
+        if let Some(dir) = crate::picker::answer::<PathBuf>(ctx, browse_id) {
+            *location = dir.to_string_lossy().into_owned();
         }
         if submit {
             if let Some(path) = file.clone() {
@@ -1422,4 +1423,10 @@ pub(super) fn type_to_confirm(
         answer = Some(false);
     }
     answer
+}
+
+/// Bruno's Export: the workspace folder as a ZIP at `target`.
+pub(super) fn export_workspace_to(workspace: &Path, target: &Path) -> Result<()> {
+    let bytes = wsops::export(workspace)?;
+    crate::fsops::export(target, &bytes)
 }

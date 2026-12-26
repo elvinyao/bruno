@@ -189,7 +189,7 @@ fn export_and_import_a_workspace_through_the_app() -> Result<()> {
     fs::write(ws.join("collections/api/.env"), "TOKEN=secret")?;
     let mut app = app(&ctx)?;
     let zip = dir.path().join("team.zip");
-    app.export_workspace_to(&ws, &zip)?;
+    workspace_files::export_workspace_to(&ws, &zip)?;
     let dest = dir.path().join("dest");
     fs::create_dir(&dest)?;
     let imported = app.import_workspace(&ctx, &zip, &dest)?;
@@ -705,7 +705,7 @@ fn the_import_dialog_imports_off_the_ui_thread() -> Result<()> {
     let ws = workspace(dir.path(), "team", "Team", &["api"])?;
     let mut app = app(&ctx)?;
     let zip = dir.path().join("team.zip");
-    app.export_workspace_to(&ws, &zip)?;
+    workspace_files::export_workspace_to(&ws, &zip)?;
     let dest = dir.path().join("dest");
     fs::create_dir(&dest)?;
     app.workspace_ui.dialog = Some(WsDialog::Import {

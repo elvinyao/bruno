@@ -38,6 +38,11 @@ enum LeaveChoice {
 }
 
 impl FolderPage {
+    /// Whether ConfirmFolderClose is up.
+    pub(super) fn leave_open(&self) -> bool {
+        self.leave.is_some()
+    }
+
     fn new(dir: PathBuf, tab: FolderTab) -> Self {
         Self {
             dir,

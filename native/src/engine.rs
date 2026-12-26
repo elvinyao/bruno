@@ -91,8 +91,14 @@ impl RunVars {
     /// Give the session every variable the run set or removed, leaving the
     /// rest as other requests may have changed them meanwhile.
     pub fn write_back(self) {
-        let run = self.run.lock().unwrap();
-        let mut app = self.app.lock().unwrap();
+        let run = self
+            .run
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut app = self
+            .app
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         fn merge<V: Clone + PartialEq>(
             seed: &BTreeMap<String, V>,
             run: &BTreeMap<String, V>,
@@ -303,7 +309,11 @@ impl Engine {
     /// session's cookies and OAuth tokens and starts from its variables.
     /// [`RunVars::write_back`] hands what the run changed back.
     pub fn for_run(&self) -> (Self, RunVars) {
-        let seed = self.session.lock().unwrap().clone();
+        let seed = self
+            .session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
         let run = Arc::new(Mutex::new(seed.clone()));
         let engine = Self {
             client: self.client.clone(),
@@ -331,13 +341,22 @@ impl Engine {
 
     /// The runtime variables scripts have set in this session.
     pub fn runtime_vars(&self) -> BTreeMap<String, String> {
-        self.session.lock().unwrap().runtime.clone()
+        self.session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .runtime
+            .clone()
     }
 
     /// A runtime variable of this session, for tests.
     #[cfg(test)]
     pub fn runtime_var(&self, name: &str) -> Option<String> {
-        self.session.lock().unwrap().runtime.get(name).cloned()
+        self.session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .runtime
+            .get(name)
+            .cloned()
     }
 
     // Schema discovery shares the active session and inherited auth. It
@@ -365,7 +384,10 @@ impl Engine {
                 &req,
                 &mut state,
             )?;
-            session.lock().unwrap().apply(&mut state);
+            session
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .apply(&mut state);
             wire.vars = variables(&state);
             let oauth = resolve_auth(
                 &tokens,
@@ -418,7 +440,10 @@ impl Engine {
         if kind != "oauth2" {
             bail!("No OAuth 2.0 settings in this request or its parent scopes");
         }
-        self.session.lock().unwrap().apply(&mut state);
+        self.session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .apply(&mut state);
         let (client, _) = crate::network::client(&self.client, root, &dotenv, None)?;
         let account = self
             .tokens
@@ -465,7 +490,10 @@ impl Engine {
                 &req,
                 &mut state,
             )?;
-            session.lock().unwrap().apply(&mut state);
+            session
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .apply(&mut state);
             for scope in &scopes {
                 log.run(&mut state, &scope.pre_script, "Inherited pre-request")?;
             }
@@ -582,7 +610,10 @@ impl Engine {
             // Post-response and test scripts report what they read, too.
             trace.add_unresolved(&log.unresolved);
         }
-        self.session.lock().unwrap().commit(&log, &state);
+        self.session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .commit(&log, &state);
         Ok(reply)
     }
 }
@@ -1628,7 +1659,11 @@ info:
         assert!(!reply.failed, "{:?}", reply.errors);
         assert!(passed(&reply, "response"), "{:?}", reply.results);
         let mut next = State::default();
-        engine.session.lock().unwrap().apply(&mut next);
+        engine
+            .session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .apply(&mut next);
         assert_eq!(next.vars["value"], "pong");
         assert!(!next.vars.contains_key("process.env.USER"));
         Ok(())

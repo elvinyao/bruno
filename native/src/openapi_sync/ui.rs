@@ -1424,17 +1424,25 @@ impl SyncTab {
                 } else {
                     value.rsplit(['/', '\\']).next().unwrap_or(value).to_owned()
                 };
+                let id = Id::new("openapi-source-file");
                 if ui.add_sized([360., 26.], Button::new(label)).clicked() {
-                    if let Some(path) = rfd::FileDialog::new()
-                        .add_filter("OpenAPI", &["json", "yaml", "yml"])
-                        .pick_file()
-                    {
-                        match file_error(&path) {
-                            Some(e) => error = Some(e),
-                            None => {
-                                *value = path.to_string_lossy().into_owned();
-                                error = Some(String::new());
-                            }
+                    let dialog =
+                        rfd::FileDialog::new().add_filter("OpenAPI", &["json", "yaml", "yml"]);
+                    // The file is read and checked off the UI thread too.
+                    crate::picker::open(ui.ctx(), id, move || {
+                        dialog.pick_file().map(|path| {
+                            let error = file_error(&path);
+                            (path, error)
+                        })
+                    });
+                }
+                type Checked = (std::path::PathBuf, Option<String>);
+                if let Some((path, checked)) = crate::picker::answer::<Checked>(ui.ctx(), id) {
+                    match checked {
+                        Some(e) => error = Some(e),
+                        None => {
+                            *value = path.to_string_lossy().into_owned();
+                            error = Some(String::new());
                         }
                     }
                 }

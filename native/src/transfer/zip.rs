@@ -446,20 +446,16 @@ fn archive_tree(dir: &Path, base: String, skip: &dyn Fn(&str, bool) -> bool) -> 
 /// Extract files below `target` (which must exist). Nothing is written when
 /// any entry is unsafe; an existing file is never replaced.
 pub fn extract(files: &[File], target: &Path) -> Result<()> {
-    let target = target.canonicalize()?;
+    let target = bruno_files::paths::canonical(target)?;
     for f in files {
         let out = target.join(&f.path);
         if let Some(parent) = out.parent() {
             fs::create_dir_all(parent)?;
-            if !parent.canonicalize()?.starts_with(&target) {
+            if !bruno_files::paths::within(&bruno_files::paths::canonical(parent)?, &target) {
                 bail!("refusing to write outside {}", target.display());
             }
         }
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&out)?;
-        file.write_all(&f.contents)?;
+        bruno_files::atomic::write_new(&out, &f.contents, bruno_files::atomic::Access::Shared)?;
     }
     Ok(())
 }

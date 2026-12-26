@@ -72,7 +72,10 @@ impl EnvironmentDocument {
                 let target = path.with_file_name(format!("{parent}.{}", extension(&path)?));
                 if target == self.path
                     || (target.try_exists()?
-                        && target.canonicalize()? == self.path.canonicalize()?)
+                        && crate::paths::same(
+                            &crate::paths::canonical(&target)?,
+                            &crate::paths::canonical(&self.path)?,
+                        ))
                 {
                     children.push(stem(&path)?.to_owned());
                 }

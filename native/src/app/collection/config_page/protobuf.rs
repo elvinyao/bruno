@@ -277,32 +277,55 @@ impl App {
                 .set_directory(root)
         };
         let relative = |path: &Path| collconfig::relative_path(root, path);
+        let dir_dialog = || rfd::FileDialog::new().set_directory(root);
+        // The dialogs run off the UI thread; what was picked arrives here
+        // in a later frame.
+        let picker = Id::new(("protobuf-picker", root));
+        let ctx = ui.ctx().clone();
+        let open = |dialog: rfd::FileDialog, pick: fn(rfd::FileDialog) -> Option<Picked>| {
+            crate::picker::open(&ctx, picker, move || pick(dialog));
+        };
         match act {
-            Some(Act::AddFiles) => {
-                for path in proto_dialog().pick_files().unwrap_or_default() {
-                    protobuf.add_proto_file(relative(&path));
-                }
-            }
+            Some(Act::AddFiles) => open(proto_dialog(), |d| d.pick_files().map(Picked::Files)),
             Some(Act::ReplaceFile(index)) => {
-                if let Some(path) = proto_dialog().pick_file() {
-                    protobuf.proto_files[index] = relative(&path);
-                }
+                let dialog = proto_dialog();
+                crate::picker::open(&ctx, picker, move || {
+                    dialog.pick_file().map(|p| Picked::File(index, p))
+                });
             }
             Some(Act::RemoveFile(index)) => {
                 protobuf.proto_files.remove(index);
             }
-            Some(Act::AddDir) => {
-                if let Some(path) = rfd::FileDialog::new().set_directory(root).pick_folder() {
-                    protobuf.add_import_path(relative(&path));
-                }
-            }
+            Some(Act::AddDir) => open(dir_dialog(), |d| d.pick_folder().map(Picked::Dir)),
             Some(Act::ReplaceDir(index)) => {
-                if let Some(path) = rfd::FileDialog::new().set_directory(root).pick_folder() {
-                    protobuf.import_paths[index].path = relative(&path);
-                }
+                let dialog = dir_dialog();
+                crate::picker::open(&ctx, picker, move || {
+                    dialog.pick_folder().map(|p| Picked::DirAt(index, p))
+                });
             }
             Some(Act::RemoveDir(index)) => {
                 protobuf.import_paths.remove(index);
+            }
+            None => {}
+        }
+        match crate::picker::answer::<Picked>(&ctx, picker) {
+            Some(Picked::Files(paths)) => {
+                for path in paths {
+                    protobuf.add_proto_file(relative(&path));
+                }
+            }
+            Some(Picked::File(index, path)) => {
+                if let Some(file) = protobuf.proto_files.get_mut(index) {
+                    *file = relative(&path);
+                }
+            }
+            Some(Picked::Dir(path)) => {
+                protobuf.add_import_path(relative(&path));
+            }
+            Some(Picked::DirAt(index, path)) => {
+                if let Some(dir) = protobuf.import_paths.get_mut(index) {
+                    dir.path = relative(&path);
+                }
             }
             None => {}
         }
@@ -310,4 +333,12 @@ impl App {
             page.save(&mut self.toasts);
         }
     }
+}
+
+/// What a protobuf settings dialog picked.
+enum Picked {
+    Files(Vec<PathBuf>),
+    File(usize, PathBuf),
+    Dir(PathBuf),
+    DirAt(usize, PathBuf),
 }

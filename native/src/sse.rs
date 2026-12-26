@@ -190,23 +190,36 @@ impl Feed {
 
 impl Stream {
     pub fn started(&self) -> bool {
-        self.shared.lock().unwrap().started.is_some()
+        self.shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .started
+            .is_some()
     }
 
     pub fn stop(&self) {
-        self.shared.lock().unwrap().stopped = Some(Instant::now());
+        self.shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .stopped = Some(Instant::now());
     }
 
     pub fn observer(&self, ctx: Context) -> bruno_http::StreamObserver {
         let shared = self.shared.clone();
         Arc::new(move |status, bytes| {
-            shared.lock().unwrap().push(status, bytes);
+            shared
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(status, bytes);
             ctx.request_repaint_after(Duration::from_millis(32));
         })
     }
 
     pub fn show(&self, ui: &mut Ui, running: bool) -> bool {
-        let feed = self.shared.lock().unwrap();
+        let feed = self
+            .shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(start) = feed.started else {
             return false;
         };

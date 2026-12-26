@@ -161,16 +161,10 @@ impl App {
 
     /// The question a stale save asks.
     pub(super) fn stale_dialog(&mut self, ctx: &egui::Context) {
-        let Some(id) = self.stale_save else {
+        if self.stale_save.is_none() && self.stale_protocol.is_none() {
             return;
-        };
-        let name = self
-            .c
-            .tabs
-            .iter()
-            .find(|t| t.id == id)
-            .map(|t| t.request.name.clone());
-        let Some(name) = name else {
+        }
+        let Some(name) = self.stale_name() else {
             self.stale_save = None;
             return;
         };
@@ -201,9 +195,228 @@ impl App {
             choice = Some(None);
         }
         match choice {
+            Some(Some(overwrite)) if self.stale_protocol.is_some() => {
+                self.resolve_stale_protocol(ctx, overwrite)
+            }
             Some(Some(overwrite)) => self.resolve_stale(ctx, overwrite),
-            Some(None) => self.stale_save = None,
+            Some(None) => {
+                self.stale_save = None;
+                self.stale_protocol = None;
+            }
             None => {}
         }
+    }
+}
+
+/// The WebSocket or gRPC page's document (fix round 2: the same stale
+/// handling as request tabs).
+#[derive(Clone)]
+pub(super) enum ProtocolDoc {
+    Ws(Box<crate::ws::Document>),
+    Grpc(Box<crate::grpc::Document>),
+}
+
+/// Which protocol page's save found its file changed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Protocol {
+    Ws,
+    Grpc,
+}
+
+impl ProtocolDoc {
+    fn path(&self) -> Option<PathBuf> {
+        match self {
+            Self::Ws(d) => d.path.clone(),
+            Self::Grpc(d) => d.path.clone(),
+        }
+    }
+
+    fn dirty(&self) -> bool {
+        match self {
+            Self::Ws(d) => d.dirty(),
+            Self::Grpc(d) => d.dirty(),
+        }
+    }
+
+    fn rebase(&mut self) -> Result<()> {
+        match self {
+            Self::Ws(d) => d.rebase(),
+            Self::Grpc(d) => d.rebase(),
+        }
+    }
+
+    fn reopen(&self, path: &Path) -> Result<Self> {
+        Ok(match self {
+            Self::Ws(_) => Self::Ws(Box::new(crate::ws::Document::open(path)?)),
+            Self::Grpc(_) => Self::Grpc(Box::new(crate::grpc::Document::open(path)?)),
+        })
+    }
+
+    fn overwrite(&mut self, path: &Path) -> Result<()> {
+        match self {
+            Self::Ws(d) => d.take_disk_base().and_then(|()| d.save(path)),
+            Self::Grpc(d) => d.take_disk_base().and_then(|()| d.save(path)),
+        }
+    }
+}
+
+/// Whether `error` says the file changed or went since it was read.
+pub(super) fn is_stale(error: &anyhow::Error) -> bool {
+    matches!(
+        error.downcast_ref::<bruno_files::Error>(),
+        Some(bruno_files::Error::Stale)
+    )
+}
+
+impl App {
+    fn protocol_doc(&self, which: Protocol) -> ProtocolDoc {
+        match which {
+            Protocol::Ws => ProtocolDoc::Ws(Box::new(self.c.ws.doc.clone())),
+            Protocol::Grpc => ProtocolDoc::Grpc(Box::new(self.c.grpc.doc.clone())),
+        }
+    }
+
+    /// Read the WebSocket and gRPC pages' files again, off the UI thread,
+    /// as [`App::refresh_open_tabs`] does for request tabs.
+    pub(super) fn refresh_protocol_docs(&mut self, ctx: &egui::Context) {
+        for which in [Protocol::Ws, Protocol::Grpc] {
+            let seen = self.protocol_doc(which);
+            let Some(path) = seen.path() else {
+                continue;
+            };
+            let (tx, ctx) = (self.tx.clone(), ctx.clone());
+            self.runtime.spawn_blocking(move || {
+                let mut rebased = seen.clone();
+                let found = match rebased.rebase() {
+                    Ok(()) => Some((rebased, false)),
+                    Err(e) if is_stale(&e) && !seen.dirty() => {
+                        seen.reopen(&path).ok().map(|fresh| (fresh, true))
+                    }
+                    Err(_) => None,
+                };
+                if let Some((new, reloaded)) = found {
+                    let _ = tx.send(Event::ProtocolRefreshed(Box::new((seen, new)), reloaded));
+                    ctx.request_repaint();
+                }
+            });
+        }
+    }
+
+    /// Apply a refresh to the page's document when it did not change
+    /// meanwhile: the new bytes become its base, or, with no edits, the
+    /// changed file is read again.
+    pub(super) fn protocol_refreshed(
+        &mut self,
+        seen: ProtocolDoc,
+        new: ProtocolDoc,
+        reloaded: bool,
+    ) {
+        self.tab_refreshes += 1;
+        match (seen, new) {
+            (ProtocolDoc::Ws(seen), ProtocolDoc::Ws(new)) => {
+                let doc = &mut self.c.ws.doc;
+                if !doc.same_base(&seen) {
+                    return;
+                }
+                if !reloaded {
+                    doc.adopt_base(*new);
+                } else if !doc.dirty() {
+                    self.c.ws.reloaded(*new);
+                }
+            }
+            (ProtocolDoc::Grpc(seen), ProtocolDoc::Grpc(new)) => {
+                let doc = &mut self.c.grpc.doc;
+                if !doc.same_base(&seen) {
+                    return;
+                }
+                if !reloaded {
+                    doc.adopt_base(*new);
+                } else if !doc.dirty() {
+                    *doc = *new;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A WebSocket or gRPC save finished: a stale one asks what to do.
+    pub(super) fn protocol_saved(
+        &mut self,
+        ctx: &egui::Context,
+        which: Protocol,
+        result: Result<ProtocolDoc>,
+    ) {
+        match result {
+            Err(e) if is_stale(&e) => {
+                self.file_pending = false;
+                self.stale_protocol = Some(which);
+            }
+            result => {
+                let saved = result.map(|doc| match doc {
+                    ProtocolDoc::Ws(doc) => self.c.ws.doc = *doc,
+                    ProtocolDoc::Grpc(doc) => self.c.grpc.doc = *doc,
+                });
+                self.after_save(ctx, saved);
+            }
+        }
+    }
+
+    /// Reload or Overwrite the page whose save was stale, off the UI
+    /// thread.
+    pub(super) fn resolve_stale_protocol(&mut self, ctx: &egui::Context, overwrite: bool) {
+        let Some(which) = self.stale_protocol.take() else {
+            return;
+        };
+        let mut doc = self.protocol_doc(which);
+        let Some(path) = doc.path() else {
+            return;
+        };
+        self.file_pending = true;
+        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        self.runtime.spawn_blocking(move || {
+            let result = if overwrite {
+                doc.overwrite(&path).map(|()| doc)
+            } else {
+                doc.reopen(&path)
+            };
+            let _ = tx.send(Event::ProtocolStaleResolved(which, overwrite, result));
+            ctx.request_repaint();
+        });
+    }
+
+    pub(super) fn protocol_stale_resolved(
+        &mut self,
+        ctx: &egui::Context,
+        which: Protocol,
+        overwrite: bool,
+        result: Result<ProtocolDoc>,
+    ) {
+        if overwrite {
+            return self.protocol_saved(ctx, which, result);
+        }
+        self.file_pending = false;
+        let reloaded = result.map(|doc| match doc {
+            ProtocolDoc::Ws(doc) => self.c.ws.reloaded(*doc),
+            ProtocolDoc::Grpc(doc) => self.c.grpc.doc = *doc,
+        });
+        if let Err(error) = reloaded {
+            self.error = Some(format!("Reload failed — {error:#}"));
+        }
+    }
+
+    /// The name of what a stale save is about, if a save is stale.
+    fn stale_name(&self) -> Option<String> {
+        if let Some(which) = self.stale_protocol {
+            return Some(match which {
+                Protocol::Ws => self.c.ws.doc.name().to_owned(),
+                Protocol::Grpc => self.c.grpc.doc.name().to_owned(),
+            });
+        }
+        let id = self.stale_save?;
+        self.c
+            .tabs
+            .iter()
+            .find(|t| t.id == id)
+            .map(|t| t.request.name.clone())
     }
 }

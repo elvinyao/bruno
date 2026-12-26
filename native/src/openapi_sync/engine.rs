@@ -1103,16 +1103,8 @@ pub(crate) fn ensure_tag_folder(root: &Path, name: &str, yml: bool) -> Result<Pa
         };
         let path = target.join(file);
         // Never through a link, never over a file that is there.
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(mut f) => {
-                use std::io::Write;
-                f.write_all(text.as_bytes())?;
-                f.sync_all()?;
-            }
+        match crate::fsops::create_file(&path, &text) {
+            Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e.into()),
         }

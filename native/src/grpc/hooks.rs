@@ -142,7 +142,11 @@ pub(super) struct Hooks {
 
 impl Hooks {
     pub fn new(mut state: State, session: Session, events: Sender<Event>) -> Self {
-        session.0.lock().unwrap().apply(&mut state);
+        session
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .apply(&mut state);
         Self {
             session,
             events,
@@ -454,7 +458,11 @@ try {{
             crate::devtools::script_logs(&failure.logs, &failure.levels);
             failure.error
         })?;
-        self.session.0.lock().unwrap().commit(&self.state, &report);
+        self.session
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .commit(&self.state, &report);
         Ok(report)
     }
 }

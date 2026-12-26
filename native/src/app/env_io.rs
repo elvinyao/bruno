@@ -365,10 +365,13 @@ impl App {
                         .desired_width(f32::INFINITY),
                 );
                 // Bruno browses on any click of the field.
+                let browse = Id::new("env-export-location");
                 if field.clicked() {
-                    if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                        export.location = dir.display().to_string();
-                    }
+                    let dialog = rfd::FileDialog::new();
+                    crate::picker::open(ui.ctx(), browse, move || dialog.pick_folder());
+                }
+                if let Some(dir) = crate::picker::answer::<PathBuf>(ui.ctx(), browse) {
+                    export.location = dir.display().to_string();
                 }
             });
             let label = format!(
@@ -714,24 +717,24 @@ impl App {
                 ui.painter().galley(at, text, muted());
             }
             zone.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Import your environments"));
+            let browse = Id::new("env-import-files");
             if zone.clicked() {
-                if let Some(files) = rfd::FileDialog::new()
-                    .add_filter("JSON", &["json"])
-                    .pick_files()
-                {
-                    picked = Some(
-                        files
-                            .into_iter()
-                            .map(|p| {
-                                let name = p
-                                    .file_name()
-                                    .map(|n| n.to_string_lossy().into_owned())
-                                    .unwrap_or_default();
-                                (name, Some(p), None)
-                            })
-                            .collect(),
-                    );
-                }
+                let dialog = rfd::FileDialog::new().add_filter("JSON", &["json"]);
+                crate::picker::open(ui.ctx(), browse, move || dialog.pick_files());
+            }
+            if let Some(files) = crate::picker::answer::<Vec<PathBuf>>(ui.ctx(), browse) {
+                picked = Some(
+                    files
+                        .into_iter()
+                        .map(|p| {
+                            let name = p
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_default();
+                            (name, Some(p), None)
+                        })
+                        .collect(),
+                );
             }
             footer(
                 ui,

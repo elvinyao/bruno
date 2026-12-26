@@ -47,7 +47,7 @@ fn bru_and_yaml_imports_keep_every_part() {
         assert!(Env::create_seeded(root.path(), &file, &seed()).is_err());
         if ext == "yml" {
             let text = fs::read_to_string(&path).unwrap();
-            assert!(text.starts_with("name: \"Imported\"\n"), "{text}");
+            assert!(text.starts_with("name: Imported\n"), "{text}");
         }
     }
 }
@@ -78,7 +78,7 @@ fn replace_rewrites_variables_and_keeps_the_name() {
     let replaced = doc.replace_seeded(&seed()).unwrap();
     assert_eq!(replaced.name(), "qa");
     let text = fs::read_to_string(dir.join("qa.yml")).unwrap();
-    assert!(text.starts_with("name: \"qa\"\n"), "{text}");
+    assert!(text.starts_with("name: qa\n"), "{text}");
     let fields = read_environment(&dir.join("qa.yml")).unwrap();
     assert_eq!(fields[0].name, "host");
     assert!(fields.iter().all(|f| f.name != "a"));

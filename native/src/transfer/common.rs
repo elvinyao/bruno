@@ -204,22 +204,6 @@ pub fn sanitize_tags(tags: &Value, yml: bool) -> Vec<String> {
     out
 }
 
-/// Bruno's `sanitizeName` for file and folder names.
-pub fn sanitize_name(name: &str) -> String {
-    let replaced: String = name
-        .chars()
-        .map(|c| {
-            if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
-                || (c as u32) < 0x20
-            {
-                '-'
-            } else {
-                c
-            }
-        })
-        .collect();
-    let trimmed = replaced.trim_start_matches(|c: char| c.is_whitespace() || c == '-');
-    trimmed
-        .trim_end_matches(|c: char| c == '.' || c.is_whitespace())
-        .to_owned()
-}
+/// Bruno's `sanitizeName` for file and folder names: the one in
+/// [`crate::fsops`].
+pub use crate::fsops::sanitize_name;

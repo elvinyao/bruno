@@ -1,8 +1,4 @@
-use std::{
-    fs,
-    io::{ErrorKind, Write},
-    path::Path,
-};
+use std::{fs, io::ErrorKind, path::Path};
 
 use super::{Area, File, Repo, Result, Status, FAILED, INVALID, STALE};
 
@@ -180,21 +176,16 @@ impl Repo {
                 {
                     content = content.replace('\n', "\r\n");
                 }
-                let mut tmp = tempfile::NamedTempFile::new_in(bruno_files::paths::long(
-                    path.parent().ok_or(INVALID)?,
-                ))
-                .map_err(|_| FAILED)?;
-                if let Ok(meta) = fs::symlink_metadata(&path) {
-                    tmp.as_file()
-                        .set_permissions(meta.permissions())
-                        .map_err(|_| FAILED)?;
-                }
-                tmp.write_all(content.as_bytes()).map_err(|_| FAILED)?;
                 validate(&self.status()?)?;
-                // Replace the directory entry atomically instead of opening an
-                // existing target for truncation (including symlinks/hardlinks).
-                tmp.persist(bruno_files::paths::long(&path))
-                    .map_err(|_| FAILED)?;
+                // Staged and renamed over the directory entry (never opened
+                // for truncation, never written through a link), keeping
+                // the working file's permissions.
+                bruno_files::atomic::replace(
+                    &path,
+                    content.as_bytes(),
+                    bruno_files::atomic::Access::Shared,
+                )
+                .map_err(|_| FAILED)?;
             }
         }
         self.run(&["add", "--", &file.path])

@@ -156,6 +156,30 @@ pub struct Mocks {
     parked: HashMap<PathBuf, super::pages::Page>,
     /// Collection examples read off the UI thread, by collection root.
     scans: HashMap<PathBuf, ExampleSlot>,
+    /// The once-a-second check of the workspace's mock files, running off
+    /// the UI thread.
+    watch: Option<Watch>,
+    /// Counts reads of the mock files on the UI thread, so that a
+    /// background read that started before one is dropped.
+    generation: u64,
+}
+
+type Stamp = Vec<(PathBuf, Option<SystemTime>, u64)>;
+
+/// A background check of a workspace's mock files: when their stamp
+/// changed, they are read again with a copy of the store.
+struct Watch {
+    workspace: PathBuf,
+    generation: u64,
+    rx: std::sync::mpsc::Receiver<Option<Listed>>,
+}
+
+/// The mock files as read off the UI thread.
+struct Listed {
+    store: Store,
+    servers: Vec<(Instance, Vec<Route>)>,
+    skipped: super::store::Skipped,
+    stamp: Stamp,
 }
 
 /// Where a collection's examples arrive.
@@ -190,7 +214,8 @@ pub fn delay_input(text: &str) -> String {
 }
 
 fn same_path(stored: &str, root: &Path) -> bool {
-    crate::workspaces::canonical(Path::new(stored)) == *root || Path::new(stored) == root
+    bruno_files::paths::same(&crate::workspaces::canonical(Path::new(stored)), root)
+        || bruno_files::paths::same(Path::new(stored), root)
 }
 
 impl Mocks {
@@ -222,7 +247,21 @@ impl Mocks {
 
     /// Read the workspace's mock servers again.
     pub fn load(&mut self, workspace: &Path) {
-        let (mut servers, skipped) = self.store.list(workspace);
+        let (servers, skipped) = self.store.list(workspace);
+        let stamp = stamp(workspace);
+        self.generation += 1;
+        self.watch = None;
+        self.apply(workspace, servers, skipped, stamp);
+    }
+
+    /// Take the workspace's mock servers as read.
+    fn apply(
+        &mut self,
+        workspace: &Path,
+        mut servers: Vec<(Instance, Vec<Route>)>,
+        skipped: super::store::Skipped,
+        stamp: Stamp,
+    ) {
         let reload = self.loaded_for.as_deref() == Some(workspace);
         for (path, error) in skipped {
             eprintln!(
@@ -269,8 +308,67 @@ impl Mocks {
             page.follow(&self.responses);
         }
         self.loaded_for = Some(workspace.to_owned());
-        self.stamp = stamp(workspace);
+        self.stamp = stamp;
         self.checked = Some(Instant::now());
+    }
+
+    /// Start the background check of the workspace's mock files: their
+    /// stamp, and when it changed, the files themselves.
+    fn watch(&mut self, workspace: &Path) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let known = self.stamp.clone();
+        let mut store = self.store.clone();
+        let dir = workspace.to_owned();
+        let notify = self.notify.clone();
+        let spawned = std::thread::Builder::new()
+            .name("mock-files".into())
+            .spawn(move || {
+                let now = stamp(&dir);
+                let listed = (now != known).then(|| {
+                    let (servers, skipped) = store.list(&dir);
+                    Listed {
+                        store,
+                        servers,
+                        skipped,
+                        stamp: now,
+                    }
+                });
+                let changed = listed.is_some();
+                let _ = tx.send(listed);
+                if changed {
+                    if let Some(notify) = notify {
+                        notify();
+                    }
+                }
+            });
+        if spawned.is_ok() {
+            self.watch = Some(Watch {
+                workspace: workspace.to_owned(),
+                generation: self.generation,
+                rx,
+            });
+        }
+    }
+
+    /// The background check's outcome, once it is in: changed files are
+    /// taken as read, unless the workspace changed or the files were read
+    /// on the UI thread meanwhile.
+    fn watched(&mut self, workspace: &Path) {
+        let Some(watch) = &self.watch else {
+            return;
+        };
+        let listed = match watch.rx.try_recv() {
+            Ok(listed) => listed,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
+        };
+        let current = watch.workspace == workspace && watch.generation == self.generation;
+        self.watch = None;
+        self.checked = Some(Instant::now());
+        if let (Some(listed), true) = (listed, current) {
+            self.store = listed.store;
+            self.apply(workspace, listed.servers, listed.skipped, listed.stamp);
+        }
     }
 
     /// Each frame: the active workspace's files, changes on disk (about
@@ -295,13 +393,15 @@ impl Mocks {
                     self.page = Some(page);
                 }
             }
-        } else if self
-            .checked
-            .is_none_or(|t| t.elapsed() >= Duration::from_secs(1))
-        {
-            self.checked = Some(Instant::now());
-            if stamp(workspace) != self.stamp {
-                self.load(workspace);
+        } else {
+            self.watched(workspace);
+            if self.watch.is_none()
+                && self
+                    .checked
+                    .is_none_or(|t| t.elapsed() >= Duration::from_secs(1))
+            {
+                self.checked = Some(Instant::now());
+                self.watch(workspace);
             }
         }
         let mut done = Vec::new();
@@ -1004,7 +1104,7 @@ pub fn suggest_local(configured: &[u32]) -> u32 {
     port
 }
 
-fn stamp(workspace: &Path) -> Vec<(PathBuf, Option<SystemTime>, u64)> {
+fn stamp(workspace: &Path) -> Stamp {
     Store::files(workspace)
         .into_iter()
         .map(|p| {

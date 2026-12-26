@@ -1065,17 +1065,7 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if danger_button(ui, "Delete") {
-                                let result = fsops::delete_item(&root, path);
-                                // Renumbering can fail after the item is gone.
-                                if std::fs::symlink_metadata(&*path).is_err() {
-                                    let path = path.clone();
-                                    self.forget(&path);
-                                    self.rescan(ctx);
-                                }
-                                if let Err(error) = result {
-                                    self.toasts
-                                        .error(format!("Error deleting {name}: {error:#}"));
-                                }
+                                self.delete_in_background(ctx, &root, path, name);
                                 keep = false;
                             }
                             if ui.button("Cancel").clicked() {
@@ -1093,4 +1083,52 @@ impl App {
             self.dialog = Some(dialog);
         }
     }
+
+    /// Delete a sidebar item off the UI thread; [`App::item_deleted`]
+    /// takes the outcome.
+    pub(super) fn delete_in_background(
+        &mut self,
+        ctx: &egui::Context,
+        root: &Path,
+        path: &Path,
+        name: &str,
+    ) {
+        let (root, path, name) = (root.to_owned(), path.to_owned(), name.to_owned());
+        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        self.runtime.spawn_blocking(move || {
+            let result = fsops::delete_item(&root, &path).map_err(|e| format!("{e:#}"));
+            // Renumbering can fail after the item is gone.
+            let gone = std::fs::symlink_metadata(&path).is_err();
+            let _ = tx.send(Event::ItemDeleted(Box::new(ItemDeleted {
+                root,
+                path,
+                name,
+                gone,
+                result,
+            })));
+            ctx.request_repaint();
+        });
+    }
+
+    pub(super) fn item_deleted(&mut self, ctx: &egui::Context, deleted: ItemDeleted) {
+        // Routed to its collection's state, parked or active.
+        if deleted.gone && self.c.root.as_deref() == Some(deleted.root.as_path()) {
+            self.forget(&deleted.path);
+            self.rescan(ctx);
+        }
+        if let Err(error) = deleted.result {
+            self.toasts
+                .error(format!("Error deleting {}: {error}", deleted.name));
+        }
+    }
+}
+
+/// A sidebar item's delete, done off the UI thread.
+pub(super) struct ItemDeleted {
+    pub(super) root: PathBuf,
+    path: PathBuf,
+    name: String,
+    /// The item is no longer on disk (also when renumbering failed).
+    gone: bool,
+    result: std::result::Result<(), String>,
 }

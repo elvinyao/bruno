@@ -147,7 +147,10 @@ impl App {
     /// or the window gets focus, every few seconds while the list is shown
     /// and otherwise every half minute. Call outside `with_space`.
     pub(super) fn sync_global(&mut self, ctx: &egui::Context) {
-        debug_assert_eq!(self.env_space, Space::Collection);
+        if self.env_space != Space::Collection {
+            eprintln!("bruno-native: global environments not synced inside another space");
+            return;
+        }
         let key = (self.workspace.clone(), self.c.root.clone());
         if self.global.key.as_ref() != Some(&key) {
             // Bruno's global environments belong to the active workspace.

@@ -47,14 +47,16 @@ impl Uploads {
                     .desired_width(270.),
             )
             .changed();
+        let id = ui.id().with("uploads-choose-file");
         if ui.button("Choose…").clicked() {
-            if let Some(key) = rfd::FileDialog::new()
-                .pick_file()
-                .and_then(|p| self.choose(&p, root))
-            {
-                changed |= key != *path;
-                *path = key;
-            }
+            let dialog = rfd::FileDialog::new();
+            crate::picker::open(ui.ctx(), id, move || dialog.pick_file());
+        }
+        if let Some(key) = crate::picker::answer::<std::path::PathBuf>(ui.ctx(), id)
+            .and_then(|p| self.choose(&p, root))
+        {
+            changed |= key != *path;
+            *path = key;
         }
         if self.files.contains_key(path) {
             if ui
@@ -190,15 +192,18 @@ impl Uploads {
             paths.remove(index);
             changed = true;
         }
+        let id = ui.id().with("uploads-choose-files");
         if ui.button("Choose files…").clicked() {
-            if let Some(files) = rfd::FileDialog::new().pick_files() {
-                for path in files {
-                    if let Some(key) = self.choose(&path, root) {
-                        if !paths.contains(&key) {
-                            paths.push(key);
-                            changed = true;
-                        }
-                    }
+            let dialog = rfd::FileDialog::new();
+            crate::picker::open(ui.ctx(), id, move || dialog.pick_files());
+        }
+        for path in
+            crate::picker::answer::<Vec<std::path::PathBuf>>(ui.ctx(), id).unwrap_or_default()
+        {
+            if let Some(key) = self.choose(&path, root) {
+                if !paths.contains(&key) {
+                    paths.push(key);
+                    changed = true;
                 }
             }
         }

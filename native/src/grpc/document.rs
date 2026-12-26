@@ -1,12 +1,11 @@
 use anyhow::{bail, ensure, Context, Result};
+use bruno_files::atomic::Access;
 use serde_yaml_ng::Value;
 use std::{
     collections::BTreeMap,
     fs,
-    io::Write,
     path::{Path, PathBuf},
 };
-use tempfile::NamedTempFile;
 
 mod bru;
 mod yaml;
@@ -240,6 +239,61 @@ impl Document {
         })
     }
 
+    /// Whether `other` was read from or saved to the same file with the
+    /// same request as this document.
+    pub(crate) fn same_base(&self, other: &Self) -> bool {
+        self.path == other.path && self.original == other.original
+    }
+
+    /// Take the file's bytes as they are now as the base, where the request
+    /// in them is the one last read or saved (the app itself rewrote other
+    /// parts of the file, such as its sequence), so unsaved edits still
+    /// save. [`bruno_files::Error::Stale`] when the request in it changed.
+    pub(crate) fn rebase(&mut self) -> Result<()> {
+        let path = self.path.clone().context("The request is not saved yet")?;
+        ensure!(
+            path.symlink_metadata()?.is_file(),
+            "Expected a regular file"
+        );
+        let source = fs::read_to_string(&path)?;
+        if parse(is_bru(&path)?, &source)? != self.original {
+            return Err(bruno_files::Error::Stale.into());
+        }
+        self.source = source;
+        Ok(())
+    }
+
+    /// The base bytes of `other`, a rebased copy of this document.
+    pub(crate) fn adopt_base(&mut self, other: Self) {
+        self.source = other.source;
+    }
+
+    /// Take the file as it is on disk now as the base, whatever changed in
+    /// it, so the next save writes this request over it (Overwrite).
+    pub(crate) fn take_disk_base(&mut self) -> Result<()> {
+        let path = self.path.clone().context("The request is not saved yet")?;
+        ensure!(
+            path.symlink_metadata()?.is_file(),
+            "Expected a regular file"
+        );
+        let source = fs::read_to_string(&path)?;
+        self.original = parse(is_bru(&path)?, &source)?;
+        self.source = source;
+        Ok(())
+    }
+
+    /// The request's URL.
+    #[cfg(test)]
+    pub(crate) fn url(&self) -> &str {
+        &self.request.url
+    }
+
+    /// Change the URL, as typing in the URL bar would.
+    #[cfg(test)]
+    pub(crate) fn edit_url(&mut self, url: &str) {
+        self.request.url = url.into();
+    }
+
     /// The request's name.
     pub fn name(&self) -> &str {
         &self.request.name
@@ -299,25 +353,11 @@ impl Document {
         let parsed = parse(bru, &output)?;
         ensure!(parsed == desired, "This edit would change the request on reload. Check fields, scripts and message delimiters.");
 
-        let parent = path.parent().context("No request directory")?;
-        let mut temp = NamedTempFile::new_in(bruno_files::paths::long(parent))?;
-        temp.write_all(output.as_bytes())?;
-        temp.as_file().sync_all()?;
         if creating {
-            temp.persist_noclobber(bruno_files::paths::long(path))
+            bruno_files::atomic::write_new(path, output.as_bytes(), Access::Private)
                 .context("Choose a new filename")?;
         } else {
-            let meta = path.symlink_metadata()?;
-            ensure!(
-                meta.is_file() && !meta.permissions().readonly(),
-                "Cannot update this file"
-            );
-            temp.as_file().set_permissions(meta.permissions())?;
-            ensure!(
-                fs::read(path)? == self.source.as_bytes(),
-                "File changed on disk. Reopen before saving."
-            );
-            temp.persist(bruno_files::paths::long(path))?;
+            crate::ws::replace_saved(path, &self.source, &output)?;
         }
         self.request = desired;
         self.original = parsed;

@@ -62,7 +62,12 @@ pub(super) fn resolve(path: &Path, parent: Option<&str>) -> Result<Vec<Inherited
             err => err,
         })?;
         // Catch aliases to the child on case-insensitive filesystems.
-        if path.try_exists()? && sibling.canonicalize()? == path.canonicalize()? {
+        if path.try_exists()?
+            && crate::paths::same(
+                &crate::paths::canonical(&sibling)?,
+                &crate::paths::canonical(path)?,
+            )
+        {
             return Err(Invalid("cyclic environment inheritance"));
         }
         let env = parse_local(&sibling, &source)?;

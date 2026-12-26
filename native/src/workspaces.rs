@@ -12,7 +12,6 @@ use std::{
     collections::BTreeMap,
     ffi::OsString,
     fs,
-    io::Write,
     path::{Component, Path, PathBuf},
 };
 
@@ -231,25 +230,7 @@ impl Config {
 /// Bruno's `quoteYamlValue`: a double-quoted scalar with escapes for the
 /// quote, the backslash and every control character.
 pub fn quote(value: &str) -> String {
-    if value.is_empty() {
-        return "\"\"".into();
-    }
-    let mut out = String::from("\"");
-    for c in value.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 || (0x7f..=0x9f).contains(&(c as u32)) => {
-                out.push_str(&format!("\\x{:02x}", c as u32))
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
+    bruno_files::yaml_text::always_quoted(value)
 }
 
 /// Bruno's `posixifyPath`.
@@ -407,15 +388,9 @@ pub fn open(dir: &Path) -> Result<Config> {
 }
 
 fn write_text(path: &Path, text: &str) -> Result<()> {
-    let dir = path.parent().context("No parent folder")?;
-    let mut file = tempfile::NamedTempFile::new_in(bruno_files::paths::long(dir))?;
-    file.write_all(text.as_bytes())?;
-    // The new file keeps the old one's permissions (a temp file is
-    // private to its owner).
-    if let Ok(meta) = fs::metadata(path) {
-        let _ = fs::set_permissions(file.path(), meta.permissions());
-    }
-    file.persist(bruno_files::paths::long(path))?;
+    // A new file is private to its owner; one that is there keeps its
+    // permissions.
+    bruno_files::atomic::replace(path, text.as_bytes(), bruno_files::atomic::Access::Private)?;
     Ok(())
 }
 
@@ -1272,8 +1247,10 @@ fn volume_reachable(path: &Path) -> bool {
         }
     }
     let home = directories::BaseDirs::new()
-        .and_then(|b| b.home_dir().canonicalize().ok())
-        .filter(|home| real.starts_with(home) && real != *home);
+        .and_then(|b| bruno_files::paths::canonical(b.home_dir()).ok())
+        .filter(|home| {
+            bruno_files::paths::within(&real, home) && !bruno_files::paths::same(&real, home)
+        });
     match home {
         Some(home) => nearest_folder_not_empty(&home),
         None => nearest_folder_not_empty(real.parent().unwrap_or(&real)),

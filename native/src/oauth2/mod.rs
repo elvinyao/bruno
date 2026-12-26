@@ -309,7 +309,13 @@ impl Tokens {
             dotenv: selection.dotenv.clone(),
             fingerprint: fingerprint.as_ref().try_into().unwrap(),
         };
-        let slot = self.0.lock().unwrap().entry(key).or_default().clone();
+        let slot = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(key)
+            .or_default()
+            .clone();
         Ok(Account { settings, slot })
     }
 }

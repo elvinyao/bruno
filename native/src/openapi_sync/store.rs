@@ -5,6 +5,7 @@
 //! `metadata.json` mapping each collection to its spec file.
 use super::merge::{js_json, js_parse};
 use anyhow::{anyhow, bail, Context, Result};
+use bruno_files::atomic::Access;
 use serde_json::{json, Map, Value};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -440,10 +441,11 @@ impl Specs {
     /// `saveSpecMetadata`: written to a temporary file, then renamed.
     pub fn save_metadata(&self, meta: &Map<String, Value>) -> Result<()> {
         fs::create_dir_all(&self.dir)?;
-        let path = self.metadata_path();
-        let tmp = self.dir.join("metadata.json.tmp");
-        fs::write(&tmp, js_json(&Value::Object(meta.clone()), 2))?;
-        fs::rename(&tmp, &path)?;
+        bruno_files::atomic::replace(
+            &self.metadata_path(),
+            js_json(&Value::Object(meta.clone()), 2).as_bytes(),
+            Access::Shared,
+        )?;
         Ok(())
     }
 
@@ -506,7 +508,11 @@ impl Specs {
             json!([{ "filename": filename, "sourceUrl": resolve_source(root, source) }]),
         );
         self.save_metadata(&meta)?;
-        fs::write(self.dir.join(&filename), content)?;
+        bruno_files::atomic::replace(
+            &self.dir.join(&filename),
+            content.as_bytes(),
+            Access::Shared,
+        )?;
         Ok(())
     }
 
@@ -643,11 +649,11 @@ impl Specs {
         let list = list.as_array_mut().expect("array");
         list.retain(|e| e.get("source").and_then(Value::as_str) != Some(want.as_str()));
         list.push(json!({ "source": want, "chosen": how == Consent::Chosen }));
-        let mut tmp = tempfile::NamedTempFile::new_in(&self.dir)?;
-        use std::io::Write;
-        tmp.write_all(js_json(&Value::Object(all), 2).as_bytes())?;
-        tmp.as_file().sync_all()?;
-        tmp.persist(self.confirmed_path()).map_err(|e| e.error)?;
+        bruno_files::atomic::replace(
+            &self.confirmed_path(),
+            js_json(&Value::Object(all), 2).as_bytes(),
+            Access::Private,
+        )?;
         Ok(())
     }
 }

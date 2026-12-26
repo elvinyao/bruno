@@ -14,8 +14,9 @@ pub struct EnvironmentSeed {
     pub parent: Option<String>,
 }
 
+/// A value as Bruno's `stringifyEnvironment` (the `yaml` package) writes it.
 fn quoted(text: &str) -> Result<String> {
-    serde_json::to_string(text).map_err(|_| Invalid("invalid text"))
+    Ok(crate::yaml_text::inline(text, false))
 }
 
 fn template(path: &Path, name: &str, seed: &EnvironmentSeed) -> Result<String> {

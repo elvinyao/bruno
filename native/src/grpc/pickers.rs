@@ -504,26 +504,50 @@ impl Workspace {
         }
         ui.add_space(4.);
         if ui.button("Browse for Proto File").clicked() {
-            close |= self.browse_proto(rt, collection);
+            // The dialog runs off the UI thread; the file picked arrives
+            // in [`Workspace::protobuf_picked`].
+            self.browse_proto(ui.ctx(), collection);
+            close = true;
         }
         close
     }
 
-    fn browse_proto(&mut self, rt: &Runtime, collection: &Collection) -> bool {
-        let base = collection.root.clone().or_else(|| {
+    /// The folder the proto file dialog starts in.
+    fn proto_base(collection: &Collection) -> Option<std::path::PathBuf> {
+        collection.root.clone().or_else(|| {
             collection
                 .path
                 .as_deref()
                 .and_then(Path::parent)
                 .map(Path::to_owned)
-        });
+        })
+    }
+
+    fn browse_proto(&mut self, ctx: &egui::Context, collection: &Collection) {
         let mut dialog = rfd::FileDialog::new().add_filter("Protocol Buffers", &["proto"]);
-        if let Some(dir) = &base {
+        if let Some(dir) = Self::proto_base(collection) {
             dialog = dialog.set_directory(dir);
         }
-        let Some(file) = dialog.pick_file() else {
-            return false;
-        };
+        crate::picker::open(ctx, proto_id(), move || dialog.pick_file());
+    }
+
+    /// The proto file and import path dialogs' answers.
+    pub(super) fn protobuf_picked(
+        &mut self,
+        ctx: &egui::Context,
+        rt: &Runtime,
+        collection: &Collection,
+    ) {
+        if let Some(file) = crate::picker::answer::<std::path::PathBuf>(ctx, proto_id()) {
+            self.proto_chosen(rt, collection, file);
+        }
+        if let Some(dir) = crate::picker::answer::<std::path::PathBuf>(ctx, import_id()) {
+            self.import_chosen(collection, dir);
+        }
+    }
+
+    fn proto_chosen(&mut self, rt: &Runtime, collection: &Collection, file: std::path::PathBuf) {
+        let base = Self::proto_base(collection);
         // Picked here: allowed even outside the collection, on this machine.
         if let Some(dir) = &base {
             let _ = super::picked::remember(dir, &file);
@@ -547,7 +571,7 @@ impl Workspace {
                 }
                 Err(e) => {
                     self.toast_later(Toast::Error, format!("Failed to add proto file: {e:#}"));
-                    return false;
+                    return;
                 }
             },
             None => {
@@ -564,7 +588,6 @@ impl Workspace {
         self.methods.clear();
         self.picker.lists = None;
         self.load(rt, collection.clone(), false);
-        true
     }
 
     fn import_paths_tab(&mut self, ui: &mut Ui, collection: &Collection, imports: &[ImportPath]) {
@@ -629,11 +652,11 @@ impl Workspace {
         }
         ui.add_space(4.);
         if ui.button("Browse for Import Path").clicked() {
-            self.browse_import(collection);
+            self.browse_import(ui.ctx(), collection);
         }
     }
 
-    fn browse_import(&mut self, collection: &Collection) {
+    fn browse_import(&mut self, ctx: &egui::Context, collection: &Collection) {
         let Some(root) = &collection.root else {
             self.toast_later(
                 Toast::Error,
@@ -641,7 +664,12 @@ impl Workspace {
             );
             return;
         };
-        let Some(dir) = rfd::FileDialog::new().set_directory(root).pick_folder() else {
+        let dialog = rfd::FileDialog::new().set_directory(root);
+        crate::picker::open(ctx, import_id(), move || dialog.pick_folder());
+    }
+
+    fn import_chosen(&mut self, collection: &Collection, dir: std::path::PathBuf) {
+        let Some(root) = &collection.root else {
             return;
         };
         let _ = super::picked::remember(root, &dir);
@@ -799,6 +827,16 @@ fn add_to_collection<T>(
     let result = change(&mut file.config.protobuf);
     file.save()?;
     Ok(result)
+}
+
+/// Where Browse for Proto File answers.
+fn proto_id() -> egui::Id {
+    egui::Id::new("grpc-browse-proto")
+}
+
+/// Where Browse for Import Path answers.
+fn import_id() -> egui::Id {
+    egui::Id::new("grpc-browse-import")
 }
 
 #[cfg(test)]

@@ -3,10 +3,9 @@
 //! plain paths and values so that it can be tested without a window.
 //! Names follow Bruno's rules (`@usebruno/common` naming utilities).
 use anyhow::{bail, Context, Result};
-use bruno_files::{Document, Request};
+use bruno_files::{atomic::Access, Document, Request};
 use std::{
     fs,
-    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -204,14 +203,14 @@ impl Format {
 
 /// Reject anything that is not strictly inside the collection root.
 fn guard(root: &Path, path: &Path) -> Result<()> {
-    let root = root.canonicalize()?;
+    let root = bruno_files::paths::canonical(root)?;
     let parent = path.parent().context("Path has no parent folder")?;
-    let parent = parent.canonicalize()?;
+    let parent = bruno_files::paths::canonical(parent)?;
     let name = path.file_name().context("Path has no name")?;
     if Path::new(name).components().count() != 1 || name == ".." {
         bail!("Invalid item name");
     }
-    if !parent.starts_with(&root) {
+    if !bruno_files::paths::within(&parent, &root) {
         bail!("The item is outside the collection");
     }
     Ok(())
@@ -219,7 +218,10 @@ fn guard(root: &Path, path: &Path) -> Result<()> {
 
 fn existing_item(root: &Path, path: &Path) -> Result<fs::Metadata> {
     guard(root, path)?;
-    if path.canonicalize()? == root.canonicalize()? {
+    if bruno_files::paths::same(
+        &bruno_files::paths::canonical(path)?,
+        &bruno_files::paths::canonical(root)?,
+    ) {
         bail!("The collection itself cannot be changed here");
     }
     let meta = fs::symlink_metadata(path)
@@ -319,13 +321,18 @@ pub fn unique_path(dir: &Path, base: &str, extension: &str) -> Result<PathBuf> {
         .ok_or_else(|| too_many(base))
 }
 
-fn create_file(path: &Path, text: &str) -> std::io::Result<()> {
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)?;
-    file.write_all(text.as_bytes())?;
-    file.sync_all()
+/// `bruno_files`' error as an I/O error, its kind kept.
+pub(crate) fn into_io(error: bruno_files::Error) -> std::io::Error {
+    match error {
+        bruno_files::Error::Io(e) => e,
+        other => std::io::Error::other(other),
+    }
+}
+
+/// Create `path` holding `text` (staged and renamed into place), never
+/// over anything there: a taken path is an `AlreadyExists` error.
+pub(crate) fn create_file(path: &Path, text: &str) -> std::io::Result<()> {
+    bruno_files::atomic::write_new(path, text.as_bytes(), Access::Shared).map_err(into_io)
 }
 
 /// Create `path` holding `text`; fails if it exists.
@@ -372,8 +379,11 @@ fn mkdir_unique(dir: &Path, base: &str) -> Result<PathBuf> {
 /// Whether two existing paths name the same file, as on case-insensitive
 /// file systems for a case-only rename.
 fn same_file(a: &Path, b: &Path) -> bool {
-    match (a.canonicalize(), b.canonicalize()) {
-        (Ok(a), Ok(b)) => a == b,
+    match (
+        bruno_files::paths::canonical(a),
+        bruno_files::paths::canonical(b),
+    ) {
+        (Ok(a), Ok(b)) => bruno_files::paths::same(&a, &b),
         _ => false,
     }
 }
@@ -398,16 +408,25 @@ fn unique_rename_path(old: &Path, desired: &Path, directory: bool) -> Result<Pat
     found.ok_or_else(|| too_many(&base))
 }
 
+/// Create or replace a file the app owns with `text`, whatever it holds
+/// now (staged, synced and renamed into place).
 pub(crate) fn replace(path: &Path, text: &str) -> Result<()> {
-    let dir = path.parent().context("No parent folder")?;
-    let mut temp = tempfile::NamedTempFile::new_in(bruno_files::paths::long(dir))?;
-    temp.write_all(text.as_bytes())?;
-    temp.as_file().sync_all()?;
-    if let Ok(meta) = fs::metadata(path) {
-        temp.as_file().set_permissions(meta.permissions())?;
-    }
-    temp.persist(bruno_files::paths::long(path))?;
+    bruno_files::atomic::replace(path, text.as_bytes(), Access::Private)?;
     Ok(())
+}
+
+/// Write a file the user chose in a save dialog (an export, a saved
+/// response): created or replaced whole, never through a link.
+pub(crate) fn export(path: &Path, bytes: &[u8]) -> Result<()> {
+    bruno_files::atomic::replace(path, bytes, Access::Shared)
+        .with_context(|| format!("Could not write {}", path.display()))
+}
+
+/// Replace a user's file that was read as `previous` with `text`, only
+/// while it still holds `previous`.
+pub(crate) fn replace_read(path: &Path, previous: &str, text: &str) -> Result<()> {
+    bruno_files::atomic::replace_checked(path, previous.as_bytes(), text.as_bytes())
+        .with_context(|| format!("Could not write {}", path.display()))
 }
 
 fn folder_file(dir: &Path) -> Option<PathBuf> {
@@ -458,7 +477,7 @@ fn set_folder_meta(root: &Path, dir: &Path, name: Option<&str>, seq: Option<usiz
         let text = fs::read_to_string(&path)?;
         let updated = bruno_files::set_meta(&path, &text, name, seq)?;
         if updated != text {
-            replace(&path, &updated)?;
+            replace_read(&path, &text, &updated)?;
         }
     } else {
         let format = Format::of(root);
@@ -543,7 +562,7 @@ fn create_protocol_request(
                 let text = fs::read_to_string(&path)?;
                 let updated = bruno_files::set_meta(&path, &text, None, Some(items + 1))?;
                 if updated != text {
-                    replace(&path, &updated)?;
+                    replace_read(&path, &text, &updated)?;
                 }
                 return Ok(path);
             }
@@ -672,8 +691,8 @@ pub fn copy_item_with(
     guard(root, &dir.join("item"))?;
     let directory = meta.is_dir();
     if directory {
-        let dir_canonical = dir.canonicalize()?;
-        if dir_canonical.starts_with(source.canonicalize()?) {
+        let dir_canonical = bruno_files::paths::canonical(dir)?;
+        if bruno_files::paths::within(&dir_canonical, &bruno_files::paths::canonical(source)?) {
             bail!("Cannot paste a folder into itself");
         }
     }
@@ -879,7 +898,7 @@ pub fn resequence(root: &Path, dir: &Path) -> Result<()> {
             let text = fs::read_to_string(&item.path)?;
             let updated = bruno_files::set_meta(&item.path, &text, None, Some(seq))?;
             if updated != text {
-                replace(&item.path, &updated)?;
+                replace_read(&item.path, &text, &updated)?;
             }
         }
     }
@@ -923,7 +942,7 @@ pub fn rename_collection(root: &Path, name: &str) -> Result<()> {
             }
             // The collection info block has the same shape as a request's.
             let updated = bruno_files::set_meta(&path, &text, Some(name), None)?;
-            replace(&path, &updated)?;
+            replace_read(&path, &text, &updated)?;
             return Ok(());
         }
     }
@@ -938,7 +957,7 @@ pub fn rename_collection(root: &Path, name: &str) -> Result<()> {
     if text.ends_with('\n') {
         output.push('\n');
     }
-    replace(&path, &output)
+    replace_read(&path, &text, &output)
 }
 
 /// The platform's label for showing an item in the file manager.

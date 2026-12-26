@@ -222,6 +222,10 @@ impl Page {
                 &mut form.request.ssl_verification,
                 "SSL/TLS Certificate Verification",
             );
+            if let Some(file) = crate::picker::answer::<std::path::PathBuf>(ui.ctx(), ca_file_id())
+            {
+                form.ca.file_path = Some(file.to_string_lossy().into_owned());
+            }
             ui.checkbox(&mut form.ca.enabled, "Use Custom CA Certificate");
             ui.indent("ca", |ui| {
                 ui.add_enabled_ui(form.ca.enabled, |ui| {
@@ -242,9 +246,10 @@ impl Page {
                         }
                         None => {
                             if icon_label_button(ui, Glyph::Upload, "Select File").clicked() {
-                                if let Some(file) = rfd::FileDialog::new().pick_file() {
-                                    form.ca.file_path = Some(file.to_string_lossy().into_owned());
-                                }
+                                let dialog = rfd::FileDialog::new();
+                                crate::picker::open(ui.ctx(), ca_file_id(), move || {
+                                    dialog.pick_file()
+                                });
                             }
                         }
                     }
@@ -314,9 +319,12 @@ impl Page {
                         if !location.is_empty() {
                             dialog = dialog.set_directory(&location);
                         }
-                        if let Some(dir) = dialog.pick_folder() {
-                            location = dir.to_string_lossy().into_owned();
-                        }
+                        crate::picker::open(ui.ctx(), location_id(), move || dialog.pick_folder());
+                    }
+                    if let Some(dir) =
+                        crate::picker::answer::<std::path::PathBuf>(ui.ctx(), location_id())
+                    {
+                        location = dir.to_string_lossy().into_owned();
                     }
                 });
             },
@@ -1251,6 +1259,16 @@ fn table_row(
         rect.max,
     )));
     right(&mut r);
+}
+
+/// Where the custom CA certificate's file dialog answers.
+fn ca_file_id() -> Id {
+    Id::new("prefs-ca-file")
+}
+
+/// Where the default location's folder dialog answers.
+fn location_id() -> Id {
+    Id::new("prefs-default-location")
 }
 
 #[cfg(test)]

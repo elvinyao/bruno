@@ -109,8 +109,11 @@ impl EnvironmentDocument {
         }
         self.check_disk()?;
         // A change of case only names the same file on some systems.
-        let same_file =
-            target.try_exists()? && target.canonicalize()? == self.path.canonicalize()?;
+        let same_file = target.try_exists()?
+            && crate::paths::same(
+                &crate::paths::canonical(&target)?,
+                &crate::paths::canonical(&self.path)?,
+            );
         if !same_file && target.symlink_metadata().is_ok() {
             return Err(Invalid("Environment already exists"));
         }

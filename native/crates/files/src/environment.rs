@@ -121,7 +121,7 @@ impl EnvironmentDocument {
         let source = match format(&path)? {
             Format::Bru => "vars {\n}\n".to_owned(),
             Format::Yaml => {
-                let name = serde_json::to_string(name).map_err(|_| Invalid("invalid name"))?;
+                let name = crate::yaml_text::inline(name, false);
                 // The fork omits variables for an empty environment. The
                 // first insertion then creates a normal block sequence.
                 format!("name: {name}\n")

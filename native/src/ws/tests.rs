@@ -50,7 +50,7 @@ fn workspace_replaces_documents_only_after_confirming_edits() -> Result<()> {
     assert_eq!(ws.doc.request.name, "Blank");
     ws.doc.request.messages[0].data = "hello".to_owned();
     ws.doc.request.headers.push(field("X-Chat", "yes"));
-    ws.save(Some(dir.path()));
+    ws.save(&Context::default(), Some(dir.path()));
     let Some(FileAction::Save(target)) = ws.file_action.take() else {
         panic!("save not queued")
     };

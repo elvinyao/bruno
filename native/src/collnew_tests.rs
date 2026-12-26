@@ -37,6 +37,8 @@ fn yaml_strings_are_plain_unless_they_would_read_back_differently() {
         "what?",
         "-x",
         "50%",
+        // The yaml package writes a document marker after `key: ` plain.
+        "---doc",
     ] {
         assert_eq!(yaml_string(plain), plain, "{plain}");
     }
@@ -58,7 +60,6 @@ fn yaml_strings_are_plain_unless_they_would_read_back_differently() {
         ("#tag", "\"#tag\""),
         ("@me", "\"@me\""),
         ("[x]", "\"[x]\""),
-        ("---doc", "\"---doc\""),
         ("'quoted'", "\"'quoted'\""),
         // Only a double quote to escape: single quotes, as the yaml
         // package's quotedString picks.

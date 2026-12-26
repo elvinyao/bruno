@@ -137,7 +137,7 @@ fn rename_moves_the_file_yaml_name_and_children_and_keeps_the_draft() {
         assert!(base.is_dirty());
         let text = fs::read_to_string(dir.join(format!("shared.{ext}"))).unwrap();
         if ext == "yml" {
-            assert!(text.starts_with("name: \"shared\"\n"), "{text}");
+            assert!(text.starts_with("name: shared\n"), "{text}");
         }
         let qa = Env::open(root.path(), &format!("qa.{ext}")).unwrap();
         assert_eq!(qa.parent_name(), Some("shared"));

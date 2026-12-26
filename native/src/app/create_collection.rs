@@ -290,10 +290,13 @@ impl App {
         if modal.should_close() {
             close = true;
         }
+        let browse_id = Id::new("create-collection-location");
         if browse {
-            if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                form.location = dir.to_string_lossy().into_owned();
-            }
+            let dialog = rfd::FileDialog::new();
+            crate::picker::open(ctx, browse_id, move || dialog.pick_folder());
+        }
+        if let Some(dir) = crate::picker::answer::<PathBuf>(ctx, browse_id) {
+            form.location = dir.to_string_lossy().into_owned();
         }
         if submit {
             form.touched = true;

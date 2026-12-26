@@ -1,7 +1,7 @@
 mod document;
 mod messages;
 use crate::app::FileAction;
-pub(crate) use document::{set_yaml_docs, yaml_docs, yaml_scalar, Document};
+pub(crate) use document::{replace_saved, set_yaml_docs, yaml_docs, yaml_scalar, Document};
 pub(crate) use messages::Views;
 #[cfg(test)]
 mod tests;
@@ -160,8 +160,20 @@ impl UrlWatch {
 }
 
 impl Workspace {
+    /// Whether the Discard changes question is up.
+    pub fn discard_open(&self) -> bool {
+        self.pending.is_some()
+    }
+
     pub fn open(&mut self, doc: Box<Document>) {
         self.request_action(Action::Open(doc));
+    }
+
+    /// The page's file was read again (Reload, or a refresh of a page
+    /// with no edits): its editors show the new request.
+    pub(crate) fn reloaded(&mut self, doc: Document) {
+        self.doc = doc;
+        self.revision += 1;
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -283,31 +295,43 @@ impl Workspace {
         self.revision += 1;
     }
 
-    fn save(&mut self, root: Option<&Path>) {
-        let path = self.doc.path.clone().or_else(|| {
-            let yaml = root.is_some_and(|p| {
-                p.join("opencollection.yml").exists() || p.join("opencollection.yaml").exists()
-            });
-            let ext = if yaml { "yml" } else { "bru" };
-            let name = self
-                .doc
-                .request
-                .name
-                .replace(['/', '\\', ':', '<', '>', '"', '|', '?', '*'], "-");
-            let mut path = dialog(root)
-                .set_file_name(format!("{name}.{ext}"))
-                .save_file()?;
+    /// Save to the request's file, or ask where (off the UI thread; the
+    /// answer arrives in [`Self::picked`]).
+    fn save(&mut self, ctx: &Context, root: Option<&Path>) {
+        if let Some(path) = self.doc.path.clone() {
+            self.file_action = Some(FileAction::Save(path));
+            return;
+        }
+        let yaml = root.is_some_and(|p| {
+            p.join("opencollection.yml").exists() || p.join("opencollection.yaml").exists()
+        });
+        let ext = if yaml { "yml" } else { "bru" };
+        let name = self
+            .doc
+            .request
+            .name
+            .replace(['/', '\\', ':', '<', '>', '"', '|', '?', '*'], "-");
+        let dialog = dialog(root).set_file_name(format!("{name}.{ext}"));
+        crate::picker::open(ctx, Id::new("ws-save-request"), move || {
+            let mut path = dialog.save_file()?;
             if path.extension().is_none() {
                 path.set_extension(ext);
             }
-            Some(path)
+            Some(FileAction::Save(path))
         });
-        if let Some(path) = path {
-            self.file_action = Some(FileAction::Save(path));
+    }
+
+    /// The Save and Open… dialogs' answers.
+    fn picked(&mut self, ctx: &Context) {
+        for id in ["ws-save-request", "ws-open-request"] {
+            if let Some(action) = crate::picker::answer::<FileAction>(ctx, Id::new(id)) {
+                self.file_action = Some(action);
+            }
         }
     }
 
     pub fn show(&mut self, ui: &mut Ui, rt: &Runtime, root: Option<&Path>, selection: &Selection) {
+        self.picked(ui.ctx());
         ui.push_id(("ws", self.revision), |ui| {
             self.draw(ui, rt, root, selection);
         });
@@ -339,9 +363,10 @@ impl Workspace {
                 self.request_action(Action::New);
             }
             if ui.button("Open…").clicked() {
-                if let Some(path) = dialog(root).pick_file() {
-                    self.file_action = Some(FileAction::Open(path));
-                }
+                let dialog = dialog(root);
+                crate::picker::open(ui.ctx(), Id::new("ws-open-request"), move || {
+                    dialog.pick_file().map(FileAction::Open)
+                });
             }
             ui.add(
                 TextEdit::singleline(&mut self.doc.request.name)
@@ -349,7 +374,7 @@ impl Workspace {
                     .desired_width(176.),
             );
             if ui.button("Save").clicked() || save {
-                self.save(root);
+                self.save(ui.ctx(), root);
             }
             if self.is_dirty() {
                 ui.colored_label(accent(), "Edited");

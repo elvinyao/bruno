@@ -49,6 +49,7 @@ mod npminstall_tests;
 mod oauth2;
 mod openapi_sync;
 mod palettes;
+mod picker;
 mod prefs;
 mod prettify;
 mod query;

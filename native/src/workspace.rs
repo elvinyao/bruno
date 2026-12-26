@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
     fs,
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -348,7 +348,7 @@ fn dotenv(root: &Path, name: &str) -> Result<Vec<bruno_files::Field>> {
 /// (workspace)" root of a collection).
 pub fn workspace_dir(root: &Path) -> Option<PathBuf> {
     use crate::workspaces as wsm;
-    let root = wsm::simplified(root.canonicalize().ok()?);
+    let root = bruno_files::paths::canonical(root).ok()?;
     let key = wsm::path_key(&root);
     root.ancestors().skip(1).find_map(|dir| {
         let meta = dir.join(wsm::FILE).symlink_metadata().ok()?;
@@ -446,7 +446,12 @@ impl Preferences {
             Ok(prefs) => (prefs, None),
             Err(_) => {
                 let backup = Self::backup_path(path);
-                let kept = fs::write(&backup, &bytes).is_ok();
+                let kept = bruno_files::atomic::replace(
+                    &backup,
+                    &bytes,
+                    bruno_files::atomic::Access::Private,
+                )
+                .is_ok();
                 let message = if kept {
                     format!(
                         "Your preferences could not be read and were reset; the old file is kept as {}.",
@@ -477,10 +482,11 @@ impl Preferences {
     pub(crate) fn save_to(&self, path: &Path) -> Result<()> {
         let dir = path.parent().context("No configuration folder")?;
         fs::create_dir_all(dir)?;
-        let mut file = tempfile::NamedTempFile::new_in(bruno_files::paths::long(dir))?;
-        file.write_all(&serde_json::to_vec(self)?)?;
-        file.as_file().sync_all()?;
-        file.persist(bruno_files::paths::long(path))?;
+        bruno_files::atomic::replace(
+            path,
+            &serde_json::to_vec(self)?,
+            bruno_files::atomic::Access::Private,
+        )?;
         Ok(())
     }
 }

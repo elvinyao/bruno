@@ -114,7 +114,7 @@ pub(super) fn yaml_scalar(
     }
     let mut out = text.to_owned();
     if let Some(name) = value {
-        let quoted = serde_json::to_string(name).map_err(|_| UNSAFE_EDIT)?;
+        let quoted = crate::yaml_text::inline(name, flow);
         if let Some(i) = index {
             let pair = pairs[i];
             if let Some(old) = pair.child_by_field_name("value") {

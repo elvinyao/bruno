@@ -124,7 +124,7 @@ fn duplicate_and_edit_preserve_opaque_metadata_and_only_change_root_keys() {
         let mut copy = doc.duplicate(&target).unwrap();
         assert_eq!(copy.parent_name(), Some("base"));
         assert_eq!(copy.secret_names(), ["secret"]);
-        let expected = input.replace("'local'", "\"Copy 1\"");
+        let expected = input.replace("'local'", "Copy 1");
         assert_eq!(fs::read_to_string(copy.path()).unwrap(), expected);
         assert!(doc.duplicate(&target).is_err());
         assert!(doc.duplicate(&format!("../bad.{ext}")).is_err());
@@ -169,7 +169,7 @@ fn flow_yaml_inheritance_masks_active_secrets_and_respects_disabled_shadows() {
     copy.save().unwrap();
     let output = fs::read_to_string(copy.path()).unwrap();
     assert!(output.contains("extra: test"));
-    assert!(output.contains("name: \"new\""));
+    assert!(output.contains("name: new"));
     assert!(!output.contains("extends"));
 }
 

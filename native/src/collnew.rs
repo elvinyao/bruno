@@ -64,82 +64,9 @@ pub fn opencollection_yml(name: &str) -> String {
 }
 
 /// A string scalar as the `yaml` package writes it with
-/// `defaultStringType: 'PLAIN'`: plain when that reads back as the same
-/// string, else quoted (single quotes when only `"` would need escaping,
-/// as its `quotedString` picks them).
+/// `defaultStringType: 'PLAIN'`, on one line ([`bruno_files::yaml_text`]).
 pub fn yaml_string(value: &str) -> String {
-    if plain_ok(value) {
-        return value.to_owned();
-    }
-    if value.contains('"') && !value.contains('\'') && !value.chars().any(control) {
-        return format!("'{value}'");
-    }
-    // `doubleQuotedString`: JSON.stringify's escapes, with YAML's short
-    // forms for the other control characters.
-    let mut out = String::from("\"");
-    for c in value.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\t' => out.push_str("\\t"),
-            '\r' => out.push_str("\\r"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            '\0' => out.push_str("\\0"),
-            '\u{7}' => out.push_str("\\a"),
-            '\u{b}' => out.push_str("\\v"),
-            '\u{1b}' => out.push_str("\\e"),
-            '\u{85}' => out.push_str("\\N"),
-            '\u{2028}' => out.push_str("\\L"),
-            '\u{2029}' => out.push_str("\\P"),
-            c if control(c) => out.push_str(&format!("\\x{:02x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
-/// A character plain and single-quoted scalars cannot carry here: a
-/// control character other than the tab, DEL and the C1 controls (not
-/// printable to libyaml), and NEL, LS and PS (line breaks to it).
-fn control(c: char) -> bool {
-    let n = c as u32;
-    (n < 0x20 && c != '\t') || (0x7f..=0x9f).contains(&n) || n == 0x2028 || n == 0x2029
-}
-
-fn scalar_patterns() -> &'static [regex::Regex] {
-    static PATTERNS: std::sync::OnceLock<Vec<regex::Regex>> = std::sync::OnceLock::new();
-    PATTERNS.get_or_init(|| {
-        [
-            // `plainString`'s test of what plain text cannot start, hold or end with.
-            r#"^[\n\t ,\[\]{}#&*!|>'"%@`]|^[?-]$|^[?-][ \t]|[\n:][ \t]|[ \t]\n|[\n\t ]#|[\n\t :]$"#,
-            // `containsDocumentMarker`.
-            r"(?m)^(?:%|---|\.\.\.)",
-            // The core schema's null, bool, int and float resolvers.
-            r"^(?:~|[Nn]ull|NULL)?$",
-            r"^(?:[Tt]rue|TRUE|[Ff]alse|FALSE)$",
-            r"^0o[0-7]+$",
-            r"^[-+]?[0-9]+$",
-            r"^0x[0-9a-fA-F]+$",
-            r"^(?:[-+]?\.(?:inf|Inf|INF)|\.nan|\.NaN|\.NAN)$",
-            r"^[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)[eE][-+]?[0-9]+$",
-            r"^[-+]?(?:\.[0-9]+|[0-9]+\.[0-9]*)$",
-        ]
-        .iter()
-        .map(|p| regex::Regex::new(p).expect("a valid pattern"))
-        .collect()
-    })
-}
-
-/// The `yaml` package's plain-scalar test (`plainString`) plus the core
-/// schema's resolvers: a string that would read back as null, a boolean or
-/// a number is quoted.
-fn plain_ok(value: &str) -> bool {
-    !value.is_empty()
-        && !value.chars().any(control)
-        && !scalar_patterns().iter().any(|p| p.is_match(value))
+    bruno_files::yaml_text::inline(value, false)
 }
 
 /// Bruno's `renderer:create-collection`: the folder `folder` in
@@ -213,14 +140,9 @@ pub(crate) fn write_new_files(dir: &Path, made: bool, files: &[(PathBuf, String)
 /// Write a new file (never one that exists), noting it in `created` as
 /// soon as it exists.
 fn new_file(path: &Path, text: &str, created: &mut Vec<PathBuf>) -> Result<()> {
-    use std::io::Write;
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
+    crate::fsops::create_file(path, text)
         .with_context(|| format!("Could not create {}", path.display()))?;
     created.push(path.to_owned());
-    file.write_all(text.as_bytes())?;
     Ok(())
 }
 

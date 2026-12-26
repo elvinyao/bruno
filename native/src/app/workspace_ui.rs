@@ -302,6 +302,7 @@ pub(super) fn owns(slot: &CollectionState, event: &Event) -> bool {
         | Event::Schema(id, ..) => slot.has_tab(*id),
         Event::TabsRefreshed(found) => found.iter().any(|(id, ..)| slot.has_tab(*id)),
         Event::Example(done) => done.root().is_some() && done.root() == slot.root.as_deref(),
+        Event::ItemDeleted(done) => slot.root.as_deref() == Some(done.root.as_path()),
         _ => false,
     }
 }
@@ -515,7 +516,8 @@ impl App {
     }
 
     fn swap_workspace(&mut self, root: &mut PathBuf, set: &mut ParkedWorkspace) {
-        debug_assert_eq!(self.env_space, env_space::Space::Collection);
+        // As `swap_slot`: never inside `with_space`, in release builds too.
+        assert_eq!(self.env_space, env_space::Space::Collection);
         std::mem::swap(&mut self.workspace, root);
         std::mem::swap(&mut self.c, &mut set.c);
         std::mem::swap(&mut self.collections, &mut set.collections);
@@ -562,7 +564,11 @@ impl App {
     /// they are, the other's come back as they were, or open from its
     /// workspace.yml with its last active collection.
     pub(super) fn switch_workspace(&mut self, ctx: &egui::Context, target: PathBuf) {
-        debug_assert!(!self.background && !self.workspace_background);
+        // As the collections' list: checked in release builds too.
+        assert!(
+            !self.background && !self.workspace_background,
+            "only the active workspace's own code switches workspaces"
+        );
         if target == self.workspace {
             return;
         }
@@ -645,14 +651,19 @@ impl App {
         Ok(())
     }
 
+    /// The folder is asked for off the UI thread; it opens in
+    /// [`App::picked`] ([`App::workspace_chosen`]).
     pub(super) fn open_workspace_dialog(&mut self, ctx: &egui::Context) {
-        let Some(path) = rfd::FileDialog::new()
-            .set_title("Open Workspace")
-            .pick_folder()
-        else {
-            return;
-        };
-        match self.open_workspace(ctx, &path) {
+        let dialog = rfd::FileDialog::new().set_title("Open Workspace");
+        crate::picker::open(ctx, Self::open_workspace_id(), move || dialog.pick_folder());
+    }
+
+    pub(super) fn open_workspace_id() -> Id {
+        Id::new("open-workspace")
+    }
+
+    pub(super) fn workspace_chosen(&mut self, ctx: &egui::Context, path: &Path) {
+        match self.open_workspace(ctx, path) {
             Ok(()) => self.toasts.success("Workspace opened successfully"),
             Err(error) => self.toasts.error(error.to_string()),
         }
@@ -1222,10 +1233,13 @@ impl App {
                 if modal.should_close() {
                     close = true;
                 }
+                let browse_id = Id::new("create-workspace-location");
                 if browse {
-                    if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                        form.location = dir.to_string_lossy().into_owned();
-                    }
+                    let dialog = rfd::FileDialog::new();
+                    crate::picker::open(ctx, browse_id, move || dialog.pick_folder());
+                }
+                if let Some(dir) = crate::picker::answer::<PathBuf>(ctx, browse_id) {
+                    form.location = dir.to_string_lossy().into_owned();
                 }
                 if submit {
                     form.touched = true;

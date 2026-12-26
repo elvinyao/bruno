@@ -50,20 +50,20 @@ pub fn read_collection(root: &Path) -> Result<Scope> {
 /// Existing scopes, outermost first. Both paths resolve relative to the
 /// current directory. The request itself need not exist.
 pub fn read_inheritance(root: &Path, request_path: &Path) -> Result<Vec<Scope>> {
-    let root = root.canonicalize()?;
-    let parent = std::path::absolute(request_path)?
-        .parent()
-        .ok_or(Invalid("missing request directory"))?
-        .canonicalize()?;
-    let relative = parent
-        .strip_prefix(&root)
-        .map_err(|_| Invalid("request outside collection"))?;
+    let root = crate::paths::canonical(root)?;
+    let parent = crate::paths::canonical(
+        std::path::absolute(request_path)?
+            .parent()
+            .ok_or(Invalid("missing request directory"))?,
+    )?;
+    let relative =
+        crate::paths::relative_to(&parent, &root).ok_or(Invalid("request outside collection"))?;
     let mut layers = vec![];
     if let Some(scope) = layer(&root, "collection", "opencollection")? {
         layers.push(scope);
     }
     let mut current = root.clone();
-    for part in relative {
+    for part in &relative {
         current.push(part);
         if let Some(scope) = layer(&current, "folder", "folder")? {
             layers.push(scope);

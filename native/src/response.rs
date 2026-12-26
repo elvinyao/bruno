@@ -1232,7 +1232,9 @@ impl Viewer {
         error: Option<&str>,
         host: Host,
     ) -> Option<Action> {
-        let mut action = self.poll_copy(ui.ctx());
+        let mut action = self
+            .poll_copy(ui.ctx())
+            .or_else(|| crate::picker::answer::<Action>(ui.ctx(), download_id()));
         let shown = reply.unwrap_or_else(|| empty_reply());
         let counts = shown.results.counts();
         if self.test_counts != Some(counts) {
@@ -1438,7 +1440,7 @@ impl Viewer {
                 let (format, preview) = (self.format(), self.preview);
                 self.copy(ui.ctx(), reply, format, preview)
             }
-            "download" => download(reply, host.path),
+            "download" => download(ui.ctx(), reply, host.path),
             "example" => Some(Action::SaveExample),
             "clear" => Some(Action::Clear),
             _ => Some(Action::ToggleLayout),
@@ -1581,7 +1583,7 @@ impl Viewer {
                     "Save response to file",
                     has_data,
                 ) {
-                    action = download(reply, host.path);
+                    action = download(ui.ctx(), reply, host.path);
                 }
                 if labelled_button(
                     ui,
@@ -2176,9 +2178,15 @@ fn test_row(ui: &mut Ui, row: &TestRow) {
     }
 }
 
+/// Where the Save response to file dialog's outcome arrives.
+fn download_id() -> Id {
+    Id::new("response-download")
+}
+
 /// "Save response to file": a save dialog seeded like Bruno's, starting in
-/// the request's folder or Downloads.
-fn download(reply: &Reply, path: Option<&Path>) -> Option<Action> {
+/// the request's folder or Downloads. The dialog and the write run off the
+/// UI thread; the toast arrives through [`download_id`].
+fn download(ctx: &Context, reply: &Reply, path: Option<&Path>) -> Option<Action> {
     let name = format::download_name(&reply.headers, &reply.url);
     let directory = path
         .and_then(Path::parent)
@@ -2190,14 +2198,20 @@ fn download(reply: &Reply, path: Option<&Path>) -> Option<Action> {
     if let Some(directory) = directory {
         dialog = dialog.set_directory(directory);
     }
-    let target = dialog.save_file()?;
-    Some(match std::fs::write(&target, &reply.raw) {
-        Ok(()) => Action::Toast(ToastKind::Success, "Response downloaded to file".into()),
-        Err(e) => Action::Toast(
-            ToastKind::Error,
-            format!("Could not save the response: {e}"),
-        ),
-    })
+    let raw = reply.raw.clone();
+    crate::picker::open(ctx, download_id(), move || {
+        let target = dialog.save_file()?;
+        let written =
+            bruno_files::atomic::replace(&target, &raw, bruno_files::atomic::Access::Shared);
+        Some(match written {
+            Ok(()) => Action::Toast(ToastKind::Success, "Response downloaded to file".into()),
+            Err(e) => Action::Toast(
+                ToastKind::Error,
+                format!("Could not save the response: {e:#}"),
+            ),
+        })
+    });
+    None
 }
 
 /// This session's folder for files opened outside the app, readable by

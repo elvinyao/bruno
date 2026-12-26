@@ -17,7 +17,6 @@ use serde_json::Value;
 use std::{
     collections::BTreeMap,
     fs,
-    io::Write,
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -58,7 +57,9 @@ pub fn client(
 ) -> Result<(Client, Vec<String>)> {
     let settings = Settings::read(&settings_path()?)?;
     let (network, warnings) = settings.resolve_with_warnings(root, dotenv)?;
-    let mut session = cache.lock().unwrap();
+    let mut session = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if session.base.network() != &network {
         // New settings keep the session's cookies.
         *session = Session {
@@ -481,8 +482,9 @@ impl Certificate {
                 return Some(file);
             }
             // A checked-out collection must not select a key outside its tree.
-            let file = file.canonicalize().ok()?;
-            file.starts_with(root?.canonicalize().ok()?).then_some(file)
+            let file = bruno_files::paths::canonical(&file).ok()?;
+            let root = bruno_files::paths::canonical(root?).ok()?;
+            bruno_files::paths::within(&file, &root).then_some(file)
         };
         let files = match self.kind.as_str() {
             "cert" | "pem" | "" => path(&self.cert_file_path)
@@ -594,9 +596,11 @@ impl Settings {
     fn write(&self, path: &Path) -> Result<()> {
         let dir = path.parent().context("Missing preferences directory")?;
         fs::create_dir_all(dir)?;
-        let mut file = tempfile::NamedTempFile::new_in(bruno_files::paths::long(dir))?;
-        file.write_all(&serde_json::to_vec_pretty(self)?)?;
-        file.persist(bruno_files::paths::long(path))?;
+        bruno_files::atomic::replace(
+            path,
+            &serde_json::to_vec_pretty(self)?,
+            bruno_files::atomic::Access::Private,
+        )?;
         Ok(())
     }
 

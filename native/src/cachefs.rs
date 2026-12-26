@@ -1,7 +1,6 @@
-//! Small on-disk caches (GraphQL schemas, gRPC methods): atomic writes
-//! under unique temporary names and a bound on how much a folder keeps.
+//! Small on-disk caches (GraphQL schemas, gRPC methods): written through
+//! [`bruno_files::atomic`] and a bound on how much a folder keeps.
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 /// How many files and bytes one cache folder keeps.
@@ -15,24 +14,12 @@ pub struct Limits {
 /// writers of the same entry never share one, then trim the folder to
 /// `limits` (oldest first; `extension` names the cache's files).
 pub fn save(path: &Path, bytes: &[u8], extension: &str, limits: Limits) -> std::io::Result<()> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
     let Some(dir) = path.parent() else {
         return Ok(());
     };
     std::fs::create_dir_all(dir)?;
-    let tmp = path.with_extension(format!(
-        "{}-{}.tmp",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    if let Err(e) = std::fs::write(&tmp, bytes) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
-    }
-    if let Err(e) = std::fs::rename(&tmp, path) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
-    }
+    bruno_files::atomic::replace(path, bytes, bruno_files::atomic::Access::Private)
+        .map_err(crate::fsops::into_io)?;
     evict(dir, extension, limits);
     Ok(())
 }

@@ -313,10 +313,19 @@ impl App {
         if !location.is_empty() && Path::new(location).is_dir() {
             dialog = dialog.set_directory(location);
         }
-        if let Some(folders) = dialog.pick_folders() {
-            if !folders.is_empty() {
-                self.start_folder_search(ctx, folders, 0);
-            }
+        crate::picker::open(ctx, Self::collection_folders_id(), move || {
+            dialog.pick_folders()
+        });
+    }
+
+    /// Where the "choose folders" dialog answers ([`App::picked`]).
+    pub(super) fn collection_folders_id() -> Id {
+        Id::new("choose-collection-folders")
+    }
+
+    pub(super) fn collection_folders_chosen(&mut self, ctx: &egui::Context, folders: Vec<PathBuf>) {
+        if self.workspace_ui.pages.search.is_none() && !folders.is_empty() {
+            self.start_folder_search(ctx, folders, 0);
         }
     }
 
@@ -862,11 +871,14 @@ impl App {
             self.remove_search_folder(&path);
             self.workspace_ui.pages.locations = Some(self.search_locations());
         }
+        let add_id = Id::new("add-search-folder");
         if add {
-            if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                self.add_search_folders(&[dir]);
-                self.workspace_ui.pages.locations = Some(self.search_locations());
-            }
+            let dialog = rfd::FileDialog::new();
+            crate::picker::open(ui.ctx(), add_id, move || dialog.pick_folder());
+        }
+        if let Some(dir) = crate::picker::answer::<PathBuf>(ui.ctx(), add_id) {
+            self.add_search_folders(&[dir]);
+            self.workspace_ui.pages.locations = Some(self.search_locations());
         }
     }
 }

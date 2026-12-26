@@ -332,7 +332,7 @@ fn qa_import_through_the_app_numbers_and_leaves_no_temp() -> Result<()> {
     let zip = dir.path().join("team.zip");
     let mut app = app(&ctx)?;
     app.open_workspace(&ctx, &ws)?;
-    app.export_workspace_to(&ws, &zip)?;
+    workspace_files::export_workspace_to(&ws, &zip)?;
     let imported = app.import_workspace(&ctx, &zip, dir.path())?;
     assert_eq!(imported.file_name().unwrap(), "Team (1)");
     assert_eq!(app.workspace, imported);

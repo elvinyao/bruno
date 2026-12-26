@@ -7,7 +7,6 @@ use serde_json::{json, Map, Value};
 use std::{
     collections::{HashMap, HashSet},
     fs,
-    io::Write,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -674,16 +673,8 @@ fn unique_candidates(base: &str) -> impl Iterator<Item = String> + '_ {
 fn write_unique(dir: &Path, base: &str, text: &str) -> Result<PathBuf> {
     for name in unique_candidates(base) {
         let path = dir.join(format!("{name}.json"));
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(mut file) => {
-                file.write_all(text.as_bytes())?;
-                file.sync_all()?;
-                return Ok(path);
-            }
+        match crate::fsops::create_file(&path, text) {
+            Ok(()) => return Ok(path),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => {
                 return Err(e).with_context(|| format!("Could not create {}", path.display()))
