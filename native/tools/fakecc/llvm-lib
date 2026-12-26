@@ -1,0 +1,4 @@
+#!/usr/bin/env python3
+import sys
+for x in sys.argv[1:]:
+    if x.upper().startswith(('/OUT:','-OUT:')): open(x[5:],'wb').close()

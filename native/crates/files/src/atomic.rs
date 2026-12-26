@@ -45,6 +45,7 @@ fn folder(path: &Path) -> Result<&Path> {
 pub(crate) fn stage(path: &Path, bytes: &[u8], access: Access) -> Result<NamedTempFile> {
     // In long form, as the rename that persists it needs past MAX_PATH.
     let dir = paths::long(folder(path)?);
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut builder = tempfile::Builder::new();
     #[cfg(unix)]
     if access == Access::Shared {

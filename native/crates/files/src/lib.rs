@@ -28,7 +28,9 @@ pub use example::{
 pub use example::{change_examples, load_examples, StoredExamples};
 pub use folder_settings::FolderSettings;
 pub use oauth1::OAUTH1_FIELDS;
-use std::fs::{self, File};
+use std::fs;
+#[cfg(unix)]
+use std::fs::File;
 use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
