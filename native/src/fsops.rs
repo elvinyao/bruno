@@ -400,13 +400,13 @@ fn unique_rename_path(old: &Path, desired: &Path, directory: bool) -> Result<Pat
 
 pub(crate) fn replace(path: &Path, text: &str) -> Result<()> {
     let dir = path.parent().context("No parent folder")?;
-    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+    let mut temp = tempfile::NamedTempFile::new_in(bruno_files::paths::long(dir))?;
     temp.write_all(text.as_bytes())?;
     temp.as_file().sync_all()?;
     if let Ok(meta) = fs::metadata(path) {
         temp.as_file().set_permissions(meta.permissions())?;
     }
-    temp.persist(path)?;
+    temp.persist(bruno_files::paths::long(path))?;
     Ok(())
 }
 

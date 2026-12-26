@@ -1017,8 +1017,23 @@ fn qa_five_thousand_changes_status_and_frame_cost() {
         .change(&s, &Action::Bulk(files(&s, Area::Staged), false))
         .is_ok());
     let bulk = start.elapsed();
-    eprintln!("QA B10 5k: stage all + unstage all {bulk:?}");
-    assert!(bulk < Duration::from_secs(30), "{bulk:?}");
+    // The same two steps by Git alone in a twin repository: on Windows Git
+    // itself takes most of the time (`add` writes 5000 loose objects, each
+    // a file the virus scanner opens; about 50 s on a CI runner), so the
+    // limit allows Git's own time and bounds only what the app adds (a
+    // status read before each step, the per-file checks, one process each).
+    let twin = fixture();
+    let twin_api = twin.path().join("api");
+    fs::write(twin_api.join("seed.bru"), "x\n").unwrap();
+    record(twin.path());
+    many_changes(&twin_api, 5000);
+    let start = Instant::now();
+    git(&twin_api, &["add", "-A", "--", "."]);
+    git(&twin_api, &["reset", "-q", "--", "."]);
+    let raw = start.elapsed();
+    eprintln!("QA B10 5k: stage all + unstage all {bulk:?} (git alone {raw:?})");
+    let limit = Duration::from_secs(30).max(raw * 2 + Duration::from_secs(10));
+    assert!(bulk < limit, "{bulk:?} (git alone {raw:?})");
 }
 
 #[test]

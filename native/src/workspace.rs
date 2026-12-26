@@ -422,9 +422,9 @@ impl Preferences {
         let path = Self::path().context("No configuration folder")?;
         let dir = path.parent().unwrap();
         fs::create_dir_all(dir)?;
-        let mut file = tempfile::NamedTempFile::new_in(dir)?;
+        let mut file = tempfile::NamedTempFile::new_in(bruno_files::paths::long(dir))?;
         file.write_all(&serde_json::to_vec(self)?)?;
-        file.persist(path)?;
+        file.persist(bruno_files::paths::long(&path))?;
         Ok(())
     }
 }

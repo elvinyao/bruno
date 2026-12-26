@@ -180,8 +180,10 @@ impl Repo {
                 {
                     content = content.replace('\n', "\r\n");
                 }
-                let mut tmp = tempfile::NamedTempFile::new_in(path.parent().ok_or(INVALID)?)
-                    .map_err(|_| FAILED)?;
+                let mut tmp = tempfile::NamedTempFile::new_in(bruno_files::paths::long(
+                    path.parent().ok_or(INVALID)?,
+                ))
+                .map_err(|_| FAILED)?;
                 if let Ok(meta) = fs::symlink_metadata(&path) {
                     tmp.as_file()
                         .set_permissions(meta.permissions())
@@ -191,7 +193,8 @@ impl Repo {
                 validate(&self.status()?)?;
                 // Replace the directory entry atomically instead of opening an
                 // existing target for truncation (including symlinks/hardlinks).
-                tmp.persist(&path).map_err(|_| FAILED)?;
+                tmp.persist(bruno_files::paths::long(&path))
+                    .map_err(|_| FAILED)?;
             }
         }
         self.run(&["add", "--", &file.path])

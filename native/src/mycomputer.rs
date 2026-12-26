@@ -137,6 +137,28 @@ fn key_without_opening(path: &Path) -> String {
     }
 }
 
+/// The key of `path` under its nearest real ancestor: the deepest folder
+/// above it that exists is resolved and the rest of the path joined on,
+/// so the key matches the real paths the walk compares it with (Windows'
+/// 8.3 short names such as `RUNNER~1`, macOS's `/var` link). The path
+/// itself is never opened, so a network mount point is not touched.
+/// Bruno keys these folders by their resolved path; its home folder is
+/// already real, which this makes sure of.
+fn key_under_real_parent(path: &Path) -> String {
+    let mut rest = Vec::new();
+    let mut base = path;
+    while let (Some(parent), Some(name)) = (base.parent(), base.file_name()) {
+        rest.push(name);
+        if let Ok(real) = std::fs::canonicalize(parent) {
+            let mut real = real;
+            real.extend(rest.iter().rev());
+            return key_of(&real);
+        }
+        base = parent;
+    }
+    key_of(path)
+}
+
 /// My computer's skips: non-local skipped mounts, cloud sync folders and
 /// package caches, by Bruno's rules.
 pub fn skips(
@@ -147,7 +169,7 @@ pub fn skips(
 ) -> Skips {
     let mut keys: std::collections::HashSet<String> = crate::mounts::skipped_points(mounts, true)
         .iter()
-        .map(|p| key_of(Path::new(p)))
+        .map(|p| key_under_real_parent(Path::new(p)))
         .collect();
     if let Some(home) = home {
         keys.extend(
@@ -158,7 +180,7 @@ pub fn skips(
         for parts in HOME_PACKAGE_FOLDERS {
             let mut path = home.to_owned();
             path.extend(parts);
-            keys.insert(key_of(&path));
+            keys.insert(key_under_real_parent(&path));
         }
     }
     Skips {

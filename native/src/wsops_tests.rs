@@ -237,7 +237,8 @@ fn delete_check_refuses_unsafe_folders() {
     let tmp = tempfile::tempdir().unwrap();
     let default = workspace(tmp.path(), "Default");
     let ws = workspace(tmp.path(), "Team");
-    let ws = fs::canonicalize(ws).unwrap();
+    // The form the app keeps (no verbatim prefix on Windows).
+    let ws = bruno_files::paths::canonical(&ws).unwrap();
     let open = vec![ws.clone()];
     assert_eq!(delete_check(&ws, &open, &default, None).unwrap(), ws);
     // Not in the list of open workspaces.

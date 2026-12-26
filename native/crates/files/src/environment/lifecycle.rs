@@ -54,7 +54,9 @@ impl EnvironmentDocument {
         let doc = Self::from_source(path, source)?.require_resolved()?;
         let staged = stage(&doc.path, &doc.source)?;
         self.check_clean_source()?;
-        staged.persist_noclobber(&doc.path).map_err(|e| e.error)?;
+        staged
+            .persist_noclobber(crate::paths::long(&doc.path))
+            .map_err(|e| e.error)?;
         Ok(doc)
     }
 

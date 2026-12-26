@@ -546,8 +546,10 @@ fn item_names_never_escape_the_collection_folder() {
             let location = sandbox.path().join("location");
             std::fs::create_dir(&location).unwrap();
             let w = import_text(&data.to_string(), &location, format);
+            // Inside, with or without Windows' verbatim prefix (the import
+            // gives the root without it).
             assert!(
-                w.root.starts_with(location.canonicalize().unwrap()),
+                bruno_files::paths::within(&w.root, &location.canonicalize().unwrap()),
                 "{:?}",
                 w.root
             );

@@ -160,7 +160,8 @@ impl Repo {
         if files.is_empty() {
             return Err("Select an unstaged file.");
         }
-        if files.iter().any(|file| !status.files.contains(file)) {
+        let listed = listed(status);
+        if files.iter().any(|file| !listed.contains(file)) {
             return Err(STALE);
         }
         if files.iter().all(is_submodule) {
@@ -185,7 +186,8 @@ impl Repo {
             return Err(STALE);
         }
         // Check every file before changing any, so a stale entry stops the lot.
-        if reviewed.iter().any(|r| !status.files.contains(&r.file)) {
+        let listed = listed(status);
+        if reviewed.iter().any(|r| !listed.contains(&r.file)) {
             return Err(STALE);
         }
         let files: Vec<&File> = reviewed.iter().map(|r| &r.file).collect();
@@ -242,8 +244,9 @@ impl Repo {
         if files.is_empty() {
             return Err(STALE);
         }
+        let listed = listed(status);
         for file in files {
-            if file.area != area || !status.files.contains(file) {
+            if file.area != area || !listed.contains(file) {
                 return Err(STALE);
             }
             self.check_file(file)?;
@@ -300,6 +303,12 @@ impl Repo {
         }
         Ok(())
     }
+}
+
+/// The status's files as a set, so checking thousands of selected files
+/// against thousands listed takes linear time, not quadratic.
+fn listed(status: &Status) -> std::collections::HashSet<&File> {
+    status.files.iter().collect()
 }
 
 /// Whether Git refused `--pathspec-from-file` as an option it does not

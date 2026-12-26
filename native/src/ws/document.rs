@@ -276,11 +276,13 @@ impl Document {
             "Edit would change the request on reload"
         );
 
-        let mut tmp = NamedTempFile::new_in(path.parent().context("Missing parent directory")?)?;
+        let mut tmp = NamedTempFile::new_in(bruno_files::paths::long(
+            path.parent().context("Missing parent directory")?,
+        ))?;
         tmp.write_all(output.as_bytes())?;
         tmp.as_file().sync_all()?;
         if create {
-            tmp.persist_noclobber(path)
+            tmp.persist_noclobber(bruno_files::paths::long(path))
                 .map_err(|e| e.error)
                 .context("Could not create WebSocket request")?;
         } else {
@@ -298,7 +300,8 @@ impl Document {
                 "File changed on disk. Reopen before saving."
             );
             tmp.as_file().set_permissions(meta.permissions())?;
-            tmp.persist(path).map_err(|e| e.error)?;
+            tmp.persist(bruno_files::paths::long(path))
+                .map_err(|e| e.error)?;
         }
         self.original = normal.clone();
         self.request = normal;

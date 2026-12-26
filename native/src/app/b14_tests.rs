@@ -835,10 +835,13 @@ fn a_collection_whose_folder_is_gone_can_be_retried_or_removed() -> Result<()> {
     app.start_with(&ctx, None);
     pump(&mut app, &ctx, scanned);
     assert_eq!(app.missing, std::slice::from_ref(&later));
-    // The folder comes back: Retry opens it.
+    // The folder comes back: Retry opens it. Retry takes the listed path
+    // (`Action::Retry`); the reopened root is the canonical one, which on
+    // Windows may be spelled otherwise (a temp folder's 8.3 short name).
+    let gone = later;
     let later = collection(dir.path(), "later")?;
-    app.missing.retain(|p| *p != later);
-    app.open_collection(&ctx, later.clone(), None);
+    app.missing.retain(|p| *p != gone);
+    app.open_collection(&ctx, gone, None);
     pump(&mut app, &ctx, scanned);
     assert!(app.missing.is_empty());
     assert_eq!(app.c.root.as_ref(), Some(&later));

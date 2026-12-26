@@ -26,13 +26,15 @@ pub(super) fn location(root: &Path) -> Result<Option<PathBuf>> {
 }
 
 pub(super) fn create(path: &Path, output: &str) -> Result<()> {
-    stage(path, output)?.persist_noclobber(path).map_err(|e| {
-        if e.error.kind() == io::ErrorKind::AlreadyExists {
-            Error::Stale
-        } else {
-            Error::Io(e.error)
-        }
-    })?;
+    stage(path, output)?
+        .persist_noclobber(crate::paths::long(path))
+        .map_err(|e| {
+            if e.error.kind() == io::ErrorKind::AlreadyExists {
+                Error::Stale
+            } else {
+                Error::Io(e.error)
+            }
+        })?;
     Ok(())
 }
 

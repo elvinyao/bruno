@@ -135,7 +135,7 @@ impl EnvironmentDocument {
         }
         directory(&doc.path)?;
         stage(&doc.path, &doc.source)?
-            .persist_noclobber(&doc.path)
+            .persist_noclobber(crate::paths::long(&doc.path))
             .map_err(|e| e.error)?;
         Ok(doc)
     }

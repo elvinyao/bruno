@@ -383,7 +383,8 @@ impl Document {
         };
         let source = doc.render()?;
         let temp = stage(&doc.path, &source)?;
-        temp.persist_noclobber(&doc.path).map_err(|e| e.error)?;
+        temp.persist_noclobber(paths::long(&doc.path))
+            .map_err(|e| e.error)?;
         doc.source = source;
         doc.original = doc.request.clone();
         Ok(doc)
@@ -526,7 +527,9 @@ pub fn write_checked(path: &Path, previous: Option<&str>, output: &str) -> Resul
 }
 
 fn stage(path: &Path, source: &str) -> Result<NamedTempFile> {
-    let mut tmp = NamedTempFile::new_in(path.parent().ok_or(Invalid("missing directory"))?)?;
+    // In long form, as the rename that persists it needs past MAX_PATH.
+    let dir = path.parent().ok_or(Invalid("missing directory"))?;
+    let mut tmp = NamedTempFile::new_in(paths::long(dir))?;
     tmp.write_all(source.as_bytes())?;
     tmp.as_file().sync_all()?;
     Ok(tmp)
@@ -579,7 +582,7 @@ fn replace_checked(path: &Path, source: &str, output: &str) -> Result<()> {
             return Err(io::Error::from(io::ErrorKind::PermissionDenied).into());
         }
         temp.as_file().set_permissions(meta.permissions())?;
-        temp.persist(path).map_err(|e| e.error)?;
+        temp.persist(paths::long(path)).map_err(|e| e.error)?;
     }
     Ok(())
 }

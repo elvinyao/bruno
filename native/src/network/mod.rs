@@ -594,9 +594,9 @@ impl Settings {
     fn write(&self, path: &Path) -> Result<()> {
         let dir = path.parent().context("Missing preferences directory")?;
         fs::create_dir_all(dir)?;
-        let mut file = tempfile::NamedTempFile::new_in(dir)?;
+        let mut file = tempfile::NamedTempFile::new_in(bruno_files::paths::long(dir))?;
         file.write_all(&serde_json::to_vec_pretty(self)?)?;
-        file.persist(path)?;
+        file.persist(bruno_files::paths::long(path))?;
         Ok(())
     }
 

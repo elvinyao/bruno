@@ -164,6 +164,53 @@ pub fn relative_to(path: &Path, root: &Path) -> Option<PathBuf> {
     key(path).strip_prefix(key(root)).ok().map(Path::to_owned)
 }
 
+/// Paths at least this long (UTF-16 units) go to [`long`]'s callers in
+/// verbatim form. `std` adds the prefix itself past 248 units, but
+/// `tempfile`'s rename hands its text to `MoveFileExW` as it is, which
+/// fails past MAX_PATH (os error 3); a temporary file's own name adds
+/// about a dozen units to its folder's, so this leaves room for it.
+const LONG: usize = 200;
+
+/// The verbatim form of an absolute drive or UNC path's text, as Windows'
+/// own file calls take it past MAX_PATH: `C:\x` is `\\?\C:\x` and
+/// `\\server\share\x` is `\\?\UNC\server\share\x`. `None` for text that
+/// already has a prefix, a relative or drive-relative path, a forward
+/// slash or a `.` or `..` part (the prefix turns off Windows' own
+/// clean-up of those). Plain string work.
+pub fn verbatim_str(text: &str) -> Option<String> {
+    if verbatim(text).is_some() || text.starts_with(r"\\.\") || text.contains('/') {
+        return None;
+    }
+    let tidy = |rest: &str| rest.split('\\').all(|p| p != "." && p != "..");
+    if let Some(share) = text.strip_prefix(r"\\") {
+        return (unc_parts(share, '\\') && tidy(share)).then(|| format!(r"\\?\UNC\{share}"));
+    }
+    (drive(text, '\\') && tidy(&text[3..])).then(|| format!(r"\\?\{text}"))
+}
+
+/// [`verbatim_str`] for text at least [`LONG`] units long, else `None`.
+pub fn long_str(text: &str) -> Option<String> {
+    (text.encode_utf16().count() >= LONG)
+        .then(|| verbatim_str(text))
+        .flatten()
+}
+
+/// A path that Windows' own file calls take also past MAX_PATH: on
+/// Windows a long path, made absolute, in verbatim form ([`long_str`]);
+/// otherwise the path itself. For calls that skip `std`'s long-path
+/// handling, such as `tempfile`'s persist: give both the temporary
+/// file's folder and the destination through this.
+pub fn long(path: &Path) -> PathBuf {
+    if !cfg!(windows) {
+        return path.to_owned();
+    }
+    std::path::absolute(path)
+        .ok()
+        .and_then(|abs| abs.to_str().and_then(long_str))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| path.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -299,6 +346,40 @@ mod tests {
             relative_to(Path::new("/a/b/c"), Path::new("/a")),
             Some(PathBuf::from("b/c"))
         );
+    }
+
+    #[test]
+    fn long_windows_paths_get_the_verbatim_prefix() {
+        assert_eq!(verbatim_str(r"C:\x\y").as_deref(), Some(r"\\?\C:\x\y"));
+        assert_eq!(
+            verbatim_str(r"\\srv\share\x").as_deref(),
+            Some(r"\\?\UNC\srv\share\x")
+        );
+        for keep in [
+            r"\\?\C:\x",
+            r"\\.\C:\x",
+            "C:/x/y",
+            r"C:x",
+            r"x\y",
+            "/home/me",
+            r"C:\a\..\b",
+            r"C:\a\.\b",
+            r"\\srv",
+            r"\\srv\",
+            r"\\?\UNC\srv\share",
+        ] {
+            assert_eq!(verbatim_str(keep), None, "{keep}");
+        }
+        let short = format!(r"C:\{}", "a".repeat(LONG - 4));
+        assert_eq!(long_str(&short), None);
+        let deep = format!(r"C:\{}", "a".repeat(LONG - 3));
+        assert_eq!(long_str(&deep), Some(format!(r"\\?\{deep}")));
+        // The verbatim form compares equal to the plain one.
+        assert_eq!(key_str(&long_str(&deep).unwrap()), deep);
+        if !cfg!(windows) {
+            let path = PathBuf::from(format!("/{}", "a".repeat(300)));
+            assert_eq!(long(&path), path);
+        }
     }
 
     #[cfg(windows)]

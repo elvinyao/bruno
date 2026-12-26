@@ -408,14 +408,14 @@ pub fn open(dir: &Path) -> Result<Config> {
 
 fn write_text(path: &Path, text: &str) -> Result<()> {
     let dir = path.parent().context("No parent folder")?;
-    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    let mut file = tempfile::NamedTempFile::new_in(bruno_files::paths::long(dir))?;
     file.write_all(text.as_bytes())?;
     // The new file keeps the old one's permissions (a temp file is
     // private to its owner).
     if let Ok(meta) = fs::metadata(path) {
         let _ = fs::set_permissions(file.path(), meta.permissions());
     }
-    file.persist(path)?;
+    file.persist(bruno_files::paths::long(path))?;
     Ok(())
 }
 

@@ -4,10 +4,9 @@ use anyhow::{ensure, Context, Result};
 use bruno_http::interpolate;
 use bruno_script::State;
 use std::collections::BTreeMap;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+#[cfg(test)]
+use std::fs;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Default)]
 pub(super) struct Collection {
@@ -126,9 +125,12 @@ impl Collection {
             );
         }
         includes.push(base.to_path_buf());
+        // The same canonical form as the files: protox finds a file's
+        // include folder by comparing path parts, and Windows'
+        // `canonicalize` adds a verbatim prefix the files do not have.
         let includes = includes
-            .into_iter()
-            .map(fs::canonicalize)
+            .iter()
+            .map(|dir| bruno_files::paths::canonical(dir))
             .collect::<std::io::Result<Vec<_>>>()?;
         let pool = protox::Compiler::new(includes)?
             .open_files(files)?

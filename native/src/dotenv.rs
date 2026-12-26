@@ -143,7 +143,7 @@ impl Draft {
             }
             _ => self.text.clone(),
         };
-        let mut staged = NamedTempFile::new_in(root)?;
+        let mut staged = NamedTempFile::new_in(bruno_files::paths::long(root))?;
         staged.write_all(source.as_bytes())?;
         staged.as_file().sync_all()?;
         if let Some(original) = &self.original {
@@ -168,10 +168,12 @@ impl Draft {
             // checked handle (and its lock) goes before the rename.
             drop(current);
             staged.as_file().set_permissions(permissions)?;
-            staged.persist(path).map_err(|e| e.error)?;
+            staged
+                .persist(bruno_files::paths::long(&path))
+                .map_err(|e| e.error)?;
         } else {
             staged
-                .persist_noclobber(path)
+                .persist_noclobber(bruno_files::paths::long(&path))
                 .map_err(|e| e.error)
                 .context(
                     "Could not create file. Check for an existing name or a read-only folder.",

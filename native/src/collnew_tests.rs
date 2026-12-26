@@ -230,7 +230,7 @@ fn the_sample_collection_is_bruno_s() -> anyhow::Result<()> {
     let root = import_sample(dir.path())?;
     assert_eq!(
         root,
-        dir.path().canonicalize()?.join("Sample API Collection")
+        bruno_files::paths::canonical(dir.path())?.join("Sample API Collection")
     );
     let tree = crate::workspace::Tree::scan(&root)?;
     assert_eq!(tree.rows.len(), 1);

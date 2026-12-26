@@ -300,11 +300,11 @@ impl Document {
         ensure!(parsed == desired, "This edit would change the request on reload. Check fields, scripts and message delimiters.");
 
         let parent = path.parent().context("No request directory")?;
-        let mut temp = NamedTempFile::new_in(parent)?;
+        let mut temp = NamedTempFile::new_in(bruno_files::paths::long(parent))?;
         temp.write_all(output.as_bytes())?;
         temp.as_file().sync_all()?;
         if creating {
-            temp.persist_noclobber(path)
+            temp.persist_noclobber(bruno_files::paths::long(path))
                 .context("Choose a new filename")?;
         } else {
             let meta = path.symlink_metadata()?;
@@ -317,7 +317,7 @@ impl Document {
                 fs::read(path)? == self.source.as_bytes(),
                 "File changed on disk. Reopen before saving."
             );
-            temp.persist(path)?;
+            temp.persist(bruno_files::paths::long(path))?;
         }
         self.request = desired;
         self.original = parsed;

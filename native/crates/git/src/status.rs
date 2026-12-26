@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use crate::git::{Branches, Operation, Remote, Result, Stash};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Area {
     Conflict,
     Staged,
@@ -19,7 +19,7 @@ impl Area {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct File {
     pub path: String,
     pub area: Area,

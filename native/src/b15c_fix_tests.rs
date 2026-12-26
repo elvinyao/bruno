@@ -585,6 +585,30 @@ fn my_computer_skips_cloud_mount_and_package_folders() {
     assert_eq!(scanned.rows.len(), 1);
 }
 
+/// The home folder spelled through a link (as Windows' 8.3 short names
+/// spell a folder otherwise than its real path): its package folders and
+/// mounts are still skipped, as the walk compares real paths.
+#[cfg(unix)]
+#[test]
+fn my_computer_skips_package_folders_under_a_linked_home() {
+    let top = tmp();
+    let real = top.path().join("real");
+    fs::create_dir(&real).unwrap();
+    let h = top.path().join("link");
+    std::os::unix::fs::symlink(&real, &h).unwrap();
+    bru(&h.join("go/pkg/mod"), "dep", "Go module");
+    bru(&h.join("net"), "remote", "On a network drive");
+    bru(&h, "work/api", "Mine");
+    let table = mounts::parse_linux(&format!(
+        "30 22 0:40 / {} rw - nfs srv:/x rw\n",
+        h.join("net").display()
+    ));
+    let skips = mc::skips(&table, Platform::Linux, Some(&h), &|_| None);
+    let scanned = mc::scan_with(&[location(&h)], &AtomicBool::new(false), &skips).unwrap();
+    let found: Vec<&str> = scanned.rows.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(found, ["Mine"], "{scanned:?}");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_link_into_a_skipped_folder_is_not_listed() {

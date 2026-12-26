@@ -136,7 +136,7 @@ impl EnvironmentDocument {
             replace_checked(&target, &self.source, &source)?;
         } else {
             stage(&target, &source)?
-                .persist_noclobber(&target)
+                .persist_noclobber(crate::paths::long(&target))
                 .map_err(|e| e.error)?;
             if let Err(err) = fs::remove_file(&self.path) {
                 let _ = fs::remove_file(&target);
