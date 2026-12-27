@@ -6,11 +6,13 @@ on:
     paths:
       - 'native/**'
       - '.github/workflows/native-tests.yml'
+      - '.github/workflows/native-test-os.yml'
       - '.github/workflows/windows-zip.yml'
   pull_request:
     paths:
       - 'native/**'
       - '.github/workflows/native-tests.yml'
+      - '.github/workflows/native-test-os.yml'
   workflow_dispatch:
 
 permissions:
@@ -23,80 +25,26 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Linux and Windows gate the Windows ZIP release.
   test:
     name: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
-        working-directory: native
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
+        os: [ubuntu-latest, windows-latest]
+    uses: ./.github/workflows/native-test-os.yml
+    with:
+      os: ${{ matrix.os }}
 
-      - name: Install Linux GUI libraries
-        if: runner.os == 'Linux'
-        # eframe (glow, x11, wayland) links or loads these. Tests never open a window, so no
-        # display server is needed.
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
-            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
-            libgl-dev libegl-dev
+  # macOS runs on every push too, but GitHub often has no macOS runner free, so it does not
+  # hold back the release (the user's choice, 2026-12-27).
+  test-macos:
+    name: macos-latest
+    uses: ./.github/workflows/native-test-os.yml
+    with:
+      os: macos-latest
 
-      - name: Install Rust
-        run: |
-          # Same toolchain as the cloud dev environment, so clippy's lint set matches.
-          rustup toolchain install 1.97.0 --profile minimal -c clippy,rustfmt
-          rustup default 1.97.0
-
-      - name: Check formatting
-        run: cargo fmt --check
-
-      - name: Check that Cargo.lock is unchanged
-        run: cargo metadata --locked --format-version 1 > /dev/null
-
-      - name: Run tests
-        env:
-          # Shared CI runners are slower than a developer machine: every upper bound a test
-          # puts on elapsed time is multiplied by this (see native/src/test_time.rs).
-          BRUNO_TEST_TIME_SCALE: "4"
-        run: |
-          # Keep rustup and cargo where they were installed before HOME moves.
-          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
-          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
-          export HOME="$RUNNER_TEMP/home"
-          mkdir -p "$HOME"
-          cargo test --workspace --locked --no-fail-fast
-
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-
-      - name: Build release
-        run: cargo build --release --locked -p bruno-native
-
-      - name: Package release (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          mkdir -p ../release
-          tar -C target/release -czf ../release/Bruno-Native-macOS-$(uname -m).tar.gz bruno-native
-
-      - uses: actions/upload-artifact@v6
-        if: runner.os == 'macOS'
-        with:
-          name: bruno-native-macos
-          path: release/*.tar.gz
-          if-no-files-found: error
-
-  # The Windows ZIP release for rust-port: only for a push, only after every OS above passed,
+  # The Windows ZIP release for rust-port: only for a push, only after Linux and Windows passed,
   # and built from this same commit (windows-zip.yml checks out github.sha).
   windows-release:
     needs: test

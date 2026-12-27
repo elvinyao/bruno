@@ -1,0 +1,82 @@
+name: Bruno Native tests (one OS)
+
+# Called by native-tests.yml once per OS: fmt, Cargo.lock, tests, clippy and a release build.
+on:
+  workflow_call:
+    inputs:
+      os:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install Linux GUI libraries
+        if: runner.os == 'Linux'
+        # eframe (glow, x11, wayland) links or loads these. Tests never open a window, so no
+        # display server is needed.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libgl-dev libegl-dev
+
+      - name: Install Rust
+        run: |
+          # Same toolchain as the cloud dev environment, so clippy's lint set matches.
+          rustup toolchain install 1.97.0 --profile minimal -c clippy,rustfmt
+          rustup default 1.97.0
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Check that Cargo.lock is unchanged
+        run: cargo metadata --locked --format-version 1 > /dev/null
+
+      - name: Run tests
+        env:
+          # Shared CI runners are slower than a developer machine: every upper bound a test
+          # puts on elapsed time is multiplied by this (see native/src/test_time.rs).
+          BRUNO_TEST_TIME_SCALE: "4"
+        run: |
+          # Keep rustup and cargo where they were installed before HOME moves.
+          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+          export HOME="$RUNNER_TEMP/home"
+          mkdir -p "$HOME"
+          cargo test --workspace --locked --no-fail-fast
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Build release
+        run: cargo build --release --locked -p bruno-native
+
+      - name: Package release (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p ../release
+          tar -C target/release -czf ../release/Bruno-Native-macOS-$(uname -m).tar.gz bruno-native
+
+      - uses: actions/upload-artifact@v6
+        if: runner.os == 'macOS'
+        with:
+          name: bruno-native-macos
+          path: release/*.tar.gz
+          if-no-files-found: error
