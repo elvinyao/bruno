@@ -22,7 +22,7 @@ JS 来源路径相对于 `packages/bruno-app/src/components/`（`ui/`、`provide
 | RQ-016 | 右键菜单 `Close Others` / `Close to the Left` / `Close to the Right`（无对应标签时禁用） | 同上 | 批量关闭其他/左侧/右侧标签，存在未保存时弹 SaveRequestsModal | 已有 | B1：app/tab_close.rs |
 | RQ-017 | 右键菜单 `Close Saved` | 同上 `handleCloseSavedTabs` | 关闭所有无改动的标签 | 已有 | B1： |
 | RQ-018 | 右键菜单 `Close All`（Ctrl/Cmd+Shift+W） | 同上 | 关闭全部标签，存在未保存时弹 SaveRequestsModal | 已有 | B1： |
-| RQ-019 | 批量关闭未保存弹窗（SaveRequestsModal） | providers/App/ConfirmAppClose/SaveRequestsModal | "Hold on.." 列出未保存项（含 `Inspect tab` 跳转），按钮 `Don't Save` / `Cancel` / `Save`(多项时 `Save All`) | 已有 | B1：Don't Save / Cancel / Save（多项 Save All） |
+| RQ-019 | 批量关闭未保存弹窗（SaveRequestsModal） | providers/App/ConfirmAppClose/SaveRequestsModal | "Hold on.." 列出未保存项（含 `Inspect tab` 跳转），按钮 `Don't Save` / `Cancel` / `Save`(多项时 `Save All`) | 部分 | B1：Don't Save / Cancel / Save（多项 Save All）。未命名请求：Save 依次在后台线程弹系统保存对话框（等待时显示 "Choose where to save …"、快捷键不响应、再次点击无效），文件在对话框线程写入，全部保存后关闭标签；任一对话框取消则不关闭任何标签，取消的标签保持未保存。差异：JS 把临时请求交给 Save Request 弹窗后不关闭任何标签（即使保存成功） |
 | RQ-020 | 重命名标签 | — | JS 标签右键菜单**无** Rename；重命名在侧边栏（Ctrl/Cmd+R），见侧边栏清单 | 缺失 | 记录以免遗漏；Rust 只能在“另存为”时取文件名 |
 | RQ-021 | 特殊标签（Collection/Folder/Environment Settings、Runner、Mock 等）在同一标签栏 | RequestTabs/RequestTab/index.js `SpecialTab` | 各类设置页以标签形式打开，各自 draft 确认弹窗 | 部分 | chrome.rs 只有 "Collection"、"Git"、"WebSocket"、"gRPC" 固定标签；详见其他清单 |
 | RQ-022 | 示例标签（ExampleTab） | RequestTabs/ExampleTab | 打开请求的 Response Example 作为独立标签 | 已有 | B16：示例标签（ExampleIcon + 示例名，未保存圆点），关闭有未保存改动的示例时询问 Don't Save/Cancel/Save，Ctrl/Cmd+W 关闭、Ctrl/Cmd+J 切换布局；请求文件被删除或改名时跟随；预览（临时）标签不适用；未保存的示例草稿与 JS 的 hasAnyExampleChanges 一样计入退出、关闭集合、切换工作区的未保存确认，关闭集合的 Save All 同时保存示例 |

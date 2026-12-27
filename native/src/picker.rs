@@ -5,6 +5,7 @@
 //! opened it collects what was chosen with [`answer`], which returns it
 //! once, in a later frame. Only one dialog per id is up at a time.
 use eframe::egui::{Context, Id};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 enum State<T> {
@@ -67,6 +68,42 @@ pub fn answer<T: Send + 'static>(ctx: &Context, id: Id) -> Option<T> {
     drop(state);
     ctx.data_mut(|d| d.remove::<Slot<T>>(key));
     chosen
+}
+
+/// A save dialog's answer, to call on the dialog's thread: the path the
+/// user chose in `dialog`, or None when they cancelled. In tests the
+/// answer comes from [`fake_save_files`] when one is set for `ctx`.
+pub fn save_file(
+    ctx: &Context,
+    dialog: rfd::FileDialog,
+) -> Box<dyn FnOnce() -> Option<PathBuf> + Send> {
+    #[cfg(test)]
+    if let Some(fake) = ctx.data(|d| d.get_temp::<FakeSave>(fake_key())) {
+        return Box::new(move || (fake.0)());
+    }
+    let _ = ctx;
+    Box::new(move || dialog.save_file())
+}
+
+/// Answers given in place of the save dialog, for tests.
+#[cfg(test)]
+#[derive(Clone)]
+struct FakeSave(Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>);
+
+#[cfg(test)]
+fn fake_key() -> Id {
+    Id::new("picker-fake-save-file")
+}
+
+/// Make every [`save_file`] for `ctx` answer with `answer`, called on the
+/// dialog's thread (it may block to keep the "dialog" up), instead of
+/// showing a dialog.
+#[cfg(test)]
+pub fn fake_save_files(
+    ctx: &Context,
+    answer: impl Fn() -> Option<PathBuf> + Send + Sync + 'static,
+) {
+    ctx.data_mut(|d| d.insert_temp(fake_key(), FakeSave(Arc::new(answer))));
 }
 
 /// Whether a dialog opened under `id` is still up.

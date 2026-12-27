@@ -319,6 +319,18 @@ fn every_dialog_holds_back_the_global_shortcuts() {
         ),
         ("from cURL", Box::new(|app| app.curl.open = true)),
         (
+            "untitled save dialog",
+            Box::new(|app| {
+                app.untitled = Some(untitled_save::Flow {
+                    root: None,
+                    queue: Default::default(),
+                    asking: Some((1, "r".into())),
+                    then: untitled_save::Then::Save,
+                    saved: false,
+                })
+            }),
+        ),
+        (
             "open collection",
             Box::new(|app| app.workspace_ui.open_modal = true),
         ),

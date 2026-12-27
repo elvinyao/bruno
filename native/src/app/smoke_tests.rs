@@ -447,3 +447,60 @@ fn smoke_closing_a_dirty_tab_asks_and_holds_shortcuts() -> Result<()> {
     assert_eq!(fs::read_to_string(&path)?, before);
     Ok(())
 }
+
+#[test]
+fn smoke_closing_a_dirty_untitled_tab_saves_through_the_off_thread_dialog() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (mut h, _, _) = opened(dir.path(), "/ping")?;
+    let root = h.app.c.root.clone().unwrap();
+    let target = root.join("fresh.bru");
+    // The system save dialog, held up until the test answers it.
+    let opened_dialogs = Arc::new(Mutex::new(0));
+    let (answer, wait) = std::sync::mpsc::channel::<Option<PathBuf>>();
+    let wait = Mutex::new(wait);
+    {
+        let opened_dialogs = opened_dialogs.clone();
+        crate::picker::fake_save_files(&h.ctx, move || {
+            *opened_dialogs.lock().unwrap() += 1;
+            wait.lock().unwrap().recv().unwrap()
+        });
+    }
+    h.app.new_tab();
+    let id = h.app.c.tabs[h.app.c.active].id;
+    h.frames(2);
+    // An untitled request with an edit: its URL box is empty.
+    h.app.c.tabs[h.app.c.active].request.url = "https://fresh.test".into();
+    h.app.c.tabs[h.app.c.active].dirty = true;
+    h.frames(2);
+    h.key(Key::W, primary());
+    h.wait_for("Hold on..");
+    let save = h.wait_for("Save");
+    h.click_at(save.center());
+    h.wait_for("Choose where to save Untitled");
+    // The frame keeps drawing; a second click where Save was, and the
+    // shortcuts, do nothing while the dialog is up.
+    h.click_at(save.center());
+    h.key(Key::S, primary());
+    h.key(Key::Comma, primary());
+    h.frames(3);
+    assert_eq!(*opened_dialogs.lock().unwrap(), 1);
+    assert!(h.app.c.page != Page::Preferences);
+    assert!(h.app.c.tabs.iter().any(|t| t.id == id && t.dirty));
+    // Cancel: the tab stays open with its changes.
+    answer.send(None).unwrap();
+    h.until("the dialog to end", |h| h.app.untitled.is_none());
+    h.frames(2);
+    assert!(!h.shows("Choose where to save"));
+    assert!(h.app.c.tabs.iter().any(|t| t.id == id && t.dirty));
+    // Again, with a path: the file is written and the tab closes.
+    h.key(Key::W, primary());
+    h.click("Save");
+    h.wait_for("Choose where to save Untitled");
+    answer.send(Some(target.clone())).unwrap();
+    h.until("the tab to close", |h| {
+        h.app.untitled.is_none() && h.app.c.tabs.iter().all(|t| t.id != id)
+    });
+    assert_eq!(*opened_dialogs.lock().unwrap(), 2);
+    assert!(fs::read_to_string(&target)?.contains("https://fresh.test"));
+    Ok(())
+}

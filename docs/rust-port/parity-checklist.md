@@ -13,14 +13,14 @@
 | 分区 | 文件 | 行数 | 已有 | 部分 | 缺失 |
 |---|---|---|---|---|---|
 | 外壳、侧栏、菜单、快捷键 | [checklist/01-shell-sidebar.md](checklist/01-shell-sidebar.md) | 228 | 119 | 52 | 57 |
-| HTTP 请求编辑 | [checklist/02-http-request.md](checklist/02-http-request.md) | 162 | 79 | 60 | 23 |
+| HTTP 请求编辑 | [checklist/02-http-request.md](checklist/02-http-request.md) | 162 | 78 | 61 | 23 |
 | GraphQL / gRPC / WebSocket / SSE | [checklist/03-protocols.md](checklist/03-protocols.md) | 213 | 154 | 56 | 3 |
 | 响应面板、Runner、Devtools、Cookies | [checklist/04-response-runner.md](checklist/04-response-runner.md) | 212 | 151 | 47 | 14 |
 | 环境、变量、.env | [checklist/05-environments.md](checklist/05-environments.md) | 180 | 127 | 25 | 28 |
 | 集合设置、文件夹设置、偏好设置 | [checklist/06-settings.md](checklist/06-settings.md) | 254 | 176 | 39 | 39 |
 | Git | [checklist/07-git.md](checklist/07-git.md) | 151 | 84 | 47 | 20 |
 | 其他（导入导出、API Spec、Mock、AI 等） | [checklist/08-misc.md](checklist/08-misc.md) | 340 | 148 | 58 | 134 |
-| **合计** | | **1740** | **1038** | **384** | **318** |
+| **合计** | | **1740** | **1037** | **385** | **318** |
 
 各分区文件末尾的 Notes 记录了 egui 难点和需要取舍的地方。
 
@@ -97,6 +97,7 @@
 | D32 | Response 的 "Open in browser"：写出的 HTML 最前面加 CSP meta（script-src/object-src/frame-src/worker-src/form-action 均为 'none'），在用户浏览器里不运行响应中的脚本（JS 在 Electron webview 里预览） | 保留 |
 | D33 | 写盘加固：①OpenAPI 同步改写已有文件时保留其中字面量的 OAuth2 密码/client secret（D5 只用于导入），合并结果为空时保留文件原值，写不出的项作为提示 toast 显示（JS 只记日志）。②集合中有未保存的请求标签（或 WS/gRPC 草稿）时，同步、Reset/Restore/Delete 等写操作暂不执行并提示保存（同 Git 的做法）。③每次扫描后，打开的标签以文件新内容为基准（请求未变时保留未保存改动，没有改动的标签重新读取）；保存时文件已被改动则询问 Reload / Overwrite / Cancel（JS 直接覆盖）。④ZIP 导入/导出对 .git 的判断不区分大小写，并包括 8.3 短名 GIT~1、末尾点/空格与 NTFS 流后缀。⑤Mock 文件与备份先写临时文件、fsync 后改名（链接被替换而不是写穿）；同步示例的扫描不跟随链接，跳过超过 16 MB 的文件，且在后台线程读取（读完前 Create/Sync 等待）。⑥preferences.json 写入前 fsync；读不出时另存为 preferences.json.bak 并提示，而不是直接用默认值覆盖。⑦同步生成的文件夹与文件名按 255 字节截断（JS 按字符） | 保留 Rust 的做法 |
 | D34 | 保持与 JS 相同、不改：Mock 服务器的 CORS 为 *（前端开发调用 Mock 需要，且只监听 127.0.0.1，见 D29）；OAuth2 允许自定义 state（JS 同样，回调只接受与发出完全相同的 state） | 保持 JS 行为 |
+| D35 | 关闭含从未保存请求的多个标签页时选 Save：JS 保存后也不关闭任何标签页；Rust 依次为每个从未保存的请求弹出选路径对话框（不卡界面），全部保存后关闭；任一对话框取消则不关闭任何标签页，已保存的保持打开且不再标为未保存 | 保留 Rust 的做法（少一次手动关闭），你可要求改回 JS 行为 |
 
 ## 进度记录
 

@@ -603,30 +603,43 @@ impl App {
                     self.c.page = Page::Requests;
                 }
             }
-            Unsaved::Save => {
-                let mut close = ids;
-                let mut saved = false;
-                for (id, _, name) in unsaved {
-                    match self.save_now(id) {
-                        Ok(true) => saved = true,
-                        Ok(false) => {
-                            close.retain(|i| *i != id);
-                            self.toasts
-                                .info(format!("{name} was not saved and stays open"));
-                        }
-                        Err(error) => {
-                            close.retain(|i| *i != id);
-                            self.toasts
-                                .error(format!("Save failed — {name}: {error:#}"));
-                        }
-                    }
+            Unsaved::Save => self.save_and_close(ctx, ids),
+        }
+    }
+
+    /// The close question's Save: save the tabs' changes, then close them.
+    /// Untitled requests are asked where to go off the UI thread, one
+    /// after the other; the tabs close once all are saved.
+    pub(super) fn save_and_close(&mut self, ctx: &egui::Context, ids: Vec<u64>) {
+        let mut close = ids;
+        let mut saved = false;
+        let mut untitled = Vec::new();
+        let unsaved: Vec<(u64, String)> = self
+            .c
+            .tabs
+            .iter()
+            .filter(|tab| tab.dirty && close.contains(&tab.id))
+            .map(|tab| (tab.id, tab.request.name.clone()))
+            .collect();
+        for (id, name) in unsaved {
+            match self.save_now(id) {
+                Ok(true) => saved = true,
+                Ok(false) => untitled.push(id),
+                Err(error) => {
+                    close.retain(|i| *i != id);
+                    self.toasts
+                        .error(format!("Save failed — {name}: {error:#}"));
                 }
-                self.close_now(&close, true);
-                if saved {
-                    if let Some(root) = self.c.root.clone() {
-                        self.scan(ctx, root);
-                    }
-                }
+            }
+        }
+        if !untitled.is_empty() {
+            self.save_untitled(ctx, untitled, untitled_save::Then::Close(close), saved);
+            return;
+        }
+        self.close_now(&close, true);
+        if saved {
+            if let Some(root) = self.c.root.clone() {
+                self.scan(ctx, root);
             }
         }
     }

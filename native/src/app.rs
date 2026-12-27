@@ -61,6 +61,9 @@ mod snapshot;
 mod stale;
 mod tab_close;
 mod tools;
+mod untitled_save;
+#[cfg(test)]
+mod untitled_save_tests;
 mod welcome;
 mod workspace_files;
 mod workspace_ui;
@@ -359,6 +362,9 @@ pub struct App {
     file_pending: bool,
     error: Option<String>,
     confirm: Option<Confirm>,
+    /// Untitled requests being saved, each asked where in the system's
+    /// save dialog off the UI thread.
+    untitled: Option<untitled_save::Flow>,
     /// A tab whose save found its file changed on disk.
     stale_save: Option<u64>,
     /// The WebSocket or gRPC page whose save found its file changed.
@@ -489,6 +495,7 @@ impl App {
             file_pending: false,
             error: None,
             confirm: None,
+            untitled: None,
             stale_save: None,
             stale_protocol: None,
             tab_refreshes: 0,
@@ -1141,96 +1148,13 @@ impl App {
         request
     }
 
-    /// The save dialog for an untitled request and the extension its
-    /// file gets.
-    fn untitled_dialog(&self) -> (rfd::FileDialog, &'static str) {
-        let extension = if self.c.root.as_deref().is_some_and(is_yaml_collection) {
-            "yml"
-        } else {
-            "bru"
-        };
-        let mut dialog = rfd::FileDialog::new()
-            .set_file_name(format!("request.{extension}"))
-            .add_filter("Bruno", &[extension]);
-        if let Some(root) = &self.c.root {
-            dialog = dialog.set_directory(root);
-        }
-        (dialog, extension)
-    }
-
-    /// The file an untitled request goes to, for `path` chosen in
-    /// [`App::untitled_dialog`]: inside the active collection.
-    fn untitled_target(&self, mut path: PathBuf, extension: &str) -> Result<PathBuf> {
-        path.set_extension(extension);
-        let parent = bruno_files::paths::canonical(path.parent().context("No parent folder")?)?;
-        if self
-            .c
-            .root
-            .as_ref()
-            .is_some_and(|root| !bruno_files::paths::within(&parent, root))
-        {
-            anyhow::bail!("Choose a path inside the active collection")
-        }
-        Ok(parent.join(path.file_name().context("Missing file name")?))
-    }
-
-    /// Ask where to save an untitled request, waiting for the answer.
-    /// None when cancelled. Only the save-before-closing questions use it;
-    /// Save itself asks off the UI thread.
-    fn untitled_path(&self) -> Result<Option<PathBuf>> {
-        let (dialog, extension) = self.untitled_dialog();
-        let Some(path) = dialog.save_file() else {
-            return Ok(None);
-        };
-        self.untitled_target(path, extension).map(Some)
-    }
-
-    /// Where Save's dialog for an untitled tab answers.
-    fn untitled_save_id() -> Id {
-        Id::new("untitled-save")
-    }
-
-    /// Save's dialog for an untitled tab answered: save the tab there.
-    fn untitled_chosen(&mut self, ctx: &egui::Context) {
-        let Some((id, path)) =
-            crate::picker::answer::<(u64, PathBuf)>(ctx, Self::untitled_save_id())
-        else {
-            return;
-        };
-        let Some(index) = self.c.tabs.iter().position(|t| t.id == id) else {
-            return;
-        };
-        if self.c.tabs[index].file.is_some() {
-            return;
-        }
-        let (_, extension) = self.untitled_dialog();
-        let path = match self.untitled_target(path, extension) {
-            Ok(path) => path,
-            Err(e) => {
-                self.error = Some(format!("{e:#}"));
-                return;
-            }
-        };
-        let mut request = Self::prepared(&self.c.tabs[index]);
-        request.name = path
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
-        self.spawn_save(ctx, id, path, request, None);
-    }
-
     fn save(&mut self, ctx: &egui::Context) -> Result<()> {
         let tab = &self.c.tabs[self.c.active];
         let id = tab.id;
         let request = Self::prepared(tab);
         let Some((path, doc)) = &tab.file else {
-            // Where to save it is asked off the UI thread; the answer
-            // arrives in `untitled_chosen`.
-            let (dialog, _) = self.untitled_dialog();
-            crate::picker::open(ctx, Self::untitled_save_id(), move || {
-                dialog.save_file().map(|path| (id, path))
-            });
+            // Where to save it is asked off the UI thread.
+            self.save_untitled(ctx, vec![id], untitled_save::Then::Save, false);
             return Ok(());
         };
         let (path, existing) = (path.clone(), Some(doc.clone()));
@@ -1384,30 +1308,20 @@ impl App {
         }
     }
 
-    /// Save a request tab synchronously. Ok(false) when the user cancelled
-    /// choosing a path for an untitled request.
+    /// Save a request tab that has a file, synchronously. Ok(false) for an
+    /// untitled request: where it goes is asked off the UI thread, through
+    /// [`App::save_untitled`].
     fn save_now(&mut self, id: u64) -> Result<bool> {
         let Some(index) = self.c.tabs.iter().position(|tab| tab.id == id) else {
             return Ok(true);
         };
         let tab = &self.c.tabs[index];
-        let mut request = Self::prepared(tab);
-        let doc = if let Some((_, doc)) = &tab.file {
-            let mut doc = doc.clone();
-            doc.request = request;
-            doc.save()?;
-            doc
-        } else {
-            let Some(path) = self.untitled_path()? else {
-                return Ok(false);
-            };
-            request.name = path
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-            engine::create(&path, &request)?
+        let Some((_, doc)) = &tab.file else {
+            return Ok(false);
         };
+        let mut doc = doc.clone();
+        doc.request = Self::prepared(tab);
+        doc.save()?;
         let tab = &mut self.c.tabs[index];
         tab.request.name.clone_from(&doc.request.name);
         tab.file = Some((doc.path().to_owned(), doc));
@@ -1454,7 +1368,7 @@ impl App {
         if let Some(path) = answer::<PathBuf>(ctx, Self::choose_id()) {
             self.request_open(ctx, path);
         }
-        self.untitled_chosen(ctx);
+        self.untitled_step(ctx);
         if let Some(path) = answer::<PathBuf>(ctx, Self::open_workspace_id()) {
             self.workspace_chosen(ctx, &path);
         }
@@ -2216,13 +2130,15 @@ impl eframe::App for App {
         self.sync_global(ctx);
         self.toasts.show(ctx);
         let switching = self.c.git.as_ref().is_some_and(GitPanel::switching);
-        if (self.file_pending || switching) && ctx.input(|i| i.viewport().close_requested()) {
+        // A save dialog of an untitled request still up holds the window
+        // open too: its answer is written when it comes.
+        let busy = self.file_pending || switching || self.untitled.is_some();
+        if busy && ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         }
         if ctx.input(|i| i.viewport().close_requested())
             && !self.quitting
-            && !self.file_pending
-            && !switching
+            && !busy
             && self.any_drafts()
         {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
@@ -2405,6 +2321,7 @@ impl eframe::App for App {
                 self.confirm = None;
             }
         }
+        self.untitled_modal(ctx);
         if self.c.scan.is_none() && !self.file_pending {
             self.remember_tabs();
         }

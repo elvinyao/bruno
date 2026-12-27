@@ -56,5 +56,6 @@ python3 native/tools/checklist_totals.py   # from the repository root
 ```
 
 CI runs the same checks on Linux, macOS and Windows for every push to `rust-port` and every pull
-request that touches `native/`. A push whose run passes on all three publishes a Windows x64 ZIP
-release built from that commit.
+request that touches `native/`. A push whose run passes on Linux and Windows publishes a Windows
+x64 ZIP release built from that commit; macOS still runs but does not hold the release back, since
+GitHub often has no macOS runner free.

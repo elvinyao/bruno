@@ -1293,18 +1293,10 @@ impl App {
             close = true;
         }
         if let Some(id) = save_one {
-            let saved = self.in_collection(root, |app| {
-                let saved = app.save_now(id);
-                if matches!(saved, Ok(true)) {
-                    if let Some(root) = app.c.root.clone() {
-                        app.scan(ctx, root);
-                    }
-                }
-                saved
+            // Where it goes is asked off the UI thread; the dialog stays.
+            self.in_collection(root, |app| {
+                app.save_untitled(ctx, vec![id], untitled_save::Then::Draft, false)
             });
-            if let Some(Err(error)) = saved {
-                self.toasts.error(format!("Save failed — {error:#}"));
-            }
         }
         if save {
             match self.save_before_move(root) {
