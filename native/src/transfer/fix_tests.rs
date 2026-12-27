@@ -67,7 +67,7 @@ fn exhausted_ref_budget_keeps_every_request_and_warns() {
     let started = std::time::Instant::now();
     let (collection, issues) =
         openapi::to_bruno_with_issues(&spec(schemas, paths), &openapi::Options::default()).unwrap();
-    assert!(started.elapsed().as_secs() < 30);
+    assert!(started.elapsed() < crate::test_time::scaled(std::time::Duration::from_secs(30)));
     let mut names = requests(&collection);
     names.sort();
     assert_eq!(names, ["Big", "Small"]);

@@ -31,7 +31,7 @@ fn pump(app: &mut App, ctx: &egui::Context, mut done: impl FnMut(&mut App) -> bo
     let start = std::time::Instant::now();
     while !done(app) {
         assert!(
-            start.elapsed() < Duration::from_secs(10),
+            start.elapsed() < crate::test_time::scaled(Duration::from_secs(10)),
             "timed out waiting"
         );
         app.receive(ctx);
@@ -716,7 +716,10 @@ fn the_import_dialog_imports_off_the_ui_thread() -> Result<()> {
     assert!(app.workspace_ui.importing.is_some());
     let start = std::time::Instant::now();
     while app.workspace_ui.importing.is_some() {
-        assert!(start.elapsed() < Duration::from_secs(10), "timed out");
+        assert!(
+            start.elapsed() < crate::test_time::scaled(Duration::from_secs(10)),
+            "timed out"
+        );
         frame(&mut app, &ctx);
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -736,7 +739,10 @@ fn the_import_dialog_imports_off_the_ui_thread() -> Result<()> {
     app.start_import_workspace(dir.path().join("missing.zip"), dest.clone());
     let start = std::time::Instant::now();
     while app.workspace_ui.importing.is_some() {
-        assert!(start.elapsed() < Duration::from_secs(10), "timed out");
+        assert!(
+            start.elapsed() < crate::test_time::scaled(Duration::from_secs(10)),
+            "timed out"
+        );
         frame(&mut app, &ctx);
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -939,7 +945,7 @@ fn dropping_on_the_open_collection_modal() -> Result<()> {
     let start = std::time::Instant::now();
     while app.workspace_ui.pages.search.is_some() {
         assert!(
-            start.elapsed() < Duration::from_secs(10),
+            start.elapsed() < crate::test_time::scaled(Duration::from_secs(10)),
             "search timed out"
         );
         draw(&mut app, screen());
@@ -964,7 +970,7 @@ fn dropping_on_the_open_collection_modal() -> Result<()> {
     let start = std::time::Instant::now();
     while app.workspace_ui.open_modal {
         assert!(
-            start.elapsed() < Duration::from_secs(10),
+            start.elapsed() < crate::test_time::scaled(Duration::from_secs(10)),
             "search timed out"
         );
         draw(&mut app, screen());

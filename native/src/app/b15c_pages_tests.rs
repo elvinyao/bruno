@@ -60,7 +60,10 @@ fn frame(app: &mut App, ctx: &egui::Context) -> String {
 fn settle(app: &mut App, ctx: &egui::Context, mut done: impl FnMut(&App) -> bool) -> String {
     let start = std::time::Instant::now();
     while !done(app) {
-        assert!(start.elapsed() < Duration::from_secs(10), "timed out");
+        assert!(
+            start.elapsed() < crate::test_time::scaled(Duration::from_secs(10)),
+            "timed out"
+        );
         frame(app, ctx);
         app.receive(ctx);
         std::thread::sleep(Duration::from_millis(5));

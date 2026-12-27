@@ -566,7 +566,7 @@ fn a_large_body_is_laid_out_once() {
     assert!(Arc::ptr_eq(&first, &galley(&h).unwrap()), "no new layout");
     // Generous, for unoptimised test builds on slow machines.
     assert!(
-        per_frame < std::time::Duration::from_millis(500),
+        per_frame < crate::test_time::scaled(std::time::Duration::from_millis(500)),
         "{per_frame:?}"
     );
 }

@@ -39,7 +39,7 @@ fn serve(app: &App) -> Result<String> {
 }
 
 fn wait_for_reply(app: &mut App, ctx: &egui::Context) -> Result<()> {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + crate::test_time::scaled(Duration::from_secs(10));
     while app.c.tabs[app.c.active].running.is_some() {
         anyhow::ensure!(Instant::now() < deadline, "the send did not end");
         std::thread::sleep(Duration::from_millis(10));
@@ -78,7 +78,7 @@ fn a_cancelled_send_is_kept_in_the_timeline() -> Result<()> {
     app.receive(&ctx);
     // The Cancel button: send() again while running stops the send.
     app.send(&ctx, false, false);
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + crate::test_time::scaled(Duration::from_secs(2));
     while Instant::now() < deadline && !app.c.tabs[app.c.active].viewer.has_timeline() {
         std::thread::sleep(Duration::from_millis(20));
         app.receive(&ctx);

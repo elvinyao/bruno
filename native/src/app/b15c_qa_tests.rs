@@ -31,7 +31,7 @@ fn pump(app: &mut App, ctx: &egui::Context, mut done: impl FnMut(&mut App) -> bo
     let start = std::time::Instant::now();
     while !done(app) {
         assert!(
-            start.elapsed() < Duration::from_secs(10),
+            start.elapsed() < crate::test_time::scaled(Duration::from_secs(10)),
             "timed out waiting"
         );
         app.receive(ctx);
@@ -417,7 +417,7 @@ fn child_install() -> Result<()> {
     app.package_report.as_mut().unwrap().start_install(&ctx);
     let start = std::time::Instant::now();
     while app.package_report.as_ref().unwrap().installing.is_some() {
-        assert!(start.elapsed() < Duration::from_secs(10));
+        assert!(start.elapsed() < crate::test_time::scaled(Duration::from_secs(10)));
         draw(&mut app, &ctx, vec![]);
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -546,7 +546,10 @@ fn pid_of(path: &Path) -> String {
                 return text.trim().to_owned();
             }
         }
-        assert!(start.elapsed() < Duration::from_secs(5), "no {path:?}");
+        assert!(
+            start.elapsed() < crate::test_time::scaled(Duration::from_secs(5)),
+            "no {path:?}"
+        );
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -564,7 +567,7 @@ fn ended(pid: &str) -> bool {
         if !alive {
             return true;
         }
-        if start.elapsed() > Duration::from_secs(3) {
+        if start.elapsed() > crate::test_time::scaled(Duration::from_secs(3)) {
             return false;
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -592,7 +595,7 @@ fn the_cancel_button_stops_npm_and_what_it_started() -> Result<()> {
     let start = std::time::Instant::now();
     while app.package_report.as_ref().unwrap().installing.is_some() {
         assert!(
-            start.elapsed() < Duration::from_secs(5),
+            start.elapsed() < crate::test_time::scaled(Duration::from_secs(5)),
             "cancel took too long"
         );
         frame(&mut app, &ctx, vec![]);

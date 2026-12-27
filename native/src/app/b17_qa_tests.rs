@@ -80,7 +80,7 @@ fn status_of(app: &App, port: u16, path: &str) -> Option<u16> {
 /// Tick (the once-a-second disk check) until `done` or five seconds.
 fn tick_until(app: &mut App, mut done: impl FnMut(&mut App) -> bool) -> bool {
     let start = std::time::Instant::now();
-    while start.elapsed() < Duration::from_secs(5) {
+    while start.elapsed() < crate::test_time::scaled(Duration::from_secs(5)) {
         let workspace = app.workspace.clone();
         app.mocks.tick(&workspace);
         if done(app) {

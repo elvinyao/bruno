@@ -119,7 +119,7 @@ fn grpc(root: &Path, file: &str, seq: u32) -> Result<()> {
 }
 
 fn finish(runner: &mut Runner) -> Result<()> {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + crate::test_time::scaled(Duration::from_secs(10));
     while runner.running() {
         anyhow::ensure!(Instant::now() < deadline, "run did not end");
         std::thread::sleep(Duration::from_millis(5));
@@ -725,9 +725,23 @@ fn skipped_grpc_requests_take_no_delay() -> Result<()> {
     let ended = started.elapsed();
     let times: Vec<Instant> = seen.lock().unwrap().iter().map(|(_, t)| *t).collect();
     assert_eq!(times.len(), 1);
-    assert!(times[0] - started < Duration::from_millis(300), "no delay");
+    assert!(
+        times[0] - started
+            < crate::test_time::scaled_below(
+                Duration::from_millis(300),
+                Duration::from_millis(400)
+            ),
+        "no delay"
+    );
     // ... and no delay after the last request.
-    assert!(ended < Duration::from_millis(350), "ended after {ended:?}");
+    assert!(
+        ended
+            < crate::test_time::scaled_below(
+                Duration::from_millis(350),
+                Duration::from_millis(400)
+            ),
+        "ended after {ended:?}"
+    );
     let names: Vec<String> = statuses(&runner).into_iter().map(|(n, _)| n).collect();
     assert_eq!(names.len(), 2);
     Ok(())
@@ -754,7 +768,10 @@ fn delay_is_waited_once_between_requests_around_a_skipped_one() -> Result<()> {
     let gap = times[1] - times[0];
     assert!(gap >= Duration::from_millis(295), "gap {gap:?}");
     assert!(
-        gap < Duration::from_millis(580),
+        gap < crate::test_time::scaled_below(
+            Duration::from_millis(580),
+            Duration::from_millis(600)
+        ),
         "delay waited twice: {gap:?}"
     );
     Ok(())
@@ -1061,11 +1078,11 @@ fn big_catalog(n: usize) -> Vec<Item> {
 /// take seconds. The budgets leave room for a loaded machine running the
 /// tests in parallel.
 fn budget(debug_ms: u64, release_ms: u64) -> Duration {
-    Duration::from_millis(if cfg!(debug_assertions) {
+    crate::test_time::scaled(Duration::from_millis(if cfg!(debug_assertions) {
         debug_ms
     } else {
         release_ms
-    })
+    }))
 }
 
 #[test]
@@ -1111,7 +1128,10 @@ fn five_thousand_requests_toggle_and_drop_quickly() {
     config.toggle(&items[10], &none);
     config.drop_at(&items[4_999].path, 0, false);
     let spent = at.elapsed();
-    assert!(spent < Duration::from_millis(250), "took {spent:?}");
+    assert!(
+        spent < crate::test_time::scaled(Duration::from_millis(250)),
+        "took {spent:?}"
+    );
     assert_eq!(config.selected.len(), 5_000);
     assert_eq!(stems(&config.order)[0], "r4999");
     let scope = Scope {
@@ -1121,7 +1141,7 @@ fn five_thousand_requests_toggle_and_drop_quickly() {
     // Without a selection the queue is a linear filter.
     let at = Instant::now();
     assert_eq!(queue(&items, &scope, &none, None).len(), 5_000);
-    assert!(at.elapsed() < Duration::from_millis(250));
+    assert!(at.elapsed() < crate::test_time::scaled(Duration::from_millis(250)));
 }
 
 #[test]

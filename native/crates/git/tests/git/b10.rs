@@ -23,7 +23,7 @@ fn drain(panel: &mut GitPanel) {
     let start = std::time::Instant::now();
     while panel.job.is_some() {
         panel.poll();
-        assert!(start.elapsed() < std::time::Duration::from_secs(20));
+        assert!(start.elapsed() < crate::tests::scaled(std::time::Duration::from_secs(20)));
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
@@ -801,7 +801,7 @@ fn mute_server(secs: u64) -> u16 {
     std::thread::spawn(move || {
         let mut held = Vec::new();
         let start = std::time::Instant::now();
-        while start.elapsed() < std::time::Duration::from_secs(secs) {
+        while start.elapsed() < crate::tests::scaled(std::time::Duration::from_secs(secs)) {
             if let Ok((socket, _)) = listener.accept() {
                 held.push(socket);
             }
@@ -834,7 +834,7 @@ fn wait_gone(path: &Path) {
     let start = std::time::Instant::now();
     while path.exists() {
         assert!(
-            start.elapsed() < std::time::Duration::from_secs(5),
+            start.elapsed() < crate::tests::scaled(std::time::Duration::from_secs(5)),
             "{} still there",
             path.display()
         );

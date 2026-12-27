@@ -23,6 +23,7 @@ fn timed<T>(limit: Duration, what: &str, f: impl FnOnce() -> T) -> T {
     let start = Instant::now();
     let out = f();
     let took = start.elapsed();
+    let limit = crate::test_time::scaled(limit);
     assert!(took < limit, "{what} took {took:?} (limit {limit:?})");
     out
 }

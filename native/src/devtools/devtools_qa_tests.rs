@@ -19,7 +19,7 @@ fn qa_ten_thousand_lines_keep_the_newest_thousand_quickly() {
         store.log(level, format!("line {i}"), SystemTime::now());
     }
     assert!(
-        started.elapsed() < Duration::from_secs(2),
+        started.elapsed() < crate::test_time::scaled(Duration::from_secs(2)),
         "{:?}",
         started.elapsed()
     );
@@ -251,7 +251,7 @@ fn qa_console_frame_cost_with_ten_thousand_lines() {
         }
         let per_frame = started.elapsed() / 20;
         assert!(
-            per_frame < Duration::from_millis(40),
+            per_frame < crate::test_time::scaled(Duration::from_millis(40)),
             "{tab:?}: {per_frame:?} per frame"
         );
     }

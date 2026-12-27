@@ -469,8 +469,12 @@ fn parse_is_linear() {
         let start = std::time::Instant::now();
         let _ = Imported::from_command(cmd, false);
         let _ = Imported::from_command(cmd, true);
-        let took = start.elapsed().as_secs_f64();
-        assert!(took < 3.0, "{:.2}s for {:?}…", took, &cmd[..40]);
+        let took = start.elapsed();
+        assert!(
+            took < crate::test_time::scaled(std::time::Duration::from_secs(3)),
+            "{took:?} for {:?}…",
+            &cmd[..40]
+        );
     }
     let huge = format!(
         "curl https://e.example.com -d '{}'",
@@ -738,7 +742,7 @@ fn parse_cost() {
     let start = std::time::Instant::now();
     let i = Imported::from_command(&cmd, false).unwrap();
     assert_eq!(i.body.len(), body.len());
-    assert!(start.elapsed().as_secs_f64() < 2.0);
+    assert!(start.elapsed() < crate::test_time::scaled(std::time::Duration::from_secs_f64(2.0)));
 }
 
 fn frame(

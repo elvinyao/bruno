@@ -35,7 +35,7 @@ fn pump(app: &mut App, ctx: &egui::Context, mut done: impl FnMut(&mut App) -> bo
     let start = Instant::now();
     while !done(app) {
         assert!(
-            start.elapsed() < Duration::from_secs(20),
+            start.elapsed() < crate::test_time::scaled(Duration::from_secs(20)),
             "timed out waiting"
         );
         app.receive(ctx);
@@ -550,9 +550,12 @@ fn qa_frame_cost_with_fifty_workspaces_of_twenty_collections() -> Result<()> {
     eprintln!(
         "QA B14b frame: {per_frame:?} with 50x20 vs {base_frame:?} with 1x1; switcher list {per_list:?}"
     );
-    assert!(per_list < Duration::from_millis(2), "{per_list:?}");
     assert!(
-        per_frame < base_frame * 8 + Duration::from_millis(40),
+        per_list < crate::test_time::scaled(Duration::from_millis(2)),
+        "{per_list:?}"
+    );
+    assert!(
+        per_frame < base_frame * 8 + crate::test_time::scaled(Duration::from_millis(40)),
         "{per_frame:?} vs {base_frame:?}"
     );
     // Switching through all fifty parks each set once.

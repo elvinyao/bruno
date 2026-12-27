@@ -372,6 +372,6 @@ mod tests {
         let wide = format!("[{}1]", "1,".repeat(200_000));
         let start = std::time::Instant::now();
         assert_eq!(json(&wide).unwrap().lines().count(), 200_003);
-        assert!(start.elapsed().as_secs() < 5);
+        assert!(start.elapsed() < crate::test_time::scaled(std::time::Duration::from_secs(5)));
     }
 }

@@ -73,6 +73,8 @@ pub struct Live {
     pub sorted_keys: Vec<String>,
     pub delay: u64,
     pub log: VecDeque<LogEntry>,
+    /// Requests read and not yet answered: the ones Stop lets finish.
+    pub answering: usize,
     next_uid: u64,
     /// Changes with each logged request and each clear; unique across
     /// servers, so a copy of the log can tell it is still current.
@@ -1056,16 +1058,36 @@ async fn connection(
             }
             Read::Closed => return,
         };
+        let answering = Answering::new(&live);
         let reply = answer(&live, &request, &notify).await;
         // A 1xx answer is not final, so the client would wait on it;
         // the connection closes after it.
         let keep =
             request.keep_alive() && !*shutdown.borrow() && !(100..200).contains(&reply.status);
         let head = request.method == "HEAD";
-        if stream.write_all(&reply.bytes(head, keep)).await.is_err() || !keep {
+        let written = stream.write_all(&reply.bytes(head, keep)).await;
+        drop(answering);
+        if written.is_err() || !keep {
             let _ = stream.shutdown().await;
             return;
         }
+    }
+}
+
+/// Counts one request in [`Live::answering`] while it lives, also when
+/// a stop force-closes its connection.
+struct Answering(Shared);
+
+impl Answering {
+    fn new(live: &Shared) -> Self {
+        lock(live).answering += 1;
+        Self(live.clone())
+    }
+}
+
+impl Drop for Answering {
+    fn drop(&mut self) {
+        lock(&self.0).answering -= 1;
     }
 }
 

@@ -147,7 +147,11 @@ fn large_schemas_parse_and_search_in_bounded_time() {
     let bytes = serde_json::to_vec(&json).unwrap();
     let parsed = Schema::parse(200, &bytes).unwrap();
     assert_eq!(parsed.types.len(), schema.types.len());
-    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+    assert!(
+        start.elapsed() < crate::test_time::scaled(std::time::Duration::from_secs(20)),
+        "{:?}",
+        start.elapsed()
+    );
 }
 
 #[test]
@@ -276,7 +280,8 @@ fn schema_file_loads_off_the_ui_thread() {
     std::fs::write(&good, "type Query { hello: String }").unwrap();
     let mut panel = Panel::default();
     panel.load_path_for_test(&ctx, good);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let deadline =
+        std::time::Instant::now() + crate::test_time::scaled(std::time::Duration::from_secs(10));
     while panel.poll_file_for_test() {
         assert!(std::time::Instant::now() < deadline, "file load hung");
         std::thread::sleep(std::time::Duration::from_millis(5));

@@ -81,7 +81,7 @@ fn request(root: &Path, file: &str, url: String, tests: &str, tags: &[&str]) -> 
 
 /// Poll until the run ends.
 fn finish(runner: &mut Runner) -> Result<()> {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + crate::test_time::scaled(Duration::from_secs(10));
     while runner.running() {
         anyhow::ensure!(Instant::now() < deadline, "run did not end");
         std::thread::sleep(Duration::from_millis(10));
@@ -203,7 +203,11 @@ fn delay_waits_between_requests_but_not_before_the_first() -> Result<()> {
     let times: Vec<Instant> = seen.lock().unwrap().iter().map(|(_, t)| *t).collect();
     assert_eq!(times.len(), 3);
     assert!(
-        times[0] - started < Duration::from_millis(140),
+        times[0] - started
+            < crate::test_time::scaled_below(
+                Duration::from_millis(140),
+                Duration::from_millis(150)
+            ),
         "no delay first"
     );
     assert!(times[1] - times[0] >= Duration::from_millis(145));
@@ -228,7 +232,7 @@ fn cancel_stops_the_run_at_once() -> Result<()> {
         &Selection::default(),
         configured(0),
     );
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + crate::test_time::scaled(Duration::from_secs(5));
     while seen.lock().unwrap().len() < 2 {
         anyhow::ensure!(Instant::now() < deadline, "b never sent");
         std::thread::sleep(Duration::from_millis(10));
@@ -236,7 +240,7 @@ fn cancel_stops_the_run_at_once() -> Result<()> {
     runner.poll();
     let at = Instant::now();
     runner.cancel();
-    assert!(at.elapsed() < Duration::from_millis(100));
+    assert!(at.elapsed() < crate::test_time::scaled(Duration::from_millis(100)));
     assert!(!runner.running());
     let result = statuses(&runner);
     assert_eq!(result[0], ("a".into(), Status::Completed));
@@ -254,7 +258,7 @@ fn cancel_stops_the_run_at_once() -> Result<()> {
         &Selection::default(),
         configured(5_000),
     );
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + crate::test_time::scaled(Duration::from_secs(5));
     while statuses(&runner).len() < 2 {
         anyhow::ensure!(Instant::now() < deadline, "b never queued");
         std::thread::sleep(Duration::from_millis(10));
@@ -638,7 +642,7 @@ fn runs_start_from_and_hand_back_runtime_variables() -> Result<()> {
     request(root, "b.bru", format!("{base}/hang/b"), "", &[])?;
     runner.refresh(&Tree::scan(root)?);
     runner.run_all(&runtime, &engine);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + crate::test_time::scaled(Duration::from_secs(10));
     while !statuses(&runner)
         .first()
         .is_some_and(|(_, status)| *status == Status::Completed)

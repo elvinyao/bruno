@@ -75,7 +75,7 @@ mod sensitive {
         let _ = classify("}}{{", Some(&k));
         let _ = classify("{{日本}}語{{", Some(&k));
         // Called every frame for each secret field: stays linear.
-        assert!(start.elapsed() < std::time::Duration::from_millis(500));
+        assert!(start.elapsed() < crate::test_time::scaled(std::time::Duration::from_millis(500)));
     }
 
     #[test]

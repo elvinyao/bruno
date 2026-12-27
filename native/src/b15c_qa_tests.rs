@@ -356,7 +356,7 @@ fn qa_search_survives_link_loops_and_links_to_ancestors() {
     let start = Instant::now();
     let found =
         find_in_folders(std::slice::from_ref(&root), &AtomicBool::new(false), 1000).unwrap();
-    assert!(start.elapsed() < Duration::from_secs(5));
+    assert!(start.elapsed() < crate::test_time::scaled(Duration::from_secs(5)));
     assert_eq!(found.collections.len(), 1, "{found:?}");
     assert!(!found.stopped_early);
     // A picked folder that is itself a loop.
@@ -448,7 +448,7 @@ fn qa_search_cancels_promptly_from_another_thread() {
     cancel.store(true, Ordering::Relaxed);
     let start = Instant::now();
     let result = handle.join().unwrap();
-    assert!(start.elapsed() < Duration::from_secs(5));
+    assert!(start.elapsed() < crate::test_time::scaled(Duration::from_secs(5)));
     // Either it had already finished or it reports the cancel.
     if let Some(found) = result {
         assert!(!found.stopped_early);
@@ -505,7 +505,7 @@ fn qa_huge_config_files_are_not_read_whole() {
     f.set_len(64 * 1024 * 1024).unwrap();
     let start = Instant::now();
     let (name, broken) = fsearch::collection_config(&root);
-    assert!(start.elapsed() < Duration::from_secs(2));
+    assert!(start.elapsed() < crate::test_time::scaled(Duration::from_secs(2)));
     assert_eq!((name.as_str(), broken), ("big", false));
 }
 
@@ -653,7 +653,7 @@ fn qa_a_timed_out_install_is_killed_and_returns_even_if_a_grandchild_holds_the_p
         npm::MAX_OUTPUT,
     );
     assert!(
-        start.elapsed() < Duration::from_secs(4),
+        start.elapsed() < crate::test_time::scaled(Duration::from_secs(4)),
         "{:?}",
         start.elapsed()
     );

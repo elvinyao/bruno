@@ -458,7 +458,11 @@ fn huge_collections_import_in_time() {
     );
     let c = export::read_collection(&w.root).unwrap().collection;
     assert_eq!(c["items"].as_array().unwrap().len(), 3001);
-    assert!(start.elapsed().as_secs() < 120, "{:?}", start.elapsed());
+    assert!(
+        start.elapsed() < crate::test_time::scaled(std::time::Duration::from_secs(120)),
+        "{:?}",
+        start.elapsed()
+    );
 }
 
 #[test]

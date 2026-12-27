@@ -108,7 +108,7 @@ fn composer_adds_renames_selects_and_removes() {
             egui::ScrollArea::vertical().show(ui, |ui| out = composer(ui, &mut req, &mut state));
         });
     }
-    assert!(start.elapsed().as_secs_f64() / 5. < 0.5);
+    assert!(start.elapsed() / 5 < crate::test_time::scaled(std::time::Duration::from_millis(500)));
 }
 
 #[test]

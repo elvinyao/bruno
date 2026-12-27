@@ -603,7 +603,7 @@ fn qa_large_binary_and_text_bodies_round_trip_quickly() {
         save_examples(&path, &examples).unwrap();
         assert_eq!(read_examples(&path).unwrap()[2].response, text.response);
         assert!(
-            start.elapsed().as_secs() < 30,
+            start.elapsed() < scaled(std::time::Duration::from_secs(30)),
             "{name}: {:?}",
             start.elapsed()
         );
@@ -978,4 +978,21 @@ fn qa_edge_body_contents_and_header_names() {
             assert_eq!(read(&path), "get {\n  url: x\n}\n");
         }
     }
+}
+
+/// How much slower than a developer machine the test machine may be:
+/// `BRUNO_TEST_TIME_SCALE` (default 1). Every upper bound a test puts on
+/// elapsed time is multiplied by it, and nothing else; CI sets it for
+/// its slower, shared runners.
+fn time_scale() -> f64 {
+    std::env::var("BRUNO_TEST_TIME_SCALE")
+        .ok()
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|s| s.is_finite() && *s > 0.)
+        .unwrap_or(1.)
+}
+
+/// `bound` multiplied by [`time_scale`].
+fn scaled(bound: std::time::Duration) -> std::time::Duration {
+    bound.mul_f64(time_scale())
 }

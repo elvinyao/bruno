@@ -420,7 +420,7 @@ fn conflict_panel_renders_sides_operation_controls_and_manual_editor() {
         let started = Instant::now();
         while panel.job.is_some() {
             panel.poll();
-            assert!(started.elapsed() < Duration::from_secs(10));
+            assert!(started.elapsed() < crate::tests::scaled(Duration::from_secs(10)));
             std::thread::sleep(Duration::from_millis(3));
         }
     };

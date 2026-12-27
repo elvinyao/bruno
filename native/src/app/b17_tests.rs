@@ -327,7 +327,7 @@ fn a_running_server_answers_and_logs_in_the_dashboard() {
     app.mocks.stop(&uid);
     let start = std::time::Instant::now();
     while app.mocks.status(&uid) == crate::mock::server::Status::Stopping {
-        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(start.elapsed() < crate::test_time::scaled(Duration::from_secs(5)));
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(crate::mock::server::port_free(port));
@@ -337,7 +337,7 @@ fn a_running_server_answers_and_logs_in_the_dashboard() {
     assert!(app.mocks.servers.get(&uid).is_none());
     let start = std::time::Instant::now();
     while !crate::mock::server::port_free(port) {
-        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(start.elapsed() < crate::test_time::scaled(Duration::from_secs(5)));
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -383,7 +383,7 @@ fn a_collection_server_needs_its_collection_open_and_syncs_examples() {
     assert!(app.mocks.instances.is_empty());
     let start = std::time::Instant::now();
     while app.mocks.scanned(&root).is_none() {
-        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(start.elapsed() < crate::test_time::scaled(Duration::from_secs(5)));
         std::thread::sleep(Duration::from_millis(20));
     }
     assert!(with_host(&mut app, |mocks, host| mocks.submit_server(host, &mut form)));
@@ -503,7 +503,10 @@ fn the_response_page_edits_rules_and_tries_them() {
         .try_results
         .contains_key(app.mocks.routes_of(&uid)[0].uid())
     {
-        assert!(start.elapsed() < Duration::from_secs(10), "no try result");
+        assert!(
+            start.elapsed() < crate::test_time::scaled(Duration::from_secs(10)),
+            "no try result"
+        );
         app.mocks.tick(&app.workspace.clone());
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -608,7 +611,7 @@ fn files_changed_on_disk_are_read_again() {
     .unwrap();
     let start = std::time::Instant::now();
     while app.mocks.instances.is_empty() {
-        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(start.elapsed() < crate::test_time::scaled(Duration::from_secs(5)));
         std::thread::sleep(Duration::from_millis(50));
         app.mocks.tick(&app.workspace.clone());
     }
@@ -792,7 +795,10 @@ fn collection_examples_are_read_off_the_ui_thread_for_the_dialogs() {
                 break;
             }
         }
-        assert!(start.elapsed() < Duration::from_secs(5), "never read");
+        assert!(
+            start.elapsed() < crate::test_time::scaled(Duration::from_secs(5)),
+            "never read"
+        );
         std::thread::sleep(Duration::from_millis(20));
     }
     // Sync with Examples: the read starts with the dialog and Sync waits
@@ -804,7 +810,7 @@ fn collection_examples_are_read_off_the_ui_thread_for_the_dialogs() {
     });
     let start = std::time::Instant::now();
     while app.mocks.scanned(&root).is_none() {
-        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(start.elapsed() < crate::test_time::scaled(Duration::from_secs(5)));
         std::thread::sleep(Duration::from_millis(20));
     }
     assert!(with_host(&mut app, |mocks, host| mocks.sync_examples(host, &uid)));
@@ -872,7 +878,7 @@ fn the_dashboard_probes_its_port_off_the_ui_thread() {
             break;
         }
         assert!(
-            start.elapsed() < Duration::from_secs(5),
+            start.elapsed() < crate::test_time::scaled(Duration::from_secs(5)),
             "{:?}",
             error(&app)
         );

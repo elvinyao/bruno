@@ -189,7 +189,8 @@ mod qa_tests {
         let left: Vec<_> = toasts.items.iter().map(|t| t.until - start).collect();
         let near = |d: Duration, secs: u64| {
             d >= Duration::from_secs(secs)
-                && d < Duration::from_secs(secs) + Duration::from_millis(500)
+                && d < Duration::from_secs(secs)
+                    + crate::test_time::scaled(Duration::from_millis(500))
         };
         assert!(left.iter().all(|d| near(*d, 2)), "{left:?}");
     }

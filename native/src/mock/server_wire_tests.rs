@@ -266,7 +266,7 @@ fn chunk_extensions_and_trailers_are_capped() {
         }
     }
     assert!(all(&mut s).starts_with("HTTP/1.1 413 "));
-    assert!(start.elapsed() < Duration::from_secs(3));
+    assert!(start.elapsed() < crate::test_time::scaled(Duration::from_secs(3)));
     let mut trailers = b"3\r\nabc\r\n0\r\n".to_vec();
     for i in 0..20 {
         trailers.extend_from_slice(format!("X-T{i}: {}\r\n", "v".repeat(1000)).as_bytes());
@@ -416,7 +416,12 @@ fn slow_heads_and_bodies_meet_nodes_deadlines() {
     assert_eq!(all(&mut s), timeout);
     let took = start.elapsed();
     assert!(
-        took >= Duration::from_millis(280) && took < Duration::from_millis(900),
+        took >= Duration::from_millis(280)
+            && took
+                < crate::test_time::scaled_below(
+                    Duration::from_millis(900),
+                    Duration::from_millis(1500)
+                ),
         "{took:?}"
     );
     writer.join().unwrap();
@@ -439,7 +444,12 @@ fn slow_heads_and_bodies_meet_nodes_deadlines() {
     assert_eq!(all(&mut s), timeout);
     let took = start.elapsed();
     assert!(
-        took >= Duration::from_millis(650) && took < Duration::from_millis(1400),
+        took >= Duration::from_millis(650)
+            && took
+                < crate::test_time::scaled_below(
+                    Duration::from_millis(1400),
+                    Duration::from_millis(1500)
+                ),
         "{took:?}"
     );
     writer.join().unwrap();
@@ -450,7 +460,7 @@ fn slow_heads_and_bodies_meet_nodes_deadlines() {
     let r = all(&mut s);
     assert_eq!(status(&r), 200);
     assert!(r.ends_with("ok"));
-    assert!(start.elapsed() < Duration::from_secs(1));
+    assert!(start.elapsed() < crate::test_time::scaled(Duration::from_secs(1)));
 }
 
 #[test]
@@ -469,7 +479,7 @@ fn a_1xx_answer_closes_the_connection_and_a_mock_date_is_the_only_date() {
     let r = send(f.port, b"GET /early HTTP/1.1\r\nHost: x\r\n\r\n");
     assert!(r.starts_with("HTTP/1.1 150 unknown\r\n"), "{r}");
     assert!(!r.contains("never sent"));
-    assert!(start.elapsed() < Duration::from_secs(1));
+    assert!(start.elapsed() < crate::test_time::scaled(Duration::from_secs(1)));
     let r = send(
         f.port,
         b"GET /dated HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
@@ -490,5 +500,5 @@ fn many_requests_on_one_connection_do_not_slow_down() {
     let start = Instant::now();
     let r = send(f.port, &raw);
     assert_eq!(r.matches("HTTP/1.1 200 OK").count(), 301);
-    assert!(start.elapsed() < Duration::from_secs(5));
+    assert!(start.elapsed() < crate::test_time::scaled(Duration::from_secs(5)));
 }

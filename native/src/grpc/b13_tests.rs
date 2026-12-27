@@ -274,7 +274,10 @@ fn large_message_draws_only_visible_rows() {
         };
         frame();
         let slowest = (0..3).map(|_| frame()).max().unwrap();
-        assert!(slowest.as_millis() < 150, "{count}: {slowest:?} a frame");
+        assert!(
+            slowest < crate::test_time::scaled(std::time::Duration::from_millis(150)),
+            "{count}: {slowest:?} a frame"
+        );
     }
     let rows = response::row_ranges(&"界".repeat(2000));
     assert!(rows.iter().all(|r| r.len() <= 1026), "{rows:?}");

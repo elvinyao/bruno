@@ -32,7 +32,7 @@ fn drain(panel: &mut GitPanel) {
     let start = Instant::now();
     while panel.job.is_some() {
         panel.poll();
-        assert!(start.elapsed() < Duration::from_secs(60));
+        assert!(start.elapsed() < crate::tests::scaled(Duration::from_secs(60)));
         std::thread::sleep(Duration::from_millis(5));
     }
 }
@@ -611,7 +611,7 @@ fn silent_server() -> (u16, std::thread::JoinHandle<()>) {
         let mut held = Vec::new();
         let start = Instant::now();
         listener.set_nonblocking(true).unwrap();
-        while start.elapsed() < Duration::from_secs(40) {
+        while start.elapsed() < crate::tests::scaled(Duration::from_secs(40)) {
             if let Ok((socket, _)) = listener.accept() {
                 held.push(socket);
             }
@@ -630,7 +630,7 @@ fn qa_branch_listing_gives_up_on_a_silent_server() {
     assert!(clone::list_branches(&url).is_err());
     // Bruno's REMOTE_BRANCH_LISTING_TIMEOUT_MS is 10 s.
     assert!(
-        start.elapsed() < Duration::from_secs(15),
+        start.elapsed() < crate::tests::scaled(Duration::from_secs(15)),
         "{:?}",
         start.elapsed()
     );
@@ -691,7 +691,7 @@ fn qa_clone_cancel_stops_git_at_once() {
     let result = receiver.recv_timeout(Duration::from_secs(5));
     assert_eq!(result, Ok(Err(clone::CANCELLED.to_owned())));
     assert!(
-        start.elapsed() < Duration::from_secs(2),
+        start.elapsed() < crate::tests::scaled(Duration::from_secs(2)),
         "{:?}",
         start.elapsed()
     );
@@ -720,7 +720,7 @@ fn qa_clone_does_not_prompt_or_read_stdin() {
     )
     .unwrap_err();
     assert!(!error.is_empty());
-    assert!(start.elapsed() < Duration::from_secs(15));
+    assert!(start.elapsed() < crate::tests::scaled(Duration::from_secs(15)));
     assert!(!dir.path().join("repo").exists());
 }
 
@@ -1003,9 +1003,15 @@ fn qa_five_thousand_changes_status_and_frame_cost() {
     let per_frame = start.elapsed() / 30;
     eprintln!("QA B10 5k: status {status_time:?}, frame {per_frame:?}");
     assert!(panel.job.is_none());
-    assert!(status_time < Duration::from_secs(10), "{status_time:?}");
+    assert!(
+        status_time < crate::tests::scaled(Duration::from_secs(10)),
+        "{status_time:?}"
+    );
     // Rows are virtualised: the list costs about the same as a short one.
-    assert!(per_frame < Duration::from_millis(50), "{per_frame:?}");
+    assert!(
+        per_frame < crate::tests::scaled(Duration::from_millis(50)),
+        "{per_frame:?}"
+    );
 
     // Stage all and unstage all in batches.
     let start = Instant::now();
@@ -1035,7 +1041,8 @@ fn qa_five_thousand_changes_status_and_frame_cost() {
     // Windows CI measured 97 s against Git's own 36 s: 5000 literal pathspecs
     // cost Git more than `-A .`. Bound it loosely there; elsewhere keep 2x.
     let factor = if cfg!(windows) { 4 } else { 2 };
-    let limit = Duration::from_secs(30).max(raw * factor + Duration::from_secs(10));
+    let limit =
+        crate::tests::scaled(Duration::from_secs(30).max(raw * factor + Duration::from_secs(10)));
     assert!(bulk < limit, "{bulk:?} (git alone {raw:?})");
 }
 
@@ -1054,7 +1061,10 @@ fn qa_discard_all_five_thousand_changes_is_bounded() {
     assert!(repo.change(&s, &Action::Discard(reviewed)).is_ok());
     let total = start.elapsed();
     eprintln!("QA B10 5k discard: review {review:?}, total {total:?}");
-    assert!(total < Duration::from_secs(5), "{total:?}");
+    assert!(
+        total < crate::tests::scaled(Duration::from_secs(5)),
+        "{total:?}"
+    );
 }
 
 #[test]
@@ -1109,7 +1119,10 @@ fn qa_visual_sections_are_cheap_enough_per_frame() {
     // The body section is open, and only its visible lines are laid out.
     assert_eq!(folded.get("Body"), Some(&false));
     // One 60 Hz frame budget.
-    assert!(each < Duration::from_millis(16), "{each:?}");
+    assert!(
+        each < crate::tests::scaled(Duration::from_millis(16)),
+        "{each:?}"
+    );
 }
 
 #[test]

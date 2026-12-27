@@ -46,7 +46,7 @@ fn zero_length_patterns_do_not_loop() {
         let found = find_regex_matches(&text, pattern, false, usize::MAX);
         assert!(found.iter().all(|r| !r.is_empty()), "{pattern}");
     }
-    assert!(start.elapsed() < std::time::Duration::from_secs(5));
+    assert!(start.elapsed() < crate::test_time::scaled(std::time::Duration::from_secs(5)));
     // `a*` keeps its non-empty matches; CodeMirror grows each empty one
     // by a character.
     assert_eq!(
@@ -136,7 +136,7 @@ fn refresh_is_cached_per_frame() {
         find.refresh(&text);
     }
     assert_eq!(std::sync::Arc::as_ptr(&find.matches), first);
-    assert!(start.elapsed() < std::time::Duration::from_secs(2));
+    assert!(start.elapsed() < crate::test_time::scaled(std::time::Duration::from_secs(2)));
     // Toggling regex changes the matches.
     find.regex = false;
     find.refresh(&text);

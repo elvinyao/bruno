@@ -517,9 +517,14 @@ impl App {
     /// Bruno's EnvironmentSelector: collection and global environments.
     pub(super) fn environment_selector(&mut self, ui: &mut Ui) {
         let workspace = self.c.root.is_none();
-        if workspace {
-            self.c.selector_tab = Space::Global;
-        }
+        // Without a collection only the global tab exists. The stored tab
+        // is left alone so a collection opened into this slot later starts
+        // on its own (Collection) tab, as Bruno's selector mounts.
+        let tab = if workspace {
+            Space::Global
+        } else {
+            self.c.selector_tab
+        };
         let collection_files = self.c.sidebar.tree.environments.clone();
         let collection_active = self.c.selection.environment.clone().filter(|_| !workspace);
         let global_files = self.global.files.clone();
@@ -561,7 +566,7 @@ impl App {
         };
         let popup = Popup::default_response_id(&trigger);
         let open = Popup::is_id_open(ui.ctx(), popup);
-        if open && self.c.selector_tab == Space::Global {
+        if open && tab == Space::Global {
             self.global.watch();
         }
         // Escape clears the search and leaves the field but keeps the list
@@ -570,7 +575,6 @@ impl App {
         if !open || escape {
             self.c.env_search.clear();
         }
-        let tab = self.c.selector_tab;
         let (files, active, colors) = match tab {
             Space::Collection => (&collection_files, &collection_active, &self.c.env_colors),
             Space::Global => (&global_files, &global_active, &self.global.colors),

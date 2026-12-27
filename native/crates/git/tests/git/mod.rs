@@ -17,6 +17,23 @@ use super::{
     GitPanel,
 };
 
+/// How much slower than a developer machine the test machine may be:
+/// `BRUNO_TEST_TIME_SCALE` (default 1). Every upper bound a test puts on
+/// elapsed time is multiplied by it, and nothing else; CI sets it for
+/// its slower, shared runners.
+pub(crate) fn time_scale() -> f64 {
+    std::env::var("BRUNO_TEST_TIME_SCALE")
+        .ok()
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|s| s.is_finite() && *s > 0.)
+        .unwrap_or(1.)
+}
+
+/// `bound` multiplied by [`time_scale`].
+pub(crate) fn scaled(bound: std::time::Duration) -> std::time::Duration {
+    bound.mul_f64(time_scale())
+}
+
 fn invoke(root: &Path, args: &[&str]) -> Output {
     Command::new("git")
         .current_dir(root)
@@ -384,7 +401,7 @@ fn refresh_coalesces_and_headless_layout_renders() {
         let start = Instant::now();
         while panel.job.is_some() {
             panel.poll();
-            assert!(start.elapsed() < Duration::from_secs(10));
+            assert!(start.elapsed() < crate::tests::scaled(Duration::from_secs(10)));
             std::thread::sleep(Duration::from_millis(5));
         }
     };

@@ -173,7 +173,11 @@ fn qa_prettify_garbage_never_panics() {
     let wide = format!("{{ {} }}", "field(a: 1, b: [1, 2]) ".repeat(50_000));
     let start = Instant::now();
     assert!(format::prettify(&wide).is_some());
-    assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+    assert!(
+        start.elapsed() < crate::test_time::scaled(std::time::Duration::from_secs(5)),
+        "{:?}",
+        start.elapsed()
+    );
 }
 
 #[test]
@@ -237,7 +241,10 @@ fn qa_introspection_5mb_parses_and_explorer_frames_stay_cheap() {
     let start = Instant::now();
     let schema = Schema::parse(200, &bytes).unwrap();
     let parse = start.elapsed();
-    assert!(parse.as_secs() < 5, "parse {parse:?}");
+    assert!(
+        parse < crate::test_time::scaled(std::time::Duration::from_secs(5)),
+        "parse {parse:?}"
+    );
     let t = schema.get("T5").unwrap();
     assert_eq!(t.fields[0].ty.as_ref().unwrap().text, "[T5!]!");
     assert_eq!(t.fields[0].deprecation.as_deref(), Some("old"));
@@ -280,7 +287,10 @@ fn qa_introspection_5mb_parses_and_explorer_frames_stay_cheap() {
             worst = worst.max(frame(&mut panel));
         }
     }
-    assert!(worst.as_millis() < 100, "slowest explorer frame {worst:?}");
+    assert!(
+        worst < crate::test_time::scaled(std::time::Duration::from_millis(100)),
+        "slowest explorer frame {worst:?}"
+    );
 }
 
 #[test]
@@ -306,7 +316,10 @@ fn qa_explorer_type_page_with_many_fields_frame_cost() {
     };
     frame();
     let worst = (0..3).map(|_| frame()).max().unwrap();
-    assert!(worst.as_millis() < 50, "{worst:?} a frame");
+    assert!(
+        worst < crate::test_time::scaled(std::time::Duration::from_millis(50)),
+        "{worst:?} a frame"
+    );
 }
 
 #[test]

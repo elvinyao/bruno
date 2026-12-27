@@ -89,7 +89,10 @@ mod tests {
     fn wait_for<T: Send + 'static>(ctx: &Context, id: Id) -> Option<T> {
         let start = Instant::now();
         while waiting::<T>(ctx, id) {
-            assert!(start.elapsed() < Duration::from_secs(10), "timed out");
+            assert!(
+                start.elapsed() < crate::test_time::scaled(Duration::from_secs(10)),
+                "timed out"
+            );
             std::thread::sleep(Duration::from_millis(5));
         }
         answer(ctx, id)

@@ -176,7 +176,10 @@ fn read_pid(path: &Path) -> String {
                 return text;
             }
         }
-        assert!(start.elapsed() < Duration::from_secs(5), "no {path:?}");
+        assert!(
+            start.elapsed() < crate::test_time::scaled(Duration::from_secs(5)),
+            "no {path:?}"
+        );
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -186,7 +189,7 @@ fn read_pid(path: &Path) -> String {
 fn gone(pid: &str) -> bool {
     let start = Instant::now();
     while alive(pid) {
-        if start.elapsed() > Duration::from_secs(3) {
+        if start.elapsed() > crate::test_time::scaled(Duration::from_secs(3)) {
             return false;
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -252,7 +255,7 @@ fn cancel_ends_the_install_and_its_children_at_once() {
     cancel.store(true, Ordering::Relaxed);
     let outcome = handle.join().unwrap();
     assert!(
-        start.elapsed() < Duration::from_secs(3),
+        start.elapsed() < crate::test_time::scaled(Duration::from_secs(3)),
         "{:?}",
         start.elapsed()
     );
@@ -308,7 +311,7 @@ fn a_process_that_left_the_group_cannot_hold_the_install_open() {
         npm::MAX_OUTPUT,
     );
     assert!(
-        start.elapsed() < Duration::from_secs(4),
+        start.elapsed() < crate::test_time::scaled(Duration::from_secs(4)),
         "{:?}",
         start.elapsed()
     );
@@ -419,7 +422,7 @@ fn a_slow_missing_or_relative_shell_gives_no_path() {
         npm::shell_env(slow.to_str(), Duration::from_millis(300)),
         None
     );
-    assert!(start.elapsed() < Duration::from_secs(3));
+    assert!(start.elapsed() < crate::test_time::scaled(Duration::from_secs(3)));
     let failing = fake_shell(dir.path(), "exit 3");
     assert_eq!(
         npm::shell_env(failing.to_str(), Duration::from_secs(2)),

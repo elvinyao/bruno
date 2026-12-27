@@ -818,10 +818,26 @@ impl Server {
         let start = Instant::now();
         self.servers.stop("qa");
         while self.servers.status("qa") == Status::Stopping {
-            assert!(start.elapsed() < limit, "still stopping");
+            assert!(
+                start.elapsed() < crate::test_time::scaled(limit),
+                "still stopping"
+            );
             std::thread::sleep(Duration::from_millis(10));
         }
         start.elapsed()
+    }
+
+    /// Wait until the server has read `n` requests it is still answering.
+    fn wait_answering(&self, n: usize) {
+        let live = self.servers.get("qa").unwrap().live.clone();
+        let start = Instant::now();
+        while live.lock().unwrap().answering < n {
+            assert!(
+                start.elapsed() < crate::test_time::scaled(Duration::from_secs(5)),
+                "the request never arrived"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 }
 
@@ -958,7 +974,7 @@ fn a_short_body_does_not_block_other_clients_and_ends_on_close() {
     .unwrap();
     let start = Instant::now();
     assert_eq!(get(server.port, "/users/1").status, 200);
-    assert!(start.elapsed() < Duration::from_secs(1));
+    assert!(start.elapsed() < crate::test_time::scaled(Duration::from_secs(1)));
     // The client gives up: the server answers or closes, it does not hang.
     slow.shutdown(Shutdown::Write).unwrap();
     let start = Instant::now();
@@ -966,7 +982,7 @@ fn a_short_body_does_not_block_other_clients_and_ends_on_close() {
     if let Some(r) = read_resp(&mut slow, &mut buf, false) {
         assert_eq!(r.status, 400);
     }
-    assert!(start.elapsed() < Duration::from_secs(2));
+    assert!(start.elapsed() < crate::test_time::scaled(Duration::from_secs(2)));
 }
 
 #[test]
@@ -1146,12 +1162,15 @@ fn a_client_that_never_finishes_its_headers_blocks_no_one() {
     for _ in 0..3 {
         let start = Instant::now();
         assert_eq!(get(server.port, "/users/1").status, 200);
-        assert!(start.elapsed() < Duration::from_secs(1));
+        assert!(start.elapsed() < crate::test_time::scaled(Duration::from_secs(1)));
         slow.write_all(b"a").unwrap();
     }
     // Stop still ends: three seconds at most for open connections.
     let took = server.stop_and_wait(Duration::from_secs(5));
-    assert!(took < Duration::from_millis(3600), "{took:?}");
+    assert!(
+        took < crate::test_time::scaled(Duration::from_millis(3600)),
+        "{took:?}"
+    );
     assert!(port_free(server.port));
     assert!(closed(&mut slow));
     assert!(closed(&mut idle));
@@ -1436,11 +1455,23 @@ fn the_delay_holds_requests_side_by_side() {
     }
     let took = start.elapsed();
     assert!(took >= Duration::from_millis(400), "{took:?}");
-    assert!(took < Duration::from_millis(1200), "{took:?}");
+    assert!(
+        took < crate::test_time::scaled_below(
+            Duration::from_millis(1200),
+            Duration::from_millis(1600)
+        ),
+        "{took:?}"
+    );
     // 404s are not delayed.
     let start = Instant::now();
     assert_eq!(get(port, "/missing").status, 404);
-    assert!(start.elapsed() < Duration::from_millis(300));
+    assert!(
+        start.elapsed()
+            < crate::test_time::scaled_below(
+                Duration::from_millis(300),
+                Duration::from_millis(400)
+            )
+    );
 }
 
 #[test]
@@ -1449,11 +1480,14 @@ fn stop_lets_a_request_in_flight_finish() {
     let port = server.port;
     let client =
         std::thread::spawn(move || exchange(port, b"GET /users/1 HTTP/1.1\r\nHost: x\r\n\r\n"));
-    std::thread::sleep(Duration::from_millis(150));
+    server.wait_answering(1);
     let took = server.stop_and_wait(Duration::from_secs(5));
     let r = client.join().unwrap().expect("the answer in flight");
     assert_eq!(r.status, 200);
-    assert!(took < Duration::from_secs(2), "{took:?}");
+    assert!(
+        took < crate::test_time::scaled_below(Duration::from_secs(2), Duration::from_secs(3)),
+        "{took:?}"
+    );
     assert!(port_free(port));
 }
 
@@ -1470,12 +1504,15 @@ fn stop_force_closes_a_request_still_held_after_three_seconds() {
         let r = read_resp(&mut s, &mut Vec::new(), false);
         (r.is_none(), start.elapsed())
     });
-    std::thread::sleep(Duration::from_millis(150));
+    server.wait_answering(1);
     let took = server.stop_and_wait(Duration::from_secs(6));
     assert!(took >= Duration::from_millis(2900), "{took:?}");
     let (no_answer, waited) = client.join().unwrap();
     assert!(no_answer);
-    assert!(waited < Duration::from_secs(5), "{waited:?}");
+    assert!(
+        waited < crate::test_time::scaled_below(Duration::from_secs(5), Duration::from_secs(8)),
+        "{waited:?}"
+    );
 }
 
 #[test]
@@ -1489,7 +1526,10 @@ fn stop_closes_idle_keep_alive_connections_at_once() {
         200
     );
     let took = server.stop_and_wait(Duration::from_secs(5));
-    assert!(took < Duration::from_millis(500), "{took:?}");
+    assert!(
+        took < crate::test_time::scaled_below(Duration::from_millis(500), Duration::from_secs(3)),
+        "{took:?}"
+    );
 }
 
 fn free_port() -> u16 {
@@ -1553,7 +1593,7 @@ fn a_port_in_use_and_a_restart_on_the_same_port() {
     servers.stop("a");
     let start = Instant::now();
     while servers.status("a") == Status::Stopping {
-        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(start.elapsed() < crate::test_time::scaled(Duration::from_secs(5)));
         std::thread::sleep(Duration::from_millis(10));
     }
     servers

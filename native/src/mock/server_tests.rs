@@ -351,7 +351,7 @@ fn stop_closes_the_port_and_refresh_changes_the_routes() {
     assert!(f.servers.stop("m1"));
     let start = std::time::Instant::now();
     while f.servers.status("m1") == Status::Stopping {
-        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(start.elapsed() < crate::test_time::scaled(Duration::from_secs(5)));
         std::thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(f.servers.status("m1"), Status::Stopped);

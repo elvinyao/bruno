@@ -28,7 +28,7 @@ fn pump(app: &mut App, ctx: &egui::Context, mut done: impl FnMut(&mut App) -> bo
     let start = std::time::Instant::now();
     while !done(app) {
         assert!(
-            start.elapsed() < Duration::from_secs(10),
+            start.elapsed() < crate::test_time::scaled(Duration::from_secs(10)),
             "timed out waiting"
         );
         app.receive(ctx);

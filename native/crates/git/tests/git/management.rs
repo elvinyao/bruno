@@ -324,7 +324,7 @@ fn drain(panel: &mut GitPanel) {
     let start = Instant::now();
     while panel.busy() {
         panel.poll();
-        assert!(start.elapsed() < Duration::from_secs(10));
+        assert!(start.elapsed() < crate::tests::scaled(Duration::from_secs(10)));
         std::thread::sleep(Duration::from_millis(5));
     }
 }

@@ -946,7 +946,10 @@ fn a_one_mib_body_costs_little_per_frame_once_laid_out() {
     }
     let per_frame = start.elapsed() / 3;
     assert!(Arc::ptr_eq(&with_marks, &galley(&h)), "no new layout");
-    assert!(per_frame < Duration::from_millis(500), "{per_frame:?}");
+    assert!(
+        per_frame < crate::test_time::scaled(Duration::from_millis(500)),
+        "{per_frame:?}"
+    );
 }
 
 /// A minified (one-line) body with many search matches or variables: each
@@ -977,7 +980,7 @@ fn one_long_line_with_many_matches_lays_out_in_linear_time() {
     let slow = time(&one_line, &hits(&one_line));
     let fast = time(&many_lines, &hits(&many_lines));
     assert!(
-        slow < fast * 20 + Duration::from_millis(200),
+        slow < fast * 20 + crate::test_time::scaled(Duration::from_millis(200)),
         "one line {slow:?} vs many lines {fast:?}"
     );
     let vars = "{{host}}".repeat(12_000);
@@ -985,7 +988,7 @@ fn one_long_line_with_many_matches_lays_out_in_linear_time() {
     let slow = time(&vars, &[]);
     let fast = time(&vars_lines, &[]);
     assert!(
-        slow < fast * 20 + Duration::from_millis(200),
+        slow < fast * 20 + crate::test_time::scaled(Duration::from_millis(200)),
         "one line {slow:?} vs many lines {fast:?}"
     );
 }

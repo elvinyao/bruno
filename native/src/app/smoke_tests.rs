@@ -1,0 +1,449 @@
+//! End-to-end smoke tests of the real frame: every frame here goes
+//! through `eframe::App::update`, the function the window calls, with
+//! synthetic pointer and keyboard input aimed at widgets found by the
+//! text they paint. Only opening the collection goes through the app's
+//! open call, standing in for the system folder picker.
+use super::b16_qa_tests::{painted, texts};
+use super::*;
+use egui::{Event, PointerButton};
+use std::{
+    fs,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+/// How long a flow may wait for an event before it fails. Generous:
+/// the loops end as soon as the event lands.
+const WAIT: Duration = Duration::from_secs(30);
+
+struct Harness {
+    ctx: egui::Context,
+    frame: eframe::Frame,
+    app: App,
+    /// What the last frame painted, with where.
+    painted: Vec<(String, Rect)>,
+}
+
+impl Harness {
+    fn new() -> Result<Self> {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let app = App::new(&ctx)?;
+        let mut h = Self {
+            ctx,
+            frame: eframe::Frame::_new_kittest(),
+            app,
+            painted: vec![],
+        };
+        // First-run and "what's new" screens are not what these flows
+        // test; the welcome modal is closed as a user would skip it.
+        h.app.workspace_ui.welcome = None;
+        h.frames(3);
+        Ok(h)
+    }
+
+    /// One frame of the real app with `events`.
+    fn step(&mut self, events: Vec<Event>) {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1300., 820.))),
+            modifiers: events
+                .iter()
+                .find_map(|e| match e {
+                    Event::Key { modifiers, .. } => Some(*modifiers),
+                    _ => None,
+                })
+                .unwrap_or_default(),
+            events,
+            ..Default::default()
+        };
+        let Self {
+            ctx, frame, app, ..
+        } = self;
+        let output = ctx.run(input, |ctx| eframe::App::update(app, ctx, frame));
+        self.painted = texts(&output);
+    }
+
+    fn frames(&mut self, n: usize) {
+        for _ in 0..n {
+            self.step(vec![]);
+        }
+    }
+
+    /// Run frames until `done`, failing after [`WAIT`].
+    fn until(&mut self, what: &str, mut done: impl FnMut(&mut Self) -> bool) {
+        let start = Instant::now();
+        loop {
+            self.step(vec![]);
+            if done(self) {
+                return;
+            }
+            assert!(
+                start.elapsed() < crate::test_time::scaled(WAIT),
+                "timed out waiting for {what}; painted: {:?}",
+                self.painted.iter().map(|(t, _)| t).collect::<Vec<_>>()
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn find(&self, text: &str) -> Option<Rect> {
+        painted(&self.painted, text).copied()
+    }
+
+    fn shows(&self, text: &str) -> bool {
+        self.painted.iter().any(|(t, _)| t.contains(text))
+    }
+
+    /// Where `text` is painted, waiting for it to appear.
+    fn wait_for(&mut self, text: &str) -> Rect {
+        let mut at = None;
+        self.until(&format!("{text:?} painted"), |h| {
+            at = h.find(text);
+            at.is_some()
+        });
+        at.unwrap()
+    }
+
+    fn hover(&mut self, pos: Pos2) {
+        self.step(vec![Event::PointerMoved(pos)]);
+    }
+
+    fn click_with(&mut self, pos: Pos2, button: PointerButton) {
+        self.hover(pos);
+        let press = |pressed| Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        self.step(vec![press(true)]);
+        self.step(vec![press(false)]);
+        self.frames(1);
+    }
+
+    fn click_at(&mut self, pos: Pos2) {
+        self.click_with(pos, PointerButton::Primary);
+    }
+
+    /// Click the widget painting `text`.
+    fn click(&mut self, text: &str) {
+        let at = self.wait_for(text);
+        self.click_at(at.center());
+    }
+
+    fn key(&mut self, key: Key, modifiers: Modifiers) {
+        let event = |pressed| Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers,
+        };
+        self.step(vec![event(true)]);
+        self.step(vec![event(false)]);
+    }
+
+    fn type_text(&mut self, text: &str) {
+        self.step(vec![Event::Text(text.into())]);
+    }
+
+    fn painted_texts(&self) -> Vec<&str> {
+        self.painted.iter().map(|(t, _)| t.as_str()).collect()
+    }
+}
+
+/// Cmd on macOS, Ctrl elsewhere, as the default keymap binds them.
+fn primary() -> Modifiers {
+    if cfg!(target_os = "macos") {
+        Modifiers::MAC_CMD | Modifiers::COMMAND
+    } else {
+        Modifiers::CTRL | Modifiers::COMMAND
+    }
+}
+
+/// A glyph of the app's icon font, as it is painted.
+fn glyph(icon: Icon) -> String {
+    char::from_u32(icon as u32).unwrap().to_string()
+}
+
+/// The paths a test server was asked for, in order.
+type Seen = Arc<Mutex<Vec<String>>>;
+
+/// A 127.0.0.1 server that answers every request with `hello <path>`
+/// and records the paths it was asked for.
+fn serve(app: &App) -> Result<(String, Seen)> {
+    let listener = app
+        .runtime
+        .block_on(tokio::net::TcpListener::bind(("127.0.0.1", 0)))?;
+    let base = format!("http://{}", listener.local_addr()?);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    app.runtime.spawn(async move {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let log = log.clone();
+            tokio::spawn(async move {
+                let mut lines = BufReader::new(&mut socket).lines();
+                let first = lines.next_line().await.ok().flatten().unwrap_or_default();
+                while lines
+                    .next_line()
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some_and(|l| !l.is_empty())
+                {}
+                let path = first.split(' ').nth(1).unwrap_or_default().to_owned();
+                log.lock().unwrap().push(path.clone());
+                let body = format!("hello {path}");
+                let _ = socket
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                        .as_bytes(),
+                    )
+                    .await;
+            });
+        }
+    });
+    Ok((base, seen))
+}
+
+/// A collection `api` holding `ping.bru`, a GET of `url`, and a `Local`
+/// environment setting `path` to `env-value`.
+fn collection(dir: &Path, url: &str) -> Result<(PathBuf, PathBuf)> {
+    let root = dir.join("api");
+    fs::create_dir_all(root.join("environments"))?;
+    fs::write(
+        root.join("bruno.json"),
+        r#"{"version":"1","name":"api","type":"collection"}"#,
+    )?;
+    fs::write(
+        root.join("ping.bru"),
+        format!(
+            "meta {{\n  name: Ping\n  type: http\n  seq: 1\n}}\n\nget {{\n  url: {url}\n  body: none\n  auth: none\n}}\n"
+        ),
+    )?;
+    fs::write(
+        root.join("environments").join("Local.bru"),
+        "vars {\n  path: env-value\n}\n",
+    )?;
+    let root = bruno_files::paths::canonical(&root)?;
+    let request = root.join("ping.bru");
+    Ok((root, request))
+}
+
+/// A harness with a 127.0.0.1 server and a collection whose request
+/// GETs `base` + `path`, opened through the app's own open flow with
+/// the sidebar painted.
+fn opened(dir: &Path, path: &str) -> Result<(Harness, PathBuf, Seen)> {
+    let mut h = Harness::new()?;
+    let (base, seen) = serve(&h.app)?;
+    let (root, request) = collection(dir, &format!("{base}{path}"))?;
+    let ctx = h.ctx.clone();
+    h.app.request_open(&ctx, root);
+    h.until("the collection to load", |h| {
+        h.app.c.scan.is_none() && h.app.c.root.is_some()
+    });
+    h.wait_for("Ping");
+    Ok((h, request, seen))
+}
+
+/// Click the request in the sidebar and wait for its tab.
+fn open_request(h: &mut Harness, path: &Path) {
+    h.click("Ping");
+    h.until("the request tab", |h| {
+        h.app.c.page == Page::Requests && h.app.c.tabs[h.app.c.active].path() == Some(path)
+    });
+}
+
+/// Click Send and wait for the painted response.
+fn send(h: &mut Harness) {
+    h.click("Send");
+    h.until("the response", |h| {
+        let tab = &h.app.c.tabs[h.app.c.active];
+        tab.running.is_none() && tab.reply.is_some()
+    });
+    h.frames(3);
+}
+
+/// The first painted `text` that lies in `area`.
+fn find_in(h: &Harness, text: &str, area: impl Fn(Rect) -> bool) -> Option<Rect> {
+    h.painted
+        .iter()
+        .find(|(t, r)| t == text && area(*r))
+        .map(|(_, r)| *r)
+}
+
+/// Whether `rect` is in the sidebar (left of the main area).
+fn in_sidebar(rect: Rect) -> bool {
+    rect.center().x < 240.
+}
+
+/// The request's tab in the strip: right of the sidebar, near the top.
+fn tab_chip(h: &Harness) -> Option<Rect> {
+    let url = find_in(h, "GET", |r| !in_sidebar(r) && r.center().y > 120.)?;
+    find_in(h, "Ping", |r| {
+        !in_sidebar(r) && r.center().y < url.center().y - 10.
+    })
+}
+
+/// Click the URL box, put the cursor at its end and type `text`.
+fn type_into_url(h: &mut Harness, url: &str, text: &str) {
+    let at = h.wait_for(url);
+    h.click_at(at.center());
+    h.key(Key::End, Modifiers::NONE);
+    h.type_text(text);
+    h.frames(2);
+}
+
+#[test]
+fn smoke_click_request_and_send_shows_the_response() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (mut h, path, seen) = opened(dir.path(), "/ping")?;
+    open_request(&mut h, &path);
+    send(&mut h);
+    assert_eq!(*seen.lock().unwrap(), ["/ping"]);
+    // The response panel paints the status and the body.
+    assert!(h.find("200 OK").is_some(), "{:?}", h.painted_texts());
+    assert!(h.shows("hello /ping"), "{:?}", h.painted_texts());
+    Ok(())
+}
+
+#[test]
+fn smoke_typed_url_edit_and_save_shortcut_write_the_file() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (mut h, path, _) = opened(dir.path(), "/ping")?;
+    let before = fs::read_to_string(&path)?;
+    open_request(&mut h, &path);
+    let url = h.app.c.tabs[h.app.c.active].request.url.clone();
+    type_into_url(&mut h, &url, "?q=1");
+    let tab = &h.app.c.tabs[h.app.c.active];
+    assert_eq!(tab.request.url, format!("{url}?q=1"));
+    assert!(tab.dirty, "typing did not mark the tab dirty");
+    h.key(Key::S, primary());
+    h.until("the save", |h| {
+        !h.app.c.tabs[h.app.c.active].dirty
+            && fs::read_to_string(&path).is_ok_and(|text| text.contains("/ping?q=1"))
+    });
+    let after = fs::read_to_string(&path)?;
+    // Only the URL line changed (and the query block it implies).
+    assert_eq!(
+        after
+            .replace("/ping?q=1", "/ping")
+            .lines()
+            .take(9)
+            .collect::<Vec<_>>(),
+        before.lines().take(9).collect::<Vec<_>>()
+    );
+    assert!(after.contains("params:query {\n  q: 1\n}"), "{after}");
+    h.frames(3);
+    assert!(!h.app.c.tabs[h.app.c.active].dirty);
+    Ok(())
+}
+
+#[test]
+fn smoke_environment_selector_switches_the_sent_value() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (mut h, path, seen) = opened(dir.path(), "/{{path}}")?;
+    open_request(&mut h, &path);
+    assert!(h.app.c.selection.environment.is_none());
+    // The selector: click it, then the environment in its list.
+    h.click("No Environment");
+    // A collection opened after the start page lists its own
+    // environments first, as Bruno's selector does.
+    let local = h.wait_for("Local");
+    assert!(!h.shows("Create your first global environment"));
+    h.click_at(local.center());
+    h.until("the environment to apply", |h| {
+        h.app
+            .c
+            .selection
+            .environment
+            .as_deref()
+            .is_some_and(|file| Path::new(file).file_stem() == Some("Local".as_ref()))
+    });
+    // The selector now paints the environment's name.
+    h.wait_for("Local");
+    assert!(h.find("No Environment").is_none());
+    send(&mut h);
+    assert_eq!(*seen.lock().unwrap(), ["/env-value"]);
+    assert!(h.shows("hello /env-value"), "{:?}", h.painted_texts());
+    Ok(())
+}
+
+#[test]
+fn smoke_runner_runs_the_collection_and_shows_results() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (mut h, _path, seen) = opened(dir.path(), "/ping")?;
+    // The collection's context menu in the sidebar: Run.
+    let api = find_in(&h, "api", in_sidebar).expect("collection row");
+    h.click_with(api.center(), PointerButton::Secondary);
+    h.click("Run");
+    h.until("the runner page", |h| h.app.c.page == Page::Runner);
+    h.click("Run 1 Request");
+    h.until("the run to end", |h| {
+        h.app
+            .c
+            .runner
+            .as_ref()
+            .is_some_and(|r| r.has_results() && !r.running())
+    });
+    h.frames(3);
+    assert_eq!(*seen.lock().unwrap(), ["/ping"]);
+    // The results: the filter counts and the request's row with its status.
+    let texts = h.painted_texts();
+    let count = |label: &str| {
+        let at = texts.iter().position(|t| *t == label).expect(label);
+        texts[at + 1]
+    };
+    assert_eq!(count("All"), "1", "{texts:?}");
+    assert_eq!(count("Passed"), "1", "{texts:?}");
+    assert_eq!(count("Failed"), "0", "{texts:?}");
+    let status = h.find("200 - OK").expect("status of the run's request");
+    let row = find_in(&h, "Ping", |r| !in_sidebar(r)).expect("the run's request");
+    assert!((row.center().y - status.center().y).abs() < 6.);
+    Ok(())
+}
+
+#[test]
+fn smoke_closing_a_dirty_tab_asks_and_holds_shortcuts() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (mut h, path, _) = opened(dir.path(), "/ping")?;
+    let before = fs::read_to_string(&path)?;
+    open_request(&mut h, &path);
+    let url = h.app.c.tabs[h.app.c.active].request.url.clone();
+    type_into_url(&mut h, &url, "/draft");
+    assert!(h.app.c.tabs[h.app.c.active].dirty);
+    // Hovering the tab shows its close button at the right end.
+    let chip = tab_chip(&h).expect("request tab");
+    h.hover(chip.center());
+    h.frames(1);
+    let close = find_in(&h, &glyph(Icon::X), |r| {
+        (r.center().y - chip.center().y).abs() < 6. && r.center().x > chip.right()
+    })
+    .expect("close button on hover");
+    h.click_at(close.center());
+    h.wait_for("Hold on..");
+    assert!(matches!(h.app.confirm, Some(Confirm::CloseTabs(_))));
+    // While the dialog is up the global shortcuts do nothing: no save,
+    // no Preferences, the tab stays.
+    h.key(Key::S, primary());
+    h.key(Key::Comma, primary());
+    h.key(Key::W, primary());
+    h.frames(3);
+    assert!(h.find("Hold on..").is_some());
+    assert_eq!(fs::read_to_string(&path)?, before);
+    assert!(h.app.c.page != Page::Preferences);
+    assert_eq!(h.app.c.tabs.len(), 1);
+    assert!(h.app.c.tabs[0].dirty);
+    // Don't Save closes the tab and leaves the file as it was.
+    h.click("Don't Save");
+    h.until("the tab to close", |h| {
+        h.app.confirm.is_none() && h.app.c.tabs.iter().all(|t| t.path() != Some(&path))
+    });
+    assert!(h.find("Hold on..").is_none());
+    assert_eq!(fs::read_to_string(&path)?, before);
+    Ok(())
+}

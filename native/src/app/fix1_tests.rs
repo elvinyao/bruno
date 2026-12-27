@@ -11,7 +11,10 @@ fn request(name: &str, seq: usize, url: &str) -> String {
 fn pump(app: &mut App, ctx: &egui::Context, mut done: impl FnMut(&mut App) -> bool) {
     let start = std::time::Instant::now();
     while !done(app) {
-        assert!(start.elapsed() < Duration::from_secs(10), "timed out");
+        assert!(
+            start.elapsed() < crate::test_time::scaled(Duration::from_secs(10)),
+            "timed out"
+        );
         app.receive(ctx);
         std::thread::sleep(Duration::from_millis(5));
     }

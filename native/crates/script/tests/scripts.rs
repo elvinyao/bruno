@@ -268,7 +268,7 @@ fn runaway_loop_times_out_without_committing() {
     let start = Instant::now();
     let error = run(&mut state, "req.setMethod('PUT'); while (true) {}").unwrap_err();
     assert_eq!(error, Error::Timeout);
-    assert!(start.elapsed() < Duration::from_secs(5));
+    assert!(start.elapsed() < scaled(Duration::from_secs(5)));
     assert_eq!(state.method, "GET");
 }
 
@@ -399,4 +399,21 @@ fn console_lines_before_a_failure_are_kept() {
     let error =
         bruno_script::run(&mut state, "console.log('a'); throw new Error('b')").unwrap_err();
     assert_eq!(error.message(), "b");
+}
+
+/// How much slower than a developer machine the test machine may be:
+/// `BRUNO_TEST_TIME_SCALE` (default 1). Every upper bound a test puts on
+/// elapsed time is multiplied by it, and nothing else; CI sets it for
+/// its slower, shared runners.
+fn time_scale() -> f64 {
+    std::env::var("BRUNO_TEST_TIME_SCALE")
+        .ok()
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|s| s.is_finite() && *s > 0.)
+        .unwrap_or(1.)
+}
+
+/// `bound` multiplied by [`time_scale`].
+fn scaled(bound: std::time::Duration) -> std::time::Duration {
+    bound.mul_f64(time_scale())
 }

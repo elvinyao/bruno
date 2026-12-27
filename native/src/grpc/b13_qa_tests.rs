@@ -204,7 +204,8 @@ service S { rpc Call(Node) returns (Node); }
     // Generate sample runs on the UI thread; a button press should not
     // freeze it or fill the editor with megabytes.
     assert!(
-        elapsed.as_millis() < 500 && text.len() < 1024 * 1024,
+        elapsed < crate::test_time::scaled(std::time::Duration::from_millis(500))
+            && text.len() < 1024 * 1024,
         "{elapsed:?}, {} bytes",
         text.len()
     );
@@ -312,7 +313,10 @@ fn qa_response_with_many_messages_draws_quickly() {
     };
     frame();
     let slowest = (0..5).map(|_| frame()).max().unwrap();
-    assert!(slowest.as_millis() < 250, "{slowest:?} a frame");
+    assert!(
+        slowest < crate::test_time::scaled(std::time::Duration::from_millis(250)),
+        "{slowest:?} a frame"
+    );
     assert_eq!(
         response::status_label(response.status.as_ref().unwrap()),
         "0 OK"

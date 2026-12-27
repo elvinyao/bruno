@@ -165,7 +165,7 @@ fn qa_huge_keep_alive_does_not_kill_the_session() -> Result<()> {
         let mut socket = accept_async(stream).await?;
         socket.send(Message::text("hello")).await?;
         // The message arrives: the connection task is still running.
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + crate::test_time::scaled(Duration::from_secs(3));
         loop {
             let h = session.snapshot();
             if h.events.iter().any(|e| e.text.contains("hello")) {
@@ -223,7 +223,10 @@ fn qa_events_list_with_full_history_draws_quickly() -> Result<()> {
     };
     frame();
     let worst = (0..5).map(|_| frame()).max().unwrap();
-    assert!(worst.as_millis() < 150, "{worst:?} a frame");
+    assert!(
+        worst < crate::test_time::scaled(std::time::Duration::from_millis(150)),
+        "{worst:?} a frame"
+    );
     Ok(())
 }
 

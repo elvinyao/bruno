@@ -40,7 +40,7 @@ fn each_result_keeps_its_own_alerts() -> Result<()> {
     let mut runner = Runner::new(root, &Tree::scan(root)?);
     let engine = Engine::new()?;
     runner.run_all(&runtime, &engine);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + crate::test_time::scaled(Duration::from_secs(10));
     while runner.running() {
         anyhow::ensure!(Instant::now() < deadline, "run did not end");
         std::thread::sleep(Duration::from_millis(10));

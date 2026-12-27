@@ -1035,7 +1035,7 @@ mod tests {
         let _ = inline(&stars);
         let _ = inline(&"<a".repeat(20_000));
         let _ = inline(&"[a".repeat(20_000));
-        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert!(started.elapsed() < crate::test_time::scaled(std::time::Duration::from_secs(5)));
     }
 
     #[test]

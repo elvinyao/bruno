@@ -393,7 +393,7 @@ fn large_schemas_do_not_blow_up() {
     let start = std::time::Instant::now();
     let out = builder::output(&s, &t, "", "", &BTreeSet::new());
     assert!(out.query.contains("s1"));
-    assert!(start.elapsed() < std::time::Duration::from_secs(2));
+    assert!(start.elapsed() < crate::test_time::scaled(std::time::Duration::from_secs(2)));
     // Reading a 200-deep query back must not panic (graphql_parser stops
     // at its recursion limit); a 40-deep one reads.
     let _ = builder::read(&out.query, &s, "");

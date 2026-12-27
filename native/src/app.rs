@@ -55,6 +55,8 @@ mod open_pages;
 mod openapi;
 mod preferences;
 mod slots;
+#[cfg(test)]
+mod smoke_tests;
 mod snapshot;
 mod stale;
 mod tab_close;

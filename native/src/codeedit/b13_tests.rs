@@ -271,7 +271,7 @@ fn service_editor_frame_cost() {
             &mut id,
         );
     }
-    assert!(start.elapsed().as_secs_f64() / 20. < 0.25);
+    assert!(start.elapsed() / 20 < crate::test_time::scaled(std::time::Duration::from_millis(250)));
 }
 
 /// Shift+Space (and Cmd+Space) take a single entry at once, like

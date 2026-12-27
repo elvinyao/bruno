@@ -338,7 +338,7 @@ fn deep_json_and_yaml_nesting_never_panics() {
     }
     let r = std::panic::catch_unwind(|| detect::read_text(&block).map(|_| ()));
     assert!(r.is_ok(), "panicked on deep block YAML");
-    assert!(started.elapsed().as_secs() < 30);
+    assert!(started.elapsed() < crate::test_time::scaled(std::time::Duration::from_secs(30)));
 }
 
 #[test]
@@ -380,7 +380,11 @@ fn fifty_megabyte_files_are_read_in_bounded_time() {
     std::fs::create_dir(&out).unwrap();
     let w = write::import(&source, &ImportOptions::default(), &out).unwrap();
     assert_eq!(urls(&w.root).len(), 25);
-    assert!(started.elapsed().as_secs() < 120, "{:?}", started.elapsed());
+    assert!(
+        started.elapsed() < crate::test_time::scaled(std::time::Duration::from_secs(120)),
+        "{:?}",
+        started.elapsed()
+    );
     // 50 MB of junk and of one unterminated string are refused quickly.
     for junk in [
         "x".repeat(50 * 1024 * 1024),
@@ -391,7 +395,11 @@ fn fifty_megabyte_files_are_read_in_bounded_time() {
         std::fs::write(&f, junk).unwrap();
         let started = std::time::Instant::now();
         assert!(detect::read_file(&f).is_err());
-        assert!(started.elapsed().as_secs() < 60, "{:?}", started.elapsed());
+        assert!(
+            started.elapsed() < crate::test_time::scaled(std::time::Duration::from_secs(60)),
+            "{:?}",
+            started.elapsed()
+        );
     }
 }
 
@@ -409,7 +417,11 @@ fn yaml_alias_bombs_are_refused() {
     let started = std::time::Instant::now();
     let r = std::panic::catch_unwind(|| detect::read_text(&bomb).map(|_| ()));
     assert!(r.is_ok());
-    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+    assert!(
+        started.elapsed() < crate::test_time::scaled(std::time::Duration::from_secs(20)),
+        "{:?}",
+        started.elapsed()
+    );
 }
 
 fn rich_postman() -> Value {

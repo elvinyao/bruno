@@ -148,7 +148,7 @@ fn completion_cost_on_a_large_query() {
     let c = complete(&s, &text, at);
     let _ = lint(Some(&s), &text);
     assert!(c.is_some());
-    assert!(start.elapsed().as_secs_f64() < 1.5);
+    assert!(start.elapsed() < crate::test_time::scaled(std::time::Duration::from_secs_f64(1.5)));
 }
 
 #[test]

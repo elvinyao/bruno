@@ -61,7 +61,10 @@ fn collection(dir: &Path, examples: usize) -> Result<(PathBuf, PathBuf)> {
 fn pump(app: &mut App, ctx: &egui::Context, mut done: impl FnMut(&mut App) -> bool) {
     let start = std::time::Instant::now();
     while !done(app) {
-        assert!(start.elapsed() < Duration::from_secs(10), "timed out");
+        assert!(
+            start.elapsed() < crate::test_time::scaled(Duration::from_secs(10)),
+            "timed out"
+        );
         app.receive(ctx);
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -102,7 +105,7 @@ fn screen(events: Vec<egui::Event>) -> RawInput {
 }
 
 /// Painted texts with where they were painted.
-fn texts(output: &egui::FullOutput) -> Vec<(String, Rect)> {
+pub(super) fn texts(output: &egui::FullOutput) -> Vec<(String, Rect)> {
     output
         .shapes
         .iter()
@@ -147,7 +150,7 @@ fn click(app: &mut App, ctx: &egui::Context, pos: Pos2) {
     run(app, ctx, vec![]);
 }
 
-fn painted<'a>(texts: &'a [(String, Rect)], text: &str) -> Option<&'a Rect> {
+pub(super) fn painted<'a>(texts: &'a [(String, Rect)], text: &str) -> Option<&'a Rect> {
     texts.iter().find(|(t, _)| t == text).map(|(_, r)| r)
 }
 
@@ -418,7 +421,7 @@ fn qa_many_example_rows_are_virtualised_and_follow_the_chevron() -> Result<()> {
     assert!(painted(&texts, "ex 399").is_none());
     let painted_rows = texts.iter().filter(|(t, _)| t.starts_with("ex ")).count();
     assert!(painted_rows < 60, "{painted_rows} example rows painted");
-    assert!(start.elapsed() < Duration::from_secs(20));
+    assert!(start.elapsed() < crate::test_time::scaled(Duration::from_secs(20)));
 
     // Clicking an example row opens that example, not the request.
     let at = *painted(&texts, "ex 3").unwrap();

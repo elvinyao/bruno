@@ -2626,7 +2626,10 @@ mod tests {
         };
         frame(&mut viewer);
         let took = frame(&mut viewer);
-        assert!(took < Duration::from_millis(500), "{took:?}");
+        assert!(
+            took < crate::test_time::scaled(Duration::from_millis(500)),
+            "{took:?}"
+        );
         let rows = viewer.text.rows.as_ref().unwrap().1.len();
         assert!(rows >= 9_000, "{rows}");
     }
@@ -2658,7 +2661,7 @@ mod tests {
             if let Some(body) = viewer.body(&ctx, &r) {
                 break body;
             }
-            assert!(start.elapsed() < Duration::from_secs(20));
+            assert!(start.elapsed() < crate::test_time::scaled(Duration::from_secs(20)));
             std::thread::sleep(Duration::from_millis(10));
         };
         assert_eq!(body.text, "[\n  {\n    \"a\": 1,\n    \"b\": \"x\"\n  }\n]");

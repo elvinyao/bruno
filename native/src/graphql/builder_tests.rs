@@ -369,7 +369,7 @@ fn large_schema_generation_cost() {
     let (query, _) = gen(&s, &tree);
     let back = builder::read(&query, &s, "").unwrap();
     assert_eq!(back.selections.len(), tree.selections.len());
-    assert!(start.elapsed().as_secs_f64() < 1.0);
+    assert!(start.elapsed() < crate::test_time::scaled(std::time::Duration::from_secs_f64(1.0)));
 }
 
 #[test]

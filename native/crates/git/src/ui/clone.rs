@@ -811,7 +811,7 @@ impl CloneDialog {
         let start = Instant::now();
         while self.git_check.is_some() {
             self.poll();
-            assert!(start.elapsed() < Duration::from_secs(10));
+            assert!(start.elapsed() < crate::tests::scaled(Duration::from_secs(10)));
             thread::sleep(Duration::from_millis(5));
         }
         !self.git_missing
@@ -829,7 +829,7 @@ impl CloneDialog {
         let start = Instant::now();
         while self.job.is_some() {
             self.poll();
-            assert!(start.elapsed() < Duration::from_secs(30));
+            assert!(start.elapsed() < crate::tests::scaled(Duration::from_secs(30)));
             thread::sleep(Duration::from_millis(5));
         }
     }

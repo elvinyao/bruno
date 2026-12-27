@@ -1054,7 +1054,7 @@ impl App {
         let start = std::time::Instant::now();
         while self.example_busy() {
             assert!(
-                start.elapsed() < std::time::Duration::from_secs(20),
+                start.elapsed() < crate::test_time::scaled(std::time::Duration::from_secs(20)),
                 "example jobs timed out"
             );
             self.receive(ctx);

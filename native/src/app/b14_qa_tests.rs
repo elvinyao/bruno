@@ -41,7 +41,7 @@ fn pump(app: &mut App, ctx: &egui::Context, mut done: impl FnMut(&mut App) -> bo
     let start = Instant::now();
     while !done(app) {
         assert!(
-            start.elapsed() < Duration::from_secs(15),
+            start.elapsed() < crate::test_time::scaled(Duration::from_secs(15)),
             "timed out waiting"
         );
         app.receive(ctx);
@@ -1093,7 +1093,7 @@ fn qa_twenty_open_collections_keep_a_frame_cheap() -> Result<()> {
     let per_frame = start.elapsed() / frames;
     // Every collection expanded: 20 x 205 rows. Debug build, generous.
     assert!(
-        per_frame < Duration::from_millis(400),
+        per_frame < crate::test_time::scaled(Duration::from_millis(400)),
         "{per_frame:?} per frame"
     );
     eprintln!(
@@ -1106,7 +1106,7 @@ fn qa_twenty_open_collections_keep_a_frame_cheap() -> Result<()> {
         app.activate(i % 20);
     }
     assert!(
-        start.elapsed() < Duration::from_secs(2),
+        start.elapsed() < crate::test_time::scaled(Duration::from_secs(2)),
         "{:?}",
         start.elapsed()
     );

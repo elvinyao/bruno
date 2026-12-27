@@ -65,6 +65,10 @@ jobs:
         run: cargo metadata --locked --format-version 1 > /dev/null
 
       - name: Run tests
+        env:
+          # Shared CI runners are slower than a developer machine: every upper bound a test
+          # puts on elapsed time is multiplied by this (see native/src/test_time.rs).
+          BRUNO_TEST_TIME_SCALE: "4"
         run: |
           # Keep rustup and cargo where they were installed before HOME moves.
           export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"

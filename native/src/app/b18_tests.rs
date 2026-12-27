@@ -116,7 +116,7 @@ fn settle(app: &mut App, ctx: &egui::Context) -> String {
             return frame(app, ctx);
         }
         assert!(
-            start.elapsed() < Duration::from_secs(15),
+            start.elapsed() < crate::test_time::scaled(Duration::from_secs(15)),
             "timed out:\n{text}"
         );
         std::thread::sleep(Duration::from_millis(10));
@@ -155,7 +155,7 @@ fn fixture() -> Fixture {
     app.request_open(&ctx, root.clone());
     let start = std::time::Instant::now();
     while app.c.scan.is_some() || app.c.root.is_none() {
-        assert!(start.elapsed() < Duration::from_secs(10));
+        assert!(start.elapsed() < crate::test_time::scaled(Duration::from_secs(10)));
         app.receive(&ctx);
         std::thread::sleep(Duration::from_millis(5));
     }

@@ -60,6 +60,8 @@ mod sidebar;
 mod sse;
 #[cfg(all(test, unix))]
 mod test_fs;
+#[cfg(test)]
+mod test_time;
 mod theme;
 mod toast;
 mod transfer;
