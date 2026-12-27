@@ -228,7 +228,13 @@ fn yaml_writes_every_section_in_opencollection_shape() {
     let input = "opencollection: 1.0.0\n# top comment\ninfo:\n  name: Shop # keep\nrequest:\n  headers:\n    - name: x-app\n      value: shop\nextensions:\n  bruno:\n    ignore:\n      - node_modules\n";
     let dir = collection("opencollection.yml", input);
     let mut file = ConfigFile::open(dir.path()).unwrap();
-    assert_eq!(file.config, Config::default());
+    assert_eq!(
+        file.config,
+        Config {
+            ignore: vec!["node_modules".into()],
+            ..Config::default()
+        }
+    );
     file.config.version = "2.1".into();
     file.config.presets = Presets {
         request_type: "graphql".into(),
@@ -299,6 +305,7 @@ fn yaml_writes_every_section_in_opencollection_shape() {
     // Back to defaults: every node Bruno writes only when set goes away.
     file.config = Config {
         version: "2.1".into(),
+        ignore: file.config.ignore.clone(),
         ..Config::default()
     };
     file.save().unwrap();

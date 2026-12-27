@@ -30,7 +30,7 @@
 | SH-022 | 工作区菜单："Import workspace" | AppTitleBar/index.js | 打开 ImportWorkspace 弹窗 | 已有 | B15：工作区菜单 Open workspace 下方 "Import workspace"，打开 Import Workspace 弹窗（app/workspace_files.rs） |
 | SH-023 | 工作区菜单："Manage workspaces" | AppTitleBar/index.js | 打开 ManageWorkspace 页面 | 已有 | B14："Manage workspaces" 打开 Manage Workspace 页 |
 | SH-024 | 标题栏中部 Bruno logo + "Bruno" | AppTitleBar/index.js | 品牌展示 | 已有 | chrome.rs `toolbar()` logo 纹理 + 文本 |
-| SH-025 | 标题栏 Toggle sidebar 按钮（"Show sidebar"/"Hide sidebar"） | AppTitleBar/index.js | 折叠/展开侧栏并持久化 | 部分 | chrome.rs `LayoutSidebar`；未持久化。R3 复核：按钮提示为 "Toggle sidebar"（JS 为 "Show sidebar"/"Hide sidebar"），折叠状态不持久化（JS 存 localStorage） |
+| SH-025 | 标题栏 Toggle sidebar 按钮（"Show sidebar"/"Hide sidebar"） | AppTitleBar/index.js | 折叠/展开侧栏并持久化 | 部分 | B19：提示随状态为 "Show sidebar"/"Hide sidebar"（同 JS），折叠状态写入偏好 sidebar.collapsed（JS 为 localStorage，见 SH-043），重启后保持；差异：图标不随折叠状态变化（JS 的 IconSidebarToggle 有两种形态） |
 | SH-026 | 标题栏 Toggle devtools 按钮（"Show devtools"/"Hide devtools"） | AppTitleBar/index.js | 打开/关闭底部 Devtools 控制台 | 已有 | B11：标题栏布局按钮旁的底栏图标，提示 "Show devtools" / "Hide devtools"，开合底部 Devtools 面板（app/tools.rs） |
 | SH-027 | 标题栏 ResponseLayoutToggle（响应面板左右/上下切换） | ResponsePane/ResponseLayoutToggle | 切换请求/响应布局方向 | 部分 | chrome.rs 两个按钮 "Side by side"/"Stack request and response"（JS 为单个切换按钮）R3 复核：两个按钮（JS 为单个切换按钮） |
 | SH-028 | macOS Rosetta 警告横幅（× 关闭） | pages/Bruno/index.js | x64 版在 Apple Silicon 运行时警告 | 缺失 | 原生构建基本不适用 |
@@ -45,10 +45,10 @@
 | SH-037 | 状态栏 "Cookies" 按钮 | StatusBar/index.js | 打开 Cookies 管理弹窗 | 已有 | B11：状态栏 "Cookies"（提示 "Open Cookies"）打开 Cookies 管理弹窗 |
 | SH-038 | 状态栏 "Dev Tools" 按钮（错误数徽标） | StatusBar/index.js | 打开控制台面板 | 已有 | B11：状态栏 "Dev Tools"；有 console.error 行时旁边显示错误数，提示 "Open Dev Tools (n errors)" |
 | SH-039 | 状态栏版本号 "v{version}" | StatusBar/index.js | 显示版本 | 已有 | chrome.rs footer `CARGO_PKG_VERSION` |
-| SH-040 | 侧栏宽度拖拽手柄 | Sidebar/index.js | 拖动调整宽度 | 已有 | app.rs `SidePanel::left("files").resizable` 208–380 |
-| SH-041 | 侧栏拖拽到阈值以下自动折叠/拖回展开；点击手柄展开 | Sidebar/index.js | COLLAPSE_THRESHOLD=150 | 缺失 |  |
-| SH-042 | 折叠侧栏手柄 tooltip "Show sidebar" / "Drag to resize" + 快捷键显示 | Sidebar/index.js | 提示 | 缺失 |  |
-| SH-043 | 侧栏宽度/折叠状态持久化 | Sidebar/index.js；localStorage | 重启后保持 | 缺失 | hide_sidebar 不持久化 |
+| SH-040 | 侧栏宽度拖拽手柄 | Sidebar/index.js | 拖动调整宽度 | 已有 | B19：app/side_layout.rs 自绘拖拽手柄（替代 SidePanel 自带的 resizable），宽度 220–600、默认 250、移动 <3 px 视为点击，同 JS Sidebar/index.js |
+| SH-041 | 侧栏拖拽到阈值以下自动折叠/拖回展开；点击手柄展开 | Sidebar/index.js | COLLAPSE_THRESHOLD=150 | 已有 | B19：拖到 150 px（COLLAPSE_THRESHOLD）以下折叠，拖回阈值以上展开，松开时按 JS 计算（指针 x+2）；点击折叠后的手柄展开；app/side_layout.rs SidebarDrag |
+| SH-042 | 折叠侧栏手柄 tooltip "Show sidebar" / "Drag to resize" + 快捷键显示 | Sidebar/index.js | 提示 | 部分 | B19：折叠时悬停手柄显示 "Show sidebar" / "Drag to resize" 与 collapseSidebar 快捷键；差异：快捷键以文字显示（JS 为 keycap 小方块） |
+| SH-043 | 侧栏宽度/折叠状态持久化 | Sidebar/index.js；localStorage | 重启后保持 | 已有 | B19：宽度与折叠状态写入 preferences.json 的 sidebar.width / sidebar.collapsed（JS 为 localStorage bruno.leftSidebarWidth / bruno.sidebarCollapsed），重启后恢复；标题栏按钮、快捷键、拖拽手柄都会保存；不再按集合记在标签快照里 |
 | SH-044 | 侧栏分区手风琴（Collections / API Specs / Mock Servers 折叠展开、下方分区固定到底部） | Sidebar/SidebarContent.js；SidebarSection | 多分区展开/收起 | 部分 | sidebar.rs 只有 Collections 头部，不可折叠；B17：Mock Servers 分区固定在侧栏底部（可折叠、可拖动高度），API Specs 分区缺失 |
 | SH-045 | Collections 分区标题（盒子图标 + "Collections"） | Sidebar/Sections/CollectionsSection | 分区头 | 已有 | sidebar.rs `draw()` |
 | SH-046 | 分区头 "Search requests" 按钮 | CollectionsSection | 切换侧栏搜索框 | 已有 | sidebar.rs `Icon::Search` |
@@ -60,26 +60,26 @@
 | SH-052 | More actions › "Open in Terminal"（快捷键） | CollectionsSection | 打开 Devtools 终端于工作区目录 | 已有 | 无内置终端；B14：打开系统终端，工作目录为当前工作区文件夹（JS 为内置 Devtools 终端，见 D19、RS-151）；菜单项显示 openTerminal 快捷键 |
 | SH-053 | More actions › "Save all"（无草稿时禁用，Alt+Shift+S） | CollectionsSection | 保存工作区全部草稿 | 部分 | B14：More actions › Save all（Alt+Shift+S），保存所有已打开集合里有文件的请求标签并重新扫描；无请求草稿时禁用；文件夹/集合设置、环境、.env 的改动不在内（JS 一起保存） |
 | SH-054 | More actions › "Git (workspace)" | CollectionsSection | 打开工作区 Git 面板 | 已有 | app/chrome.rs `git_scope()` 在 Git 页提供 "Workspace" 标签，不在此菜单；B14：More actions › "Git (workspace)"（非默认工作区）打开 Git 页并切到工作区文件夹的仓库 |
-| SH-055 | 侧栏搜索框 placeholder "Search requests..."（自动聚焦） | Sidebar/Collections/CollectionSearch | 按名称过滤树 | 已有 | sidebar.rs TextEdit hint "Search requests" |
-| SH-056 | 搜索框清除 × 按钮 | CollectionSearch | 清空文本（不关闭） | 部分 | sidebar.rs × 关闭整个搜索；Esc 亦关闭 |
-| SH-057 | 搜索索引中旋转图标 | CollectionSearch | 后台建索引提示 | 缺失 | Rust 同步扫描，可不需要 |
-| SH-058 | 搜索匹配数 "1 match"/"N matches" | CollectionSearch | 显示匹配数 | 缺失 |  |
-| SH-059 | 搜索命中文字高亮 | Collections/highlightSearchMatch.js | 高亮匹配片段 | 缺失 |  |
+| SH-055 | 侧栏搜索框 placeholder "Search requests..."（自动聚焦） | Sidebar/Collections/CollectionSearch | 按名称过滤树 | 已有 | sidebar.rs TextEdit hint "Search requests..."（B19 改为 JS 原文） |
+| SH-056 | 搜索框清除 × 按钮 | CollectionSearch | 清空文本（不关闭） | 部分 | B19：× 只在有文字时显示，点击清空文字并保持搜索框（同 JS）；Rust 另有 Esc 关闭搜索框 |
+| SH-057 | 搜索索引中旋转图标 | CollectionSearch | 后台建索引提示 | 部分 | B19：Rust 搜索在内存里同步过滤已扫描的树，没有后台索引，因此不需要也不显示旋转图标（JS 在索引进行中显示） |
+| SH-058 | 搜索匹配数 "1 match"/"N matches" | CollectionSearch | 显示匹配数 | 部分 | B19：搜索框下 "1 match" / "N matches"（只有非空搜索时显示，同 JS），计数为命中的请求数；差异：Rust 的命中规则沿用 SH-060（相对路径、名称、方法），JS 按名称与 URL 在索引中计数 |
+| SH-059 | 搜索命中文字高亮 | Collections/highlightSearchMatch.js | 高亮匹配片段 | 已有 | B19：sidebar.rs highlight_job，同 highlightSearchMatch：去掉首尾空白后按 /giu 的 Unicode 简单大小写折叠比较（ς/σ/Σ 等同），集合名与请求/文件夹名中每处命中加底色 |
 | SH-060 | 搜索时保留层级、可单独折叠命中的 collection | Collections/index.js | 搜索结果树 | 部分 | sidebar.rs 过滤后平铺（depth=0）；B14：一个搜索框过滤全部集合，没有命中的集合整块隐藏，命中的集合可用 chevron 单独折叠，改搜索词后恢复展开（同 JS）；集合名称命中时也显示该集合行（同 doesCollectionHaveItemsMatchingSearchText） |
 | SH-061 | 空状态 "No collections found." + "Create" / "Open" 链接 | Collections/CreateOrOpenCollection | 创建或打开 collection | 已有 | sidebar.rs 无 collection 时仅 "Open collection" 按钮；B15：空状态 "No collections found." + "Create"（行内创建）/"Open"（Open collection 弹窗 Choose folder 页）"Collection." |
 | SH-062 | 行内创建 collection：名称框（默认 "Untitled Collection"，Enter 确认/Escape 取消）、"Advanced options"、"Create"、"Cancel" | Collections/InlineCollectionCreator | 在默认位置新建 collection | 已有 | B15：app/create_collection.rs + sidebar.rs inline_creator：默认名 "Untitled Collection"（被占用时按 findUniqueFolderName 编号 " - 1"），打开时全选；Enter/✓ 创建、Escape/✕ 取消、点击别处时有名字则创建、空名则关闭；名字须是合法文件名（validateNameError 提示）；无默认位置时提示 "Please set a default location in Preferences > General"；⚙ "Advanced options" 带名字打开 Create Collection 弹窗；格式 yml |
-| SH-063 | 空 collection/空文件夹 "+ Add request" 下拉：HTTP / GraphQL / gRPC / WebSocket | SidebarRow/EmptyCtaRow；utils/collections/emptyStateRequest.js | 快速新建对应类型请求 | 缺失 |  |
+| SH-063 | 空 collection/空文件夹 "+ Add request" 下拉：HTTP / GraphQL / gRPC / WebSocket | SidebarRow/EmptyCtaRow；utils/collections/emptyStateRequest.js | 快速新建对应类型请求 | 已有 | B19：空集合（扫描后）与展开的空文件夹下显示 "+ Add request"，菜单 HTTP / GraphQL / gRPC / WebSocket；按 generateUniqueRequestName 取名 "Untitled"、"Untitled1"…，URL 取集合预设（含 Settings 中未保存的预设草稿，同 JS draft.brunoConfig.presets），后台创建后以预览标签打开（同 OPEN_REQUEST）；失败时 toast 错误消息，无消息时 "An error occurred while adding the request"（app/sidebar_ops.rs add_request） |
 | SH-064 | Collection 行 chevron 展开/折叠 | Collection/CollectionRow | 切换折叠 | 已有 | B14：sidebar.rs 集合行左侧 chevron 只切换折叠（搜索中切换该集合的搜索折叠），每个集合各自记住；同 JS createCollection，新打开的集合连同文件夹先全部收起，用户打开的集合（及恢复会话时上次的当前集合）展开集合行，文件夹保持收起；行多时只排版可见的行 |
 | SH-065 | Collection 行单击：展开并打开 Collection Settings 标签（必要时挂载、写默认 jsSandboxMode=safe） | CollectionRow | 打开设置 | 已有 | B14：单击集合行（chevron 以外）展开并切到该集合、打开其设置页（Overview）；Rust 无 jsSandboxMode 设置，脚本默认即安全模式，无需写入 |
-| SH-066 | Collection 行双击：预览标签转为固定标签 | CollectionRow | makeTabPermanent | 缺失 | 无预览标签概念 |
+| SH-066 | Collection 行双击：预览标签转为固定标签 | CollectionRow | makeTabPermanent | 部分 | B19：Rust 的 "Collection" 标签恒为常驻（不是预览标签），双击集合行只忽略第二次单击，不再重复打开设置；其余见 SH-091 |
 | SH-067 | Collection 行右键 / "…" 按钮弹出上下文菜单 | CollectionRow | 打开菜单 | 已有 | B1：sidebar.rs 右键与悬停 … 菜单 |
 | SH-068 | Collection 行名称 tooltip、加载中 spinner | CollectionRow | 状态提示 | 部分 | Rust hover 显示根路径；扫描时全屏 spinner |
-| SH-069 | Collection/文件夹 InvalidFilesBadge（无效文件数徽标） | Collection/InvalidFilesBadge | 提示解析失败文件 | 缺失 | workspace.rs 解析失败静默回退 |
+| SH-069 | Collection/文件夹 InvalidFilesBadge（无效文件数徽标） | Collection/InvalidFilesBadge | 提示解析失败文件 | 缺失 | workspace.rs 解析失败静默回退；B19 跳过：扫描不记录解析失败的文件（JS 的 Overview "Requests not loaded" 也没有），需先做无效文件记录 |
 | SH-070 | Collection 菜单 "New Request"（快捷键 Cmd+N） | CollectionRow | 打开 NewRequest 弹窗 | 部分 | B1：New Request 弹窗（app/items.rs），类型 HTTP / GraphQL；B13：加 From cURL；gRPC、WebSocket 仍缺 |
 | SH-071 | Collection 菜单 "New Folder" | CollectionRow | 打开 NewFolder 弹窗 | 已有 | B1：fsops::create_folder |
 | SH-072 | Collection 菜单 "New App" | CollectionRow | 打开 NewApp 弹窗 | 缺失 | App 功能整体缺失（见 SH-196） |
 | SH-073 | Collection 菜单 "Run" | CollectionRow | 打开 Collection Runner 标签 | 已有 | B1：侧栏菜单 Run 打开 runner |
-| SH-074 | Collection 菜单 "Clone"（Cmd+D） | CollectionRow | 打开 CloneCollection 弹窗 | 缺失 |  |
+| SH-074 | Collection 菜单 "Clone"（Cmd+D） | CollectionRow | 打开 CloneCollection 弹窗 | 已有 | B19：集合菜单 Run 与 OpenAPI 之间 "Clone"（显示 Cmd/Ctrl+D），集合行获得焦点时 Cmd/Ctrl+D 同样打开 Clone Collection |
 | SH-075 | Collection 菜单 "OpenAPI" | CollectionRow | 打开 OpenAPI Sync 标签 | 已有 | B18：集合右键/⋯ 菜单 "Run" 与 "Git" 之间（同 JS 顺序）"OpenAPI"，打开该集合唯一的 OpenAPI 标签 |
 | SH-076 | Collection 菜单 "Git" | CollectionRow | 打开 Git 面板标签 | 已有 | B1：侧栏菜单 Git |
 | SH-077 | Collection 菜单 "Paste"（有复制项时出现，Cmd+V） | CollectionRow | 粘贴到 collection 根 | 已有 | B1：内部剪贴板粘贴 |
@@ -95,53 +95,53 @@
 | SH-087 | Collection 菜单 "Remove" | CollectionRow | 打开 RemoveCollections 弹窗（关闭 collection） | 部分 | B14：集合菜单最后一项 "Remove"：无改动时 "Remove Collection"（名称与路径卡片、"It will still be available…"、Cancel/Remove），有改动时 "Hold on.."（Saved Requests 列表最多 5 条、Other Changes、Transient Requests 各自 Save、"Discard All and Remove"、Cancel、"Save and Remove"）；toast 同 JS。"Save and Remove" 同 JS 一起写入请求、有文件的 WebSocket/gRPC 请求、文件夹设置、集合设置、环境和 .env 草稿；关闭当前集合时同 JS 转到下方第一个有标签的集合，否则上方最近一个，都没有时回到开始页（工作区概览在 B14b）。差异：没有文件的新 WebSocket/gRPC 请求和 .env 管理器里的草稿无法在此保存，按钮禁用并悬停提示先在各自页面保存 |
 | SH-088 | 文件夹行 chevron 展开/折叠 | CollectionItem/CollectionItemRow | 切换折叠 | 已有 | sidebar.rs `tree_row` 目录行点击切换 |
 | SH-089 | 文件夹行单击：展开并打开 Folder Settings 标签 | CollectionItemRow | 打开文件夹设置 | 部分 | 单击仅折叠；无文件夹设置页 |
-| SH-090 | 请求行单击打开（预览标签） | CollectionItemRow | 在标签中打开请求/WS/gRPC | 已有 | sidebar.rs `Action::Open` → app.rs `open()`（无预览态） |
-| SH-091 | 请求/文件夹行双击：转为固定标签 | CollectionItemRow | makeTabPermanent | 缺失 |  |
+| SH-090 | 请求行单击打开（预览标签） | CollectionItemRow | 在标签中打开请求/WS/gRPC | 部分 | sidebar.rs `Action::Open` → `open_preview()`；B19：以预览标签打开（标签名斜体），下一个打开的请求替换最后一个预览标签（同 JS addTab，不论新标签是否预览）；新建请求、"+ Add request"、克隆请求同 JS OPEN_REQUEST 也以预览打开，其他打开方式（重新打开关闭的标签、OpenAPI、集合指定文件）为常驻；编辑、双击行或双击标签后转为常驻；预览状态随标签快照保存。差异：Rust 的响应存在标签上（JS 存在请求上），所以发送后预览标签转为常驻，带响应或正在发送的预览标签不被替换；重新打开的标签总是常驻（JS 恢复原预览状态）；WS/gRPC 页没有预览状态 |
+| SH-091 | 请求/文件夹行双击：转为固定标签 | CollectionItemRow | makeTabPermanent | 部分 | B19：请求行双击（第二次单击落在同一行）把标签转为常驻；差异：Rust 文件夹行单击只折叠/展开、不打开文件夹设置标签（见 SH-089），所以文件夹行双击无固定动作；示例标签、文件夹设置、WS/gRPC 页没有预览状态 |
 | SH-092 | 请求行方法徽标 / 类型图标（GET/POST…/GraphQL/WS/gRPC/App） | CollectionItem/CollectionItemIcon；RequestMethod | 显示类型 | 已有 | sidebar.rs `tree_row` 方法文本着色（DEL/OPT 缩写） |
 | SH-093 | 行缩进引导线 / 当前打开项高亮 / hover 高亮 | CollectionItemRow | 视觉状态 | 已有 | sidebar.rs `tree_row` |
 | SH-094 | 请求行 examples 展开 chevron 及 Example 子行 | CollectionItemRow；ExampleItem | 展开响应示例 | 已有 | B16：src/sidebar.rs。有示例的 HTTP 请求行显示 chevron（默认收起，搜索时不显示 chevron 但列出命中请求的示例，同 flattenSidebarTree），示例子行缩进一级、ExampleIcon + 名称，当前示例标签高亮；示例名在扫描时由 bruno_files::example_names 读取；多选拖动不适用（Rust 无多选） |
 | SH-095 | 请求/文件夹行右键或 "…" 菜单 | CollectionItemRow | 打开上下文菜单 | 已有 | B1：sidebar.rs item_menu |
 | SH-096 | 文件夹菜单 "New Request" / "New Folder" / "New App" | CollectionItemRow | 在该文件夹下新建 | 部分 | B1：文件夹内 New Request / New Folder；New App 缺失（App 功能整体待定） |
-| SH-097 | 文件夹菜单 "Run" | CollectionItemRow | 打开 RunCollectionItem 弹窗 | 部分 | B1：Runner::for_folder 预选该文件夹请求；JS 的 RunCollectionItem 弹窗选项待 B6 |
+| SH-097 | 文件夹菜单 "Run" | CollectionItemRow | 打开 RunCollectionItem 弹窗 | 已有 | B1：Runner::for_folder 预选该文件夹请求；B6：文件夹 Run 打开 "Collection Runner" 弹窗（Run / Recursive Run、延迟、标签，见 RS-142~145） |
 | SH-098 | 菜单 "Clone"（Cmd+D，一键克隆为 "xxx copy"） | CollectionItemRow | 克隆请求/文件夹 | 已有 | B1：一键克隆为 "X copy"，重名自动加序号 |
 | SH-099 | 菜单 "Copy"（Cmd+C，toast "… copied"） | CollectionItemRow | 复制到剪贴板（内部） | 已有 | B1：复制并写入系统剪贴板 |
 | SH-100 | 文件夹菜单 "Paste"（Cmd+V） | CollectionItemRow | 粘贴到文件夹 | 已有 | B1：粘贴到文件夹，重名加序号 |
 | SH-101 | 菜单 "Rename"（Cmd+R） | CollectionItemRow | 打开 RenameCollectionItem 弹窗 | 已有 | B1：Rename 弹窗，文件名可单独编辑 |
-| SH-102 | 请求菜单 "Run"（WS/gRPC 等非 HTTP 请求） | CollectionItemRow | 运行单个请求 | 缺失 |  |
+| SH-102 | 请求菜单 "Run"（WS/gRPC 等非 HTTP 请求） | CollectionItemRow | 运行单个请求 | 部分 | B19：WebSocket / gRPC 请求菜单 Rename 之后 "Run"（HTTP/GraphQL 不显示，同 JS）；差异：Rust 的 WS/gRPC 是单页，Run 会打开该请求页再连接（gRPC 在方法加载后开始调用），JS 在后台发送不切换标签 |
 | SH-103 | 请求菜单 "Generate Code"（URL 为空时 toast "URL is required"） | CollectionItemRow | 打开 GenerateCode 弹窗 | 已有 | B11：HTTP/GraphQL 请求行的右键与 "…" 菜单 "Generate Code"（Rename 之后，WS/gRPC 不显示）；URL 为空时 toast "URL is required"；已打开的请求用标签里的草稿，否则读文件 |
 | SH-104 | 请求菜单 "Create Example" | CollectionItemRow | 打开 "Create Response Example" 弹窗 | 已有 | B16：仅 HTTP 请求（GQL/WS/gRPC 无），打开 "Create Response Example" 弹窗 |
 | SH-105 | 菜单 "Reveal in Finder/File Explorer/File Manager" | CollectionItemRow | 系统中显示文件 | 已有 | B1：fsops::reveal |
-| SH-106 | 文件夹菜单 "Ignore" | CollectionItemRow | 打开 "Ignore Folder" 确认 | 缺失 |  |
+| SH-106 | 文件夹菜单 "Ignore" | CollectionItemRow | 打开 "Ignore Folder" 确认 | 部分 | B19：文件夹菜单 Reveal 之后 "Ignore"，打开 Ignore Folder 确认；确认后把相对路径（posix）加入 bruno.json ignore / opencollection.yml extensions.bruno.ignore（只改该项，其余字节不变），关闭其中的标签，toast "Folder ignored"；扫描按 JS watcher 规则跳过 ignore 中的路径及其子路径。差异：文件夹里有未保存的请求、WS/gRPC 页、示例或文件夹设置时拒绝并提示（JS 直接关闭标签丢弃草稿，D36） |
 | SH-107 | 菜单 "Info" | CollectionItemRow | 打开 Info 弹窗 | 已有 | B1：Info 弹窗 |
-| SH-108 | 文件夹菜单 "Settings" | CollectionItemRow | 打开 Folder Settings 标签 | 缺失 |  |
+| SH-108 | 文件夹菜单 "Settings" | CollectionItemRow | 打开 Folder Settings 标签 | 已有 | B19：文件夹菜单分隔线后 Info、Settings、Open in Terminal、Delete（顺序同 JS），Settings 打开文件夹设置页（app/folder.rs） |
 | SH-109 | 文件夹菜单 "Open in Terminal" | CollectionItemRow | 终端切到文件夹目录 | 已有 | B14：文件夹菜单 "Open in Terminal" 在该文件夹打开系统终端（D19） |
 | SH-110 | 菜单 "Delete" | CollectionItemRow | 打开 DeleteCollectionItems 确认 | 已有 | B1：删除后同级重新排序 |
 | SH-111 | Example 行单击打开 / 菜单 "Rename" / "Clone" / "Generate Code" / "Delete"（含 "Rename Example" 弹窗、DeleteResponseExampleModal） | CollectionItem/ExampleItem | 管理响应示例 | 已有 | B16：单击打开示例标签；⋯/右键菜单 Rename、Clone、Generate Code、分隔线、Delete（红色）；"Rename Example" 弹窗（"Enter example name..."，空名禁用 Rename，toast "Example renamed to "{name}""）、"Delete Example" 确认（删除后关闭其标签，后续示例标签序号前移）；Clone 用 nextCopyName 放到末尾并打开；双击转正不适用（Rust 无预览标签） |
 | SH-112 | Git 远程"幽灵"collection 行（未克隆，点击克隆；菜单 "Clone from Git" / "Copy Git URL" / "Remove Git Remote"） | Collections/GitRemoteCollectionRow | 工作区声明但本地缺失的 collection | 已有 | B14：工作区里带 remote 但本地没有的集合显示为 ghost 行（Git 图标 + 名称，tooltip "{name} — click to clone from {remote}"），单击打开 Clone 弹窗并填好 URL；⋯/右键菜单 "Clone from Git" / "Copy Git URL"（toast "Git URL copied"）/ "Remove Git Remote" |
-| SH-113 | 多选：Cmd/Ctrl+单击切换、Shift+单击范围选择、点空白清除 | hooks/useSidebarSelectionClick | 侧栏多选 | 缺失 |  |
-| SH-114 | 批量菜单（多选右键）："Remove Selected" / "Collapse Selected"·"Expand Selected" / "Delete" | Collections/BulkActionsDropdown；BulkActionsMenu | 批量操作 | 缺失 |  |
-| SH-115 | 拖放：请求/文件夹拖到其他位置上下排序 | CollectionItemRow（react-dnd） | 改变 seq 并持久化 | 缺失 |  |
-| SH-116 | 拖放：拖入文件夹/collection 内（移动文件） | CollectionItemRow；CollectionRow | 移动到目标目录 | 缺失 |  |
+| SH-113 | 多选：Cmd/Ctrl+单击切换、Shift+单击范围选择、点空白清除 | hooks/useSidebarSelectionClick | 侧栏多选 | 部分 | B19：Cmd/Ctrl+单击切换选中（不打开），Shift+单击从上次单击的行选到此行（集合行与请求/文件夹行，按侧栏可见顺序），普通单击清空选中，点击列表空白处或 Esc 清空；选中行加底色；差异：示例行不能被选中 |
+| SH-114 | 批量菜单（多选右键）："Remove Selected" / "Collapse Selected"·"Expand Selected" / "Delete" | Collections/BulkActionsDropdown；BulkActionsMenu | 批量操作 | 部分 | B19：右键已多选的行显示批量菜单（无 "…" 按钮）：只选集合时 "Remove Selected"（走 Remove Collections 流程）与 "Collapse Selected"/"Expand Selected"；否则可折叠项（集合、文件夹、有示例的请求）时 Collapse/Expand Selected，无集合时 "Delete"（"Delete Requests"/"Delete Folders"/"Delete Items" 确认，说明 "N folders and M requests"，后台依次删除）；父项优先；差异：不含示例 |
+| SH-115 | 拖放：请求/文件夹拖到其他位置上下排序 | CollectionItemRow（react-dnd） | 改变 seq 并持久化 | 已有 | B19：同一文件夹内拖到请求的上/下半、文件夹的上/下 30% 处排序，同 getReorderedItemsInTargetDirectory：含被拖项在内按 sortByNameThenSequence 排序（名称比较同侧栏为 localeCompare 近似，未编号的文件夹占字母序位置），再移到目标上/下方，重新编号 1..n，只写 seq 变了的文件（只改 seq 行，fsops::place）；集合 ignore 列表中的文件夹不计入、不写入；后台线程执行，执行中再拖动会提示等待 |
+| SH-116 | 拖放：拖入文件夹/collection 内（移动文件） | CollectionItemRow；CollectionRow | 移动到目标目录 | 部分 | B19：拖到文件夹中部或集合行上移入其中，拖到其他文件夹里的行上则移到该文件夹并排在目标旁；重名按 getUniqueTargetPath 加 " 1"；原文件夹重新编号；请求文件经原子写入复制后删除旧文件、文件夹整体改名；不能拖进自身或子文件夹，拒绝链接与集合外路径；已打开的标签（含未保存改动）、WS/gRPC 页、文件夹设置页跟随新路径，扫描后按新文件重新定基。移动进行中再拖动、切换到其他集合或工作区、退出都等待（提示），其他工作区里同一集合的标签也跟随新路径。差异：不能拖到另一个集合，搜索时不能拖动；从别的文件夹拖来的项总写入新 seq（JS 在新 seq 恰等于目标原 seq 时不写，留下旧 seq）（D36） |
 | SH-117 | 拖放：collection 之间拖动排序 | CollectionRow | 调整 collection 顺序 | 已有 | B14：拖动集合行放到另一集合行上，插到目标上方（同 moveCollection），拖动内容按集合路径识别，顺序写入偏好；排序开启时按排序显示；无拖动预览（见 SH-118） |
-| SH-118 | 拖放：多选整体拖动、拖动预览、不可拖时禁止光标 | CollectionItemDragPreview；utils/dragBlockedCursor | 拖动反馈 | 缺失 |  |
-| SH-119 | 键盘焦点：行可 Tab 聚焦，聚焦行上响应 Cmd+D/C/V/R/N | CollectionRow；CollectionItemRow | 行级快捷操作 | 缺失 |  |
+| SH-118 | 拖放：多选整体拖动、拖动预览、不可拖时禁止光标 | CollectionItemDragPreview；utils/dragBlockedCursor | 拖动反馈 | 部分 | B19：多选后拖动任一选中行整体移动（按侧栏顺序）；拖动时指针旁显示名称或 "N folders and M requests"；不能放下的位置与含集合的多选显示禁止光标并拒绝；差异：预览没有图标；多选集合整体拖动未做（单个集合拖动见 SH-117） |
+| SH-119 | 键盘焦点：行可 Tab 聚焦，聚焦行上响应 Cmd+D/C/V/R/N | CollectionRow；CollectionItemRow | 行级快捷操作 | 已有 | B19 核对：行可点击或 Tab 获得焦点（焦点框），焦点行上 Cmd/Ctrl+C/V/D/R 生效，文件夹与集合行上 Cmd/Ctrl+N 打开 New Request；集合行 Cmd/Ctrl+D 打开 Clone Collection（同 JS） |
 | SH-120 | NewRequest 弹窗 "New Request"：Type 单选 HTTP / GraphQL / gRPC / WebSocket / From cURL | Sidebar/NewRequest | 选择请求类型 | 部分 | 集合 New Request 弹窗有 HTTP / GraphQL（B1）与 From cURL（B13）；WebSocket / gRPC 仍由 Menu 切换页面 |
 | SH-121 | NewRequest：Request Name 输入、File Name（"Show/Hide Filesystem Name"、Help 提示） | Sidebar/NewRequest | 命名请求与文件 | 部分 | 保存时 rfd 另存为对话框决定文件名（app.rs `save()`） |
-| SH-122 | NewRequest：方法下拉 + Request URL 输入 | Sidebar/NewRequest | 预填方法/URL | 缺失 | 标签页内可编辑，但弹窗无 |
+| SH-122 | NewRequest：方法下拉 + Request URL 输入 | Sidebar/NewRequest | 预填方法/URL | 已有 | B1/B15d：New Request 弹窗 HTTP 类型有方法下拉（METHODS）+ "Request URL" 输入，预设 URL 预填；粘贴 cURL 切到 From cURL |
 | SH-123 | NewRequest：From cURL 文本框 + HTTP/GraphQL 类型下拉 | Sidebar/NewRequest | 从 cURL 导入 | 已有 | B13：New Request 弹窗 From cURL：`cURL Command` 文本框 + HTTP / GraphQL 下拉（自动识别可改），见 PR-005–007 |
-| SH-124 | NewRequest：Advanced options、"Cancel" / "Create" | Sidebar/NewRequest | 提交 | 缺失 |  |
+| SH-124 | NewRequest：Advanced options、"Cancel" / "Create" | Sidebar/NewRequest | 提交 | 已有 | B1：New Request 左下 "Options" 下拉（Show/Hide Filesystem Name），右侧 "Cancel" / "Create"，Enter 提交 |
 | SH-125 | NewFolder 弹窗 "New Folder"：Folder Name、文件系统名切换、Cancel/Create | Sidebar/NewFolder | 新建文件夹 | 已有 | B1：New Folder 弹窗 |
 | SH-126 | NewApp 弹窗 "New App"：名称、Create | Sidebar/NewApp | 新建 App 项 | 缺失 |  |
 | SH-127 | RenameCollectionItem 弹窗 "Rename Request/Folder"：名称、文件名切换、Rename | CollectionItem/RenameCollectionItem | 重命名（含关闭相关标签） | 已有 | B1：Rename 弹窗 |
 | SH-128 | CloneCollectionItem 弹窗（"Enter Item name"） | CollectionItem/CloneCollectionItem | 指定名称克隆 | 已有 | B1：标签菜单 Clone Request 使用该弹窗 |
 | SH-129 | DeleteCollectionItems 确认弹窗（"Delete"） | CollectionItem/DeleteCollectionItems | 删除请求/文件夹 | 已有 | B1：Delete 确认弹窗 |
-| SH-130 | RunCollectionItem 弹窗 "Collection Runner"："Run" / "Recursive Run"、Delay between requests (ms) | CollectionItem/RunCollectionItem | 运行文件夹 | 缺失 | runner.rs 有 "Run selected (N)" 勾选运行 |
-| SH-131 | IgnoreCollectionItem "Ignore Folder" 确认（Ignore） | CollectionItem/IgnoreCollectionItem | 将文件夹加入忽略 | 缺失 |  |
-| SH-132 | CollectionItemInfo "Info" 弹窗（名称、文件系统名、路径等表格） | CollectionItem/CollectionItemInfo | 查看信息 | 缺失 |  |
+| SH-130 | RunCollectionItem 弹窗 "Collection Runner"："Run" / "Recursive Run"、Delay between requests (ms) | CollectionItem/RunCollectionItem | 运行文件夹 | 已有 | B6：src/runner/modal.rs FolderRun："Collection Runner"、Run / Recursive Run（各显示请求数、为 0 时禁用）、"Delay between requests (ms)"、标签、"View Run"，见 RS-142~145 |
+| SH-131 | IgnoreCollectionItem "Ignore Folder" 确认（Ignore） | CollectionItem/IgnoreCollectionItem | 将文件夹加入忽略 | 已有 | B19：标题 "Ignore Folder"、正文同 JS（"Ignoring <名称> will hide it from this Bruno (JSON) / opencollection (YAML) collection by adding it to the ignore list in bruno.json / opencollection.yml. …"）、Cancel / "Ignore"；对话框的 Escape 只关闭对话框（不清除侧栏搜索与多选） |
+| SH-132 | CollectionItemInfo "Info" 弹窗（名称、文件系统名、路径等表格） | CollectionItem/CollectionItemInfo | 查看信息 | 已有 | B1：Info 弹窗；B19 核对：无底部按钮（右上 × 关闭）、"<类型> Name" 与 "File Name / Folder Name (on filesystem)" 两行，ⓘ 提示同 JS 原文，名称与文件名悬停显示全文 |
 | SH-133 | GenerateCode 弹窗：语言下拉、库按钮组、"Interpolate Variables" 勾选、代码视图、"Copy to clipboard" | CollectionItem/GenerateCodeItem | 生成代码片段 | 部分 | B11：src/codegen/dialog.rs。语言下拉与库按钮按 JS 分组（"Objective-C" 也拆成 "Objective" + "C"），"Interpolate Variables"、复制按钮（toast "Copied to clipboard!"）、"Invalid URL: …" 页；37 个 httpsnippet 3.0.10 client 全部用 Rust 重写，输出按 httpsnippet 源码推导，容器里没有 httpsnippet，未逐字比对；选择只在本次运行内记住；代码视图只读，着色为近似（JS 的 mode 未设） |
 | SH-134 | "Create Response Example" 弹窗（名称、描述） | CollectionItemRow | 新建示例并打开编辑 | 已有 | B16：src/app/examples.rs。"Example Name*"（必填，空时 "Example name is required"）、"Description"、Cancel/"Create Example"；初始名 getInitialExampleName（example、example (1)…）；新建为空白 200 OK、text 正文，复制请求（含标签页未保存的改动）的方法/URL/参数/头/全部正文，创建后以编辑模式打开并 toast "Example "{name}" created successfully" |
 | SH-135 | RenameCollection 弹窗 "Rename Collection" | Collection/RenameCollection | 重命名 collection | 已有 | B1：Rename Collection 弹窗 |
-| SH-136 | CloneCollection 弹窗 "Clone Collection"：名称、位置、文件夹名、Create | Collection/CloneCollection | 复制 collection | 缺失 |  |
+| SH-136 | CloneCollection 弹窗 "Clone Collection"：名称、位置、文件夹名、Create | Collection/CloneCollection | 复制 collection | 部分 | B19：app/sidebar_ops.rs + collnew::clone："Clone Collection"，Name（默认 nextCopyName，如 "api copy"）、Location（默认同 Create Collection，点击或 Browse 选目录）、Folder Name（跟随名称 sanitize，✎/↺ 手动编辑）、Create；校验文字同 JS Yup；后台复制集合内全部 .bru（或 .yml）文件（同 searchForRequestFiles）与改名后的配置，重名加 " 1"，完成后 toast "Collection created!" 并打开。差异：不跟随链接；yml 只改 info.name（写成带引号的字符串，其余字节不变），JS 重写整个文件（D36） |
 | SH-137 | RemoveCollections 弹窗 "Remove Collection(s)" + 草稿确认（"Save and Remove"、放弃、取消、临时请求需先处理提示） | Collection/RemoveCollections；ConfirmCollectionCloseDrafts | 关闭 collection | 缺失 |  |
 | SH-138 | DeleteCollection 弹窗 "Delete Collection" | Collection/DeleteCollection | 删除 collection 目录 | 部分 | B15：Overview 卡片 ⋯ › Delete 打开 "Delete Collection"（TypeToConfirm，输入 delete）；JS 永久删除文件，Rust 把文件夹移到回收站（警告文字相应改为 "will be moved to the trash"，D22）；任一工作区（当前或已切走的）打开了该集合且有草稿时拒绝并说明是哪个工作区；先确认能移到回收站（同一磁盘、支持的系统）再关闭，成功后在所有打开它的工作区中关闭；之后移到回收站仍失败时在当前工作区重新打开；不删除包含主目录/工作区/默认工作区/工作区列表中任一工作区的文件夹；Windows 上菜单项禁用并显示提示。R3 复核：确认按钮没有 JS 的 "Deleting..." 进行中状态（Rust 在界面线程里同步移到回收站）；移到回收站而非永久删除、Windows 禁用按 D22 |
 | SH-139 | MoveToWorkspace 弹窗 "Move into Workspace"（Destination 选择、草稿确认） | Collection/MoveToWorkspace | 移到其他工作区 | 已有 | B15：Move into Workspace 弹窗（名称/路径卡片、Destination = <工作区>/collections、重新载入提示、Move/Cancel）；有草稿时 "Hold on.." 列出 Saved Request(s)（最多 5 条）与 Transient Request(s)（逐个 Save），"Discard All and Move" / "Save and Move"·"Save All and Move"（有临时请求时禁用）；文件夹重命名到 collections/<名称>（重名为 "名称 - 1"），workspace.yml 换成新路径并去掉旧条目、Recents 跟随；JS 跨盘时复制再删除，Rust 拒绝跨盘移动并提示手动移动（D23）；改名用 renameat2(RENAME_NOREPLACE) / renamex_np(RENAME_EXCL)，目标被占用时换下一个编号，绝不覆盖；集合是符号链接时拒绝（与 JS lstat 一致）；已切走的工作区打开了该集合且有草稿时拒绝，成功后在那些工作区中关闭并显示为缺失（与 JS 一样不改写它们的 workspace.yml）；.git 是文件（worktree/submodule）时弹窗内警告；移动失败时在原处重新打开 |
@@ -238,7 +238,7 @@
 ## Notes
 
 - 架构差异（需用户决策）：JS 版是"多工作区 × 多 collection"同时挂载在侧栏的模型；Rust 版是"一次只打开一个 collection"。SH-018~023、SH-050/051/087、SH-112~117、SH-152~161、SH-175~186 是否实现，取决于是否把 Rust 改为多 collection/工作区模型。这是最大的一项决策。 B14a：已按 D16 改为多集合模型（D1 作废），工作区相关条目在 B14b。 B14：工作区模型已做（workspace.yml 按 JS 格式读写，默认工作区在 Rust 自己的配置目录，其余工作区记在偏好里；切换工作区整组换入集合与全局环境）；仍缺 Import/Export workspace、Move into Workspace、Workspace Docs、删除工作区文件夹、WelcomeModal、My computer 页。
-- 预览标签（单击为临时标签、双击固定，SH-066/091）需要先在标签系统中引入 preview 状态，与标签清单联动。
+- 预览标签（单击为临时标签、双击固定，SH-066/091）：B19 已为请求标签引入 preview 状态（RQ-007）。
 - egui 难点：AppView/Webview（SH-196）需要嵌入浏览器内核，egui 不支持，建议放弃或用外部窗口；Devtools 控制台/终端（SH-026/038/052/085/224）需内置伪终端，工作量大；拖放排序与多选拖动（SH-115~118）可用 egui DnD API 实现但需自绘指示线；系统级拖入文件夹（SH-154/161）可用 `dropped_files` 实现。
 - 无边框自定义标题栏（SH-001）在 egui 可通过 `with_decorations(false)` 自绘，但 macOS 红绿灯内嵌与窗口拖动需额外处理，建议保留原生装饰。
 - 原生菜单栏（SH-004~015）：egui 无原生菜单，可用 `muda` crate 或在应用内菜单中实现；需决定。

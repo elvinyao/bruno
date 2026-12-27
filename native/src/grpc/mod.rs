@@ -99,6 +99,8 @@ pub struct Workspace {
     oauth: crate::oauth2::Panel,
     pub(crate) doc: Document,
     pub(crate) file_action: Option<FileAction>,
+    /// The sidebar's "Run" (B19): start the call once a method is known.
+    pub(crate) run: bool,
     /// What waits for "Discard changes to the current gRPC request?": a
     /// new request (None) or this document.
     discard: Option<Option<Box<Document>>>,
@@ -138,6 +140,7 @@ impl Default for Workspace {
             engine: None,
             oauth: Default::default(),
             file_action: None,
+            run: false,
             discard: None,
             open_protobuf_settings: false,
             methods: Vec::new(),
@@ -856,9 +859,13 @@ impl Workspace {
                     "Send"
                 };
                 let enter = std::mem::take(&mut self.url_enter);
+                let run = std::mem::take(&mut self.run);
                 let idle = self.job.is_none();
                 if idle
-                    && (theme::primary(ui, button).clicked() || shortcut(ui, Key::Enter) || enter)
+                    && (theme::primary(ui, button).clicked()
+                        || shortcut(ui, Key::Enter)
+                        || enter
+                        || run)
                 {
                     self.start(rt, collection, method.clone());
                 }

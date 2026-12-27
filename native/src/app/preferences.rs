@@ -484,7 +484,7 @@ mod tests {
             "meta {\n  name: a\n  seq: 1\n}\n\nget {\n  url: https://example.com\n}\n",
         )?;
         let doc = Document::open(&path)?;
-        app.open_document(path.clone(), doc);
+        app.open_document_as(path.clone(), doc, false);
         app.c.tabs[app.c.active].request.url = "https://example.com/changed".into();
         app.c.tabs[app.c.active].dirty = true;
         // Off: nothing is saved.

@@ -28,6 +28,10 @@ mod b17_tests;
 #[cfg(test)]
 mod b18_tests;
 #[cfg(test)]
+mod b19_qa_tests;
+#[cfg(test)]
+mod b19_tests;
+#[cfg(test)]
 mod b6b_qa_tests;
 #[cfg(test)]
 mod b9_qa_tests;
@@ -54,6 +58,8 @@ mod modal;
 mod open_pages;
 mod openapi;
 mod preferences;
+mod side_layout;
+mod sidebar_ops;
 mod slots;
 #[cfg(test)]
 mod smoke_tests;
@@ -96,6 +102,10 @@ struct Tab {
     request: Request,
     uploads: crate::uploads::Uploads,
     dirty: bool,
+    /// Bruno's preview tab (B19): opened from the sidebar and not yet
+    /// kept; the next request opened replaces it. A double click or an
+    /// edit keeps it.
+    preview: bool,
     section: Section,
     pane: editor::Pane,
     graphql: GraphqlPanel,
@@ -130,6 +140,7 @@ impl Tab {
                 ..Default::default()
             },
             dirty: false,
+            preview: false,
             section: Section::Params,
             pane: Default::default(),
             graphql: GraphqlPanel::default(),
@@ -306,6 +317,12 @@ enum Event {
     ProtocolStaleResolved(stale::Protocol, bool, Result<stale::ProtocolDoc>),
     /// A sidebar item's Delete finished.
     ItemDeleted(Box<items::ItemDeleted>),
+    /// A sidebar drop's moves finished (B19).
+    ItemsMoved(Box<sidebar_ops::ItemsMoved>),
+    /// A Clone Collection finished: the new collection's folder (B19).
+    CollectionCloned(std::result::Result<PathBuf, String>),
+    /// "+ Add request" made its file (B19).
+    RequestAdded(Box<sidebar_ops::RequestAdded>),
 }
 
 /// The collection root, the request path (empty for an unsaved tab) and
@@ -335,6 +352,9 @@ enum Confirm {
 pub struct App {
     logo: TextureHandle,
     hide_sidebar: bool,
+    /// The sidebar's drags, pending opens, background jobs and dialogs
+    /// (B19).
+    side_state: sidebar_ops::SidebarState,
     /// Bruno's Create Collection dialog while shown (B15c).
     create_collection: Option<create_collection::CollectionForm>,
     /// Bruno's Install packages dialog after a Postman import (B15c).
@@ -477,6 +497,7 @@ impl App {
                 TextureOptions::LINEAR,
             ),
             hide_sidebar: false,
+            side_state: Default::default(),
             create_collection: None,
             package_report: None,
             stacked: false,
@@ -547,7 +568,9 @@ impl App {
         // earlier test left in the shared preferences.
         if cfg!(test) {
             app.prefs.workspaces = Default::default();
+            app.prefs.app.sidebar = Default::default();
         }
+        app.hide_sidebar = app.prefs.app.sidebar.collapsed;
         // Tests start empty, whatever an earlier test left in the
         // preferences or passed on the command line.
         if !cfg!(test) {
@@ -715,6 +738,15 @@ impl App {
     }
     fn receive(&mut self, ctx: &egui::Context) {
         while let Ok(event) = self.rx.try_recv() {
+            // A drop's moves reach every open copy of its collection,
+            // in this workspace and in the ones switched away from.
+            let event = match event {
+                Event::ItemsMoved(moved) => {
+                    self.items_moved(ctx, *moved);
+                    continue;
+                }
+                event => event,
+            };
             let here = workspace_ui::owns(&self.c, &event) || self.event_owner(&event).is_some();
             match (here, self.workspace_owner(&event)) {
                 (false, Some(w)) => self.with_workspace(w, |app| app.route(ctx, event)),
@@ -816,10 +848,17 @@ impl App {
                 }
                 Event::Opened(path, result) => {
                     self.file_pending = false;
+                    let preview = self.side_state.preview_pending.as_ref() == Some(&path);
+                    if preview {
+                        self.side_state.preview_pending = None;
+                    }
                     match result {
                         Ok(Opened::Request(doc)) => {
                             self.c.page = Page::Requests;
-                            self.open_document(path, *doc);
+                            if self.side_state.run_pending.as_ref() == Some(&path) {
+                                self.side_state.run_pending = None;
+                            }
+                            self.open_document_as(path, *doc, preview);
                         }
                         Ok(Opened::WebSocket(doc)) => {
                             self.c.page = Page::WebSocket;
@@ -829,7 +868,12 @@ impl App {
                             self.c.page = Page::Grpc;
                             self.c.grpc.open(*doc);
                         }
-                        Err(error) => self.error = Some(format!("{} — {error:#}", path.display())),
+                        Err(error) => {
+                            if self.side_state.run_pending.as_ref() == Some(&path) {
+                                self.side_state.run_pending = None;
+                            }
+                            self.error = Some(format!("{} — {error:#}", path.display()));
+                        }
                     }
                 }
                 Event::SocketSaved(result) => self.protocol_saved(
@@ -850,6 +894,9 @@ impl App {
                     self.protocol_stale_resolved(ctx, which, overwrite, result)
                 }
                 Event::ItemDeleted(deleted) => self.item_deleted(ctx, *deleted),
+                Event::ItemsMoved(moved) => self.items_moved(ctx, *moved),
+                Event::CollectionCloned(result) => self.collection_cloned(ctx, result),
+                Event::RequestAdded(added) => self.request_added(ctx, *added),
                 Event::Saved(id, Err(error))
                     if matches!(
                         error.downcast_ref::<bruno_files::Error>(),
@@ -1110,10 +1157,37 @@ impl App {
             ctx.request_repaint();
         });
     }
-    fn open_document(&mut self, path: PathBuf, doc: Document) {
-        if !self.c.tabs[self.c.active].empty() {
+    /// Open `doc` in a tab, a preview tab when `preview` (only
+    /// [`App::open_preview`]'s opens: the sidebar's click, a new or cloned
+    /// request; every other open keeps its tab). As Bruno's addTab, the last tab takes its place when
+    /// that one is still a preview — unless it holds unsaved edits, a
+    /// reply or a running request, which a replaced tab would lose here.
+    fn open_document_as(&mut self, path: PathBuf, doc: Document, preview: bool) {
+        // A second read of a file already open (a click and a double
+        // click) only shows its tab.
+        if let Some(i) = self.c.tabs.iter().position(|t| t.path() == Some(&path)) {
+            self.c.active = i;
+            self.c.page = Page::Requests;
+            return;
+        }
+        let last = self.c.tabs.len() - 1;
+        let replaceable = |tab: &Tab| {
+            tab.preview
+                && !tab.dirty
+                && tab.file.is_some()
+                && tab.reply.is_none()
+                && tab.running.is_none()
+        };
+        if self.c.tabs[self.c.active].empty() {
+        } else if replaceable(&self.c.tabs[last]) {
+            let id = self.next();
+            self.c.tabs[last] = Tab::new(id);
+            self.c.active = last;
+            self.c.page = Page::Requests;
+        } else {
             self.new_tab();
         }
+        self.c.tabs[self.c.active].preview = preview;
         let tab = &mut self.c.tabs[self.c.active];
         tab.request = doc.request.clone();
         tab.uploads = Default::default();
@@ -1239,6 +1313,9 @@ impl App {
             ctx.request_repaint();
         });
         tab.running = Some((job, handle));
+        // The reply lives on the tab here (in Bruno, on the request), so
+        // a sent preview tab is kept rather than replaced and its reply lost.
+        tab.preview = false;
     }
     fn perform(&mut self, ctx: &egui::Context, action: Confirm) {
         match action {
@@ -1446,6 +1523,7 @@ impl App {
             .map(|g| (g.name.clone(), g.remote.clone().unwrap_or_default()))
             .collect();
         self.shell.workspace_git = !self.default_active();
+        self.shell.held = self.modal_open();
         let external: Vec<bool> = self
             .collections
             .iter()
@@ -1484,6 +1562,24 @@ impl App {
                 .draw(ui, &mut entries, &self.missing, &ghosts, sort, refresh)
         };
         let ctx = ui.ctx().clone();
+        // While a drop's files move, the other collections wait: the
+        // moved tabs must still be where the drop's outcome finds them.
+        let other = match &action {
+            Some(
+                Action::Open(i, ..)
+                | Action::Root(i, ..)
+                | Action::Item(i, ..)
+                | Action::Example(i, ..)
+                | Action::AddRequest(i, ..)
+                | Action::Pin(i, ..)
+                | Action::DropItems { index: i, .. },
+            ) => Some(*i) != self.current,
+            Some(Action::CloseAll | Action::Move(..) | Action::RemoveCollections(_)) => true,
+            _ => false,
+        };
+        if other && self.items_moving() {
+            return;
+        }
         if matches!(
             action,
             Some(Action::Open(..) | Action::Root(..) | Action::Item(..) | Action::Example(..))
@@ -1495,7 +1591,7 @@ impl App {
         match action {
             Some(Action::Open(i, path)) => {
                 self.activate(i);
-                self.open(&ctx, &path);
+                self.open_preview(&ctx, &path);
             }
             Some(Action::Root(i, crate::sidebar::Command::Remove)) => {
                 // The active collection stays active while another one is
@@ -1562,6 +1658,35 @@ impl App {
                 if let Some(from) = self.collection_index(&from) {
                     self.move_collection(from, to);
                 }
+            }
+            Some(Action::AddRequest(i, dir, kind)) => {
+                self.activate(i);
+                self.add_request(&ctx, dir, kind);
+            }
+            Some(Action::Pin(i, path)) => {
+                self.activate(i);
+                self.pin_tab(&ctx, &path);
+            }
+            Some(Action::DropItems {
+                index,
+                items,
+                target,
+                target_is_dir,
+                drop,
+            }) => {
+                self.activate(index);
+                self.drop_items(&ctx, items, target, target_is_dir, drop);
+            }
+            Some(Action::RemoveCollections(roots)) => self.request_remove(roots),
+            Some(Action::DeleteItems(entries)) => {
+                let entries = entries
+                    .into_iter()
+                    .map(|(root, path, directory)| {
+                        let name = self.item_title(&root, &path);
+                        (root, path, directory, name)
+                    })
+                    .collect();
+                self.side_state.dialog = Some(sidebar_ops::SidebarDialog::DeleteMany { entries });
             }
             None => {}
         }
@@ -2112,6 +2237,7 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.apply_preferences(ctx);
         self.receive(ctx);
+        self.follow_run();
         self.picked(ctx);
         self.mock_frame(ctx);
         self.openapi_frame(ctx);
@@ -2132,7 +2258,9 @@ impl eframe::App for App {
         let switching = self.c.git.as_ref().is_some_and(GitPanel::switching);
         // A save dialog of an untitled request still up holds the window
         // open too: its answer is written when it comes.
-        let busy = self.file_pending || switching || self.untitled.is_some();
+        // A sidebar drop or clone still writing holds the window open too.
+        let busy =
+            self.file_pending || switching || self.untitled.is_some() || self.side_state.jobs > 0;
         if busy && ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         }
@@ -2190,14 +2318,7 @@ impl eframe::App for App {
         if self.file_pending {
             return;
         }
-        if !self.hide_sidebar && self.c.page != Page::Git {
-            SidePanel::left("files")
-                .resizable(true)
-                .default_width(249.)
-                .width_range(208.0..=380.0)
-                .frame(Frame::new().fill(rail()))
-                .show(ctx, |ui| self.side(ui));
-        }
+        self.sidebar_panel(ctx);
         if self.file_pending {
             return;
         }
@@ -2299,6 +2420,7 @@ impl eframe::App for App {
             self.env_io(ctx);
             self.tool_dialogs(ctx);
             self.stale_dialog(ctx);
+            self.sidebar_dialogs(ctx);
         }
         if matches!(self.confirm, Some(Confirm::CloseTabs(_))) {
             self.unsaved_dialog(ctx);
@@ -2324,6 +2446,13 @@ impl eframe::App for App {
         self.untitled_modal(ctx);
         if self.c.scan.is_none() && !self.file_pending {
             self.remember_tabs();
+        }
+        self.remember_sidebar();
+        // Bruno keeps a preview tab once it is edited.
+        for tab in &mut self.c.tabs {
+            if tab.dirty {
+                tab.preview = false;
+            }
         }
         self.follow_view();
     }

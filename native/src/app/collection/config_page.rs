@@ -68,6 +68,15 @@ impl Page {
         }
     }
 
+    /// The presets' request URL of unsaved settings (Bruno's
+    /// `draft.brunoConfig.presets`); `None` when nothing is unsaved.
+    pub(in crate::app) fn draft_request_url(&self) -> Option<String> {
+        self.file
+            .as_ref()
+            .filter(|file| file.is_dirty())
+            .map(|file| file.config.presets.request_url.clone())
+    }
+
     /// The current (draft) settings, for the tab indicators and Overview.
     pub(in crate::app) fn config(&mut self, root: &Path) -> Option<&Config> {
         self.load(root);

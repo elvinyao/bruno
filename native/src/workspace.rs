@@ -980,13 +980,15 @@ impl Tree {
             Ok(scope) => tree.scope = Box::new(scope),
             Err(error) => tree.scope_error = Some(error.to_string()),
         }
-        tree.visit(root, root, 0)?;
+        // Bruno hides what the collection's ignore list names (B19).
+        let ignore = crate::collconfig::ignore_list(root);
+        tree.visit(root, root, 0, &ignore)?;
         tree.tags = tree.gather_tags();
         crate::envmodel::sort_files(&mut tree.environments);
         tree.dotenv.sort();
         Ok(tree)
     }
-    fn visit(&mut self, root: &Path, dir: &Path, depth: usize) -> Result<()> {
+    fn visit(&mut self, root: &Path, dir: &Path, depth: usize, ignore: &[String]) -> Result<()> {
         if depth > 64 {
             bail!("Collection exceeds 64 folder levels")
         }
@@ -1002,6 +1004,9 @@ impl Tree {
                 continue;
             }
             if name.starts_with('.') || name == "node_modules" || kind.is_symlink() {
+                continue;
+            }
+            if crate::collconfig::is_ignored_path(root, ignore, &path) {
                 continue;
             }
             if kind.is_dir() && name == "environments" {
@@ -1031,7 +1036,7 @@ impl Tree {
             let index = self.rows.len();
             let path = folder.path.clone();
             self.rows.push(folder);
-            self.visit(root, &path, depth + 1)?;
+            self.visit(root, &path, depth + 1, ignore)?;
             // Skip unrelated empty directories, but keep folders that Bruno
             // created (they carry a folder file) so new folders are visible.
             let bruno_folder = ["folder.bru", "folder.yml", "folder.yaml"]

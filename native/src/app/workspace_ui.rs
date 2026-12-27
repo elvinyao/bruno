@@ -303,6 +303,8 @@ pub(super) fn owns(slot: &CollectionState, event: &Event) -> bool {
         Event::TabsRefreshed(found) => found.iter().any(|(id, ..)| slot.has_tab(*id)),
         Event::Example(done) => done.root().is_some() && done.root() == slot.root.as_deref(),
         Event::ItemDeleted(done) => slot.root.as_deref() == Some(done.root.as_path()),
+        Event::ItemsMoved(done) => slot.root.as_deref() == Some(done.root.as_path()),
+        Event::RequestAdded(done) => slot.root.as_deref() == Some(done.root.as_path()),
         _ => false,
     }
 }
@@ -569,7 +571,7 @@ impl App {
             !self.background && !self.workspace_background,
             "only the active workspace's own code switches workspaces"
         );
-        if target == self.workspace {
+        if target == self.workspace || self.items_moving() {
             return;
         }
         self.adopt_current();
@@ -630,7 +632,7 @@ impl App {
 
     /// Switch from the menu or Manage Workspace, with Bruno's toast.
     pub(super) fn switch_with_toast(&mut self, ctx: &egui::Context, target: &Known) {
-        if target.path == self.workspace {
+        if target.path == self.workspace || self.items_moving() {
             return;
         }
         self.switch_workspace(ctx, target.path.clone());
@@ -752,6 +754,9 @@ impl App {
             bail!("Cannot remove the default workspace");
         }
         if self.workspace == path {
+            if self.side_state.move_jobs > 0 {
+                bail!("Wait for the items to finish moving");
+            }
             self.switch_workspace(ctx, self.default_workspace.clone());
         }
         self.parked_workspaces.retain(|(root, _)| root != path);
@@ -1819,6 +1824,10 @@ impl App {
             remote: card.remote.clone(),
         };
         match (what, card.state) {
+            (
+                CardAction::Open | CardAction::Rename | CardAction::Share | CardAction::Reveal,
+                CardState::Open(i),
+            ) if Some(i) != self.current && self.items_moving() => {}
             (CardAction::Open, CardState::Open(i)) => {
                 self.workspace_ui.home = None;
                 self.activate(i);

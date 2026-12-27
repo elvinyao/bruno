@@ -14,18 +14,22 @@ use std::{
 
 /// How long a flow may wait for an event before it fails. Generous:
 /// the loops end as soon as the event lands.
-const WAIT: Duration = Duration::from_secs(30);
+pub(super) const WAIT: Duration = Duration::from_secs(30);
 
-struct Harness {
-    ctx: egui::Context,
+pub(super) struct Harness {
+    pub(super) ctx: egui::Context,
     frame: eframe::Frame,
-    app: App,
+    pub(super) app: App,
     /// What the last frame painted, with where.
-    painted: Vec<(String, Rect)>,
+    pub(super) painted: Vec<(String, Rect)>,
+    /// Modifier keys held down between events.
+    pub(super) held: Modifiers,
+    /// The cursor the last frame asked for.
+    pub(super) cursor: egui::CursorIcon,
 }
 
 impl Harness {
-    fn new() -> Result<Self> {
+    pub(super) fn new() -> Result<Self> {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
         let app = App::new(&ctx)?;
@@ -34,6 +38,8 @@ impl Harness {
             frame: eframe::Frame::_new_kittest(),
             app,
             painted: vec![],
+            held: Modifiers::NONE,
+            cursor: egui::CursorIcon::Default,
         };
         // First-run and "what's new" screens are not what these flows
         // test; the welcome modal is closed as a user would skip it.
@@ -43,16 +49,19 @@ impl Harness {
     }
 
     /// One frame of the real app with `events`.
-    fn step(&mut self, events: Vec<Event>) {
+    pub(super) fn step(&mut self, events: Vec<Event>) {
+        let modifiers = events
+            .iter()
+            .find_map(|e| match e {
+                Event::Key { modifiers, .. } | Event::PointerButton { modifiers, .. } => {
+                    Some(*modifiers)
+                }
+                _ => None,
+            })
+            .unwrap_or(self.held);
         let input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1300., 820.))),
-            modifiers: events
-                .iter()
-                .find_map(|e| match e {
-                    Event::Key { modifiers, .. } => Some(*modifiers),
-                    _ => None,
-                })
-                .unwrap_or_default(),
+            modifiers,
             events,
             ..Default::default()
         };
@@ -61,16 +70,17 @@ impl Harness {
         } = self;
         let output = ctx.run(input, |ctx| eframe::App::update(app, ctx, frame));
         self.painted = texts(&output);
+        self.cursor = output.platform_output.cursor_icon;
     }
 
-    fn frames(&mut self, n: usize) {
+    pub(super) fn frames(&mut self, n: usize) {
         for _ in 0..n {
             self.step(vec![]);
         }
     }
 
     /// Run frames until `done`, failing after [`WAIT`].
-    fn until(&mut self, what: &str, mut done: impl FnMut(&mut Self) -> bool) {
+    pub(super) fn until(&mut self, what: &str, mut done: impl FnMut(&mut Self) -> bool) {
         let start = Instant::now();
         loop {
             self.step(vec![]);
@@ -86,16 +96,16 @@ impl Harness {
         }
     }
 
-    fn find(&self, text: &str) -> Option<Rect> {
+    pub(super) fn find(&self, text: &str) -> Option<Rect> {
         painted(&self.painted, text).copied()
     }
 
-    fn shows(&self, text: &str) -> bool {
+    pub(super) fn shows(&self, text: &str) -> bool {
         self.painted.iter().any(|(t, _)| t.contains(text))
     }
 
     /// Where `text` is painted, waiting for it to appear.
-    fn wait_for(&mut self, text: &str) -> Rect {
+    pub(super) fn wait_for(&mut self, text: &str) -> Rect {
         let mut at = None;
         self.until(&format!("{text:?} painted"), |h| {
             at = h.find(text);
@@ -104,11 +114,11 @@ impl Harness {
         at.unwrap()
     }
 
-    fn hover(&mut self, pos: Pos2) {
+    pub(super) fn hover(&mut self, pos: Pos2) {
         self.step(vec![Event::PointerMoved(pos)]);
     }
 
-    fn click_with(&mut self, pos: Pos2, button: PointerButton) {
+    pub(super) fn click_with(&mut self, pos: Pos2, button: PointerButton) {
         self.hover(pos);
         let press = |pressed| Event::PointerButton {
             pos,
@@ -121,17 +131,52 @@ impl Harness {
         self.frames(1);
     }
 
-    fn click_at(&mut self, pos: Pos2) {
+    pub(super) fn click_at(&mut self, pos: Pos2) {
         self.click_with(pos, PointerButton::Primary);
     }
 
+    /// A primary click at `pos` with `modifiers` held.
+    pub(super) fn click_held(&mut self, pos: Pos2, modifiers: Modifiers) {
+        self.held = modifiers;
+        self.hover(pos);
+        let press = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers,
+        };
+        self.step(vec![press(true)]);
+        self.step(vec![press(false)]);
+        self.held = Modifiers::NONE;
+        self.frames(1);
+    }
+
+    /// Press at `from`, move to `to` in small steps and let go there.
+    pub(super) fn drag(&mut self, from: Pos2, to: Pos2) {
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        self.hover(from);
+        self.step(vec![button(from, true)]);
+        for i in 1..=12 {
+            let t = i as f32 / 12.;
+            self.step(vec![Event::PointerMoved(from + (to - from) * t)]);
+        }
+        self.step(vec![Event::PointerMoved(to)]);
+        self.step(vec![button(to, false)]);
+        self.frames(2);
+    }
+
     /// Click the widget painting `text`.
-    fn click(&mut self, text: &str) {
+    pub(super) fn click(&mut self, text: &str) {
         let at = self.wait_for(text);
         self.click_at(at.center());
     }
 
-    fn key(&mut self, key: Key, modifiers: Modifiers) {
+    pub(super) fn key(&mut self, key: Key, modifiers: Modifiers) {
         let event = |pressed| Event::Key {
             key,
             physical_key: None,
@@ -143,17 +188,17 @@ impl Harness {
         self.step(vec![event(false)]);
     }
 
-    fn type_text(&mut self, text: &str) {
+    pub(super) fn type_text(&mut self, text: &str) {
         self.step(vec![Event::Text(text.into())]);
     }
 
-    fn painted_texts(&self) -> Vec<&str> {
+    pub(super) fn painted_texts(&self) -> Vec<&str> {
         self.painted.iter().map(|(t, _)| t.as_str()).collect()
     }
 }
 
 /// Cmd on macOS, Ctrl elsewhere, as the default keymap binds them.
-fn primary() -> Modifiers {
+pub(super) fn primary() -> Modifiers {
     if cfg!(target_os = "macos") {
         Modifiers::MAC_CMD | Modifiers::COMMAND
     } else {
@@ -162,16 +207,16 @@ fn primary() -> Modifiers {
 }
 
 /// A glyph of the app's icon font, as it is painted.
-fn glyph(icon: Icon) -> String {
+pub(super) fn glyph(icon: Icon) -> String {
     char::from_u32(icon as u32).unwrap().to_string()
 }
 
 /// The paths a test server was asked for, in order.
-type Seen = Arc<Mutex<Vec<String>>>;
+pub(super) type Seen = Arc<Mutex<Vec<String>>>;
 
 /// A 127.0.0.1 server that answers every request with `hello <path>`
 /// and records the paths it was asked for.
-fn serve(app: &App) -> Result<(String, Seen)> {
+pub(super) fn serve(app: &App) -> Result<(String, Seen)> {
     let listener = app
         .runtime
         .block_on(tokio::net::TcpListener::bind(("127.0.0.1", 0)))?;
@@ -212,7 +257,7 @@ fn serve(app: &App) -> Result<(String, Seen)> {
 
 /// A collection `api` holding `ping.bru`, a GET of `url`, and a `Local`
 /// environment setting `path` to `env-value`.
-fn collection(dir: &Path, url: &str) -> Result<(PathBuf, PathBuf)> {
+pub(super) fn collection(dir: &Path, url: &str) -> Result<(PathBuf, PathBuf)> {
     let root = dir.join("api");
     fs::create_dir_all(root.join("environments"))?;
     fs::write(
@@ -237,7 +282,7 @@ fn collection(dir: &Path, url: &str) -> Result<(PathBuf, PathBuf)> {
 /// A harness with a 127.0.0.1 server and a collection whose request
 /// GETs `base` + `path`, opened through the app's own open flow with
 /// the sidebar painted.
-fn opened(dir: &Path, path: &str) -> Result<(Harness, PathBuf, Seen)> {
+pub(super) fn opened(dir: &Path, path: &str) -> Result<(Harness, PathBuf, Seen)> {
     let mut h = Harness::new()?;
     let (base, seen) = serve(&h.app)?;
     let (root, request) = collection(dir, &format!("{base}{path}"))?;
@@ -269,7 +314,7 @@ fn send(h: &mut Harness) {
 }
 
 /// The first painted `text` that lies in `area`.
-fn find_in(h: &Harness, text: &str, area: impl Fn(Rect) -> bool) -> Option<Rect> {
+pub(super) fn find_in(h: &Harness, text: &str, area: impl Fn(Rect) -> bool) -> Option<Rect> {
     h.painted
         .iter()
         .find(|(t, r)| t == text && area(*r))
@@ -277,7 +322,7 @@ fn find_in(h: &Harness, text: &str, area: impl Fn(Rect) -> bool) -> Option<Rect>
 }
 
 /// Whether `rect` is in the sidebar (left of the main area).
-fn in_sidebar(rect: Rect) -> bool {
+pub(super) fn in_sidebar(rect: Rect) -> bool {
     rect.center().x < 240.
 }
 
@@ -502,5 +547,94 @@ fn smoke_closing_a_dirty_untitled_tab_saves_through_the_off_thread_dialog() -> R
     });
     assert_eq!(*opened_dialogs.lock().unwrap(), 2);
     assert!(fs::read_to_string(&target)?.contains("https://fresh.test"));
+    Ok(())
+}
+
+/// B19: drag the open, edited request onto a folder row. The file moves
+/// into the folder (off the UI thread), the tab follows it with its edits
+/// and Save writes them to the new file.
+#[test]
+fn smoke_drag_a_request_into_a_folder_moves_it_and_keeps_the_tab() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (mut h, path, _) = opened(dir.path(), "/ping")?;
+    let root = path.parent().unwrap().to_owned();
+    let folder = root.join("users");
+    fs::create_dir(&folder)?;
+    fs::write(
+        folder.join("folder.bru"),
+        "meta {\n  name: users\n  seq: 1\n}\n",
+    )?;
+    let ctx = h.ctx.clone();
+    h.app.rescan(&ctx);
+    h.wait_for("users");
+    open_request(&mut h, &path);
+    let url = h.app.c.tabs[h.app.c.active].request.url.clone();
+    type_into_url(&mut h, &url, "?moved=1");
+    assert!(h.app.c.tabs[h.app.c.active].dirty);
+    let from = find_in(&h, "Ping", in_sidebar).expect("request row");
+    let to = find_in(&h, "users", in_sidebar).expect("folder row");
+    h.drag(from.center(), to.center());
+    let moved = folder.join("ping.bru");
+    h.until("the move", |h| {
+        h.app.side_state.jobs == 0 && h.app.c.scan.is_none() && moved.is_file()
+    });
+    assert!(!path.exists(), "the old file is gone");
+    let tab = &h.app.c.tabs[h.app.c.active];
+    assert_eq!(tab.path(), Some(moved.as_path()));
+    assert!(tab.dirty, "the tab keeps its edits");
+    assert!(tab.request.url.ends_with("?moved=1"));
+    h.key(Key::S, primary());
+    h.until("the save", |h| {
+        !h.app.c.tabs[h.app.c.active].dirty
+            && fs::read_to_string(&moved).is_ok_and(|t| t.contains("?moved=1"))
+    });
+    assert!(!path.exists());
+    Ok(())
+}
+
+/// B19: Cmd/Ctrl+click two requests, right-click one of them: the bulk
+/// menu's Delete asks "Delete Requests" for both and removes the files.
+#[test]
+fn smoke_multi_select_and_bulk_delete() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (mut h, path, _) = opened(dir.path(), "/ping")?;
+    let root = path.parent().unwrap().to_owned();
+    for (name, seq) in [("alpha", 2), ("beta", 3)] {
+        fs::write(
+            root.join(format!("{name}.bru")),
+            format!("meta {{\n  name: {name}\n  type: http\n  seq: {seq}\n}}\n\nget {{\n  url: http://x\n  body: none\n  auth: none\n}}\n"),
+        )?;
+    }
+    let ctx = h.ctx.clone();
+    h.app.rescan(&ctx);
+    h.wait_for("beta");
+    let alpha = find_in(&h, "alpha", in_sidebar).expect("alpha row");
+    let beta = find_in(&h, "beta", in_sidebar).expect("beta row");
+    h.click_held(alpha.center(), primary());
+    h.click_held(beta.center(), primary());
+    assert_eq!(h.app.shell.selected.len(), 2, "{:?}", h.app.shell.selected);
+    // A selection click opens nothing.
+    assert!(h.app.c.tabs.iter().all(|t| t.path().is_none()));
+    h.click_with(alpha.center(), PointerButton::Secondary);
+    h.wait_for("Delete");
+    // Plain requests have nothing to collapse: Delete alone, and the
+    // bulk menu replaces the item menu.
+    assert!(!h.shows("Collapse Selected") && !h.shows("Rename"));
+    h.click("Delete");
+    h.wait_for("Delete Requests");
+    assert!(h.shows("2 requests"), "{:?}", h.painted_texts());
+    let confirm = h
+        .painted
+        .iter()
+        .filter(|(t, _)| t == "Delete")
+        .map(|(_, r)| *r)
+        .next_back()
+        .expect("Delete button");
+    h.click_at(confirm.center());
+    h.until("the deletes", |_| {
+        !root.join("alpha.bru").exists() && !root.join("beta.bru").exists()
+    });
+    assert!(path.exists(), "the unselected request stays");
+    assert!(h.app.shell.selected.is_empty());
     Ok(())
 }

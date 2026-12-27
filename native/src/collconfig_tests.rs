@@ -25,7 +25,13 @@ const BRUNO_JSON: &str = r#"{
 fn json_save_keeps_unrelated_keys_order_and_trailing_newline() {
     let dir = collection("bruno.json", BRUNO_JSON);
     let mut file = ConfigFile::open(dir.path()).unwrap();
-    assert_eq!(file.config, Config::default());
+    assert_eq!(
+        file.config,
+        Config {
+            ignore: vec!["node_modules".into(), ".git".into()],
+            ..Config::default()
+        }
+    );
     file.config.version = "v2.0".into();
     file.config.presets = Presets {
         request_type: "graphql".into(),

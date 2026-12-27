@@ -46,6 +46,41 @@ pub struct AppPrefs {
     pub onboarding: Onboarding,
     /// Bruno's `openCollection` (B15c): My computer's search folders.
     pub open_collection: OpenCollectionPrefs,
+    /// The sidebar's width and whether it is collapsed (B19). Bruno keeps
+    /// these in local storage (`bruno.leftSidebarWidth`,
+    /// `bruno.sidebarCollapsed`).
+    pub sidebar: SidebarPrefs,
+}
+
+/// Bruno's sidebar width limits and collapse threshold (Sidebar/index.js).
+pub const SIDEBAR_MIN_WIDTH: u32 = 220;
+pub const SIDEBAR_MAX_WIDTH: u32 = 600;
+pub const SIDEBAR_DEFAULT_WIDTH: u32 = 250;
+/// Dragging the sidebar narrower than this collapses it.
+pub const SIDEBAR_COLLAPSE_THRESHOLD: f32 = 150.;
+
+/// The sidebar's width and collapsed state (B19).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SidebarPrefs {
+    pub width: u32,
+    pub collapsed: bool,
+}
+
+impl Default for SidebarPrefs {
+    fn default() -> Self {
+        Self {
+            width: SIDEBAR_DEFAULT_WIDTH,
+            collapsed: false,
+        }
+    }
+}
+
+impl SidebarPrefs {
+    /// The stored width, kept within Bruno's limits.
+    pub fn width(&self) -> f32 {
+        self.width.clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH) as f32
+    }
 }
 
 /// Bruno's `preferences.openCollection`. `myComputerBannerDismissed` is
@@ -106,6 +141,7 @@ impl Default for AppPrefs {
             theme: ThemePrefs::default(),
             onboarding: Onboarding::default(),
             open_collection: OpenCollectionPrefs::default(),
+            sidebar: SidebarPrefs::default(),
         }
     }
 }

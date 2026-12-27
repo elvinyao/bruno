@@ -293,7 +293,12 @@ impl App {
                 {
                     self.stacked = true;
                 }
-                if Icon::LayoutSidebar.button(ui, "Toggle sidebar").clicked() {
+                let label = if self.hide_sidebar {
+                    "Show sidebar"
+                } else {
+                    "Hide sidebar"
+                };
+                if Icon::LayoutSidebar.button(ui, label).clicked() {
                     self.hide_sidebar = !self.hide_sidebar;
                 }
             });
@@ -665,13 +670,18 @@ impl App {
                         if t.empty() && self.c.page != Page::Requests && self.c.tabs.len() == 1 {
                             continue;
                         }
-                        let (clicked, closed, response) = request_tab(
+                        let (clicked, closed, response) = tab_chip(
                             ui,
-                            &t.request.method,
+                            Some(&t.request.method),
                             &t.request.name,
                             self.c.page == Page::Requests && self.c.active == i,
                             t.dirty,
+                            t.preview,
                         );
+                        // Bruno's double click on a tab keeps it.
+                        if response.double_clicked() || response.triple_clicked() {
+                            self.c.tabs[i].preview = false;
+                        }
                         let mut command = None;
                         response.context_menu(|ui| self.tab_menu(ui, i, &mut command));
                         if let Some(command) = command {
@@ -825,21 +835,24 @@ fn request_tab(
     selected: bool,
     dirty: bool,
 ) -> (bool, bool, Response) {
-    tab_chip(ui, Some(method), title, selected, dirty)
+    tab_chip(ui, Some(method), title, selected, dirty, false)
 }
 
 /// A response example's tab: Bruno's example icon and the example name.
 fn example_tab(ui: &mut Ui, title: &str, selected: bool, dirty: bool) -> (bool, bool, Response) {
-    tab_chip(ui, None, title, selected, dirty)
+    tab_chip(ui, None, title, selected, dirty, false)
 }
 
-/// A tab of the strip; `method` is None for an example tab.
+/// `method` is None for an example tab.
+/// A tab of the strip; `preview` writes its name in italics (Bruno's
+/// preview tab).
 fn tab_chip(
     ui: &mut Ui,
     lead: Option<&str>,
     title: &str,
     selected: bool,
     dirty: bool,
+    preview: bool,
 ) -> (bool, bool, Response) {
     let method = lead.unwrap_or_default();
     let painter = ui.painter();
@@ -855,7 +868,18 @@ fn tab_chip(
             .size()
             .x
     };
-    let name = painter.layout_no_wrap(title.into(), FontId::proportional(13.), ink());
+    let name = {
+        let mut job = text::LayoutJob::default();
+        job.append(
+            title,
+            0.,
+            text::TextFormat {
+                italics: preview,
+                ..text::TextFormat::simple(FontId::proportional(13.), ink())
+            },
+        );
+        painter.layout_job(job)
+    };
     let width = method_width + name.size().x.min(170.) + 30.;
     let (rect, response) = ui.allocate_exact_size(vec2(width, 35.), Sense::click());
     let painter = ui.painter_at(rect);

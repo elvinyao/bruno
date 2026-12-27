@@ -10,7 +10,7 @@ JS 来源路径相对于 `packages/bruno-app/src/components/`（`ui/`、`provide
 | RQ-004 | 标签栏：鼠标中键关闭 | RequestTabs/RequestTab/index.js `handleMouseUp` | 中键点击关闭标签（有改动先确认） | 已有 | chrome.rs `response.middle_clicked()` |
 | RQ-005 | 关闭确认弹窗 "Unsaved changes" / "Hold on.." | RequestTabs/RequestTab/ConfirmRequestClose | 文案 "You have unsaved changes in request {name}."；按钮 `Don't Save` / `Cancel` / `Save`（保存后关闭） | 部分 | src/app.rs 末尾 Modal "Discard unsaved changes?" 仅 `Keep editing`/`Discard`，缺 Save-and-close |
 | RQ-006 | 标签点击切换；再次点击已激活标签 → 在侧边栏定位 | RequestTabs/index.js `handleClick` (revealTabInSidebar) | 切换焦点；激活标签再点展开侧边栏并滚动到该项 | 部分 | chrome.rs 可切换；侧边栏仅高亮 active，无展开/滚动定位 |
-| RQ-007 | 预览标签（斜体，双击转为常驻） | RequestTabs/RequestTab/index.js `makeTabPermanent` | 单击侧边栏打开的临时标签斜体显示，双击标签固定 | 缺失 | 无预览标签概念 |
+| RQ-007 | 预览标签（斜体，双击转为常驻） | RequestTabs/RequestTab/index.js `makeTabPermanent` | 单击侧边栏打开的临时标签斜体显示，双击标签固定 | 部分 | B19：从侧栏打开的请求标签为预览标签（名称斜体），下一个打开的请求替换最后一个预览标签；双击标签、双击侧栏行或编辑后转为常驻；随标签快照保存与恢复。差异：示例标签、文件夹设置、WS/gRPC 页等其他标签没有预览状态 |
 | RQ-008 | 标签拖拽排序 | RequestTabs/DraggableTab.js | 拖动标签改变顺序 | 缺失 | — |
 | RQ-009 | 标签栏溢出滚动：`Left Chevron` / `Right Chevron` 按钮 + 自动滚动到激活标签 | RequestTabs/index.js | 溢出时显示左右箭头，每次滚 120px；激活标签自动 scrollIntoView | 部分 | chrome.rs `ScrollArea::horizontal` 隐藏滚动条，可滚轮滚动；无箭头、无自动定位 |
 | RQ-010 | 新建标签按钮 `New Transient Request` + 下拉 `HTTP` / `GraphQL` / `gRPC` / `WebSocket` | CreateTransientRequest/index.js | 在当前集合新建临时请求，按类型选择 | 部分 | chrome.rs `Icon::Plus` "New request" 仅新建 HTTP Untitled；WS/gRPC 走菜单页面 |

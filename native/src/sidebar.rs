@@ -23,8 +23,20 @@ pub struct Sidebar {
     /// HTTP requests whose example rows are shown (Bruno's request
     /// chevron; requests start collapsed).
     examples_open: HashSet<PathBuf>,
-    /// The rows a draw lays out: a tree row, or example `n` of one.
-    shown: Vec<(usize, Option<usize>)>,
+    /// The rows a draw lays out.
+    shown: Vec<Shown>,
+    /// The tree came from a scan (before that, no "+ Add request" row).
+    scanned: bool,
+}
+
+/// A row a draw lays out: a tree row, example `n` of one, or Bruno's
+/// "+ Add request" row (EmptyCtaRow) of an empty folder (`Some`, by its
+/// row) or of an empty collection (`None`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown {
+    Row(usize),
+    Example(usize, usize),
+    Cta(Option<usize>),
 }
 
 /// What the sidebar shares across collections: the search, the row with
@@ -38,6 +50,8 @@ pub struct Shell {
     /// Whether More actions offers "Git (workspace)": a workspace other
     /// than the default one is active (B14b).
     pub workspace_git: bool,
+    /// A dialog is up: its Escape is its own, not the sidebar's.
+    pub held: bool,
     filter: String,
     searching: bool,
     focus: bool,
@@ -45,6 +59,53 @@ pub struct Shell {
     focused: Option<(Id, PathBuf, bool)>,
     /// Bruno's InlineCollectionCreator while shown (B15c).
     pub creating: Option<InlineCreate>,
+    /// Bruno's sidebar multi-selection (B19): selected collection roots
+    /// and items, in the order they were picked.
+    pub selected: Vec<PathBuf>,
+    /// The row last clicked, where a Shift+click range starts.
+    anchor: Option<PathBuf>,
+    /// The row the last click landed on: a double click counts only on
+    /// the same row.
+    last_click: Option<PathBuf>,
+}
+
+/// What a draw collects to act on once every collection is laid out.
+#[derive(Default)]
+struct Pending {
+    /// A Shift+click: select from the anchor to this row.
+    range: Option<PathBuf>,
+    /// A bulk menu choice.
+    bulk: Option<BulkCommand>,
+}
+
+/// The bulk menu's commands (Bruno's BulkActionsDropdown).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BulkCommand {
+    Remove,
+    Toggle,
+    Delete,
+}
+
+/// What the bulk menu offers for the selection (Bruno's
+/// getBulkActionsSelection).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Bulk {
+    pure_collections: bool,
+    can_collapse: bool,
+    can_delete: bool,
+    all_collapsed: bool,
+}
+
+/// Items dragged in the sidebar (B19): their collection and the items in
+/// sidebar order, with the preview's label.
+#[derive(Clone, Debug)]
+pub struct DraggedItems {
+    pub root: PathBuf,
+    pub items: Vec<PathBuf>,
+    label: String,
+    /// A selection that cannot move together (collections, several
+    /// collections): every drop is refused.
+    disabled: bool,
 }
 
 /// The inline creator's name box.
@@ -110,6 +171,8 @@ pub enum Command {
     CreateMockServer,
     /// Bruno's "OpenAPI": the collection's OpenAPI sync tab (B18).
     OpenApiSync,
+    /// Bruno's folder "Ignore": the Ignore Folder confirmation (B19).
+    Ignore,
 }
 
 /// What an example row asks for (Bruno's ExampleItem, B16).
@@ -179,6 +242,26 @@ pub enum Action {
     OpenModal,
     /// A ghost row, by its index in the list given to `draw`.
     Ghost(usize, GhostCommand),
+    /// "+ Add request" › a type, in a folder (or the root) of collection
+    /// `usize` (B19).
+    AddRequest(usize, PathBuf, crate::fsops::RequestKind),
+    /// A request or folder row double-clicked: make its tab permanent.
+    Pin(usize, PathBuf),
+    /// Items dropped on a row of collection `usize`: the dragged items,
+    /// the target row, whether it is a folder (or the collection), and
+    /// where on it they went.
+    DropItems {
+        index: usize,
+        items: Vec<PathBuf>,
+        target: PathBuf,
+        target_is_dir: bool,
+        drop: crate::fsops::Drop,
+    },
+    /// The bulk menu's "Remove Selected": close these collections.
+    RemoveCollections(Vec<PathBuf>),
+    /// The bulk menu's "Delete": these items (collection root, path, is a
+    /// folder), in sidebar order.
+    DeleteItems(Vec<(PathBuf, PathBuf, bool)>),
 }
 
 /// The payload of a dragged collection row: its root.
@@ -217,6 +300,7 @@ fn root_menu(ui: &mut Ui, can_paste: bool, external: bool) -> Option<Command> {
     add(ui, "New Request", Some(Key::N), Command::NewRequest);
     add(ui, "New Folder", None, Command::NewFolder);
     add(ui, "Run", None, Command::Run);
+    add(ui, "Clone", Some(Key::D), Command::Clone);
     add(ui, "OpenAPI", None, Command::OpenApiSync);
     add(ui, "Git", None, Command::Git);
     if can_paste {
@@ -294,6 +378,10 @@ fn item_menu(ui: &mut Ui, row: &Row, can_paste: bool) -> Option<Command> {
         add(ui, "Paste", Some(Key::V), Command::Paste);
     }
     add(ui, "Rename", Some(Key::R), Command::Rename);
+    // Bruno runs a WebSocket or gRPC request from its menu.
+    if !directory && !generates_code(row) {
+        add(ui, "Run", None, Command::Run);
+    }
     if generates_code(row) {
         add(ui, "Generate Code", None, Command::GenerateCode);
     }
@@ -301,12 +389,17 @@ fn item_menu(ui: &mut Ui, row: &Row, can_paste: bool) -> Option<Command> {
         add(ui, "Create Example", None, Command::CreateExample);
     }
     add(ui, crate::fsops::reveal_label(), None, Command::Reveal);
-    let terminal = directory && terminal_entry(ui);
-    ui.separator();
     if directory {
-        add(ui, "Settings", None, Command::Settings);
+        add(ui, "Ignore", None, Command::Ignore);
     }
+    ui.separator();
     add(ui, "Info", None, Command::Info);
+    let terminal = if directory {
+        add(ui, "Settings", None, Command::Settings);
+        terminal_entry(ui)
+    } else {
+        false
+    };
     if ui
         .add(Button::new(RichText::new("Delete").color(red())))
         .clicked()
@@ -317,6 +410,12 @@ fn item_menu(ui: &mut Ui, row: &Row, can_paste: bool) -> Option<Command> {
         chosen = Some(Command::OpenInTerminal);
     }
     chosen
+}
+
+/// The item menu, for tests of its entries.
+#[cfg(test)]
+pub fn item_menu_for_tests(ui: &mut Ui, row: &Row, can_paste: bool) -> Option<Command> {
+    item_menu(ui, row, can_paste)
 }
 
 /// A "…" button at the right end of a row, shown while the row is hovered or
@@ -355,20 +454,32 @@ fn more_button(ui: &mut Ui, rect: Rect, id: Id, row_hovered: bool) -> Response {
 impl Sidebar {
     pub fn replace(&mut self, tree: Tree) {
         self.tree = tree;
+        self.scanned = true;
         self.refilter()
     }
     fn refilter(&mut self) {
-        self.indices = self.tree.visible(&self.filter, &self.closed);
+        let query = self.filter.trim().to_owned();
+        self.indices = self.tree.visible(&query, &self.closed);
         // Example rows follow their request: always while searching, else
         // once its chevron opened them.
-        let searching = !self.filter.is_empty();
-        self.shown = Vec::with_capacity(self.indices.len());
+        let searching = !query.is_empty();
+        self.shown = Vec::with_capacity(self.indices.len() + 1);
+        if !searching && self.scanned && self.tree.rows.is_empty() {
+            self.shown.push(Shown::Cta(None));
+        }
+        let rows = &self.tree.rows;
         for &i in &self.indices {
-            self.shown.push((i, None));
-            let row = &self.tree.rows[i];
-            if searching || self.examples_open.contains(&row.path) {
+            self.shown.push(Shown::Row(i));
+            let row = &rows[i];
+            if row.directory {
+                // Bruno's empty-folder row, under an open folder.
+                let empty = rows.get(i + 1).is_none_or(|next| next.depth <= row.depth);
+                if !searching && empty && !self.closed.contains(&row.path) {
+                    self.shown.push(Shown::Cta(Some(i)));
+                }
+            } else if searching || self.examples_open.contains(&row.path) {
                 self.shown
-                    .extend((0..row.examples.len()).map(|n| (i, Some(n))));
+                    .extend((0..row.examples.len()).map(|n| Shown::Example(i, n)));
             }
         }
     }
@@ -459,13 +570,70 @@ impl Sidebar {
     fn hides_rows(&self) -> bool {
         self.filter.is_empty() && self.collapsed || !self.filter.is_empty() && self.search_collapsed
     }
-    /// The rows a draw lays out, example rows included.
-    pub fn shown_entries(&self) -> &[(usize, Option<usize>)] {
+    /// The tree and example rows a draw lays out, as (row, example).
+    #[cfg(test)]
+    pub fn shown_entries(&self) -> Vec<(usize, Option<usize>)> {
+        self.layout()
+            .iter()
+            .filter_map(|shown| match *shown {
+                Shown::Row(i) => Some((i, None)),
+                Shown::Example(i, n) => Some((i, Some(n))),
+                Shown::Cta(_) => None,
+            })
+            .collect()
+    }
+    /// The rows a draw lays out.
+    pub fn layout(&self) -> &[Shown] {
         if self.hides_rows() {
             &[]
         } else {
             &self.shown
         }
+    }
+    /// The number of requests the search found (Bruno's match count).
+    pub fn matches(&self) -> usize {
+        if self.filter.trim().is_empty() {
+            0
+        } else {
+            self.indices.len()
+        }
+    }
+    /// The open-or-closed state of a folder row, a request's examples or
+    /// the collection itself (`None`), for the bulk menu.
+    fn is_collapsed(&self, row: Option<&Row>) -> bool {
+        match row {
+            None => self.collapsed,
+            Some(row) if row.directory => self.closed.contains(&row.path),
+            Some(row) => !self.examples_open.contains(&row.path),
+        }
+    }
+    fn set_collapsed(&mut self, path: Option<&Path>, collapse: bool) {
+        let Some(path) = path else {
+            self.collapsed = collapse;
+            return;
+        };
+        let directory = self
+            .tree
+            .rows
+            .iter()
+            .find(|row| row.path == path)
+            .map(|row| row.directory);
+        match directory {
+            Some(true) if collapse => {
+                self.closed.insert(path.to_owned());
+            }
+            Some(true) => {
+                self.closed.remove(path);
+            }
+            Some(false) if collapse => {
+                self.examples_open.remove(path);
+            }
+            Some(false) => {
+                self.examples_open.insert(path.to_owned());
+            }
+            None => return,
+        }
+        self.refilter();
     }
 }
 
@@ -659,6 +827,7 @@ impl Shell {
         rule(ui, bar.response.rect);
         ui.add_space(8.);
         if entries.is_empty() {
+            self.selected.clear();
             if self.creating.is_some() {
                 if let Some(chosen) = self.inline_creator(ui) {
                     action = Some(chosen);
@@ -688,23 +857,64 @@ impl Shell {
             ghost_rows(ui, ghosts, &mut action);
             return action;
         }
+        // An Escape that a dialog or a text field takes (Bruno's
+        // e.defaultPrevented) is not the sidebar's.
+        let escape = !self.held && ui.input(|i| i.key_pressed(Key::Escape));
+        let search_id = Id::new("sidebar-search");
+        let search_focused = ui.memory(|m| m.has_focus(search_id));
+        // Bruno's useClearSidebarSelectionOnEscape.
+        if !self.selected.is_empty()
+            && escape
+            && !search_focused
+            && !ui.ctx().wants_keyboard_input()
+        {
+            self.selected.clear();
+        }
         if self.searching {
             ui.horizontal(|ui| {
                 ui.add_space(8.);
                 let input = ui.add(
                     TextEdit::singleline(&mut self.filter)
+                        .id(search_id)
                         .desired_width(ui.available_width() - 40.)
-                        .hint_text("Search requests"),
+                        .hint_text("Search requests..."),
                 );
                 if std::mem::take(&mut self.focus) {
                     input.request_focus();
                 }
-                if Icon::X.button(ui, "Close search").clicked()
-                    || ui.input(|i| i.key_pressed(Key::Escape))
-                {
+                // Bruno's clear icon empties the box; Escape closes it.
+                if !self.filter.is_empty() && Icon::X.button(ui, "Clear search").clicked() {
+                    self.filter.clear();
+                    input.request_focus();
+                }
+                // Escape in the box (it had the focus) closes it.
+                if escape && search_focused {
                     self.clear_search();
                 }
             });
+        }
+        for entry in entries.iter_mut() {
+            entry.view.follow(&self.filter);
+        }
+        if self.searching {
+            if !self.filter.trim().is_empty() {
+                // Bruno's match count: the requests the search found.
+                let count: usize = entries
+                    .iter()
+                    .filter(|entry| !entry.view.hidden_by_search(entry.fallback))
+                    .map(|entry| entry.view.matches())
+                    .sum();
+                let text = if count == 1 {
+                    "1 match".to_owned()
+                } else {
+                    format!("{count} matches")
+                };
+                ui.add_space(3.);
+                ui.horizontal(|ui| {
+                    ui.add_space(10.);
+                    ui.label(RichText::new(text).size(11.).color(muted()));
+                });
+            }
             ui.add_space(6.);
         }
         if self.creating.is_some() {
@@ -712,18 +922,30 @@ impl Shell {
                 action = Some(chosen);
             }
         }
-        for entry in entries.iter_mut() {
-            entry.view.follow(&self.filter);
-        }
+        let bulk = if self.selected.len() > 1 {
+            bulk_info(&self.selected, entries).0
+        } else {
+            Bulk::default()
+        };
         let mut focus = None;
+        let mut pending = Pending::default();
         ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                // A click on the list's bare background clears the
+                // selection (Bruno's handleContainerClick); rows above it
+                // take their own clicks.
+                let background = ui.interact(
+                    ui.max_rect(),
+                    Id::new("sidebar-collections-background"),
+                    Sense::click(),
+                );
                 for entry in entries.iter_mut() {
                     if entry.view.hidden_by_search(entry.fallback) {
                         continue;
                     }
-                    if let Some(chosen) = self.collection(ui, entry, &mut focus) {
+                    if let Some(chosen) = self.collection(ui, entry, &mut focus, bulk, &mut pending)
+                    {
                         action = Some(chosen);
                     }
                 }
@@ -731,11 +953,176 @@ impl Shell {
                     failed_rows(ui, missing, &mut action);
                     ghost_rows(ui, ghosts, &mut action);
                 }
+                if background.clicked() {
+                    self.selected.clear();
+                }
             });
         if focus.is_some() {
             self.focused = focus;
         }
+        if let Some(target) = pending.range {
+            self.select_range(entries, &target);
+        }
+        if let Some(command) = pending.bulk {
+            if let Some(chosen) = self.bulk(entries, command) {
+                action = Some(chosen);
+            }
+        }
+        drag_preview(ui.ctx());
         action
+    }
+
+    /// Bruno's selectSidebarRange: the visible rows from the anchor to
+    /// `target`, collections included, become the selection.
+    fn select_range(&mut self, entries: &[Entry], target: &Path) {
+        let mut order: Vec<&Path> = Vec::new();
+        for entry in entries {
+            if entry.view.hidden_by_search(entry.fallback) {
+                continue;
+            }
+            order.push(entry.root);
+            for shown in entry.view.layout() {
+                if let Shown::Row(i) = *shown {
+                    order.push(&entry.view.tree.rows[i].path);
+                }
+            }
+        }
+        let Some(end) = order.iter().position(|p| *p == target) else {
+            return;
+        };
+        let start = self
+            .anchor
+            .as_deref()
+            .and_then(|anchor| order.iter().position(|p| *p == anchor))
+            .unwrap_or(end);
+        let (from, to) = (start.min(end), start.max(end));
+        self.selected = order[from..=to].iter().map(|p| p.to_path_buf()).collect();
+    }
+
+    /// Carry out a bulk menu choice on the selection.
+    fn bulk(&mut self, entries: &mut [Entry], command: BulkCommand) -> Option<Action> {
+        let (bulk, effective) = bulk_info(&self.selected, entries);
+        self.selected.clear();
+        self.anchor = None;
+        match command {
+            BulkCommand::Remove => Some(Action::RemoveCollections(
+                effective
+                    .iter()
+                    .filter(|(_, row)| row.is_none())
+                    .map(|&(e, _)| entries[e].root.to_owned())
+                    .collect(),
+            )),
+            BulkCommand::Delete => Some(Action::DeleteItems(
+                effective
+                    .iter()
+                    .filter_map(|&(e, row)| {
+                        let row = &entries[e].view.tree.rows[row?];
+                        Some((entries[e].root.to_owned(), row.path.clone(), row.directory))
+                    })
+                    .collect(),
+            )),
+            BulkCommand::Toggle => {
+                // Bruno's toggleCollections: expand all when every one is
+                // collapsed, else collapse all.
+                let collapse = !bulk.all_collapsed;
+                for (e, row) in effective {
+                    let view = &mut *entries[e].view;
+                    let (target, can, collapsed) = match row {
+                        None => (None, true, view.is_collapsed(None)),
+                        Some(i) => {
+                            let row = &view.tree.rows[i];
+                            (
+                                Some(row.path.clone()),
+                                collapsible(Some(row)),
+                                view.is_collapsed(Some(row)),
+                            )
+                        }
+                    };
+                    if can && collapsed != collapse {
+                        view.set_collapsed(target.as_deref(), collapse);
+                    }
+                }
+                None
+            }
+        }
+    }
+
+    /// A click on a row (`path`) with the selection's modifiers: Cmd/Ctrl
+    /// toggles it, Shift selects a range; true when the click was taken.
+    /// A plain click clears the selection.
+    fn select_click(&mut self, ui: &Ui, path: &Path, pending: &mut Pending) -> bool {
+        let modifiers = ui.input(|i| i.modifiers);
+        if modifiers.command {
+            match self.selected.iter().position(|p| p == path) {
+                Some(at) => {
+                    self.selected.remove(at);
+                }
+                None => self.selected.push(path.to_owned()),
+            }
+            self.anchor = Some(path.to_owned());
+            return true;
+        }
+        if modifiers.shift {
+            pending.range = Some(path.to_owned());
+            return true;
+        }
+        self.selected.clear();
+        self.anchor = Some(path.to_owned());
+        false
+    }
+
+    /// The payload a drag of `row` carries: the selection's items when the
+    /// row is part of a multi-selection, else the row alone.
+    fn dragged(&self, entry: EntryRef, row: &Row) -> DraggedItems {
+        let multi = self.selected.len() > 1 && self.selected.contains(&row.path);
+        if !multi {
+            return DraggedItems {
+                root: entry.root.to_owned(),
+                items: vec![row.path.clone()],
+                label: row.title.clone(),
+                disabled: false,
+            };
+        }
+        // Bruno's parent-wins selection, in sidebar order.
+        let rows = &entry.view.tree.rows;
+        let disabled = self
+            .selected
+            .iter()
+            .any(|p| !p.starts_with(entry.root) || p == entry.root);
+        let chosen: Vec<&Row> = rows
+            .iter()
+            .filter(|r| self.selected.contains(&r.path))
+            .collect();
+        let items: Vec<&Row> = chosen
+            .iter()
+            .filter(|r| {
+                !chosen.iter().any(|other| {
+                    other.directory && other.path != r.path && r.path.starts_with(&other.path)
+                })
+            })
+            .copied()
+            .collect();
+        let folders = items.iter().filter(|r| r.directory).count();
+        let requests = items.len() - folders;
+        let mut parts = Vec::new();
+        for (count, word) in [(folders, "folder"), (requests, "request")] {
+            if count > 0 {
+                parts.push(format!(
+                    "{count} {word}{}",
+                    if count > 1 { "s" } else { "" }
+                ));
+            }
+        }
+        DraggedItems {
+            root: entry.root.to_owned(),
+            items: items.iter().map(|r| r.path.clone()).collect(),
+            label: if parts.is_empty() {
+                format!("{} items", self.selected.len())
+            } else {
+                parts.join(" and ")
+            },
+            disabled,
+        }
     }
 
     /// One collection: its header row and, unless collapsed, its tree.
@@ -744,10 +1131,11 @@ impl Shell {
         ui: &mut Ui,
         entry: &mut Entry,
         focus: &mut Option<(Id, PathBuf, bool)>,
+        bulk: Bulk,
+        pending: &mut Pending,
     ) -> Option<Action> {
         let mut action = None;
         let index = entry.index;
-        let view = &mut *entry.view;
         let rect = ui.allocate_space(vec2(ui.available_width(), 26.)).1;
         let root_id = Id::new(("collection-root", entry.root));
         let searching = !self.filter.is_empty();
@@ -756,14 +1144,24 @@ impl Shell {
         let on_chevron = r
             .interact_pointer_pos()
             .is_some_and(|pos| chevron.contains(pos));
+        let root_selected = self.selected.iter().any(|p| p == entry.root);
+        // A double click's second click is Bruno's makeTabPermanent; the
+        // Collection tab here is always permanent.
+        let second = r.clicked()
+            && (r.double_clicked() || r.triple_clicked())
+            && self.last_click.as_deref() == Some(entry.root);
         if r.clicked() {
+            self.last_click = Some(entry.root.to_owned());
+        }
+        if r.clicked() && !(second && !on_chevron) {
+            let view = &mut *entry.view;
             if on_chevron {
                 if searching {
                     view.search_collapsed = !view.search_collapsed;
                 } else {
                     view.collapsed = !view.collapsed;
                 }
-            } else {
+            } else if !self.select_click(ui, entry.root, pending) {
                 // Bruno's collection row: expand and open its settings.
                 if searching {
                     view.search_collapsed = false;
@@ -793,9 +1191,39 @@ impl Shell {
                     action = Some(Action::Move(dragged.0.clone(), index));
                 }
             }
+            // Requests and folders dropped on the collection go into its
+            // root (Bruno's 'inside' drop).
+            if let Some(dragged) = r.dnd_hover_payload::<DraggedItems>() {
+                let ok = !dragged.disabled && dragged.root == entry.root;
+                if ok {
+                    ui.painter().rect_stroke(
+                        rect.shrink(1.),
+                        2,
+                        Stroke::new(1.5_f32, accent()),
+                        StrokeKind::Inside,
+                    );
+                } else {
+                    ui.ctx().set_cursor_icon(CursorIcon::NotAllowed);
+                }
+                if ok && ui.input(|i| i.pointer.any_released()) {
+                    if let Some(dragged) = r.dnd_release_payload::<DraggedItems>() {
+                        action = Some(Action::DropItems {
+                            index,
+                            items: dragged.items.clone(),
+                            target: entry.root.to_owned(),
+                            target_is_dir: true,
+                            drop: crate::fsops::Drop::Inside,
+                        });
+                        self.selected.clear();
+                    }
+                }
+            }
         }
+        let view = &mut *entry.view;
         let focused = r.has_focus();
-        if r.contains_pointer() || focused {
+        if root_selected {
+            ui.painter().rect_filled(rect, 0, tint(accent(), 0.16));
+        } else if r.contains_pointer() || focused {
             ui.painter().rect_filled(rect, 0, edge());
         }
         let p = rect.left_center();
@@ -815,22 +1243,28 @@ impl Shell {
         } else {
             &view.tree.title
         };
-        ui.painter_at(rect).text(
-            p + vec2(28., 0.),
-            Align2::LEFT_CENTER,
-            title,
-            if entry.active {
-                bold(13.)
-            } else {
-                FontId::proportional(13.)
-            },
-            ink(),
-        );
-        let more = more_button(ui, rect, root_id, r.contains_pointer());
+        let font = if entry.active {
+            bold(13.)
+        } else {
+            FontId::proportional(13.)
+        };
+        paint_title(ui, rect, p + vec2(28., 0.), title, &self.filter, font);
+        let multi = root_selected && self.selected.len() > 1;
+        let more = if multi {
+            None
+        } else {
+            Some(more_button(ui, rect, root_id, r.contains_pointer()))
+        };
         let mut command = None;
         let external = entry.external;
-        Popup::menu(&more).show(|ui| command = root_menu(ui, self.can_paste, external));
-        r.context_menu(|ui| command = command.or(root_menu(ui, self.can_paste, external)));
+        if let Some(more) = &more {
+            Popup::menu(more).show(|ui| command = root_menu(ui, self.can_paste, external));
+        }
+        if multi {
+            r.context_menu(|ui| pending.bulk = pending.bulk.or(bulk_menu(ui, bulk)));
+        } else {
+            r.context_menu(|ui| command = command.or(root_menu(ui, self.can_paste, external)));
+        }
         r.on_hover_text(entry.root.display().to_string());
         match command {
             Some(Command::Collapse) => view.collapse_all(),
@@ -838,7 +1272,7 @@ impl Shell {
             None => {}
         }
         if let Some(command) = self.shortcut(ui, root_id) {
-            if command != Command::Clone && command != Command::Copy {
+            if command != Command::Copy {
                 action = Some(Action::Root(index, command));
             }
         }
@@ -847,7 +1281,7 @@ impl Shell {
         let filtered = searching;
         // Only the rows in view are laid out (like ScrollArea::show_rows);
         // the others take their height in one space above and below.
-        let rows = view.shown_entries();
+        let rows = view.layout();
         let gap = ui.spacing().item_spacing.y;
         let stride = 25. + gap;
         let top = ui.cursor().top();
@@ -862,9 +1296,24 @@ impl Shell {
         };
         skip(ui, first);
         let mut toggle_examples = None;
-        for &(row_index, example) in &rows[first..last] {
-            let row = &view.tree.rows[row_index];
+        let dragging = crate::sidebar::dragging(ui.ctx());
+        for &shown in &rows[first..last] {
             let rect = ui.allocate_space(vec2(ui.available_width(), 25.)).1;
+            let (row_index, example) = match shown {
+                Shown::Cta(folder) => {
+                    let dir = folder.map(|i| &view.tree.rows[i]);
+                    let depth = dir.map_or(0, |row| row.depth.min(8) + 1);
+                    if let Some(kind) = cta_row(ui, rect, depth, entry.root, dir) {
+                        let path =
+                            dir.map_or_else(|| entry.root.to_owned(), |row| row.path.clone());
+                        action = Some(Action::AddRequest(index, path, kind));
+                    }
+                    continue;
+                }
+                Shown::Row(i) => (i, None),
+                Shown::Example(i, n) => (i, Some(n)),
+            };
+            let row = &view.tree.rows[row_index];
             if let Some(n) = example {
                 let current = entry.active
                     && entry.current == Some(&row.path)
@@ -883,6 +1332,7 @@ impl Shell {
                 continue;
             }
             let chevron = !filtered && !row.examples.is_empty();
+            let selected = self.selected.contains(&row.path);
             let r = tree_row(
                 ui,
                 rect,
@@ -894,11 +1344,24 @@ impl Shell {
                 },
                 entry.active && entry.current == Some(&row.path) && entry.current_example.is_none(),
                 filtered,
+                selected,
+                &self.filter,
             );
-            let more = more_button(ui, r.rect, r.id, r.contains_pointer());
+            let multi = selected && self.selected.len() > 1;
             let mut command = None;
-            Popup::menu(&more).show(|ui| command = item_menu(ui, row, can_paste));
-            r.context_menu(|ui| command = command.or(item_menu(ui, row, can_paste)));
+            if !multi && dragging.is_none() {
+                let more = more_button(ui, r.rect, r.id, r.contains_pointer());
+                Popup::menu(&more).show(|ui| command = item_menu(ui, row, can_paste));
+                if more.clicked() {
+                    r.request_focus();
+                    *focus = Some((r.id, row.path.clone(), row.directory));
+                }
+            }
+            if multi {
+                r.context_menu(|ui| pending.bulk = pending.bulk.or(bulk_menu(ui, bulk)));
+            } else {
+                r.context_menu(|ui| command = command.or(item_menu(ui, row, can_paste)));
+            }
             if let Some(command) = command {
                 action = Some(Action::Item(
                     index,
@@ -907,15 +1370,68 @@ impl Shell {
                     row.directory,
                 ));
             }
-            if r.clicked() || r.secondary_clicked() || more.clicked() {
+            if r.clicked() || r.secondary_clicked() {
                 r.request_focus();
                 *focus = Some((r.id, row.path.clone(), row.directory));
             }
+            // Bruno's drag and drop (B19): not while searching.
+            if !filtered {
+                if r.drag_started() {
+                    let payload = self.dragged(entry_ref(entry.root, view), row);
+                    DragAndDrop::set_payload(ui.ctx(), payload);
+                }
+                if let Some(dragged) = r.dnd_hover_payload::<DraggedItems>() {
+                    let y = ui
+                        .input(|i| i.pointer.latest_pos())
+                        .map_or(r.rect.center().y, |p| p.y);
+                    let drop =
+                        crate::fsops::Drop::at(row.directory, r.rect.top(), r.rect.height(), y);
+                    let ok = !dragged.disabled
+                        && dragged.root == entry.root
+                        && dragged.items.iter().any(|item| {
+                            crate::fsops::can_drop(item, &row.path, row.directory, drop)
+                        });
+                    if ok {
+                        paint_drop(ui, r.rect, drop);
+                    } else {
+                        ui.ctx().set_cursor_icon(CursorIcon::NotAllowed);
+                    }
+                    if ok && ui.input(|i| i.pointer.any_released()) {
+                        if let Some(dragged) = r.dnd_release_payload::<DraggedItems>() {
+                            action = Some(Action::DropItems {
+                                index,
+                                items: dragged
+                                    .items
+                                    .iter()
+                                    .filter(|item| {
+                                        crate::fsops::can_drop(item, &row.path, row.directory, drop)
+                                    })
+                                    .cloned()
+                                    .collect(),
+                                target: row.path.clone(),
+                                target_is_dir: row.directory,
+                                drop,
+                            });
+                            self.selected.clear();
+                        }
+                    }
+                }
+            }
+            let on_chevron = chevron
+                && r.interact_pointer_pos()
+                    .is_some_and(|pos| chevron_rect(r.rect, row, filtered).contains(pos));
             if r.clicked() {
-                let on_chevron = chevron
-                    && r.interact_pointer_pos()
-                        .is_some_and(|pos| chevron_rect(r.rect, row, filtered).contains(pos));
-                if row.directory {
+                // The chevrons take every click; a double click's second
+                // click on the name keeps the tab instead (Bruno's
+                // makeTabPermanent).
+                let second = (r.double_clicked() || r.triple_clicked())
+                    && self.last_click.as_ref() == Some(&row.path);
+                // Only clicks on the name count towards a double click.
+                self.last_click = (!on_chevron && !row.directory).then(|| row.path.clone());
+                if self.select_click(ui, &row.path, pending) {
+                } else if second && !row.directory && !on_chevron {
+                    action = Some(Action::Pin(index, row.path.clone()));
+                } else if row.directory {
                     toggle = Some(row.path.clone())
                 } else if on_chevron {
                     toggle_examples = Some(row.path.clone());
@@ -943,6 +1459,284 @@ impl Shell {
         }
         action
     }
+}
+
+/// A read-only stand-in for an entry while its view is borrowed.
+struct EntryRef<'a> {
+    root: &'a Path,
+    view: &'a Sidebar,
+}
+
+fn entry_ref<'a>(root: &'a Path, view: &'a Sidebar) -> EntryRef<'a> {
+    EntryRef { root, view }
+}
+
+/// The items being dragged, while a drag of sidebar rows is on.
+pub fn dragging(ctx: &Context) -> Option<std::sync::Arc<DraggedItems>> {
+    DragAndDrop::payload::<DraggedItems>(ctx)
+}
+
+/// Bruno's CollectionItemDragPreview: the dragged item's name (or the
+/// selection's summary) beside the pointer; a selection that cannot move
+/// together shows the not-allowed cursor.
+fn drag_preview(ctx: &Context) {
+    let Some(dragged) = dragging(ctx) else { return };
+    let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) else {
+        return;
+    };
+    if dragged.disabled {
+        ctx.set_cursor_icon(CursorIcon::NotAllowed);
+    }
+    Area::new(Id::new("sidebar-drag-preview"))
+        .fixed_pos(pos + vec2(12., 8.))
+        .order(Order::Tooltip)
+        .interactable(false)
+        .show(ctx, |ui| {
+            Frame::popup(ui.style()).show(ui, |ui| {
+                ui.label(RichText::new(&dragged.label).size(12.));
+            });
+        });
+}
+
+/// The line or box that shows where a drop lands.
+fn paint_drop(ui: &Ui, rect: Rect, drop: crate::fsops::Drop) {
+    let stroke = Stroke::new(2_f32, accent());
+    match drop {
+        crate::fsops::Drop::Above => {
+            ui.painter().hline(rect.x_range(), rect.top() + 1., stroke);
+        }
+        crate::fsops::Drop::Below => {
+            ui.painter()
+                .hline(rect.x_range(), rect.bottom() - 1., stroke);
+        }
+        crate::fsops::Drop::Inside => {
+            ui.painter().rect_stroke(
+                rect.shrink(1.),
+                2,
+                Stroke::new(1.5_f32, accent()),
+                StrokeKind::Inside,
+            );
+        }
+    }
+}
+
+/// Whether a selected entry can be collapsed or expanded: a collection
+/// (`None`), a folder or a request with examples.
+fn collapsible(row: Option<&Row>) -> bool {
+    row.is_none_or(|row| row.directory || !row.examples.is_empty())
+}
+
+/// Bruno's getBulkActionsSelection over the selection: what the bulk menu
+/// offers, and the effective selection (parent wins) as (entry, row; `None`
+/// for the collection itself) in sidebar order.
+fn bulk_info(selected: &[PathBuf], entries: &[Entry]) -> (Bulk, Vec<(usize, Option<usize>)>) {
+    let mut resolved = Vec::new();
+    for (e, entry) in entries.iter().enumerate() {
+        if selected.iter().any(|p| p == entry.root) {
+            resolved.push((e, None));
+        }
+        for (i, row) in entry.view.tree.rows.iter().enumerate() {
+            if selected.contains(&row.path) {
+                resolved.push((e, Some(i)));
+            }
+        }
+    }
+    let path = |&(e, row): &(usize, Option<usize>)| -> &Path {
+        match row {
+            None => entries[e].root,
+            Some(i) => &entries[e].view.tree.rows[i].path,
+        }
+    };
+    let effective: Vec<(usize, Option<usize>)> = resolved
+        .iter()
+        .filter(|item| {
+            let (e, row) = **item;
+            let Some(i) = row else { return true };
+            let own = &entries[e].view.tree.rows[i].path;
+            !resolved.iter().any(|other| {
+                let (oe, orow) = *other;
+                let folder = orow.is_none_or(|j| entries[oe].view.tree.rows[j].directory);
+                folder && path(other) != own && own.starts_with(path(other))
+            })
+        })
+        .copied()
+        .collect();
+    let has_collection = effective.iter().any(|(_, row)| row.is_none());
+    let has_item = effective.iter().any(|(_, row)| row.is_some());
+    let collapsible: Vec<(usize, Option<usize>)> = effective
+        .iter()
+        .filter(|&&(e, row)| collapsible(row.map(|i| &entries[e].view.tree.rows[i])))
+        .copied()
+        .collect();
+    let bulk = Bulk {
+        pure_collections: has_collection && !has_item,
+        can_collapse: !collapsible.is_empty(),
+        can_delete: !has_collection && has_item,
+        all_collapsed: !collapsible.is_empty()
+            && collapsible.iter().all(|&(e, row)| {
+                entries[e]
+                    .view
+                    .is_collapsed(row.map(|i| &entries[e].view.tree.rows[i]))
+            }),
+    };
+    (bulk, effective)
+}
+
+/// Bruno's BulkActionsDropdown.
+fn bulk_menu(ui: &mut Ui, bulk: Bulk) -> Option<BulkCommand> {
+    ui.set_min_width(190.);
+    let toggle = if bulk.all_collapsed {
+        "Expand Selected"
+    } else {
+        "Collapse Selected"
+    };
+    let mut chosen = None;
+    if bulk.pure_collections {
+        if ui.button("Remove Selected").clicked() {
+            chosen = Some(BulkCommand::Remove);
+        }
+        if ui.button(toggle).clicked() {
+            chosen = Some(BulkCommand::Toggle);
+        }
+        return chosen;
+    }
+    if bulk.can_collapse && ui.button(toggle).clicked() {
+        chosen = Some(BulkCommand::Toggle);
+    }
+    if bulk.can_delete
+        && ui
+            .add(Button::new(RichText::new("Delete").color(red())))
+            .clicked()
+    {
+        chosen = Some(BulkCommand::Delete);
+    }
+    chosen
+}
+
+/// Bruno's EmptyCtaRow: "+ Add request" under an empty folder (`dir`) or
+/// collection, with its HTTP / GraphQL / gRPC / WebSocket menu.
+fn cta_row(
+    ui: &mut Ui,
+    rect: Rect,
+    depth: usize,
+    root: &Path,
+    dir: Option<&Row>,
+) -> Option<crate::fsops::RequestKind> {
+    use crate::fsops::RequestKind;
+    let painter = ui.painter_at(rect);
+    for level in 0..depth {
+        painter.vline(
+            rect.left() + 18. + level as f32 * 16.,
+            rect.y_range(),
+            Stroke::new(1_f32, edge()),
+        );
+    }
+    let start = rect.left_center() + vec2(26. + depth as f32 * 16., 0.);
+    let galley =
+        painter.layout_no_wrap("+ Add request".into(), FontId::proportional(12.), accent());
+    let link = Rect::from_min_size(start - vec2(0., galley.size().y / 2.), galley.size());
+    let key = dir.map_or(root, |row| row.path.as_path());
+    let response = ui.interact(link, Id::new(("sidebar-add-request", key)), Sense::click());
+    painter.galley(link.min, galley, accent());
+    if response.hovered() {
+        painter.hline(link.x_range(), link.bottom(), Stroke::new(1_f32, accent()));
+    }
+    let response = response.on_hover_cursor(CursorIcon::PointingHand);
+    let mut chosen = None;
+    Popup::menu(&response).width(150.).show(|ui| {
+        for (label, kind) in [
+            ("HTTP", RequestKind::Http),
+            ("GraphQL", RequestKind::Graphql),
+            ("gRPC", RequestKind::Grpc),
+            ("WebSocket", RequestKind::WebSocket),
+        ] {
+            if ui.button(label).clicked() {
+                chosen = Some(kind);
+            }
+        }
+    });
+    chosen
+}
+
+/// Bruno's highlightSearchMatch: `title` with each case-insensitive match
+/// of the trimmed search marked.
+pub fn highlight_job(title: &str, filter: &str, font: FontId, color: Color32) -> text::LayoutJob {
+    let mut job = text::LayoutJob::default();
+    let plain = text::TextFormat::simple(font.clone(), color);
+    let marked = text::TextFormat {
+        background: tint(accent(), 0.35),
+        ..text::TextFormat::simple(font, color)
+    };
+    let needle: Vec<char> = filter.trim().chars().collect();
+    if needle.is_empty() {
+        job.append(title, 0., plain);
+        return job;
+    }
+    let same = |a: char, b: char| a == b || simple_fold(a) == simple_fold(b);
+    let chars: Vec<(usize, char)> = title.char_indices().collect();
+    let mut plain_from = 0;
+    let mut i = 0;
+    while i + needle.len() <= chars.len() {
+        if chars[i..i + needle.len()]
+            .iter()
+            .zip(&needle)
+            .all(|(&(_, a), &b)| same(a, b))
+        {
+            let start = chars[i].0;
+            let end = chars
+                .get(i + needle.len())
+                .map_or(title.len(), |&(at, _)| at);
+            if start > plain_from {
+                job.append(&title[plain_from..start], 0., plain.clone());
+            }
+            job.append(&title[start..end], 0., marked.clone());
+            plain_from = end;
+            i += needle.len();
+        } else {
+            i += 1;
+        }
+    }
+    if plain_from < title.len() {
+        job.append(&title[plain_from..], 0., plain);
+    }
+    job
+}
+
+/// Unicode simple case folding, as a JavaScript `/…/iu` RegExp compares
+/// characters: the lowercase form when it is one character, plus the
+/// lowercase letters that fold to another (final sigma, Greek symbol
+/// forms, long s, …). A character whose lowercase is longer stays.
+fn simple_fold(c: char) -> char {
+    // Lowercase letters that CaseFolding.txt folds further.
+    let further = |c: char| match c {
+        'ς' => Some('σ'),
+        'ϐ' => Some('β'),
+        'ϑ' => Some('θ'),
+        'ϕ' => Some('φ'),
+        'ϖ' => Some('π'),
+        'ϰ' => Some('κ'),
+        'ϱ' => Some('ρ'),
+        'ϵ' => Some('ε'),
+        'ſ' => Some('s'),
+        'µ' => Some('μ'),
+        '\u{1E9B}' => Some('\u{1E61}'),
+        '\u{1FBE}' | '\u{0345}' => Some('ι'),
+        _ => None,
+    };
+    let mut lower = c.to_lowercase();
+    let one = match (lower.next(), lower.next()) {
+        (Some(one), None) => one,
+        _ => c,
+    };
+    further(one).unwrap_or(one)
+}
+
+/// A row's name, left-centred at `pos`, with search matches marked.
+fn paint_title(ui: &Ui, rect: Rect, pos: Pos2, title: &str, filter: &str, font: FontId) {
+    let job = highlight_job(title, filter, font, ink());
+    let galley = ui.fonts(|f| f.layout_job(job));
+    ui.painter_at(rect)
+        .galley(pos - vec2(0., galley.size().y / 2.), galley, ink());
 }
 
 /// Collections of the last session whose folder is gone, as Bruno's
@@ -1030,6 +1824,7 @@ fn failed_rows(ui: &mut Ui, missing: &[PathBuf], action: &mut Option<Action>) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn tree_row(
     ui: &mut Ui,
     rect: Rect,
@@ -1037,9 +1832,15 @@ fn tree_row(
     closed: bool,
     active: bool,
     filtered: bool,
+    selected: bool,
+    filter: &str,
 ) -> Response {
     // Stable ids keep focus and open menus while rows scroll in and out.
-    let r = ui.interact(rect, Id::new(("sidebar-row", &row.path)), Sense::click());
+    let r = ui.interact(
+        rect,
+        Id::new(("sidebar-row", &row.path)),
+        Sense::click_and_drag(),
+    );
     if r.has_focus() && r.clicked_elsewhere() {
         r.surrender_focus();
     }
@@ -1052,7 +1853,9 @@ fn tree_row(
             StrokeKind::Inside,
         );
     }
-    if active || r.contains_pointer() {
+    if selected {
+        painter.rect_filled(rect, 0, tint(accent(), 0.16));
+    } else if active || r.contains_pointer() {
         painter.rect_filled(
             rect,
             0,
@@ -1115,12 +1918,13 @@ fn tree_row(
             35. + shift
         }
     };
-    painter.text(
+    paint_title(
+        ui,
+        rect,
         p + vec2(offset, 0.),
-        Align2::LEFT_CENTER,
         &row.title,
+        filter,
         FontId::proportional(13.),
-        ink(),
     );
     r.on_hover_text(row.path.to_string_lossy())
 }

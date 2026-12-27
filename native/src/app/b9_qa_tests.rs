@@ -213,7 +213,7 @@ fn rebound_shortcuts_reach_new_request_close_tab_and_save() -> Result<()> {
         "meta {\n  name: a\n  seq: 1\n}\n\nget {\n  url: https://example.com\n}\n",
     )?;
     let doc = Document::open(&path)?;
-    app.open_document(path.clone(), doc);
+    app.open_document_as(path.clone(), doc, false);
     app.c.page = Page::Requests;
     app.c.tabs[app.c.active].request.url = "https://example.com/rebound".into();
     app.c.tabs[app.c.active].dirty = true;

@@ -45,6 +45,8 @@ enum ResponseTab {
 pub struct Workspace {
     pub(crate) doc: Document,
     pub(crate) file_action: Option<FileAction>,
+    /// The sidebar's "Run" (B19): connect on the next frame.
+    pub(crate) run: bool,
     session: Option<Session>,
     tab: Tab,
     pending: Option<Action>,
@@ -357,6 +359,7 @@ impl Workspace {
             self.pending.is_none() && ui.input_mut(|i| crate::prefs::keymap::consume(i, action))
         };
         let save = shortcut("save");
+        let run = std::mem::take(&mut self.run);
         let execute = shortcut("sendRequest");
         ui.horizontal(|ui| {
             if ui.button("+ New").clicked() {
@@ -450,7 +453,7 @@ impl Workspace {
             let url = url_field(ui, &mut self.doc.request.url, width, true);
             let enter = url.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             if idle {
-                if primary(ui, button).clicked() || execute || enter {
+                if primary(ui, button).clicked() || execute || enter || run {
                     self.connect(ui, rt, root, selection);
                 }
             } else if ui

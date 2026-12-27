@@ -7,6 +7,8 @@ use std::collections::HashSet;
 #[serde(default)]
 pub(crate) struct Snapshot {
     requests: Vec<(PathBuf, Section)>,
+    /// The request tabs still in preview (B19).
+    previews: Vec<PathBuf>,
     active: Option<PathBuf>,
     websocket: Option<PathBuf>,
     grpc: Option<PathBuf>,
@@ -16,7 +18,6 @@ pub(crate) struct Snapshot {
     settings_section: crate::collconfig::SettingsSection,
     viewed_environment: Option<String>,
     stacked: bool,
-    hide_sidebar: bool,
 }
 
 pub(super) struct Loaded {
@@ -115,6 +116,13 @@ impl App {
                 .iter()
                 .filter_map(|tab| Some((relative(tab.path()?)?, tab.section)))
                 .collect(),
+            previews: self
+                .c
+                .tabs
+                .iter()
+                .filter(|tab| tab.preview)
+                .filter_map(|tab| relative(tab.path()?))
+                .collect(),
             active: self.c.tabs[self.c.active].path().and_then(relative),
             websocket: self.c.ws.doc.path.as_deref().and_then(relative),
             grpc: self.c.grpc.doc.path.as_deref().and_then(relative),
@@ -124,7 +132,6 @@ impl App {
             settings_section: self.c.settings_section,
             viewed_environment: self.c.viewed_environment.clone(),
             stacked: self.stacked,
-            hide_sidebar: self.hide_sidebar,
         };
         if self.prefs.tabs.get(root) != Some(&view) {
             self.prefs.tabs.insert(root.clone(), view);
@@ -137,7 +144,6 @@ impl App {
         // The window's layout follows the collection that comes up active.
         if !self.background {
             self.stacked = view.stacked;
-            self.hide_sidebar = view.hide_sidebar;
         }
         self.c.collection_section = view.collection;
         self.c.settings_section = view.settings_section;
@@ -148,13 +154,24 @@ impl App {
         for (path, doc, section) in loaded.documents {
             match doc {
                 Opened::Request(doc) => {
-                    self.open_document(path, *doc);
+                    // Kept while restoring, so that one preview does not
+                    // replace another; the previews are marked after.
+                    self.open_document_as(path, *doc, false);
                     if let Some(section) = section {
                         self.c.tabs[self.c.active].section = section;
                     }
                 }
                 Opened::WebSocket(doc) => self.c.ws.open(doc),
                 Opened::Grpc(doc) => self.c.grpc.open(*doc),
+            }
+        }
+        if let Some(root) = &self.c.root {
+            for tab in &mut self.c.tabs {
+                if let Some(relative) = tab.path().and_then(|p| p.strip_prefix(root).ok()) {
+                    if view.previews.iter().any(|p| p == relative) {
+                        tab.preview = true;
+                    }
+                }
             }
         }
         if let (Some(root), Some(active)) = (&self.c.root, view.active) {

@@ -229,6 +229,9 @@ pub fn resolved_name(root: &Path, path: &str) -> String {
 pub struct Config {
     /// The collection's own version (bru `collectionVersion`, yml `info.version`).
     pub version: String,
+    /// Folders the collection hides (bru `ignore`, yml
+    /// `extensions.bruno.ignore`), relative posix paths (B19).
+    pub ignore: Vec<String>,
     pub presets: Presets,
     pub proxy: Proxy,
     pub certs: Vec<Cert>,
@@ -391,6 +394,60 @@ fn locate(root: &Path) -> (PathBuf, Format) {
         }
     }
     (root.join("bruno.json"), Format::Json)
+}
+
+/// Bruno's `renderer:ignore-folder`: add `folder` (relative to the
+/// collection, posix separators) to the collection's ignore list, once.
+/// Returns the list as written.
+pub fn ignore_folder(root: &Path, folder: &Path) -> Result<Vec<String>> {
+    let relative = relative_posix(root, folder).context("The folder is outside the collection")?;
+    if relative.is_empty() {
+        bail!("The collection itself cannot be ignored");
+    }
+    let mut file = ConfigFile::open(root)?;
+    if !file.config.ignore.contains(&relative) {
+        file.config.ignore.push(relative);
+        file.save()?;
+    }
+    Ok(file.config.ignore.clone())
+}
+
+/// `path` relative to the collection at `root`, with posix separators
+/// (the form of the ignore list's entries). `None` outside the collection.
+pub fn relative_posix(root: &Path, path: &Path) -> Option<String> {
+    Some(
+        path.strip_prefix(root)
+            .ok()?
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/"),
+    )
+}
+
+/// The collection's ignore list; empty when its config can't be read.
+pub fn ignore_list(root: &Path) -> Vec<String> {
+    read(root).map(|config| config.ignore).unwrap_or_default()
+}
+
+/// Whether `path`, inside the collection at `root`, is hidden by `ignore`.
+pub fn is_ignored_path(root: &Path, ignore: &[String], path: &Path) -> bool {
+    !ignore.is_empty()
+        && relative_posix(root, path).is_some_and(|relative| is_ignored(ignore, &relative))
+}
+
+/// Whether `relative` (posix, from the collection) is hidden by one of the
+/// collection's ignore entries, as Bruno's watcher matches them: the entry
+/// itself or anything below it.
+pub fn is_ignored(ignore: &[String], relative: &str) -> bool {
+    ignore.iter().any(|pattern| {
+        let pattern = pattern.replace('\\', "/");
+        !pattern.is_empty()
+            && (relative == pattern
+                || relative
+                    .strip_prefix(pattern.as_str())
+                    .is_some_and(|rest| rest.starts_with('/')))
+    })
 }
 
 /// Read the settings of the collection at `root`. A missing bruno.json reads
@@ -559,6 +616,7 @@ fn from_json(value: &Value) -> Config {
         .unwrap_or_default();
     Config {
         version: text(&value["collectionVersion"]),
+        ignore: strings(&value["ignore"]),
         presets: Presets {
             request_type: text(&presets["requestType"]),
             request_url: text(&presets["requestUrl"]),
@@ -620,6 +678,7 @@ fn from_yaml(value: &Value) -> Config {
     let settings = &value["request"]["settings"];
     Config {
         version: text(&value["info"]["version"]),
+        ignore: strings(&value["extensions"]["bruno"]["ignore"]),
         presets: Presets {
             request_type: text(&presets["request"]["type"]),
             request_url: text(&presets["request"]["url"]),
@@ -632,6 +691,19 @@ fn from_yaml(value: &Value) -> Config {
         // OpenCollection marks a turned-off import path `disabled: true`.
         protobuf: protobuf_from(&value["config"]["protobuf"], |row| row["disabled"] != true),
     }
+}
+
+/// The strings of an array (other values skipped).
+fn strings(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// An object member, created as an empty object when missing or not an object.
@@ -896,6 +968,9 @@ fn render_json(source: Option<&str>, old: &Config, new: &Config) -> Result<Strin
             set(map, "collectionVersion", new.version.clone().into());
         }
     }
+    if old.ignore != new.ignore {
+        set(map, "ignore", new.ignore.clone().into());
+    }
     if old.presets != new.presets {
         let presets = object(map, "presets");
         set(
@@ -983,6 +1058,10 @@ fn render_yaml(source: &str, old: &Config, new: &Config) -> Result<String> {
             } else {
                 mapping(doc, "info")["version"] = new.version.clone().into();
             }
+        }
+        if old.ignore != new.ignore {
+            mapping(mapping(doc, "extensions"), "bruno")["ignore"] =
+                to_yaml(Value::from(new.ignore.clone()));
         }
         if old.presets != new.presets {
             let presets = mapping(mapping(mapping(doc, "extensions"), "bruno"), "presets");

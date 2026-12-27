@@ -30,6 +30,7 @@ impl App {
             || self.untitled.is_some()
             || self.removal.is_some()
             || self.dialog.is_some()
+            || self.side_state.dialog.is_some()
             || self.example_dialog.is_some()
             || self.create_collection.is_some()
             || self.package_report.is_some()

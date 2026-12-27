@@ -218,14 +218,15 @@ fn guard(root: &Path, path: &Path) -> Result<()> {
 
 fn existing_item(root: &Path, path: &Path) -> Result<fs::Metadata> {
     guard(root, path)?;
+    // A missing item says so (and names it) before anything else.
+    let meta = fs::symlink_metadata(path)
+        .with_context(|| format!("path: {} does not exist", path.display()))?;
     if bruno_files::paths::same(
         &bruno_files::paths::canonical(path)?,
         &bruno_files::paths::canonical(root)?,
     ) {
         bail!("The collection itself cannot be changed here");
     }
-    let meta = fs::symlink_metadata(path)
-        .with_context(|| format!("path: {} does not exist", path.display()))?;
     if meta.file_type().is_symlink() {
         bail!("Linked items are not supported");
     }
@@ -236,29 +237,50 @@ fn ignored(name: &str) -> bool {
     name.starts_with('.') || name == "node_modules"
 }
 
-/// Folders and requests directly inside `dir`: (all items, requests only).
+/// Folders and requests directly inside `dir`, as the sidebar lists them
+/// (what the collection's ignore list names left out): (all items,
+/// requests only).
 pub fn sibling_counts(root: &Path, dir: &Path) -> (usize, usize) {
-    let at_root = dir == root;
+    let ignore = crate::collconfig::ignore_list(root);
     let mut items = 0;
     let mut requests = 0;
-    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        if ignored(&name) || kind.is_symlink() {
-            continue;
-        }
-        if kind.is_dir() {
-            if !(at_root && name == "environments") {
-                items += 1;
-            }
-        } else if kind.is_file() && crate::workspace::is_request(&entry.path()) {
-            items += 1;
+    for (path, directory) in sibling_entries(root, dir, &ignore) {
+        items += 1;
+        if !directory && crate::workspace::is_request(&path) {
             requests += 1;
         }
     }
     (items, requests)
+}
+
+/// The folders and request files directly inside `dir`, in file name
+/// order, without hidden entries, links, the root's environments folder
+/// and what `ignore` (the collection's ignore list) names.
+fn sibling_entries(root: &Path, dir: &Path, ignore: &[String]) -> Vec<(PathBuf, bool)> {
+    let at_root = dir == root;
+    let mut entries: Vec<_> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let kind = entry.file_type().ok()?;
+            if ignored(&name) || kind.is_symlink() {
+                return None;
+            }
+            let path = entry.path();
+            let directory = kind.is_dir();
+            let keep = if directory {
+                !(at_root && name == "environments")
+            } else {
+                kind.is_file() && crate::workspace::is_request(&path)
+            };
+            let keep = keep && !crate::collconfig::is_ignored_path(root, ignore, &path);
+            keep.then_some((path, directory))
+        })
+        .collect();
+    entries.sort();
+    entries
 }
 
 fn suffixed(base: &str, extension: &str, n: usize) -> String {
@@ -812,31 +834,10 @@ struct Sibling {
     seq: Option<usize>,
 }
 
-/// The folders and requests directly inside `dir`, in file name order.
-fn siblings(root: &Path, dir: &Path) -> Vec<Sibling> {
-    let at_root = dir == root;
-    let mut entries: Vec<_> = fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let kind = entry.file_type().ok()?;
-            if ignored(&name) || kind.is_symlink() {
-                return None;
-            }
-            let path = entry.path();
-            let directory = kind.is_dir();
-            let keep = if directory {
-                !(at_root && name == "environments")
-            } else {
-                kind.is_file() && crate::workspace::is_request(&path)
-            };
-            keep.then_some((path, directory))
-        })
-        .collect();
-    entries.sort();
-    entries
+/// The folders and requests directly inside `dir`, in file name order,
+/// without what `ignore` names.
+fn siblings(root: &Path, dir: &Path, ignore: &[String]) -> Vec<Sibling> {
+    sibling_entries(root, dir, ignore)
         .into_iter()
         .map(|(path, directory)| {
             let (name, seq) = crate::workspace::item_order(&path, directory);
@@ -884,30 +885,304 @@ fn sort_by_name_then_sequence<T>(
 }
 
 /// Number the folders and requests in `dir` 1, 2, 3 … in their sidebar
-/// order, like Bruno does after a delete. Only changed files are written.
-pub fn resequence(root: &Path, dir: &Path) -> Result<()> {
-    let ordered = sort_by_name_then_sequence(siblings(root, dir), |s| (&s.name, s.seq));
-    for (index, item) in ordered.into_iter().enumerate() {
-        let seq = index + 1;
-        if item.seq == Some(seq) {
-            continue;
-        }
-        if item.directory {
-            set_folder_meta(root, &item.path, None, Some(seq))?;
-        } else {
-            let text = fs::read_to_string(&item.path)?;
-            let updated = bruno_files::set_meta(&item.path, &text, None, Some(seq))?;
-            if updated != text {
-                replace_read(&item.path, &text, &updated)?;
-            }
-        }
+/// order, like Bruno does after a delete. Only changed files are written;
+/// folders on `ignore` (the collection's ignore list) are left alone.
+fn resequence(root: &Path, dir: &Path, ignore: &[String]) -> Result<()> {
+    let ordered = sort_by_name_then_sequence(siblings(root, dir, ignore), |s| (&s.name, s.seq));
+    for (index, item) in ordered.iter().enumerate() {
+        write_seq(root, item, index + 1)?;
     }
     Ok(())
 }
 
-/// Delete a request file or a folder with everything in it, then renumber
-/// the items left in its folder.
+/// Bruno's generateUniqueRequestName for `base` in `dir`: `base` when no
+/// request file there is named `base` or `base<N>`, else `base` followed by
+/// one more than the highest such N (`Untitled`, `Untitled1`, …).
+pub fn unique_request_name(dir: &Path, base: &str) -> String {
+    let mut highest: Option<u64> = None;
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        if entry.file_type().is_ok_and(|k| k.is_dir()) {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let name = name.trim_matches(js_space);
+        let lower = name.to_ascii_lowercase();
+        let stem = [".bru", ".yml", ".yaml"]
+            .iter()
+            .find(|ext| lower.ends_with(*ext))
+            .map(|ext| &name[..name.len() - ext.len()]);
+        let Some(rest) = stem.and_then(|stem| stem.strip_prefix(base)) else {
+            continue;
+        };
+        let number = if rest.is_empty() {
+            Some(0)
+        } else if rest.bytes().all(|b| b.is_ascii_digit()) {
+            rest.parse::<u64>().ok()
+        } else {
+            None
+        };
+        if let Some(number) = number {
+            highest = Some(highest.map_or(number, |h| h.max(number)));
+        }
+    }
+    match highest {
+        None => base.to_owned(),
+        Some(n) => format!("{base}{}", n + 1),
+    }
+}
+
+/// Where a dragged sidebar item lands on its target row (Bruno's
+/// determineCollectionItemDrop).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Drop {
+    Above,
+    Below,
+    Inside,
+}
+
+impl Drop {
+    /// The drop a pointer at `y` makes on a row spanning `top..top+height`:
+    /// a folder's upper 30% is above, its lower 30% below and the rest
+    /// inside; a request's upper half is above, the rest below.
+    pub fn at(directory: bool, top: f32, height: f32, y: f32) -> Self {
+        let offset = y - top;
+        if directory {
+            if offset < height * 0.3 {
+                Self::Above
+            } else if offset > height * 0.7 {
+                Self::Below
+            } else {
+                Self::Inside
+            }
+        } else if offset < height * 0.5 {
+            Self::Above
+        } else {
+            Self::Below
+        }
+    }
+}
+
+/// The folder a dropped item goes into: the target folder (or the
+/// collection) for Inside, else the target's own folder. `None` when a
+/// request is the target of an Inside drop.
+pub fn drop_dir(target: &Path, target_is_dir: bool, drop: Drop) -> Option<PathBuf> {
+    match drop {
+        Drop::Inside if target_is_dir => Some(target.to_owned()),
+        Drop::Inside => None,
+        Drop::Above | Drop::Below => target.parent().map(Path::to_owned),
+    }
+}
+
+/// Bruno's canCollectionItemBeDropped within one collection: not onto
+/// itself, not into a request, and not into itself or anything inside it.
+pub fn can_drop(dragged: &Path, target: &Path, target_is_dir: bool, drop: Drop) -> bool {
+    dragged != target
+        && drop_dir(target, target_is_dir, drop).is_some()
+        && !target.starts_with(dragged)
+}
+
+/// Move a request or folder into `dir` of the same collection, keeping its
+/// file or folder name; a taken name is numbered (` 1`, ` 2` …) like
+/// Bruno's getUniqueTargetPath. A request's bytes are copied through the
+/// atomic writer and the old file removed; a folder is renamed. Returns
+/// the item's new path (the same path when it already is in `dir`).
+pub fn move_into(root: &Path, source: &Path, dir: &Path) -> Result<PathBuf> {
+    let meta = existing_item(root, source)?;
+    guard(root, &dir.join("item"))?;
+    let dir_meta = fs::symlink_metadata(dir)
+        .with_context(|| format!("Target directory: {} does not exist", dir.display()))?;
+    if !dir_meta.is_dir() {
+        bail!("Target directory: {} does not exist", dir.display());
+    }
+    let parent = source.parent().context("No parent folder")?;
+    if same_file(parent, dir) {
+        return Ok(source.to_owned());
+    }
+    let directory = meta.is_dir();
+    if directory
+        && bruno_files::paths::within(
+            &bruno_files::paths::canonical(dir)?,
+            &bruno_files::paths::canonical(source)?,
+        )
+    {
+        bail!("Cannot move a folder into itself");
+    }
+    let name = source.file_name().context("Path has no name")?;
+    if directory {
+        let target = unique_rename_path(source, &dir.join(name), true)?;
+        // Never over an existing (empty) folder that appeared meanwhile.
+        crate::wsops::rename_noreplace(source, &target)?;
+        return Ok(target);
+    }
+    if !crate::workspace::is_request(source) {
+        bail!("path: {} is not a valid request file", source.display());
+    }
+    let bytes = fs::read(source)?;
+    let desired = dir.join(name);
+    let stem = desired
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let extension = desired
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_owned();
+    for candidate in candidates(&stem, &extension) {
+        let target = dir.join(candidate);
+        match bruno_files::atomic::write_new(&target, &bytes, Access::Shared).map_err(into_io) {
+            Ok(()) => {
+                if let Err(error) = fs::remove_file(source) {
+                    let _ = fs::remove_file(&target);
+                    return Err(error.into());
+                }
+                return Ok(target);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => {
+                return Err(error).with_context(|| format!("Could not create {}", target.display()))
+            }
+        }
+    }
+    Err(too_many(&stem))
+}
+
+/// Write `seq` into a sibling's file when it differs.
+fn write_seq(root: &Path, item: &Sibling, seq: usize) -> Result<()> {
+    if item.seq == Some(seq) {
+        return Ok(());
+    }
+    if item.directory {
+        set_folder_meta(root, &item.path, None, Some(seq))
+    } else {
+        let text = fs::read_to_string(&item.path)?;
+        let updated = bruno_files::set_meta(&item.path, &text, None, Some(seq))?;
+        if updated != text {
+            replace_read(&item.path, &text, &updated)?;
+        }
+        Ok(())
+    }
+}
+
+/// Put `dragged` right above (or below) `target` in `dir`, both direct
+/// children of it, and number the folder's items 1, 2, 3 … in that order,
+/// like Bruno's getReorderedItemsInTargetDirectory: every item, the
+/// dragged one included, is ordered by sortByNameThenSequence, then the
+/// dragged one moves next to the target. A dragged item that just came
+/// from another folder takes the target's seq for that ordering, as
+/// Bruno's handleMoveToNewLocation gives it. Only changed files are
+/// written. Nothing happens when either is not in `dir`.
+fn place(
+    root: &Path,
+    dir: &Path,
+    ignore: &[String],
+    dragged: &Path,
+    target: &Path,
+    below: bool,
+    arrived: bool,
+) -> Result<()> {
+    guard(root, &dir.join("item"))?;
+    let all = siblings(root, dir, ignore);
+    let Some(target_seq) = all.iter().find(|s| s.path == target).map(|s| s.seq) else {
+        return Ok(());
+    };
+    if !all.iter().any(|s| s.path == dragged) {
+        return Ok(());
+    }
+    // The seq each item is ordered by (the dragged one's may differ from
+    // its file's).
+    let keyed: Vec<(Option<usize>, Sibling)> = all
+        .into_iter()
+        .map(|s| {
+            let seq = if arrived && s.path == dragged {
+                target_seq
+            } else {
+                s.seq
+            };
+            (seq, s)
+        })
+        .collect();
+    let mut ordered = sort_by_name_then_sequence(keyed, |(seq, s)| (&s.name, *seq));
+    let (Some(target_index), Some(dragged_index)) = (
+        ordered.iter().position(|(_, s)| s.path == target),
+        ordered.iter().position(|(_, s)| s.path == dragged),
+    ) else {
+        return Ok(());
+    };
+    let mut new_index = if below {
+        target_index + 1
+    } else {
+        target_index
+    };
+    if dragged_index < new_index {
+        new_index -= 1;
+    }
+    let item = ordered.remove(dragged_index);
+    ordered.insert(new_index, item);
+    for (index, (_, item)) in ordered.iter().enumerate() {
+        write_seq(root, item, index + 1)?;
+    }
+    Ok(())
+}
+
+/// Bruno's handleMultipleCollectionItemsDrop within one collection: move
+/// each dragged item (in sidebar order) into the drop's folder, renumber
+/// the folders they left, and for Above / Below put them next to the
+/// target in turn. Returns each move made (old path, new path); the
+/// error, if any, comes with the moves made before it.
+pub fn drop_items(
+    root: &Path,
+    items: &[PathBuf],
+    target: &Path,
+    target_is_dir: bool,
+    drop: Drop,
+) -> (Vec<(PathBuf, PathBuf)>, Result<()>) {
+    let mut moves = Vec::new();
+    let result = (|| -> Result<()> {
+        let Some(dir) = drop_dir(target, target_is_dir, drop) else {
+            return Ok(());
+        };
+        // Read once: folders on the ignore list are not renumbered.
+        let ignore = crate::collconfig::ignore_list(root);
+        let mut current = target.to_owned();
+        for path in items {
+            if !can_drop(path, target, target_is_dir, drop) {
+                continue;
+            }
+            let parent = path.parent().context("No parent folder")?.to_owned();
+            if drop == Drop::Inside && same_file(&parent, &dir) {
+                continue;
+            }
+            let moved = move_into(root, path, &dir)?;
+            let arrived = moved != *path;
+            if arrived {
+                moves.push((path.clone(), moved.clone()));
+                resequence(root, &parent, &ignore)?;
+            }
+            if drop != Drop::Inside {
+                let below = drop == Drop::Below;
+                place(root, &dir, &ignore, &moved, &current, below, arrived)?;
+                if drop == Drop::Below {
+                    current = moved;
+                }
+            }
+        }
+        Ok(())
+    })();
+    (moves, result)
+}
+
+/// [`delete_item_with`] with the collection's ignore list read here.
+#[cfg(test)]
 pub fn delete_item(root: &Path, path: &Path) -> Result<()> {
+    delete_item_with(root, path, &crate::collconfig::ignore_list(root))
+}
+
+/// Delete a request file or a folder with everything in it, then renumber
+/// the items left in its folder, leaving out what `ignore` (the
+/// collection's ignore list, read once per job) names.
+pub fn delete_item_with(root: &Path, path: &Path, ignore: &[String]) -> Result<()> {
     let meta = existing_item(root, path)?;
     if meta.is_dir() {
         fs::remove_dir_all(path)?;
@@ -918,7 +1193,7 @@ pub fn delete_item(root: &Path, path: &Path) -> Result<()> {
         fs::remove_file(path)?;
     }
     let parent = path.parent().context("No parent folder")?;
-    resequence(root, parent)
+    resequence(root, parent, ignore)
         .context("The item was deleted, but the remaining items could not be renumbered")
 }
 

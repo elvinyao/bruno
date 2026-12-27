@@ -398,6 +398,12 @@ impl Document {
         &self.path
     }
 
+    /// The file moved to `path` (a sidebar drag, B19): the document keeps
+    /// its text and request, and reads and saves there from now on.
+    pub fn relocate(&mut self, path: &Path) {
+        self.path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    }
+
     /// Take the file on disk as the base again after something else
     /// changed parts of it the request does not hold (its examples), so
     /// unsaved request edits still save. Stale when the request changed.

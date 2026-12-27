@@ -300,6 +300,24 @@ impl App {
             })
     }
 
+    /// An item's display name in the open collection at `root`, parked or
+    /// active.
+    pub(super) fn item_title(&mut self, root: &Path, path: &Path) -> String {
+        if self.c.root.as_deref() == Some(root) {
+            return self.title_of(path);
+        }
+        match self.collection_index(root) {
+            Some(i) if self.collections[i].parked.is_some() => {
+                self.with_parked(i, |app| app.title_of(path))
+            }
+            _ => path
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+        }
+    }
+
     /// Display names of the items directly inside `dir`.
     fn sibling_titles(&self, dir: &Path) -> Vec<String> {
         self.c
@@ -384,12 +402,13 @@ impl App {
             Command::Collapse => self.c.sidebar.collapse_all(),
             Command::Share => self.open_share(),
             Command::GenerateDocs => self.open_docs(),
-            Command::Clone
-            | Command::Copy
+            Command::Clone => self.clone_collection_dialog(),
+            Command::Copy
             | Command::Info
             | Command::Delete
             | Command::GenerateCode
-            | Command::CreateExample => {}
+            | Command::CreateExample
+            | Command::Ignore => {}
             Command::Remove => self.request_remove(vec![root]),
             Command::MoveToWorkspace => self.request_move(root),
             Command::CreateMockServer => self.create_mock_for(root),
@@ -478,9 +497,11 @@ impl App {
             Command::CreateExample if !directory => self.create_example_dialog(ctx, path),
             Command::CreateExample => {}
             Command::Run if directory => self.run_folder(ctx, Some(&path)),
+            Command::Run => self.run_item(ctx, path),
+            Command::Ignore if directory => self.ignore_dialog(path),
+            Command::Ignore => {}
             Command::Settings if directory => self.open_folder_settings(path, None),
-            Command::Run
-            | Command::Git
+            Command::Git
             | Command::Settings
             | Command::Collapse
             | Command::Share
@@ -555,8 +576,9 @@ impl App {
                 }
                 self.c.sidebar.reveal(&path);
                 self.rescan(ctx);
+                // Bruno's OPEN_REQUEST task: a preview tab (preview ?? true).
                 if !directory {
-                    self.open(ctx, &path);
+                    self.open_preview(ctx, &path);
                 }
                 true
             }
@@ -646,7 +668,7 @@ impl App {
     }
 
     /// Close tabs of a deleted item without asking: their files are gone.
-    fn forget(&mut self, deleted: &Path) {
+    pub(super) fn forget(&mut self, deleted: &Path) {
         self.forget_examples(deleted);
         let ids: Vec<u64> = self
             .c
@@ -877,7 +899,8 @@ impl App {
                                 self.toasts.success("New request created!");
                                 self.c.sidebar.reveal(&path);
                                 self.rescan(ctx);
-                                self.open(ctx, &path);
+                                // Bruno's OPEN_REQUEST task: a preview tab.
+                                self.open_preview(ctx, &path);
                                 keep = false;
                             }
                             Some(Err(error)) => self.toasts.error(format!("{error:#}")),
@@ -1023,7 +1046,16 @@ impl App {
                     filename,
                     path,
                 } => {
-                    title(ui, "Info");
+                    // Bruno's CollectionItemInfo: no footer, the header's
+                    // close button.
+                    ui.horizontal(|ui| {
+                        title(ui, "Info");
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if Icon::X.button(ui, "Close").clicked() {
+                                keep = false;
+                            }
+                        });
+                    });
                     Grid::new("item-info")
                         .num_columns(2)
                         .spacing(vec2(16., 8.))
@@ -1032,22 +1064,23 @@ impl App {
                                 RichText::new(format!("{} Name", type_label(*directory)))
                                     .color(muted()),
                             );
-                            ui.add(Label::new(format!(": {name}")).truncate());
+                            ui.add(Label::new(format!(": {name}")).truncate())
+                                .on_hover_text(name.as_str());
                             ui.end_row();
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new(kind_hint(*directory)).color(muted()));
                                 ui.label(RichText::new("(on filesystem)").color(muted()).size(11.));
+                                ui.label(RichText::new("ⓘ").color(muted()).size(11.))
+                                    .on_hover_text(if *directory {
+                                        "The name of the folder on your filesystem."
+                                    } else {
+                                        "Bruno saves each request as a file in your collection's folder."
+                                    });
                             });
                             ui.add(Label::new(format!(": {filename}")).truncate())
-                                .on_hover_text(path.display().to_string());
+                                .on_hover_text(format!("{filename}\n{}", path.display()));
                             ui.end_row();
                         });
-                    ui.add_space(10.);
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button("Close").clicked() {
-                            keep = false;
-                        }
-                    });
                 }
                 Dialog::Delete {
                     path,
@@ -1093,20 +1126,40 @@ impl App {
         path: &Path,
         name: &str,
     ) {
-        let (root, path, name) = (root.to_owned(), path.to_owned(), name.to_owned());
+        self.delete_all_in_background(
+            ctx,
+            vec![(root.to_owned(), path.to_owned(), name.to_owned())],
+        );
+    }
+
+    /// Delete sidebar items one after the other off the UI thread (one
+    /// at a time, so that renumbering a shared folder never races).
+    pub(super) fn delete_all_in_background(
+        &mut self,
+        ctx: &egui::Context,
+        items: Vec<(PathBuf, PathBuf, String)>,
+    ) {
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
         self.runtime.spawn_blocking(move || {
-            let result = fsops::delete_item(&root, &path).map_err(|e| format!("{e:#}"));
-            // Renumbering can fail after the item is gone.
-            let gone = std::fs::symlink_metadata(&path).is_err();
-            let _ = tx.send(Event::ItemDeleted(Box::new(ItemDeleted {
-                root,
-                path,
-                name,
-                gone,
-                result,
-            })));
-            ctx.request_repaint();
+            // Each collection's ignore list is read once for the job.
+            let mut ignores: HashMap<PathBuf, Vec<String>> = HashMap::new();
+            for (root, path, name) in items {
+                let ignore = ignores
+                    .entry(root.clone())
+                    .or_insert_with(|| crate::collconfig::ignore_list(&root));
+                let result =
+                    fsops::delete_item_with(&root, &path, ignore).map_err(|e| format!("{e:#}"));
+                // Renumbering can fail after the item is gone.
+                let gone = std::fs::symlink_metadata(&path).is_err();
+                let _ = tx.send(Event::ItemDeleted(Box::new(ItemDeleted {
+                    root,
+                    path,
+                    name,
+                    gone,
+                    result,
+                })));
+                ctx.request_repaint();
+            }
         });
     }
 
@@ -1117,8 +1170,14 @@ impl App {
             self.rescan(ctx);
         }
         if let Err(error) = deleted.result {
-            self.toasts
-                .error(format!("Error deleting {}: {error}", deleted.name));
+            // Bruno's DeleteCollectionItems (one item or several) shows
+            // the error's message alone, the item's name only without one.
+            if error.trim().is_empty() {
+                self.toasts
+                    .error(format!("Error deleting {}", deleted.name));
+            } else {
+                self.toasts.error(error);
+            }
         }
     }
 }

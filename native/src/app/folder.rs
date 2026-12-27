@@ -43,7 +43,7 @@ impl FolderPage {
         self.leave.is_some()
     }
 
-    fn new(dir: PathBuf, tab: FolderTab) -> Self {
+    pub(super) fn new(dir: PathBuf, tab: FolderTab) -> Self {
         Self {
             dir,
             doc: None,
