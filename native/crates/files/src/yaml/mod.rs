@@ -289,6 +289,24 @@ pub(super) fn edit_environment(
     Ok(out)
 }
 
+/// Put an environment's variables in the order `perm` gives (`perm[k]` is
+/// the variable that comes k-th); secret declarations keep their places.
+pub(super) fn reorder_environment(text: &str, perm: &[usize]) -> Result<String> {
+    let original = load(text)?;
+    let rows = list(&original["variables"])?;
+    let plain: Vec<usize> = (0..rows.len())
+        .filter(|&i| rows[i]["secret"] != true)
+        .collect();
+    if plain.len() != perm.len() {
+        return Err(Unsupported("reordering variables"));
+    }
+    let mut order: Vec<usize> = (0..rows.len()).collect();
+    for (slot, &k) in plain.iter().zip(perm) {
+        order[*slot] = *plain.get(k).ok_or(Invalid("missing environment row"))?;
+    }
+    patch::reorder_sequence(text, "variables", &order)
+}
+
 pub(super) fn scope(text: &str) -> Result<Scope> {
     let root = load(text)?;
     let request = &root["request"];

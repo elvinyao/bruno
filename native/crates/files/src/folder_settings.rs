@@ -7,6 +7,7 @@ use collection_auth::parse_scope;
 
 const NAMES: [&str; 3] = ["folder.bru", "folder.yml", "folder.yaml"];
 
+#[derive(Clone)]
 pub struct FolderSettings {
     path: PathBuf,
     /// None while the folder has no folder file; the first changed save
@@ -99,6 +100,19 @@ impl FolderSettings {
 
     pub fn is_dirty(&self) -> bool {
         self.original.0 != self.scope || self.original.1 != self.tags
+    }
+
+    /// Take `saved`'s file state, a copy of this document saved off the UI
+    /// thread, keeping this document's own edits since the copy (B20).
+    /// False when `saved` is another folder's.
+    pub fn rebase(&mut self, saved: &Self) -> bool {
+        if saved.path.parent() != self.path.parent() {
+            return false;
+        }
+        self.path.clone_from(&saved.path);
+        self.source.clone_from(&saved.source);
+        self.original.clone_from(&saved.original);
+        true
     }
 
     /// The saved authentication, for Discard of the Auth tab alone.

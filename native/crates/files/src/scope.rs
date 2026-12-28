@@ -350,13 +350,38 @@ fn array_index(key: &str) -> Option<u32> {
     (n != u32::MAX && n.to_string() == key).then_some(n)
 }
 
-/// The variables of dotenv text, as `read_dotenv` reads a file. Like
-/// dotenv, this never refuses a text: lines it cannot read are skipped.
-pub fn parse_dotenv(text: &str) -> Result<Vec<Field>> {
-    let text = text.replace("\r\n", "\n").replace('\r', "\n");
-    let text = text.as_str();
-    let mut fields: Vec<Field> = vec![];
-    let mut index: std::collections::HashMap<String, usize> = Default::default();
+/// One assignment of dotenv text, in file order: the key, the value as
+/// dotenv reads it, and the bytes of the original text from the key's
+/// first byte to the raw value's last (an `export ` prefix, the line's
+/// indent and a trailing comment lie outside it).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DotenvEntry {
+    pub name: String,
+    pub value: String,
+    pub span: std::ops::Range<usize>,
+}
+
+/// Every assignment dotenv reads in `text`, duplicates included, with
+/// where it stands in `text` itself (B20: a value is replaced whole and a
+/// `NAME=` inside another value's body is never taken for an assignment).
+pub fn dotenv_entries(text: &str) -> Vec<DotenvEntry> {
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    // `offsets[k]`: the original byte of the normalized byte `k`.
+    let mut offsets = Vec::with_capacity(normalized.len() + 1);
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        offsets.push(i);
+        i += if bytes[i] == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
+            2
+        } else {
+            1
+        };
+    }
+    offsets.push(text.len());
+    let text = normalized.as_str();
+    let base = text.as_ptr() as usize;
+    let mut entries = Vec::new();
     let mut line = 0;
     while line < text.len() {
         let start = skip_space(text, line);
@@ -376,21 +401,15 @@ pub fn parse_dotenv(text: &str) -> Result<Vec<Field>> {
                 if quote == Some('"') {
                     value = value.replace("\\n", "\n").replace("\\r", "\r");
                 }
-                if key != "__proto__" {
-                    match index.get(key) {
-                        Some(&i) => fields[i].value = value,
-                        None => {
-                            index.insert(key.to_owned(), fields.len());
-                            fields.push(Field {
-                                data_type: String::new(),
-                                description: String::new(),
-                                name: key.into(),
-                                value,
-                                enabled: true,
-                            });
-                        }
-                    }
-                }
+                let key_at = key.as_ptr() as usize - base;
+                let raw_end = raw.as_ptr() as usize - base + raw.len();
+                // A raw value's trailing space belongs to the line, not it.
+                let raw_end = raw_end - (raw.len() - raw.trim_end_matches(js_space).len());
+                entries.push(DotenvEntry {
+                    name: key.to_owned(),
+                    value,
+                    span: offsets[key_at]..offsets[raw_end.max(key_at + key.len())],
+                });
                 end
             }
             None => start,
@@ -400,6 +419,32 @@ pub fn parse_dotenv(text: &str) -> Result<Vec<Field>> {
             let at = next + n;
             at + text[at..].chars().next().map_or(1, char::len_utf8)
         });
+    }
+    entries
+}
+
+/// The variables of dotenv text, as `read_dotenv` reads a file. Like
+/// dotenv, this never refuses a text: lines it cannot read are skipped.
+pub fn parse_dotenv(text: &str) -> Result<Vec<Field>> {
+    let mut fields: Vec<Field> = vec![];
+    let mut index: std::collections::HashMap<String, usize> = Default::default();
+    for entry in dotenv_entries(text) {
+        if entry.name == "__proto__" {
+            continue;
+        }
+        match index.get(&entry.name) {
+            Some(&i) => fields[i].value = entry.value,
+            None => {
+                index.insert(entry.name.clone(), fields.len());
+                fields.push(Field {
+                    data_type: String::new(),
+                    description: String::new(),
+                    name: entry.name,
+                    value: entry.value,
+                    enabled: true,
+                });
+            }
+        }
     }
     // JavaScript objects list array-index keys first, in numeric order.
     fields.sort_by_key(|f| array_index(&f.name).map_or((1, 0), |n| (0, n)));

@@ -403,9 +403,18 @@ impl App {
                 };
                 let mode = shield.button(ui, "Script permissions");
                 Popup::menu(&mode).width(220.).show(|ui| {
-                    ui.checkbox(&mut self.c.selection.modules, "Collection modules")
-                        .on_hover_text("Allow local CommonJS and JSON modules for this session");
+                    ui.label(RichText::new("JavaScript Sandbox").strong().color(ink()));
+                    ui.separator();
+                    let mut modules = self.c.selection.modules;
+                    if ui
+                        .checkbox(&mut modules, "Collection modules")
+                        .on_hover_text("Allow local CommonJS and JSON modules for this collection")
+                        .changed()
+                    {
+                        self.set_sandbox_mode(modules);
+                    }
                 });
+                self.variables_toggle(ui);
                 if Icon::Run.button(ui, "Run collection").clicked() {
                     self.run_collection(ui.ctx());
                 }

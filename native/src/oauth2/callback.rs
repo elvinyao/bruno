@@ -37,7 +37,10 @@ fn nonce() -> Result<String> {
 }
 
 pub(super) struct Code {
+    /// The authorization code, or for the implicit grant the token
+    /// parameters the browser page relayed from the redirect's fragment.
     pub value: String,
+    pub params: Vec<(String, String)>,
     pub redirect: String,
     pub verifier: Option<String>,
 }
@@ -78,10 +81,12 @@ pub(super) async fn authorize(
         settings.state.clone()
     };
     ensure!(
-        settings.pkce || !settings.secret.is_empty(),
+        settings.implicit || settings.pkce || !settings.secret.is_empty(),
         "Enable PKCE for public OAuth clients"
     );
-    let verifier = settings.pkce.then(nonce).transpose()?;
+    let verifier = (settings.pkce && !settings.implicit)
+        .then(nonce)
+        .transpose()?;
     ensure!(
         !url.query_pairs().any(|(name, _)| matches!(
             name.as_ref(),
@@ -98,7 +103,10 @@ pub(super) async fn authorize(
     {
         let mut query = url.query_pairs_mut();
         query
-            .append_pair("response_type", "code")
+            .append_pair(
+                "response_type",
+                if settings.implicit { "token" } else { "code" },
+            )
             .append_pair("client_id", &settings.client_id)
             .append_pair("redirect_uri", redirect.as_str())
             .append_pair("state", &state);
@@ -113,49 +121,86 @@ pub(super) async fn authorize(
         }
     }
     open(&url)?;
-    let value = timeout(Duration::from_secs(180), wait(&listener, &redirect, &state))
-        .await
-        .context("OAuth callback timed out")??;
+    let params = timeout(
+        Duration::from_secs(180),
+        wait(&listener, &redirect, &state, settings.implicit),
+    )
+    .await
+    .context("OAuth callback timed out")??;
+    let key = if settings.implicit {
+        "access_token"
+    } else {
+        "code"
+    };
+    let value = params
+        .iter()
+        .find(|(name, _)| name == key)
+        .map(|(_, value)| value.clone())
+        .unwrap_or_default();
     Ok(Code {
         value,
+        params,
         redirect: redirect.to_string(),
         verifier,
     })
 }
 
-async fn wait(listener: &TcpListener, redirect: &Url, state: &str) -> Result<String> {
+async fn wait(
+    listener: &TcpListener,
+    redirect: &Url,
+    state: &str,
+    implicit: bool,
+) -> Result<Vec<(String, String)>> {
     loop {
         let (mut stream, _) = listener.accept().await?;
         // Browsers may preconnect or ask for a favicon. Ignore unrelated
         // connections, malformed input and callbacks from other flows.
         if let Ok(Ok(result)) = timeout(
             Duration::from_secs(2),
-            receive(&mut stream, redirect, state),
+            receive(&mut stream, redirect, state, implicit),
         )
         .await
         {
             match result {
                 Callback::Accepted(code) => return Ok(code),
                 Callback::Declined => bail!("OAuth authorization declined or missing code"),
-                Callback::Unrelated => continue,
+                Callback::Relay | Callback::Unrelated => continue,
             }
         }
     }
 }
 
 enum Callback {
-    Accepted(String),
+    Accepted(Vec<(String, String)>),
     Declined,
+    /// The implicit grant returns the token in the URL fragment, which
+    /// never reaches a server: a page moves it into the query.
+    Relay,
     Unrelated,
 }
 
-async fn receive(stream: &mut TcpStream, redirect: &Url, state: &str) -> std::io::Result<Callback> {
+/// Sent for the implicit grant's redirect: copies the fragment into the
+/// query of the same path, so the loopback listener can read it.
+const RELAY_PAGE: &str = "<!doctype html><meta charset=\"utf-8\"><title>Bruno</title><body><script>if(location.hash.length>1){location.replace(location.pathname+'?'+location.hash.slice(1))}else{document.body.textContent='No authorization received. Return to Bruno.'}</script></body>";
+
+/// The page for a relayed implicit answer: `text`, with the query (the
+/// token) replaced out of the address bar and the history entry.
+fn cleared_page(text: &str) -> String {
+    format!("<!doctype html><meta charset=\"utf-8\"><title>Bruno</title><body><script>history.replaceState(null,'',location.pathname)</script>{text}</body>")
+}
+
+async fn receive(
+    stream: &mut TcpStream,
+    redirect: &Url,
+    state: &str,
+    implicit: bool,
+) -> std::io::Result<Callback> {
     let mut line = String::new();
     let mut reader = BufReader::new((&mut *stream).take(16384));
     reader.read_line(&mut line).await?;
     let target = line.split_whitespace().nth(1).unwrap_or("");
     let result = if line.starts_with("GET ") {
-        callback(target, redirect, state).unwrap_or(Callback::Unrelated)
+        callback(target, redirect, state, implicit).unwrap_or(Callback::Unrelated)
     } else {
         Callback::Unrelated
     };
@@ -168,20 +213,39 @@ async fn receive(stream: &mut TcpStream, redirect: &Url, state: &str) -> std::io
             break;
         }
     }
-    let (status, text) = match &result {
-        Callback::Accepted(_) => ("200 OK", "Authorization received. Return to Bruno."),
+    let (status, kind, text) = match &result {
+        Callback::Accepted(_) => (
+            "200 OK",
+            "text/plain",
+            "Authorization received. Return to Bruno.",
+        ),
         Callback::Declined => (
             "400 Bad Request",
+            "text/plain",
             "Authorization declined. Return to Bruno.",
         ),
-        Callback::Unrelated => ("400 Bad Request", "Invalid callback."),
+        Callback::Relay => ("200 OK", "text/html", RELAY_PAGE),
+        Callback::Unrelated => ("400 Bad Request", "text/plain", "Invalid callback."),
     };
-    let response = format!("HTTP/1.1 {status}\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n{text}");
+    // The relayed implicit answer carries the token in the query: its page
+    // takes it out of the address bar and the history at once.
+    let cleared;
+    let (kind, text) = match &result {
+        Callback::Accepted(_) | Callback::Declined if implicit => {
+            cleared = cleared_page(text);
+            ("text/html", cleared.as_str())
+        }
+        _ => (kind, text),
+    };
+    let response = format!("HTTP/1.1 {status}\r\nContent-Type: {kind}; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n{text}");
     let _ = stream.write_all(response.as_bytes()).await;
     Ok(result)
 }
 
-fn callback(target: &str, redirect: &Url, state: &str) -> Option<Callback> {
+fn callback(target: &str, redirect: &Url, state: &str, implicit: bool) -> Option<Callback> {
+    if implicit && target == redirect.path() {
+        return Some(Callback::Relay);
+    }
     if target.split_once('?')?.0 != redirect.path() {
         return None;
     }
@@ -189,14 +253,19 @@ fn callback(target: &str, redirect: &Url, state: &str) -> Option<Callback> {
     if url.origin() != redirect.origin() || url.fragment().is_some() {
         return None;
     }
+    let key = if implicit { "access_token" } else { "code" };
     let mut returned_state = None;
     let mut code = None;
     let mut denied = false;
-    for (key, value) in url.query_pairs() {
-        match key.as_ref() {
-            "state" if returned_state.is_none() => returned_state = Some(value),
-            "code" if code.is_none() => code = Some(value.into_owned()),
-            "code" | "state" => return None,
+    let mut params: Vec<(String, String)> = vec![];
+    for (name, value) in url.query_pairs() {
+        if params.iter().any(|(seen, _)| *seen == name) {
+            return None;
+        }
+        params.push((name.clone().into_owned(), value.clone().into_owned()));
+        match name.as_ref() {
+            "state" => returned_state = Some(value),
+            name if name == key => code = Some(value.into_owned()),
             "error" => denied = true,
             _ => {}
         }
@@ -205,7 +274,7 @@ fn callback(target: &str, redirect: &Url, state: &str) -> Option<Callback> {
         return None;
     }
     Some(match code {
-        Some(code) if !denied && !code.is_empty() => Callback::Accepted(code),
+        Some(code) if !denied && !code.is_empty() => Callback::Accepted(params),
         _ => Callback::Declined,
     })
 }

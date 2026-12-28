@@ -2,6 +2,7 @@
 use super::*;
 use collection_auth::parse_scope;
 
+#[derive(Clone)]
 pub struct CollectionSettings {
     path: PathBuf,
     // None and an existing empty file have different stale-write semantics.
@@ -38,6 +39,19 @@ impl CollectionSettings {
 
     pub fn is_dirty(&self) -> bool {
         self.original != self.scope
+    }
+
+    /// Take `saved`'s file state, a copy of this document saved off the UI
+    /// thread, keeping this document's own edits since the copy (B20).
+    /// False when `saved` is another collection's.
+    pub fn rebase(&mut self, saved: &Self) -> bool {
+        if saved.path.parent() != self.path.parent() {
+            return false;
+        }
+        self.path.clone_from(&saved.path);
+        self.source.clone_from(&saved.source);
+        self.original.clone_from(&saved.original);
+        true
     }
 
     pub fn save(&mut self) -> Result<()> {

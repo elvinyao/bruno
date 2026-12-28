@@ -13,14 +13,14 @@
 | 分区 | 文件 | 行数 | 已有 | 部分 | 缺失 |
 |---|---|---|---|---|---|
 | 外壳、侧栏、菜单、快捷键 | [checklist/01-shell-sidebar.md](checklist/01-shell-sidebar.md) | 228 | 132 | 64 | 32 |
-| HTTP 请求编辑 | [checklist/02-http-request.md](checklist/02-http-request.md) | 162 | 78 | 62 | 22 |
+| HTTP 请求编辑 | [checklist/02-http-request.md](checklist/02-http-request.md) | 162 | 78 | 64 | 20 |
 | GraphQL / gRPC / WebSocket / SSE | [checklist/03-protocols.md](checklist/03-protocols.md) | 213 | 154 | 56 | 3 |
 | 响应面板、Runner、Devtools、Cookies | [checklist/04-response-runner.md](checklist/04-response-runner.md) | 212 | 151 | 47 | 14 |
-| 环境、变量、.env | [checklist/05-environments.md](checklist/05-environments.md) | 180 | 127 | 25 | 28 |
-| 集合设置、文件夹设置、偏好设置 | [checklist/06-settings.md](checklist/06-settings.md) | 254 | 176 | 39 | 39 |
+| 环境、变量、.env | [checklist/05-environments.md](checklist/05-environments.md) | 180 | 145 | 35 | 0 |
+| 集合设置、文件夹设置、偏好设置 | [checklist/06-settings.md](checklist/06-settings.md) | 254 | 182 | 46 | 26 |
 | Git | [checklist/07-git.md](checklist/07-git.md) | 151 | 84 | 47 | 20 |
 | 其他（导入导出、API Spec、Mock、AI 等） | [checklist/08-misc.md](checklist/08-misc.md) | 340 | 148 | 58 | 134 |
-| **合计** | | **1740** | **1050** | **398** | **292** |
+| **合计** | | **1740** | **1074** | **417** | **249** |
 
 各分区文件末尾的 Notes 记录了 egui 难点和需要取舍的地方。
 
@@ -99,6 +99,8 @@
 | D34 | 保持与 JS 相同、不改：Mock 服务器的 CORS 为 *（前端开发调用 Mock 需要，且只监听 127.0.0.1，见 D29）；OAuth2 允许自定义 state（JS 同样，回调只接受与发出完全相同的 state） | 保持 JS 行为 |
 | D35 | 关闭含从未保存请求的多个标签页时选 Save：JS 保存后也不关闭任何标签页；Rust 依次为每个从未保存的请求弹出选路径对话框（不卡界面），全部保存后关闭；任一对话框取消则不关闭任何标签页，已保存的保持打开且不再标为未保存 | 保留 Rust 的做法（少一次手动关闭），你可要求改回 JS 行为 |
 | D36 | 侧栏（B19）：①拖放只在同一集合内移动或排序，拖到另一个集合的行上显示禁止光标并拒绝（JS 可跨集合移动，并在格式不同时转换文件）；搜索结果中不能拖动。②移动请求文件时先经原子写入复制到新位置再删除旧文件，文件夹整体改名；已打开的标签（含未保存改动）、WS/gRPC 页与文件夹设置页跟随新路径，不重读文件，扫描后按新文件重新定基（JS 关闭跨集合移动的标签）；文件夹设置页有未保存修改时拒绝移动该文件夹。③Ignore 时文件夹里有未保存的请求、WS/gRPC 页、示例或文件夹设置则拒绝并提示（JS 关闭标签、丢弃草稿）。④Clone Collection 不跟随链接；opencollection.yml 只改 info.name（以带引号的字符串写入），其余字节不变（JS 解析后重写整个文件）。⑤WS/gRPC 请求菜单的 Run 打开该请求页后连接（JS 在后台发送）。⑥只有请求标签有预览状态；响应存在标签上（JS 存在请求上），所以发送后预览标签转为常驻，带响应或正在发送的预览标签不被替换，重新打开的标签总是常驻；多选不包含示例行。⑦从别的文件夹拖来的项总写入排序后的 seq（JS 在它恰等于目标原 seq 时不写，文件留着旧 seq）；移动进行中，再次拖动、切换集合或工作区、退出都等待并提示（JS 无此限制） | 保留 Rust 的做法：不丢未保存的改动、不写出集合外的文件 |
+| D37 | Secret（B20，按 D10）：Rust 的 "secret" = 值为 `{{process.env.NAME}}` 的环境/全局变量，值写在 .env（全局环境→工作区 .env，否则集合当前选中的 .env）。①敏感警告 "Mark as secret" 把值移入 .env 并改写变量，toast `"X" is moved to .env`（JS："X is moved to Secrets"）；②"Save as a secret variable" 表单的 "Save to" 只列环境/全局，名称默认空，保存 toast `Secret "X" created`；③悬停卡片 "Add to" 无 "Secret" 勾选；④环境表 secret 值不可显隐（无值）；⑤悬停卡片新变量按 Enter 保存；⑥.env 按变量名存值：目标 .env 已有同名且值不同的键时拒绝（toast / 表单错误 `"X" already exists in .env with a different value…`，不覆盖、不改名），值相同则直接复用；⑦写入在后台线程，先写 .env 再写环境文件，环境文件失败时把 .env 恢复原样（新建的 .env 删除）；⑧全局 secret 只写工作区 .env，没有工作区时拒绝（不写进某个集合的 .env）；⑨写入的 .env 未被 Git 忽略（`git check-ignore`）时 toast 警告；⑩dotenv 无法原样读回的值（如同时含 ' ` " 和 # 的值）拒绝写入，替换按 dotenv 解析出的整段赋值（多行引号值整体替换，保留 `export `、缩进、行尾注释和 BOM） | 保留；用户可要求改为 JS 的加密存本机（需 keyring，D10 已否决） |
+| D38 | 变量侧栏与设置（B20）：①侧栏宽度、列宽、折叠状态只在本次运行内保留（JS 存 localStorage）；②无 "OAuth2" 分组；③全局环境的 "使用中" 判定只看当前集合；④System Proxy 面板只读环境变量与 Windows 注册表（Internet Settings、HKCU\Environment），不读 macOS scutil、Linux gsettings/KDE、netsh；Windows 上 "Last refreshed" 用 UTC；⑤PAC "Refetch" 清掉缓存，下次请求再下载（JS 立即重下）；⑥标准头名列表按 know-your-http-well 重建，未逐条核对；⑦JS 沙箱仍是 "Collection modules" 复选框，选择存本地偏好；⑧OAuth2 Implicit 用系统浏览器和本机回环回调（回环页把 URL fragment 转成查询再交给 Bruno Native），Callback URL 必须是 127.0.0.1/localhost 的 http 地址（JS 用自带窗口拦截任意回调地址） | 保留，用户可要求补齐 |
 
 ## 进度记录
 
@@ -134,3 +136,4 @@
 | 2026-12-27 | 冒烟测试 + CI 计时 | 56a9ae2 | 5 个驱动真实 App::update 的界面冒烟测试（发送并看响应、改 URL 后保存、切换环境、Runner、关闭未保存标签页的确认框）；修复：没有集合时启动、之后打开的集合环境选择器先显示 Global 而不是 Collection；计时上限按 BRUNO_TEST_TIME_SCALE 缩放（CI 为 4），两处固定睡眠改为等事件；Mock 服务器记录未答完的请求数。2367 个测试通过。 | 2367 通过、0 失败、26 忽略；clippy 0 警告 |
 | 2026-12-27 | 新请求保存 + 发版条件 | e1653ff, 2460ce7 | 从未保存的请求在关闭标签页、Ctrl+S、移除集合、移动时选 Save，选路径对话框改到界面线程外，依次弹出，取消则不关闭（D35，RQ-019 改为部分）；Windows 版改为 Linux 和 Windows 测试通过即发布，macOS 照跑但不挡发布 | 2375 通过、0 失败、26 忽略；clippy 0 警告 |
 | 2026-12-27 | B19 侧栏 | 8aef0e6 | 侧栏拖到 150 px 以下折叠、点击手柄展开、宽度 220–600 与折叠状态存入偏好、折叠手柄提示；搜索匹配数与命中高亮；空集合/空文件夹 "+ Add request"；预览标签（斜体，双击或编辑后常驻）；Clone Collection 弹窗与 Cmd/Ctrl+D；文件夹 Ignore（写 ignore 列表，扫描按其隐藏）；WS/gRPC 请求菜单 Run；Cmd/Ctrl/Shift 多选与批量菜单（Remove Selected、Collapse/Expand Selected、Delete）；拖放排序与移入文件夹（后台执行，打开的标签跟随新路径）、多选拖动、禁止光标；菜单顺序对齐 JS；D36；SH-069 跳过（不记录无效文件）；返修：排序与重新编号按 Bruno 算法并跳过 ignore 列表中的文件夹，Ignore 也检查 WS/gRPC/示例草稿，带响应的预览标签不被替换、发送后常驻，只有侧栏单击与新建/克隆请求以预览打开，移动进行中再拖动、切换集合或工作区、退出都等待，其他工作区里同一集合的标签跟随移动，打开取消时 Run 清除，对话框的 Escape 不再关闭侧栏搜索，高亮按 /giu 折叠大小写，“+ Add request”移到后台并使用未保存的预设 | 2429 通过、0 失败、26 忽略；clippy 0 警告（含 Windows/macOS 交叉检查）；QA 的 5 个 B19 忽略测试全部转为通过，返修新增 4 个测试 |
+| 2026-12-28 | B20 环境与设置 | (待填) | 变量侧栏（Used in request / All variables、分组跳转、行内编辑与类型、Expand/显隐/复制/清空、ObjectView、未定义变量 "Add to"、运行期与 process.env 组）；悬停卡片名称跳转、行内改值、"Add to" 与行内新建环境；敏感字段警告与 "Mark as secret" / "Save as a secret variable"（D37：值写 .env，变量为 {{process.env.NAME}}）；环境表与集合/文件夹 Vars 拖拽重排；Overview 的 Share Collection / Generate Docs 行；请求/集合/文件夹 Headers 的标准头名与 MIME 补全；OAuth2 Implicit（系统浏览器 + 回环页，部分）；System Proxy 面板（环境变量 + Windows 注册表，Refresh、Last refreshed）与 PAC "Refetch"；JS 沙箱菜单标题并按集合保存选择（D38 记差异）；不做：Overview 加载进度/无效文件数/未加载请求卡片（扫描不解析整个文件）、Convert to YML（无 bru→yml 整体迁移）、Cache 页（无对应缓存）；返工：.env 写入按 dotenv 解析范围整段替换并读回校验，同名不同值拒绝（D37⑥–⑩），secret 与变量写入移到后台线程并在第二个文件失败时回滚 .env，全局 secret 无工作区时拒绝，.env 未被 Git 忽略时警告；拖拽排序整行移动（注释、注解、YAML 额外键随行）；Implicit 回调页清掉地址栏中的 token、忽略隐藏的 Token URL；敏感值在扫描/写入后重读；Esc 取消侧栏与悬停卡片编辑；表单与悬停编辑器挡住全局快捷键；`~b` 旁新增启用的 `b`；System Proxy 隐藏代理密码、用完整路径调 reg.exe；EV-082、EV-093 改为部分 | 1074 已有 / 417 部分 / 249 缺失 |

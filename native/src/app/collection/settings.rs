@@ -12,6 +12,8 @@ pub(in crate::app) struct Editor {
     docs_before: String,
     /// The headers as Bulk Edit text, while in bulk mode.
     bulk: Option<crate::editor::bulk::Bulk>,
+    /// Plain Vars rows a sensitive field sends (B20).
+    pub(in crate::app) warned: Vec<String>,
 }
 
 impl Editor {
@@ -19,7 +21,7 @@ impl Editor {
         self.doc.as_ref().is_some_and(CollectionSettings::is_dirty)
     }
 
-    pub(super) fn scope(&self) -> Option<&Scope> {
+    pub(in crate::app) fn scope(&self) -> Option<&Scope> {
         self.doc.as_ref().map(CollectionSettings::scope)
     }
 
@@ -70,6 +72,32 @@ impl Editor {
         self.load(root);
         if let Some(doc) = &mut self.doc {
             doc.scope_mut().docs = docs.into();
+        }
+    }
+
+    /// Change the variables of the draft for a save off the UI thread
+    /// (B20): the edited draft's copy to save, or None when the page has
+    /// not read this collection. The draft keeps the edit; [Self::rebase]
+    /// takes the saved file state once written.
+    pub(in crate::app) fn edit_for_save(
+        &mut self,
+        root: &Path,
+        edit: impl FnOnce(&mut Vec<bruno_files::Field>) -> bool,
+    ) -> Option<(bruno_files::CollectionSettings, bool)> {
+        if self.root != root {
+            return None;
+        }
+        let doc = self.doc.as_mut()?;
+        let existed = edit(&mut doc.scope_mut().vars);
+        Some((doc.clone(), existed))
+    }
+
+    /// A copy of the draft was saved: take its file state.
+    pub(in crate::app) fn rebase(&mut self, saved: &bruno_files::CollectionSettings) {
+        if let Some(doc) = &mut self.doc {
+            if doc.rebase(saved) {
+                self.error = None;
+            }
         }
     }
 
@@ -208,7 +236,13 @@ impl Editor {
                         editor::headers_inline(ui, &mut scope.headers, &mut self.bulk);
                     }
                     Section::Vars => {
-                        editor::variables(ui, &mut scope.vars, &mut scope.post_vars);
+                        editor::variables_warned(
+                            ui,
+                            &mut scope.vars,
+                            &mut scope.post_vars,
+                            &self.warned,
+                            "collection",
+                        );
                     }
                     Section::Script if self.post => {
                         crate::codeedit::script(

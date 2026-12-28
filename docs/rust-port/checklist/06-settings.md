@@ -24,14 +24,14 @@ Rust 侧对应：集合设置页 = `app/collection.rs` + `app/collection/setting
 | ST-017 | Overview / "N collection environment(s)" 链接 | Overview/Info | 打开 environment-settings 标签页；单复数 | 已有 | B5：单复数 + 打开环境设置 |
 | ST-018 | Overview / "N global environment(s)" 链接 | Overview/Info | 打开全局环境设置标签页 | 已有 | B5：打开全局环境设置 |
 | ST-019 | Overview / "Requests" 行 "N request(s) in collection" | Overview/Info | 统计请求数 | 已有 | collection.rs（含单复数） |
-| ST-020 | Overview / 加载中 "X out of Y requests in the collection loaded" | Overview/Info | 异步加载进度 | 缺失 | B5：扫描为同步加载，无进度 |
-| ST-021 | Overview / "· N invalid" 无效文件数 | Overview/Info | 显示解析失败文件数 | 缺失 | B5：未跟踪解析失败文件 |
-| ST-022 | Overview / "Share" 行 "Share Collection" | Overview/Info → ShareCollection | 打开分享弹窗 | 缺失 | B5：留 B12 |
-| ST-023 | Overview / "Documentation" 行 "Generate Docs" | Overview/Info → GenerateDocumentation | 打开生成 HTML 文档弹窗 | 缺失 | B5：留 B12 |
-| ST-024 | Overview / "Migration" 区块（仅 bru 格式）文案 + "Learn More ↗" | Overview/Migration | 说明可迁移到 YML，外链博客 | 缺失 | B5：files crate 无 bru→yml 转换，留 B12 |
-| ST-025 | Overview / "Convert to YML" 按钮 | Overview/Migration | 打开 Migrate to YML 弹窗 | 缺失 | B5：同上，留 B12 |
-| ST-026 | Overview / "Following requests were not loaded" 卡片（Pathname / Size 表） | Overview/RequestsNotLoaded | 列出过大/失败未加载的请求 | 缺失 | B5：未跟踪未加载请求 |
-| ST-027 | Overview / 未加载请求行点击 | Overview/RequestsNotLoaded | 打开或聚焦对应请求标签 | 缺失 | B5：依赖 ST-026 |
+| ST-020 | Overview / 加载中 "X out of Y requests in the collection loaded" | Overview/Info | 异步加载进度 | 缺失 | B20 复查：Rust 同步扫描整个集合，无异步加载进度，不做 |
+| ST-021 | Overview / "· N invalid" 无效文件数 | Overview/Info | 显示解析失败文件数 | 缺失 | B20 复查：未跟踪解析失败文件数，不做 |
+| ST-022 | Overview / "Share" 行 "Share Collection" | Overview/Info → ShareCollection | 打开分享弹窗 | 已有 | B20：Overview "Share" 行 "Share Collection" 打开分享弹窗 |
+| ST-023 | Overview / "Documentation" 行 "Generate Docs" | Overview/Info → GenerateDocumentation | 打开生成 HTML 文档弹窗 | 已有 | B20：Overview "Documentation" 行 "Generate Docs" 打开文档弹窗 |
+| ST-024 | Overview / "Migration" 区块（仅 bru 格式）文案 + "Learn More ↗" | Overview/Migration | 说明可迁移到 YML，外链博客 | 缺失 | B20 复查：files crate 仍无 bru→yml 转换，不做 |
+| ST-025 | Overview / "Convert to YML" 按钮 | Overview/Migration | 打开 Migrate to YML 弹窗 | 缺失 | B20 复查：同 ST-024 |
+| ST-026 | Overview / "Following requests were not loaded" 卡片（Pathname / Size 表） | Overview/RequestsNotLoaded | 列出过大/失败未加载的请求 | 缺失 | B20 复查：不跟踪未加载请求，不做 |
+| ST-027 | Overview / 未加载请求行点击 | Overview/RequestsNotLoaded | 打开或聚焦对应请求标签 | 缺失 | B20 复查：依赖 ST-026 |
 | ST-028 | Docs / "Documentation" 标题 | CollectionSettings/Docs | 右栏标题 | 已有 | heading(Icon::Terminal,"Documentation") |
 | ST-029 | Docs / 预览渲染 Markdown | Documentation/DocsEditor (tiptap) | 富文本渲染（表格、代码、链接…） | 部分 | B5：沿用 markdown.rs 渲染（标题/列表/代码/链接），表格等有限 |
 | ST-030 | Docs / 空文档占位欢迎内容 | CollectionSettings/Docs documentationPlaceholder | 空时显示示例文档 | 已有 | B5：空文档显示 JS 示例欢迎内容 |
@@ -51,19 +51,19 @@ Rust 侧对应：集合设置页 = `app/collection.rs` + `app/collection/setting
 | ST-044 | Headers / 行删除（垃圾桶） | EditableTable | 删除行 | 已有 | "Remove row" |
 | ST-045 | Headers / 末尾自动空行 | EditableTable | 输入即新增 | 已有 | blank 行追加 |
 | ST-046 | Headers / 列宽拖拽并按标签持久化 | EditableTable columnWidths | 调整列宽 | 已有 | B5：表头分隔线拖拽调宽，按表持久化，双击复位 |
-| ST-047 | Headers / Name 自动补全标准 HTTP 头 | Headers (StandardHTTPHeaders) | 下拉建议 | 缺失 | B5：补全留 B7 |
-| ST-048 | Headers / Value 自动补全 MIME + {{var}} 高亮 | SingleLineEditor | 建议与变量高亮 | 缺失 | B5：补全/高亮留 B7 |
+| ST-047 | Headers / Name 自动补全标准 HTTP 头 | Headers (StandardHTTPHeaders) | 下拉建议 | 部分 | B20：codeedit/words.rs 标准头名补全（列表按 know-your-http-well 重建，未逐条核对） |
+| ST-048 | Headers / Value 自动补全 MIME + {{var}} 高亮 | SingleLineEditor | 建议与变量高亮 | 已有 | B20：Value 列 MIME 补全（列表取自 JS）+ {{var}} 着色 |
 | ST-049 | Headers / 校验 "Header name cannot contain spaces or newlines" / "Header value cannot contain newlines" | Headers getRowError | 行内错误图标 | 已有 | B5：行内红色警告图标 + 悬停 JS 原文 |
 | ST-050 | Headers / "Bulk Edit" ↔ "Key/Value Edit" 切换 | Headers + BulkEditor | 原地切换为文本编辑，保留描述 | 已有 | B5：原地切换 Bulk Edit / Key/Value Edit，按同名行保留描述与类型 |
 | ST-051 | Headers / "Save" | CollectionSettings/Headers | 保存 collection 文件 | 已有 | settings.rs 顶部 Save + "Unsaved" 标记 |
 | ST-052 | Vars / "Pre Request" 小节 | CollectionSettings/Vars | 请求前变量表 | 已有 | editor::variables |
 | ST-053 | Vars / "Post Response" 小节 | CollectionSettings/Vars | 响应后变量表 | 已有 | editor::variables |
 | ST-054 | Vars / Name 列排序切换（ColumnSortHeader） | VarsTable sortable | 循环升/降/原序，按集合持久化 | 部分 | B5：排序可用但仅内存，不按集合持久化 |
-| ST-055 | Vars / 行拖拽重排 | VarsTable reorderable | 拖拽改变顺序 | 缺失 | B5：未做拖拽重排（源码保留写入器限制） |
+| ST-055 | Vars / 行拖拽重排 | VarsTable reorderable | 拖拽改变顺序 | 已有 | B20：集合/文件夹 Vars 行拖拽重排，经原子写入保存 |
 | ST-056 | Vars / Value 多行编辑 + {{ 补全 | VarsTable MultiLineEditor | 变量补全 | 部分 | B5：补全留 B7 |
 | ST-057 | Vars / Post Response 列名 "Expr" + InfoTip "You can write any valid JS Template Literal here" | VarsTable | 提示表达式语法 | 已有 | B5：InfoTip 文案同 JS |
 | ST-058 | Vars / 数据类型选择器（string/number/boolean 等）+ 类型校验 | DataTypeSelector | 设置变量 dataType | 已有 | B5：数据类型选择器（B4）沿用 |
-| ST-059 | Vars / 敏感变量使用警告（SensitiveWarningPopover） | VarsTable | 变量被用于敏感字段时警告 | 缺失 | B5：未做 |
+| ST-059 | Vars / 敏感变量使用警告（SensitiveWarningPopover） | VarsTable | 变量被用于敏感字段时警告 | 部分 | B20：集合/文件夹/请求 Vars 行三角警告 + 浮层；浮层动作按 D37（值写入 .env、变量改为 {{process.env.NAME}}，JS 存为加密 secret） |
 | ST-060 | Vars / 名称校验错误 | VarsTable getRowError | 非法字符提示 | 已有 | B5：名称非法时行内错误图标 |
 | ST-061 | Vars / "Save" | CollectionSettings/Vars | 保存 | 已有 | |
 | ST-062 | Auth / 说明 "Configures authentication for the entire collection…Inherit…Auth tab." | CollectionSettings/Auth | 说明 | 已有 | B5：JS 说明文字 |
@@ -90,9 +90,9 @@ Rust 侧对应：集合设置页 = `app/collection.rs` + `app/collection/setting
 | ST-083 | Auth/EdgeGrid / Access Token, Client Token, Client Secret, Base URL + "Advanced Settings"（Nonce, Timestamp, Headers to Sign, Max Body Size，带 tooltip） | Auth/EdgeGridAuth | 编辑 | 已有 | B8：同 RQ-097，含 Advanced Settings 与 tooltip |
 | ST-084 | Auth/OAuth2 / Grant Type "Password Credentials" | RequestPane/Auth/OAuth2/GrantTypeSelector | 选择授权类型 | 已有 | oauth2/ui.rs |
 | ST-085 | Auth/OAuth2 / Grant Type "Authorization Code" | GrantTypeSelector | 同上 | 已有 | oauth2/ui.rs |
-| ST-086 | Auth/OAuth2 / Grant Type "Implicit" | GrantTypeSelector | 同上 | 缺失 | B5：需 fragment 回调捕获，留 B8 |
+| ST-086 | Auth/OAuth2 / Grant Type "Implicit" | GrantTypeSelector | 同上 | 部分 | B20：Grant "implicit"：response_type=token，系统浏览器 + 回环页把 fragment 转入查询后取 access_token（同 state 校验）；不显示 Token URL/Refresh URL/Client secret/Send credentials in/PKCE。差异见 D38⑧：Callback URL 必须是本机回环 http（JS 用自带窗口拦截任意回调地址）；仍显示 Auto-refresh；从其他授权类型切换时不删除旧类型的字段（JS 只写 implicit 的字段）；表单布局同 RQ-114 |
 | ST-087 | Auth/OAuth2 / Grant Type "Client Credentials" | GrantTypeSelector | 同上 | 已有 | |
-| ST-088 | Auth/OAuth2 / 各授权类型详细表单（复用请求级组件） | RequestPane/Auth/OAuth2/* | 详见请求 Auth 清单 | 部分 | B5：复用请求级 OAuth2 表单，缺 Implicit |
+| ST-088 | Auth/OAuth2 / 各授权类型详细表单（复用请求级组件） | RequestPane/Auth/OAuth2/* | 详见请求 Auth 清单 | 部分 | B5：复用请求级 OAuth2 表单；B20：含 Implicit（ST-086）；表单与 JS 的差异见 RQ-114/115 |
 | ST-089 | Auth/OAuth1 / 表单（复用请求级组件） | RequestPane/Auth/OAuth1 | 详见请求 Auth 清单 | 部分 | B5：复用请求级 OAuth1 面板 |
 | ST-090 | Auth / 密钥字段 SensitiveFieldWarning | components/SensitiveFieldWarning | 明文密钥时提示改用 secret 变量 | 已有 | B15：集合/文件夹 Auth 的密钥字段与请求同用 SensitiveFieldWarning（RQ-116）；一键替换见 RQ-117 |
 | ST-091 | Auth / "Save" | CollectionSettings/Auth | 保存 | 已有 | auth_editor.rs "Save" + "Reload"/"Discard and reload" |
@@ -203,9 +203,9 @@ Rust 侧对应：集合设置页 = `app/collection.rs` + `app/collection/setting
 | ST-196 | Display / 缩放重置按钮（非 100% 时显示） | Display/Zoom | 恢复 100% | 已有 | B9：非 100% 时显示重置按钮 |
 | ST-197 | Prefs Proxy / 标题 "Proxy Settings" | Preferences/ProxySettings |  | 已有 | B9 |
 | ST-198 | Prefs Proxy / "Mode" 分段 Off / Custom / System Proxy / PAC | ProxySettings PROXY_MODE_OPTIONS | | 已有 | "Direct"/"Manual"/"System"/"PAC" |
-| ST-199 | Prefs Proxy / System Proxy 面板：标题+加载转圈、说明、错误 "Error loading system proxy settings"、"Proxy source:" | ProxySettings/SystemProxy | 展示系统代理来源 | 缺失 | |
-| ST-200 | Prefs Proxy / System Proxy 只读字段 http_proxy, https_proxy, no_proxy, pac_url + 提示 "These values cannot be directly updated in Bruno…" | SystemProxy | 展示 | 缺失 | |
-| ST-201 | Prefs Proxy / System Proxy "Refresh" + "Last refreshed:" | SystemProxy | 强制重新读取 | 缺失 | |
+| ST-199 | Prefs Proxy / System Proxy 面板：标题+加载转圈、说明、错误 "Error loading system proxy settings"、"Proxy source:" | ProxySettings/SystemProxy | 展示系统代理来源 | 已有 | B20：network/system_proxy.rs 面板标题+转圈、说明、错误、"Proxy source:"；读取在后台线程 |
+| ST-200 | Prefs Proxy / System Proxy 只读字段 http_proxy, https_proxy, no_proxy, pac_url + 提示 "These values cannot be directly updated in Bruno…" | SystemProxy | 展示 | 部分 | B20：四个只读字段 + 提示同 JS；按 D38 仅环境变量 + Windows 注册表（Internet Settings / HKCU\Environment），无 macOS scutil、Linux gsettings/KDE、netsh |
+| ST-201 | Prefs Proxy / System Proxy "Refresh" + "Last refreshed:" | SystemProxy | 强制重新读取 | 部分 | B20："Refresh" + "Last refreshed: dd Mon yyyy, hh:mm AM"；Windows 上显示 UTC 时间 |
 | ST-202 | Prefs Proxy / Custom "Protocol" HTTP/HTTPS/SOCKS4/SOCKS5 | ProxySettings | | 部分 | 多 SOCKS5H |
 | ST-203 | Prefs Proxy / Custom "Hostname"、"Port" | ProxySettings | | 已有 | |
 | ST-204 | Prefs Proxy / "Proxy authentication"、"Username" | ProxySettings | | 已有 | |
@@ -213,7 +213,7 @@ Rust 侧对应：集合设置页 = `app/collection.rs` + `app/collection/setting
 | ST-206 | Prefs Proxy / "Proxy bypass" + 说明 | ProxySettings | | 已有 | "Bypass" |
 | ST-207 | Prefs Proxy / PAC "URL" / "File" 切换 | ProxySettings | 切换输入方式 | 部分 | 单一 "PAC URL or file" 字段 + "Browse…" |
 | ST-208 | Prefs Proxy / PAC URL 输入（placeholder "https://example.com/proxy.pac"）/ File "Select File" + 描述 | ProxySettings | | 部分 | 同上 |
-| ST-209 | Prefs Proxy / PAC "Refetch" | ProxySettings handleRefreshPac | 重新下载 PAC | 缺失 | |
+| ST-209 | Prefs Proxy / PAC "Refetch" | ProxySettings handleRefreshPac | 重新下载 PAC | 部分 | B20：PAC 来源非空时显示 "Refetch"，清掉每个集合会话缓存的 PAC 脚本，下次请求重新下载；toast "PAC cache refreshed"/"Failed to refresh PAC cache" |
 | ST-210 | Prefs Proxy / 自动保存（防抖） | ProxySettings |  | 已有 | B9：改动有效即保存（无效时显示错误不保存）；设置变化不再清空 cookie |
 | ST-211 | Prefs 证书 / 标题 + 说明 "Add client certificates to be used for specific domains." | Preferences/ClientCertSettings |  | 已有 | B9 |
 | ST-212 | Prefs 证书 / 列表、空态、启用开关、"Remove certificate"、Passphrase 显隐 | Preferences/ClientCertSettings | 与集合证书相同交互，立即保存 | 部分 | B9：改动有效即保存；启用为复选框；Passphrase 仍须为 {{process.env.X}} 引用（D7） |
@@ -241,17 +241,17 @@ Rust 侧对应：集合设置页 = `app/collection.rs` + `app/collection/setting
 | ST-234 | AI Config / 兼容端点卡：Display name、Base URL、API Key、"Chat Completions"/"Responses API"、Models（Model id / Label）增删、Test connection、删除端点 | Preferences/AI/CompatEndpointCard | | 缺失 | |
 | ST-235 | AI Autocomplete / "Inline Autocomplete" 开关、"Model"（"Auto (fastest available)"）、"Trigger"（Aggressive / Debounced / Manual）、"Keymap"（Tab / Esc） | Preferences/AI/AutocompletePane | | 缺失 | |
 | ST-236 | AI Security / "Redact sensitive header values"、"Custom redacted headers"、"Redact sensitive body keys"、"Redact secret variable values"、"Custom redacted variables"、"Redact response values" | Preferences/AI/SecurityPane | | 缺失 | |
-| ST-237 | Cache / 标题 "Cache" + "File cache"(Beta) 开关 + 说明 + "Clear cache" | Preferences/Cache |  | 缺失 | B9：Rust 无文件缓存 |
-| ST-238 | Cache / "Search cache" 说明 + "Clear search cache" | Preferences/Cache |  | 缺失 | B9：Rust 无搜索缓存 |
-| ST-239 | Cache / "SSL session cache" 开关 + 说明 + "Clear cache" | Preferences/Cache |  | 缺失 | B9：Rust 连接池常开，无开关 |
+| ST-237 | Cache / 标题 "Cache" + "File cache"(Beta) 开关 + 说明 + "Clear cache" | Preferences/Cache |  | 缺失 | B20 复查：Rust 无文件缓存，不做 |
+| ST-238 | Cache / "Search cache" 说明 + "Clear search cache" | Preferences/Cache |  | 缺失 | B20 复查：Rust 无搜索缓存，不做 |
+| ST-239 | Cache / "SSL session cache" 开关 + 说明 + "Clear cache" | Preferences/Cache |  | 缺失 | B20 复查：Rust 连接池常开，无 SSL 会话缓存开关，不做 |
 | ST-240 | Support / 标题 "Support"；"Help" 组："Documentation"、"Report Issues"（外链+描述） | Preferences/Support | 打开外部链接 | 已有 | B9：用系统浏览器打开 |
 | ST-241 | Support / "Community" 组："GitHub"、"Discord"、"Twitter"、"LinkedIn" | Preferences/Support | 打开外部链接 | 已有 | B9 |
 | ST-242 | Beta / 标题 "Beta Features" + 列表 AI Assistant / File cache / Akamai EdgeGrid / HTTP/2 + 跳转 "Go to AI/Cache/General settings" + "View docs" + 空态 | Preferences/Beta |  | 部分 | B9：列出 Akamai EdgeGrid、HTTP/2 及 "Go to General settings" / "View docs"；AI Assistant（D2）与 File cache 不列 |
 | ST-243 | JS 沙箱 / 集合头触发图标（盾牌/代码）+ ToolHint "Safe Mode"/"Developer Mode" | SecuritySettings/JsSandboxMode | 打开沙箱菜单 | 部分 | app/chrome.rs 盾牌按钮 "Script permissions" |
-| ST-244 | JS 沙箱 / 菜单标题 "JavaScript Sandbox" | JsSandboxMode | | 缺失 | |
+| ST-244 | JS 沙箱 / 菜单标题 "JavaScript Sandbox" | JsSandboxMode | | 已有 | B20：盾牌菜单标题 "JavaScript Sandbox" |
 | ST-245 | JS 沙箱 / 选项 "Safe Mode" + "Recommended" + 描述 | JsSandboxMode | 单选 | 部分 | Rust 默认即安全沙箱，无该选项文案 |
-| ST-246 | JS 沙箱 / 选项 "Developer Mode" + 警告 "Use only if you trust the authors of the collection" + 描述 | JsSandboxMode | 单选 | 部分 | "Collection modules" 复选框（仅允许本地 CommonJS/JSON 模块，仅本会话） |
-| ST-247 | JS 沙箱 / 持久化到集合 securityConfig + 失败 toast "Failed to update sandbox mode" | JsSandboxMode | | 缺失 | Selection.modules 为 serde(skip) |
+| ST-246 | JS 沙箱 / 选项 "Developer Mode" + 警告 "Use only if you trust the authors of the collection" + 描述 | JsSandboxMode | 单选 | 部分 | "Collection modules" 复选框（仅允许本地 CommonJS/JSON 模块）；B20 起按集合存入本地偏好（ST-247），无 Developer Mode 文案与警告 |
+| ST-247 | JS 沙箱 / 持久化到集合 securityConfig + 失败 toast "Failed to update sandbox mode" | JsSandboxMode | | 部分 | B20：选择按集合路径存到本地偏好（同 JS 存 app 本地），立即保存，失败回退并 toast "Failed to update sandbox mode"；选项仍为 "Collection modules" 复选框（ST-245/246） |
 | ST-248 | InheritableSettingsInput / "Timeout (ms)" 继承占位（Preferences 值）、Override 按钮、Inherit 按钮、"Inherited from Preferences" 来源链接 | components/InheritableSettingsInput（RequestPane/Settings 使用） | 请求超时继承全局 | 已有 | B9：继承占位与 Override/Inherit 采用 Preferences 的超时（RQ-142）；信息图标悬停/点击显示 "Inherited from Preferences"，点 "Preferences" 打开 Preferences > General |
 | ST-249 | SettingsInput / "Max Redirects" + 说明 | components/SettingsInput | 数字输入 | 已有 | "Maximum redirects" DragValue |
 | ST-250 | ToggleSwitch（证书、Keybindings、AI、Cache 使用） | components/ToggleSwitch | 开关控件 | 部分 | Rust 用 checkbox 代替，视觉不同 |

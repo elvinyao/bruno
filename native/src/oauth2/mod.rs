@@ -11,6 +11,9 @@
 //!   an HTTP loopback callback. Register e.g. http://127.0.0.1:9876/callback
 //!   or use port 0 for an ephemeral port. Blank state generates a nonce.
 //!   PKCE defaults to S256 and is required for public clients.
+//! - implicit opens the same browser flow with response_type=token. The
+//!   loopback page relays the redirect's fragment into its query, and the
+//!   access token is taken from it without a token endpoint.
 //! - Refresh token uses refresh_token at refresh_token_url or access_token_url.
 //!   Provider endpoints accept HTTPS or loopback HTTP and return JSON.
 //! - Send uses access_token or id_token in Authorization (default Bearer,
@@ -22,6 +25,8 @@
 //! prefers a refresh grant for expired tokens. Otherwise auto_fetch_token
 //! (default true) fetches missing or expired tokens for non-browser grants.
 //! Other grants, custom callback schemes and additional parameters are unsupported.
+#[cfg(test)]
+mod b20_qa_tests;
 mod callback;
 #[cfg(test)]
 mod tests;
@@ -72,6 +77,8 @@ struct Settings {
     auto_fetch: bool,
     auto_refresh: bool,
     authorization: Option<Url>,
+    /// Implicit grant: the browser redirect carries the token itself.
+    implicit: bool,
     resource_owner: Option<(String, String)>,
     token: Url,
     refresh: Url,
@@ -189,7 +196,15 @@ impl Tokens {
         selection: &Selection,
     ) -> Result<Account> {
         let mut values = BTreeMap::new();
+        // The implicit grant's form has no Token URL: one left from another
+        // grant type is not read, so its variables need no value.
+        let implicit = fields
+            .iter()
+            .any(|f| f.enabled && f.name == "grant_type" && f.value == "implicit");
         for field in fields.iter().filter(|f| f.enabled) {
+            if implicit && field.name == "access_token_url" {
+                continue;
+            }
             let value = interpolate(&field.value, vars);
             ensure!(
                 !value.contains("{{"),
@@ -209,7 +224,7 @@ impl Tokens {
             _ => bail!("Expected true or false for OAuth {name}"),
         };
         let authorization = match get("grant_type") {
-            "authorization_code" => {
+            "authorization_code" | "implicit" => {
                 Some(endpoint(get("authorization_url")).context("Authorization URL")?)
             }
             "client_credentials" | "password" => None,
@@ -236,7 +251,13 @@ impl Tokens {
             "" | "body" => false,
             _ => bail!("Unsupported OAuth client authentication"),
         };
-        let token = endpoint(get("access_token_url")).context("Token URL")?;
+        let implicit = get("grant_type") == "implicit";
+        // The implicit grant has no token endpoint: Bruno hides the field,
+        // so a Token URL left from another grant type is ignored.
+        let token = match (implicit, &authorization) {
+            (true, Some(authorization)) => authorization.clone(),
+            _ => endpoint(get("access_token_url")).context("Token URL")?,
+        };
         let refresh = match get("refresh_token_url") {
             "" => token.clone(),
             url => endpoint(url).context("Refresh URL")?,
@@ -267,6 +288,7 @@ impl Tokens {
             auto_fetch: authorization.is_none() && flag("auto_fetch_token", true)?,
             auto_refresh: flag("auto_refresh_token", false)?,
             authorization,
+            implicit,
             resource_owner,
             token,
             refresh,
@@ -301,7 +323,10 @@ impl Tokens {
             "credentials_id",
             "pkce",
         ]
-        .map(get);
+        .map(|name| match name {
+            "access_token_url" if implicit => "",
+            name => get(name),
+        });
         let fingerprint = digest(&SHA256, &serde_json::to_vec(&identity)?);
         let key = Key {
             root: root.map(Path::to_owned),
@@ -393,6 +418,18 @@ impl Account {
         let settings = &self.settings;
         let token = if let Some(authorization) = &settings.authorization {
             let code = callback::authorize(settings, authorization.clone(), open).await?;
+            if settings.implicit {
+                let fields: serde_json::Map<String, Value> = code
+                    .params
+                    .into_iter()
+                    .filter(|(name, _)| {
+                        matches!(name.as_str(), "access_token" | "id_token" | "expires_in")
+                    })
+                    .map(|(name, value)| (name, Value::String(value)))
+                    .collect();
+                *slot = Some(Token::parse(&serde_json::to_vec(&fields)?, None)?);
+                return Ok(());
+            }
             let mut form = vec![
                 ("grant_type", "authorization_code".into()),
                 ("code", code.value),

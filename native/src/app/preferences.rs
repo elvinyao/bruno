@@ -47,6 +47,23 @@ impl App {
             match action {
                 prefs::Action::Save => self.save_preferences(),
                 prefs::Action::Network => {}
+                prefs::Action::RefreshPac => {
+                    // Bruno: toast.success / toast.error of refreshPacCache.
+                    // Every open collection keeps its own network session.
+                    let mut ok = self.c.engine.refresh_pac();
+                    for open in &self.collections {
+                        if let Some(parked) = &open.parked {
+                            ok &= parked.engine.refresh_pac();
+                        }
+                    }
+                    if ok {
+                        self.toasts
+                            .push(crate::toast::Kind::Success, "PAC cache refreshed");
+                    } else {
+                        self.toasts
+                            .push(crate::toast::Kind::Error, "Failed to refresh PAC cache");
+                    }
+                }
                 prefs::Action::Open(url) => {
                     if let Err(error) = webbrowser::open(url) {
                         self.toasts.push(
@@ -58,6 +75,48 @@ impl App {
                 prefs::Action::Toast(kind, text) => self.toasts.push(kind, text),
             }
         }
+    }
+
+    /// Bruno's `saveCollectionSecurityConfig`: the JavaScript Sandbox
+    /// choice is kept at once for this collection; when it cannot be
+    /// saved the old choice stays, with Bruno's error toast.
+    pub(super) fn set_sandbox_mode(&mut self, modules: bool) {
+        let Some(root) = self.c.root.clone() else {
+            return;
+        };
+        if modules == self.c.selection.modules {
+            return;
+        }
+        let previous = self.prefs.selections.get(&root).cloned();
+        let mut selection = self.c.selection.clone();
+        selection.modules = modules;
+        self.prefs.selections.insert(root.clone(), selection);
+        let saved = match self.prefs_file() {
+            Some(path) => self.prefs.save_in(path),
+            None => Err(anyhow::anyhow!("No configuration folder")),
+        };
+        match saved {
+            Ok(()) => self.c.selection.modules = modules,
+            Err(error) => {
+                eprintln!("{error:#}");
+                match previous {
+                    Some(previous) => self.prefs.selections.insert(root, previous),
+                    None => self.prefs.selections.remove(&root),
+                };
+                self.toasts
+                    .push(crate::toast::Kind::Error, "Failed to update sandbox mode");
+            }
+        }
+    }
+
+    /// Where the preferences are saved: the configuration folder (a
+    /// folder of the test process in tests), or a test's own file.
+    fn prefs_file(&self) -> Option<PathBuf> {
+        #[cfg(test)]
+        if let Some(path) = &self.prefs_file_for_test {
+            return Some(path.clone());
+        }
+        crate::workspace::Preferences::path()
     }
 
     pub(super) fn save_preferences(&mut self) {

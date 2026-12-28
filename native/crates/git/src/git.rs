@@ -231,6 +231,28 @@ impl Repo {
         }
     }
 
+    /// `git check-ignore`: Some(true) when Git ignores `path`, Some(false)
+    /// when it would track it, None outside a repository or without Git.
+    pub fn ignores(&self, path: &Path) -> Option<bool> {
+        // check-ignore takes no pathspec magic, literal included: give it
+        // the path relative to the repository folder, `./` first so a name
+        // starting with `:` is no magic either.
+        let canonical = bruno_files::paths::canonical(path.parent()?).ok()?;
+        let relative = canonical.join(path.file_name()?);
+        let relative = relative.strip_prefix(&self.root).ok()?;
+        let status = self
+            .command(&["check-ignore", "-q", "--"])
+            .env_remove("GIT_LITERAL_PATHSPECS")
+            .arg(Path::new(".").join(relative))
+            .status()
+            .ok()?;
+        match status.code() {
+            Some(0) => Some(true),
+            Some(1) => Some(false),
+            _ => None,
+        }
+    }
+
     pub fn status(&self) -> Result<Status> {
         let git_dir = self
             .line(&["rev-parse", "--absolute-git-dir"])

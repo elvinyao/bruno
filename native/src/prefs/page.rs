@@ -53,6 +53,8 @@ pub enum Action {
     Save,
     /// Request or network settings were saved.
     Network,
+    /// Proxy > PAC "Refetch".
+    RefreshPac,
     Open(&'static str),
     Toast(Kind, String),
 }
@@ -439,6 +441,11 @@ impl Page {
             Ok(defaults) => {
                 if defaults.show(ui, part) {
                     actions.push(Action::Network);
+                }
+                if ui.data_mut(|d| d.remove_temp::<bool>(Id::new(network::PAC_REFETCH)))
+                    == Some(true)
+                {
+                    actions.push(Action::RefreshPac);
                 }
             }
             Err(error) => {

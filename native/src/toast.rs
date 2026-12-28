@@ -10,6 +10,9 @@ pub enum Kind {
     Success,
     Error,
     Info,
+    /// react-hot-toast's warning look (B20: a secret written to a file Git
+    /// would track).
+    Warning,
 }
 
 struct Toast {
@@ -73,6 +76,9 @@ impl Toasts {
     pub fn info(&mut self, text: impl Into<String>) {
         self.push(Kind::Info, text)
     }
+    pub fn warning(&mut self, text: impl Into<String>) {
+        self.push(Kind::Warning, text)
+    }
     #[cfg(test)]
     pub fn texts(&self) -> Vec<&str> {
         self.items.iter().map(|t| t.text.as_str()).collect()
@@ -109,6 +115,7 @@ impl Toasts {
                         Kind::Success => (Icon::Check, green()),
                         Kind::Error => (Icon::AlertTriangle, red()),
                         Kind::Info => (Icon::AlertTriangle, blue()),
+                        Kind::Warning => (Icon::AlertTriangle, palette().yellow),
                     };
                     let frame = Frame::new()
                         .fill(bg())

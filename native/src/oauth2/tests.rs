@@ -469,3 +469,74 @@ async fn password_grant_roundtrip_and_runner_scope() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn implicit_grant_reads_the_token_from_the_redirect_fragment() -> Result<()> {
+    let fields = [
+        ("grant_type", "implicit"),
+        ("client_id", "spa"),
+        ("authorization_url", "http://127.0.0.1:1234/auth"),
+        ("callback_url", "http://127.0.0.1:0/cb"),
+        ("scope", "read"),
+        ("state", "synthetic"),
+    ]
+    .map(|(name, value)| Field {
+        data_type: String::new(),
+        description: String::new(),
+        name: name.into(),
+        value: value.into(),
+        enabled: true,
+    });
+    let account = Arc::new(Tokens::default().account(
+        &fields,
+        &BTreeMap::new(),
+        None,
+        &Selection::default(),
+    )?);
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let current = account.clone();
+    let task = tokio::spawn(async move {
+        current
+            .fetch(move |url| {
+                let args: BTreeMap<_, _> = url.query_pairs().into_owned().collect();
+                tx.send(args).unwrap();
+                Ok(())
+            })
+            .await
+    });
+    let args = rx.await?;
+    assert_eq!(args["response_type"], "token");
+    assert_eq!(args["client_id"], "spa");
+    assert_eq!(args["scope"], "read");
+    assert!(!args.contains_key("code_challenge"));
+    let redirect = &args["redirect_uri"];
+    // The bare redirect (fragment stays in the browser) gets the relay page.
+    let page = reqwest::get(redirect.as_str()).await?;
+    assert_eq!(page.status(), 200);
+    assert!(page.text().await?.contains("location.hash"));
+    // A relayed fragment with another state is ignored.
+    let wrong = format!("{redirect}?access_token=bad&state=other");
+    assert_eq!(reqwest::get(wrong).await?.status(), 400);
+    let relayed = format!(
+        "{redirect}?access_token=implicit%2Btoken&token_type=Bearer&expires_in=60&state=synthetic"
+    );
+    let answer = reqwest::get(relayed).await?;
+    assert_eq!(answer.status(), 200);
+    // The answer's page takes the token out of the address bar and the
+    // history, and holds no copy of it.
+    let page = answer.text().await?;
+    assert!(
+        page.contains("history.replaceState(null,'',location.pathname)"),
+        "{page}"
+    );
+    assert!(!page.contains("implicit"), "{page}");
+    timeout(Duration::from_secs(2), task).await???;
+    match account.placement().await? {
+        Auth::ApiKey { name, value, .. } => {
+            assert_eq!(name, "Authorization");
+            assert_eq!(value, "Bearer implicit+token");
+        }
+        _ => panic!("expected a header token"),
+    }
+    Ok(())
+}

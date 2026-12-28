@@ -83,13 +83,13 @@ fn edit(ui: &mut Ui, name: &str, value: &mut String) -> bool {
             if name == "privateKey" {
                 ui.horizontal(|ui| {
                     let input = TextEdit::multiline(value).desired_rows(2);
-                    let changed = ui
+                    let mut changed = ui
                         .add(input.hint_text(hint).password(mask).desired_width(350.))
                         .changed();
                     // A file reference (Bruno's privateKeyType 'file') shows
                     // no SensitiveFieldWarning.
                     if !is_file_reference(value) {
-                        crate::sensitive::icon(ui, value);
+                        changed |= crate::sensitive::icon(ui, value);
                     }
                     changed
                 })

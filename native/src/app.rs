@@ -32,6 +32,10 @@ mod b19_qa_tests;
 #[cfg(test)]
 mod b19_tests;
 #[cfg(test)]
+mod b20_qa_tests;
+#[cfg(test)]
+mod b20_tests;
+#[cfg(test)]
 mod b6b_qa_tests;
 #[cfg(test)]
 mod b9_qa_tests;
@@ -58,6 +62,7 @@ mod modal;
 mod open_pages;
 mod openapi;
 mod preferences;
+mod secrets;
 mod side_layout;
 mod sidebar_ops;
 mod slots;
@@ -70,6 +75,8 @@ mod tools;
 mod untitled_save;
 #[cfg(test)]
 mod untitled_save_tests;
+mod var_jobs;
+mod variables;
 mod welcome;
 mod workspace_files;
 mod workspace_ui;
@@ -323,6 +330,13 @@ enum Event {
     CollectionCloned(std::result::Result<PathBuf, String>),
     /// "+ Add request" made its file (B19).
     RequestAdded(Box<sidebar_ops::RequestAdded>),
+    /// The files the Variables sidebar reads (B20).
+    VarDisk(variables::VarKey, Box<crate::varpanel::Disk>),
+    /// A collection's sensitive values (B20).
+    SentFields(PathBuf, Vec<crate::sensitive_scan::SentField>),
+    /// A variable write of the sidebar, hover card or secret popovers
+    /// finished (B20).
+    VarJob(Box<var_jobs::Done>),
 }
 
 /// The collection root, the request path (empty for an unsaved tab) and
@@ -466,6 +480,12 @@ pub struct App {
     mock_refs: (Vec<PathBuf>, Vec<crate::mock::ui::CollectionRef>),
     /// OpenAPI sync's stored specs and polling (B18).
     openapi: openapi::OpenApi,
+    /// The Variables sidebar (B20).
+    vars: variables::VarState,
+    /// Where a test's preferences are saved, in place of the test
+    /// process's folder.
+    #[cfg(test)]
+    prefs_file_for_test: Option<PathBuf>,
 }
 
 /// Bruno's "Switch to tab N" actions, by position.
@@ -557,6 +577,9 @@ impl App {
             mocks: Default::default(),
             mock_refs: Default::default(),
             openapi: openapi::OpenApi::new(),
+            vars: Default::default(),
+            #[cfg(test)]
+            prefs_file_for_test: None,
         };
         let (prefs, problem) = Preferences::load_reporting();
         app.prefs = prefs;
@@ -680,13 +703,9 @@ impl App {
     }
     fn store(&mut self) {
         if let Some(root) = &self.c.root {
-            self.prefs.selections.insert(
-                root.clone(),
-                Selection {
-                    modules: false,
-                    ..self.c.selection.clone()
-                },
-            );
+            self.prefs
+                .selections
+                .insert(root.clone(), self.c.selection.clone());
         }
         if !self.workspace_background {
             self.prefs.last = match self.current_root() {
@@ -765,6 +784,7 @@ impl App {
                         Ok(tree) => {
                             self.c.collection_auth.scanned(&path);
                             self.c.settings.scanned(&path);
+                            self.vars.files_scanned();
                             self.c.config_page.scanned(&path);
                             if let Some(folder) = &mut self.c.folder {
                                 folder.scanned();
@@ -921,6 +941,12 @@ impl App {
                     self.after_save(ctx, saved);
                 }
                 Event::Example(done) => self.example_done(ctx, *done),
+                Event::VarDisk(key, disk) => self.vars.received(key, *disk),
+                Event::VarJob(done) => self.var_job_done(ctx, *done),
+                Event::SentFields(root, fields) => {
+                    self.vars.sent_pending = false;
+                    self.vars.sent = Some((root, std::sync::Arc::new(fields)));
+                }
                 Event::Surroundings(key, value) => {
                     self.surroundings_pending.remove(&key);
                     if self.surroundings.len() > 256 {
@@ -2273,6 +2299,8 @@ impl eframe::App for App {
             self.confirm = Some(Confirm::Quit);
         }
         self.global_shortcuts(ctx);
+        self.hand_card_context(ctx);
+        self.hand_secret_targets(ctx);
         self.open_requested_preferences(ctx);
         self.auto_save(ctx);
         for i in self.parked_indices() {
@@ -2359,6 +2387,7 @@ impl eframe::App for App {
                         self.collection_bar(ui);
                         self.strip(ui);
                     });
+                    ui.add_enabled_ui(!switching, |ui| self.variables_sidebar(ui));
                     // A collection opened from the menu brings its own choices.
                     if self.switches == switches {
                         self.apply_selection(previous);
@@ -2444,6 +2473,8 @@ impl eframe::App for App {
             }
         }
         self.untitled_modal(ctx);
+        self.card_actions(ctx);
+        self.secret_actions(ctx);
         if self.c.scan.is_none() && !self.file_pending {
             self.remember_tabs();
         }

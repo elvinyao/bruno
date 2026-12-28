@@ -330,6 +330,98 @@ fn key_column(line: &str) -> usize {
     line.len() - rest.len()
 }
 
+/// Put the items of the root mapping's `key` block sequence in the order
+/// `perm` gives (`perm[k]` is the item that comes k-th), each item moving
+/// whole: its keys, the comments on its lines and the comment and blank
+/// lines above it (B20's drag reorder). Checked by parsing the result.
+pub(super) fn reorder_sequence(text: &str, key: &str, perm: &[usize]) -> Result<String> {
+    if !text.is_empty() && !text.ends_with('\n') {
+        let nl = newline(text);
+        let out = reorder_sequence(&format!("{text}{nl}"), key, perm)?;
+        return Ok(out.strip_suffix(nl).map(str::to_owned).unwrap_or(out));
+    }
+    let original = load(text)?;
+    let mapping = original.as_mapping().ok_or(UNSUPPORTED)?;
+    let index = mapping
+        .keys()
+        .position(|k| k.as_str() == Some(key))
+        .ok_or(UNSUPPORTED)?;
+    let items_value = list(&original[key])?;
+    let mut parser = Parser::new();
+    parser
+        .set_language(&tree_sitter_yaml::LANGUAGE.into())
+        .map_err(|_| UNSUPPORTED)?;
+    let tree = parser.parse(text, None).ok_or(UNSUPPORTED)?;
+    if tree.root_node().has_error() {
+        return Err(UNSUPPORTED);
+    }
+    let root = unwrap_node(tree.root_node())?;
+    let pairs = children(root);
+    if root.kind() != "block_mapping" || pairs.len() != mapping.len() {
+        return Err(UNSUPPORTED);
+    }
+    let pair = pairs[index];
+    let name = pair.child_by_field_name("key").ok_or(UNSUPPORTED)?;
+    let sequence = unwrap_node(pair.child_by_field_name("value").ok_or(UNSUPPORTED)?)?;
+    let items = children(sequence);
+    if sequence.kind() != "block_sequence"
+        || items.len() != items_value.len()
+        || perm.len() != items.len()
+    {
+        return Err(UNSUPPORTED);
+    }
+    let patch = Patch {
+        text,
+        nl: newline(text),
+        edits: vec![],
+        removed_variables: None,
+    };
+    // The first item takes the lines after the key's own line.
+    let first = text[name.end_byte()..]
+        .find('\n')
+        .map(|n| name.end_byte() + n + 1)
+        .ok_or(UNSUPPORTED)?;
+    let mut bounds = vec![first];
+    for item in &items {
+        let lines = patch.lines(*item);
+        // The grammar may end an item with the comment lines after it:
+        // those belong to the next item, as a comment above a row does.
+        let mut end = lines.end;
+        let head = text[lines.start..]
+            .find('\n')
+            .map_or(end, |n| lines.start + n + 1);
+        while end > head {
+            let start = text[..end - 1].rfind('\n').map_or(0, |n| n + 1);
+            let line = text[start..end].trim();
+            if !(line.is_empty() || line.starts_with('#')) {
+                break;
+            }
+            end = start;
+        }
+        bounds.push(end);
+    }
+    if bounds.windows(2).any(|w| w[0] > w[1]) {
+        return Err(UNSUPPORTED);
+    }
+    let chunks: Vec<&str> = bounds.windows(2).map(|w| &text[w[0]..w[1]]).collect();
+    if chunks.iter().any(|chunk| !chunk.ends_with('\n')) {
+        return Err(UNSUPPORTED);
+    }
+    let mut out = text[..first].to_owned();
+    let mut expected = Vec::with_capacity(perm.len());
+    for &i in perm {
+        out.push_str(chunks.get(i).ok_or(UNSUPPORTED)?);
+        expected.push(items_value[i].clone());
+    }
+    out.push_str(&text[bounds[bounds.len() - 1]..]);
+    let mut desired = original.clone();
+    desired[key] = Value::Sequence(expected);
+    if load(&out)? != desired {
+        return Err(Unsupported("YAML reorder would change other data"));
+    }
+    Ok(out)
+}
+
 pub(super) fn render(
     text: &str,
     original: &Value,

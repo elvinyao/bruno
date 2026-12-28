@@ -22,6 +22,8 @@ pub(super) struct FolderPage {
     /// Bruno's ConfirmFolderClose: what to do once the unsaved changes
     /// are saved or dropped.
     leave: Option<Leave>,
+    /// Plain Vars rows a sensitive field sends (B20).
+    warned: Vec<String>,
 }
 
 /// Leaving a folder's settings with unsaved changes.
@@ -55,6 +57,7 @@ impl FolderPage {
             oauth: Default::default(),
             inherited: None,
             leave: None,
+            warned: Vec::new(),
         }
     }
 
@@ -85,6 +88,30 @@ impl FolderPage {
         self.load(root);
         if let Some(doc) = &mut self.doc {
             doc.scope_mut().docs = docs.into();
+        }
+    }
+
+    /// Change the variables of the draft for a save off the UI thread
+    /// (B20): the edited draft's copy to save, or None when the page has
+    /// not read its file. The draft keeps the edit; [Self::rebase] takes
+    /// the saved file state once written.
+    pub(super) fn edit_for_save(
+        &mut self,
+        root: &Path,
+        edit: impl FnOnce(&mut Vec<bruno_files::Field>) -> bool,
+    ) -> Option<(FolderSettings, bool)> {
+        self.load(root);
+        let doc = self.doc.as_mut()?;
+        let existed = edit(&mut doc.scope_mut().vars);
+        Some((doc.clone(), existed))
+    }
+
+    /// A copy of the draft was saved: take its file state.
+    pub(super) fn rebase(&mut self, saved: &FolderSettings) {
+        if let Some(doc) = &mut self.doc {
+            if doc.rebase(saved) {
+                self.error = None;
+            }
         }
     }
 
@@ -337,6 +364,18 @@ impl App {
                 .unwrap_or_default();
             self.settings_known(ui.ctx(), file, &own);
         }
+        if let Some(dir) = self.c.folder.as_ref().map(|p| p.dir.clone()) {
+            let environment = self.active_environment_fields(ui.ctx());
+            let warned = self.sensitive_used(
+                ui.ctx(),
+                &crate::sensitive_scan::Target::Folder(dir),
+                environment,
+                None,
+            );
+            if let Some(page) = &mut self.c.folder {
+                page.warned = warned.into_iter().collect();
+            }
+        }
         let (Some(root), Some(page)) = (self.c.root.clone(), self.c.folder.as_ref()) else {
             self.c.page = Page::Overview;
             return;
@@ -473,7 +512,13 @@ impl App {
                     .max_height((ui.available_height() - footer).max(160.))
                     .show(ui, |ui| {
                         let scope = doc.scope_mut();
-                        editor::variables(ui, &mut scope.vars, &mut scope.post_vars);
+                        editor::variables_warned(
+                            ui,
+                            &mut scope.vars,
+                            &mut scope.post_vars,
+                            &page.warned,
+                            "folder",
+                        );
                     });
             }
             FolderTab::Auth => {

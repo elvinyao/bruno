@@ -123,6 +123,15 @@ struct Columns<'a> {
     assert: bool,
     /// Row names that get Bruno's plain variable warning before the name.
     warned: Vec<String>,
+    /// Where warned rows live (`request`, `folder` or `collection`), for
+    /// the popover's "Move to environment" (B20).
+    warn_scope: &'static str,
+    /// Words the Name and Value cells offer while typed: Bruno's standard
+    /// header names and MIME types (B20).
+    words: (
+        Option<&'static [&'static str]>,
+        Option<&'static [&'static str]>,
+    ),
 }
 
 impl Columns<'_> {
@@ -138,6 +147,8 @@ impl Columns<'_> {
             row_error: None,
             assert: false,
             warned: vec![],
+            warn_scope: "request",
+            words: (None, None),
         }
     }
 }
@@ -416,14 +427,18 @@ fn table_with(ui: &mut Ui, rows: &mut Vec<Field>, mut columns: Columns<'_>) -> T
             // Bruno's SensitiveWarningPopover before a Vars row's name.
             let warned = i < count && columns.warned.contains(&field.name);
             if warned {
-                let at = pos2(key_x + 10., rect.center().y);
-                let hover = ui.interact(
-                    Rect::from_center_size(at, vec2(16., 16.)),
-                    ui.id().with(("plain-var", i)),
-                    Sense::hover(),
-                );
-                Icon::AlertTriangle.paint(ui, at, 13., warning());
-                hover.on_hover_text(crate::sensitive::plain_variable_warning(&field.name));
+                // Bruno's SensitiveWarningPopover: "Move to environment".
+                let at = Rect::from_center_size(pos2(key_x + 10., rect.center().y), vec2(18., 22.));
+                let warning = crate::sensitive::Warning {
+                    scope: columns.warn_scope,
+                    variable: Some(field.name.clone()),
+                    message: crate::sensitive::plain_variable_warning(&field.name),
+                };
+                let id = ui.id().with(("plain-var", i));
+                let known = crate::codeedit::known(ui.ctx());
+                ui.scope_builder(UiBuilder::new().max_rect(at), |ui| {
+                    crate::secret_popover::show(ui, id, &warning, None, "", known.as_deref(), None);
+                });
             }
             let errors = match columns.row_error {
                 Some(check) if i < count => (check(field, Cell::Name), check(field, Cell::Value)),
@@ -488,13 +503,26 @@ fn table_with(ui: &mut Ui, rows: &mut Vec<Field>, mut columns: Columns<'_>) -> T
                 };
                 let hint_text = RichText::new(hint).color(placeholder());
                 let response = if hint == "Name" {
-                    let edit = TextEdit::singleline(value)
-                        .id(id)
-                        .frame(false)
-                        .margin(0.)
-                        .vertical_align(Align::Center)
-                        .hint_text(hint_text);
-                    ui.put(cell, edit)
+                    match columns.words.0 {
+                        Some(words) => ui.put(
+                            cell,
+                            VarText::new(value).id(id).hint(hint_text).words(words),
+                        ),
+                        None => {
+                            let edit = TextEdit::singleline(value)
+                                .id(id)
+                                .frame(false)
+                                .margin(0.)
+                                .vertical_align(Align::Center)
+                                .hint_text(hint_text);
+                            ui.put(cell, edit)
+                        }
+                    }
+                } else if let (Some(words), "Value") = (columns.words.1, hint) {
+                    ui.put(
+                        cell,
+                        VarText::new(value).id(id).hint(hint_text).words(words),
+                    )
                 } else {
                     ui.put(cell, VarText::new(value).id(id).hint(hint_text))
                 };
@@ -621,7 +649,15 @@ fn paint_grip(painter: &Painter, center: Pos2, color: Color32) {
     }
 }
 
-pub(crate) fn variables(ui: &mut Ui, pre: &mut Vec<Field>, post: &mut Vec<Field>) -> bool {
+/// Folder and collection Vars, with Bruno's warning on the plain rows a
+/// sensitive field sends (`warned`, in `scope`).
+pub(crate) fn variables_warned(
+    ui: &mut Ui,
+    pre: &mut Vec<Field>,
+    post: &mut Vec<Field>,
+    warned: &[String],
+    scope: &'static str,
+) -> bool {
     let id = ui.id().with("vars-sort");
     let mut sorts = ui.data(|d| d.get_temp::<[Sort; 2]>(id)).unwrap_or_default();
     let changed = sorted_variables(
@@ -631,7 +667,7 @@ pub(crate) fn variables(ui: &mut Ui, pre: &mut Vec<Field>, post: &mut Vec<Field>
         &mut sorts,
         None,
         "You can write any valid JS Template Literal here",
-        &[],
+        (warned, scope),
     );
     ui.data_mut(|d| d.insert_temp(id, sorts));
     changed
@@ -646,7 +682,7 @@ fn sorted_variables(
     sorts: &mut [Sort; 2],
     scopes: Option<&crate::vartype::Resolvable>,
     expr_tip: &str,
-    warned: &[String],
+    (warned, warn_scope): (&[String], &'static str),
 ) -> bool {
     let mut changed = false;
     // The variables of this table resolve references before outer scopes.
@@ -671,6 +707,8 @@ fn sorted_variables(
                 row_error: Some(logic::variable_error),
                 assert: false,
                 warned: if post { vec![] } else { warned.to_vec() },
+                warn_scope,
+                words: (None, None),
             };
             changed |= table_with(ui, fields, columns).changed();
         });
@@ -682,6 +720,10 @@ fn sorted_variables(
 fn header_columns() -> Columns<'static> {
     Columns {
         row_error: Some(logic::header_error),
+        words: (
+            Some(crate::codeedit::words::HEADER_NAMES),
+            Some(crate::codeedit::words::MIME_TYPES),
+        ),
         ..Columns::plain(true)
     }
 }
@@ -1224,7 +1266,7 @@ pub fn editor(
                             &mut pane.vars_sort,
                             Some(&context.variables),
                             "You can write any valid JS expression here",
-                            &warned,
+                            (&warned, "request"),
                         )
                     }
                     Settings => settings::panel(ui, req, context),

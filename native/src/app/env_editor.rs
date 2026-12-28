@@ -70,6 +70,10 @@ pub(super) struct Editor {
     pub(super) collapsed: [bool; 2],
     pub(super) blank: Field,
     custom: (String, u8),
+    /// Rows a sensitive field sends while they are plain, and the scope
+    /// the table belongs to (`environment` or `global`), set by the app
+    /// before each frame (B20).
+    pub(super) sensitive: (HashSet<String>, &'static str),
 }
 
 impl Editor {

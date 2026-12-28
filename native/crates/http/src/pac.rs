@@ -57,6 +57,23 @@ impl Proxy {
 pub(crate) struct Cache(Mutex<Option<(Instant, Arc<str>)>>);
 
 impl Cache {
+    /// Whether a downloaded script is kept (true while a load holds it).
+    pub fn cached(&self) -> bool {
+        self.0.try_lock().map_or(true, |entry| entry.is_some())
+    }
+
+    /// Forget the script, so the next request loads it again. False when
+    /// a load holds the cache right now.
+    pub fn clear(&self) -> bool {
+        match self.0.try_lock() {
+            Ok(mut entry) => {
+                *entry = None;
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
     /// The PAC script at `source`. An HTTPS download trusts what requests
     /// trust: the custom CA bundle and Preferences > General's TLS checks.
     pub async fn load(

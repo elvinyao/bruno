@@ -11,7 +11,9 @@ use eframe::egui::*;
 use std::collections::HashSet;
 
 const ROW: f32 = 34.;
-const LEFT: f32 = 30.;
+const LEFT: f32 = 40.;
+/// Where a row's enable checkbox sits, after the drag handle.
+const CHECK: f32 = 27.;
 const RIGHT: f32 = 34.;
 const MIN: f32 = 90.;
 /// Room for the value's data type menu.
@@ -193,7 +195,7 @@ fn section_row(ui: &mut Ui, collapsed: &mut bool, label: &str, count: usize, wid
     } else {
         Icon::ChevronDown
     };
-    icon.paint(ui, rect.left_center() + vec2(15., 0.), 12., muted());
+    icon.paint(ui, rect.left_center() + vec2(CHECK, 0.), 12., muted());
     painter.text(
         rect.left_center() + vec2(LEFT + 6., 0.),
         Align2::LEFT_CENTER,
@@ -221,7 +223,7 @@ fn inherited_row(
     let (rect, _) = ui.allocate_exact_size(vec2(width, ROW), Sense::hover());
     ui.painter()
         .hline(rect.x_range(), rect.top(), Stroke::new(1_f32, lift()));
-    let checkbox = Rect::from_center_size(rect.left_center() + vec2(15., 0.), vec2(18., 20.));
+    let checkbox = Rect::from_center_size(rect.left_center() + vec2(CHECK, 0.), vec2(18., 20.));
     ui.add_enabled_ui(false, |ui| {
         ui.put(checkbox, Checkbox::without_text(&mut true));
     });
@@ -353,9 +355,17 @@ fn variable_rows(
         }
     }
     let shown = order.len();
+    let sensitive = editor.sensitive.clone();
+    let viewing = editor.viewing().map(str::to_owned);
     let mut blank = std::mem::take(&mut editor.blank);
     let mut remove = None;
     let mut edited = Vec::new();
+    // Bruno's useMouseRowDrag: rows move by their handle while the table
+    // is in its own order and not searched.
+    let reorderable = sort == Sort::Default && !searching;
+    let drag_id = ui.id().with("env-row-drag");
+    let mut dragging: Option<usize> = ui.data(|d| d.get_temp(drag_id)).filter(|_| reorderable);
+    let mut row_rects: Vec<(usize, Rect)> = Vec::new();
     {
         let doc = editor.doc.as_mut().expect("checked above");
         let mut rows: Vec<Option<&mut Field>> = doc.variables_mut().map(|(_, f)| Some(f)).collect();
@@ -369,8 +379,37 @@ fn variable_rows(
             } else {
                 &mut blank
             };
-            let (rect, changed, removed) = variable_row(ui, field, i, i < count, width, columns);
+            let warned = (i < count && field.enabled && sensitive.0.contains(&field.name))
+                .then_some((sensitive.1, viewing.as_deref()));
+            let (rect, changed, removed) =
+                variable_row(ui, field, i, i < count, width, columns, warned);
             *area = area.union(rect);
+            if reorderable && i < count {
+                row_rects.push((i, rect));
+                let grip =
+                    Rect::from_center_size(rect.left_center() + vec2(9., 0.), vec2(14., 24.));
+                let handle = ui
+                    .interact(grip, ui.id().with(("env-grip", i)), Sense::drag())
+                    .on_hover_cursor(CursorIcon::Grab);
+                let shown = handle.hovered() || dragging == Some(i);
+                if shown || ui.rect_contains_pointer(rect) {
+                    for dx in [-2.5, 2.5] {
+                        for dy in [-5., 0., 5.] {
+                            ui.painter().circle_filled(
+                                grip.center() + vec2(dx, dy),
+                                1.3,
+                                if shown { ink() } else { muted() },
+                            );
+                        }
+                    }
+                }
+                handle.widget_info(|| {
+                    WidgetInfo::labeled(WidgetType::Button, true, "Drag to reorder")
+                });
+                if handle.drag_started() {
+                    dragging = Some(i);
+                }
+            }
             if changed {
                 edited.push(i);
             }
@@ -379,6 +418,38 @@ fn variable_rows(
             }
         }
     }
+    if let Some(from) = dragging {
+        let pointer = ui.input(|i| i.pointer.interact_pos());
+        if let Some(y) = pointer.map(|p| p.y) {
+            if let Some((_, r)) = crate::editor::drop_target(&row_rects, y)
+                .and_then(|to| row_rects.iter().find(|(i, _)| *i == to))
+            {
+                ui.painter().hline(
+                    r.x_range(),
+                    if y < r.center().y {
+                        r.top()
+                    } else {
+                        r.bottom()
+                    },
+                    Stroke::new(2_f32, accent()),
+                );
+            }
+        }
+        if ui.input(|i| i.pointer.any_released()) {
+            let to = pointer.and_then(|p| crate::editor::drop_target(&row_rects, p.y));
+            if let (Some(to), Some(doc)) = (to, editor.doc.as_mut()) {
+                if doc.move_variable(from, to) {
+                    editor.revision += 1;
+                    editor.sort_order = None;
+                }
+            }
+            dragging = None;
+        }
+    }
+    ui.data_mut(|d| match dragging {
+        Some(i) => d.insert_temp(drag_id, i),
+        None => d.remove::<usize>(drag_id),
+    });
     if searching {
         editor
             .pinned
@@ -412,6 +483,7 @@ fn variable_row(
     real: bool,
     width: f32,
     columns: &Columns,
+    warned: Option<(&'static str, Option<&str>)>,
 ) -> (Rect, bool, bool) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, ROW), Sense::hover());
     ui.painter()
@@ -419,7 +491,7 @@ fn variable_row(
     let mut changed = false;
     let mut removed = false;
     if real {
-        let checkbox = Rect::from_center_size(rect.left_center() + vec2(15., 0.), vec2(18., 20.));
+        let checkbox = Rect::from_center_size(rect.left_center() + vec2(CHECK, 0.), vec2(18., 20.));
         changed |= ui
             .put(checkbox, Checkbox::without_text(&mut field.enabled))
             .on_hover_text("Enable variable")
@@ -446,7 +518,7 @@ fn variable_row(
         (columns.description, width - RIGHT, "Description"),
     ] {
         let reserve = match hint {
-            "Name" if error.is_some() => 22.,
+            "Name" if error.is_some() || warned.is_some() => 22.,
             "Value" if typed => TYPE,
             _ => 0.,
         };
@@ -467,6 +539,23 @@ fn variable_row(
         if hint == "Description" && !text.is_empty() {
             response.on_hover_text(text.as_str());
         }
+    }
+    if let (Some((scope, file)), None) = (warned, &error) {
+        // Bruno's SensitiveWarningPopover on a plain row a sensitive field
+        // sends, with "Mark as secret".
+        let at = Rect::from_center_size(
+            pos2(x(columns.value) - 14., rect.center().y),
+            vec2(18., 22.),
+        );
+        let warning = crate::sensitive::Warning {
+            scope,
+            variable: Some(field.name.clone()),
+            message: crate::sensitive::USED_IN_SENSITIVE_FIELD.into(),
+        };
+        let id = ui.id().with(("sensitive", i));
+        ui.scope_builder(UiBuilder::new().max_rect(at), |ui| {
+            crate::secret_popover::show(ui, id, &warning, None, "", None, file);
+        });
     }
     if let Some(error) = error {
         let at = pos2(x(columns.value) - 14., rect.center().y);
@@ -527,7 +616,7 @@ fn secret_rows(
         *area = area.union(rect);
         ui.painter()
             .hline(rect.x_range(), rect.top(), Stroke::new(1_f32, lift()));
-        let checkbox = Rect::from_center_size(rect.left_center() + vec2(15., 0.), vec2(18., 20.));
+        let checkbox = Rect::from_center_size(rect.left_center() + vec2(CHECK, 0.), vec2(18., 20.));
         let mut on = active.contains(names[i].as_str());
         ui.add_enabled_ui(false, |ui| {
             ui.put(checkbox, Checkbox::without_text(&mut on));

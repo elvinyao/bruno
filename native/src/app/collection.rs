@@ -140,6 +140,16 @@ impl App {
                     return;
                 }
                 self.settings_known(ui.ctx(), root.join("collection.bru"), &[]);
+                if self.c.collection_section == Vars {
+                    let environment = self.active_environment_fields(ui.ctx());
+                    let warned = self.sensitive_used(
+                        ui.ctx(),
+                        &crate::sensitive_scan::Target::Collection,
+                        environment,
+                        None,
+                    );
+                    self.c.settings.warned = warned.into_iter().collect();
+                }
                 if self.c.settings.panel(ui, &root, self.c.collection_section) {
                     self.settings_saved(ui.ctx(), &root);
                 }
@@ -165,6 +175,8 @@ impl App {
         }
         let mut manage = false;
         let mut open_version = false;
+        let mut open_share = false;
+        let mut open_docs = false;
         let version = self
             .c
             .config_page
@@ -233,6 +245,31 @@ impl App {
                             let count = tree.rows.iter().filter(|r| !r.directory).count();
                             ui.weak(format!("{} in collection", plural(count, "request")));
                         });
+                        // Bruno's Share and Documentation rows (B20).
+                        let share = info(ui, Icon::World, blue(), "Share", |ui| {
+                            if ui.link("Share Collection").clicked() {
+                                open_share = true;
+                            }
+                        });
+                        if ui
+                            .interact(share, ui.id().with("share-row"), Sense::click())
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            open_share = true;
+                        }
+                        let docs = info(ui, Icon::Terminal, green(), "Documentation", |ui| {
+                            if ui.link("Generate Docs").clicked() {
+                                open_docs = true;
+                            }
+                        });
+                        if ui
+                            .interact(docs, ui.id().with("docs-row"), Sense::click())
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            open_docs = true;
+                        }
                     });
                     ui.add_space(20.);
                     ui.vertical(|ui| {
@@ -267,6 +304,12 @@ impl App {
         }
         if open_version {
             self.open_version_dialog();
+        }
+        if open_share {
+            self.open_share();
+        }
+        if open_docs {
+            self.open_docs();
         }
         let title = self.c.sidebar.tree.title.clone();
         self.version_dialog(ui.ctx(), &root, &title);

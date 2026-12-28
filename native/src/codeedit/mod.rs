@@ -27,7 +27,7 @@ mod b7b_tests;
 mod edit;
 mod fold;
 mod gutter;
-mod known;
+pub mod known;
 mod layout;
 mod lint;
 mod marks;
@@ -35,8 +35,11 @@ mod service;
 mod statusbar;
 #[cfg(test)]
 mod tests;
+pub mod words;
 
 pub use api::Script;
+mod card_edit;
+pub use card_edit::{set_card_context, take_card_action, CardAction, CardContext};
 pub use known::{Found, Known, Scope};
 pub use layout::Mode;
 pub use service::{Hint, HintList, Info, LintError, Service};
@@ -87,6 +90,10 @@ struct Assist {
     hover: Option<(Range<usize>, Rect)>,
     /// Where the hover card was drawn last frame.
     card: Option<Rect>,
+    /// The card is being edited and stays up without the pointer (B20).
+    pinned: bool,
+    /// Typing armed the field's own word list (B20).
+    word_armed: bool,
     /// Where the completion list was drawn last frame, and what it
     /// completed: kept while the pointer is over it, so a click picks.
     popup: Option<(Rect, Completion)>,
@@ -179,9 +186,14 @@ fn complete(
     assist: &mut Assist,
     keys: Keys,
     single_line: bool,
+    words: Option<&[&str]>,
 ) {
     if output.response.changed() {
         assist.dismissed = None;
+        assist.word_armed = words.is_some();
+    }
+    if !output.response.has_focus() {
+        assist.word_armed = false;
     }
     // A press on the list takes focus from the text; the list stays, with
     // what it completed, while the pointer is over it.
@@ -218,7 +230,10 @@ fn complete(
                 }
                 _ => {
                     assist.manual = None;
-                    None
+                    // The field's own words while one is typed (B20).
+                    words
+                        .filter(|_| assist.word_armed)
+                        .and_then(|_| words::word_at(text, at))
                 }
             }
         })
@@ -228,7 +243,17 @@ fn complete(
         assist.selected = 0;
         return;
     };
-    let hints = marks::filter_hints(&known.hints(), &context.word);
+    let hints: Vec<(String, Option<Scope>)> = if context.insert == Insert::Word {
+        words::hints(words.unwrap_or_default(), &context.word)
+            .into_iter()
+            .map(|w| (w, None))
+            .collect()
+    } else {
+        marks::filter_hints(&known.hints(), &context.word)
+            .into_iter()
+            .map(|(w, s)| (w, Some(s)))
+            .collect()
+    };
     if hints.is_empty() {
         assist.open = false;
         return;
@@ -248,6 +273,7 @@ fn complete(
     if keys.escape {
         assist.open = false;
         assist.manual = None;
+        assist.word_armed = false;
         assist.dismissed = Some(context.from);
         return;
     }
@@ -283,11 +309,18 @@ fn complete(
                                         .truncate()
                                         .selectable(false),
                                     );
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        ui.label(
-                                            RichText::new(scope.label()).size(11.).color(muted()),
+                                    if let Some(scope) = scope {
+                                        ui.with_layout(
+                                            Layout::right_to_left(Align::Center),
+                                            |ui| {
+                                                ui.label(
+                                                    RichText::new(scope.label())
+                                                        .size(11.)
+                                                        .color(muted()),
+                                                );
+                                            },
                                         );
-                                    });
+                                    }
                                     label
                                 })
                                 .response;
@@ -318,6 +351,7 @@ fn complete(
         ui.memory_mut(|m| m.request_focus(id));
         assist.open = false;
         assist.manual = None;
+        assist.word_armed = false;
         assist.popup = None;
     }
 }
@@ -357,11 +391,12 @@ fn hover(
         }
     }
     match target {
-        Some(t) => assist.hover = Some(t),
-        None if over_card => {}
-        None => {
+        Some(t) if !assist.pinned => assist.hover = Some(t),
+        _ if over_card || assist.pinned => {}
+        _ => {
             assist.hover = None;
             assist.card = None;
+            card_edit::clear(ui.ctx(), id);
         }
     }
     let Some((inner, rect)) = assist.hover.clone() else {
@@ -381,11 +416,19 @@ fn hover(
         .order(Order::Tooltip)
         .fixed_pos(rect.left_bottom() + vec2(0., 4.))
         .show(ui.ctx(), |ui| {
-            Frame::popup(ui.style()).inner_margin(10).show(ui, |ui| {
-                ui.set_max_width(340.);
-                card(ui, id, name, found, known);
-            });
+            Frame::popup(ui.style())
+                .inner_margin(10)
+                .show(ui, |ui| {
+                    ui.set_max_width(340.);
+                    card(ui, id, name, found, known)
+                })
+                .inner
         });
+    assist.pinned = area.inner;
+    // Escape closes a card that is not being typed in.
+    if !assist.pinned && ui.input(|i| i.key_pressed(Key::Escape)) && over_card {
+        assist.hover = None;
+    }
     assist.card = Some(area.response.rect);
 }
 
@@ -411,15 +454,25 @@ fn shown_value(ui: &Ui, id: Id, name: &str, raw: &str, known: &Known) -> String 
     value
 }
 
-fn card(ui: &mut Ui, id: Id, name: &str, found: Found<'_>, known: &Known) {
+/// The card's contents; true while an edit keeps it up.
+fn card(ui: &mut Ui, id: Id, name: &str, found: Found<'_>, known: &Known) -> bool {
     let label = match found {
         Found::Var(var) => var.scope.label(),
         Found::ProcessEnv(_) | Found::NoProcessEnv => Scope::ProcessEnv.label(),
         Found::Dynamic(_) | Found::UnknownDynamic => Scope::Dynamic.label(),
-        Found::Missing => "Undefined",
+        Found::Missing => card_edit::new_badge(ui.ctx(), id, name).unwrap_or("Undefined"),
+    };
+    let editable = match found {
+        Found::Var(var) => card_edit::editable(var.scope).then_some(var.scope),
+        _ => None,
     };
     ui.horizontal(|ui| {
-        ui.label(RichText::new(name).monospace().strong().color(ink()));
+        match editable {
+            Some(scope) if known::valid_name(name) => card_edit::name_link(ui, name, scope),
+            _ => {
+                ui.label(RichText::new(name).monospace().strong().color(ink()));
+            }
+        }
         scope_badge(ui, label);
     });
     let warning = |ui: &mut Ui, text: String| {
@@ -437,7 +490,7 @@ fn card(ui: &mut Ui, id: Id, name: &str, found: Found<'_>, known: &Known) {
             ui,
             "Invalid variable name! Variables must only contain alpha-numeric characters, \"-\", \"_\", \".\"".into(),
         );
-        return;
+        return false;
     }
     let value = match found {
         Found::Dynamic(time) => {
@@ -449,33 +502,38 @@ fn card(ui: &mut Ui, id: Id, name: &str, found: Found<'_>, known: &Known) {
                     "Generates random value on each request"
                 },
             );
-            return;
+            return false;
         }
         Found::UnknownDynamic => {
             warning(
                 ui,
                 format!("Unknown dynamic variable \"{name}\". Check the variable name."),
             );
-            return;
+            return false;
         }
         Found::Missing => {
-            if known.environment().is_none() {
-                note(ui, "No active environment");
-            }
-            return;
+            return card_edit::undefined_value(ui, id, name, known);
         }
         Found::Var(var) => shown_value(ui, id, name, &var.value, known),
         Found::ProcessEnv(value) => shown_value(ui, id, name, value, known),
         Found::NoProcessEnv => String::new(),
     };
     ui.add_space(6.);
+    let mut keep = false;
     ui.horizontal_top(|ui| {
-        let shown: String = value.chars().take(2000).collect();
-        ui.add(
-            Label::new(RichText::new(shown).monospace().size(12.).color(ink()))
-                .wrap()
-                .selectable(true),
-        );
+        match (editable, found) {
+            (Some(scope), Found::Var(var)) => {
+                keep = card_edit::defined_value(ui, id, name, scope, &var.value, &value);
+            }
+            _ => {
+                let shown: String = value.chars().take(2000).collect();
+                ui.add(
+                    Label::new(RichText::new(shown).monospace().size(12.).color(ink()))
+                        .wrap()
+                        .selectable(true),
+                );
+            }
+        }
         let copied = id.with("copied");
         let recently = ui
             .data(|d| d.get_temp::<f64>(copied))
@@ -502,6 +560,7 @@ fn card(ui: &mut Ui, id: Id, name: &str, found: Found<'_>, known: &Known) {
         Found::Var(var) if var.scope == Scope::Runtime => note(ui, "Set by scripts (read-only)"),
         _ => {}
     }
+    keep
 }
 
 /// Hover card and completion around a drawn text edit.
@@ -515,10 +574,21 @@ fn assist(
     mut assist: Assist,
     keys: Keys,
     single_line: bool,
+    words: Option<&[&str]>,
 ) {
     let state = id.with("assist");
     if let Some(known) = known {
-        complete(ui, id, text, output, known, &mut assist, keys, single_line);
+        complete(
+            ui,
+            id,
+            text,
+            output,
+            known,
+            &mut assist,
+            keys,
+            single_line,
+            words,
+        );
         if assist.open {
             assist.hover = None;
             assist.card = None;
@@ -548,6 +618,7 @@ pub struct VarText<'t> {
     hint: Option<WidgetText>,
     mode: Mode,
     style: TextStyle,
+    words: Option<&'static [&'static str]>,
 }
 
 impl<'t> VarText<'t> {
@@ -558,7 +629,14 @@ impl<'t> VarText<'t> {
             hint: None,
             mode: Mode::Plain,
             style: TextStyle::Body,
+            words: None,
         }
+    }
+    /// Offer these words while one is typed (Bruno's `autocomplete` list:
+    /// header names, MIME types).
+    pub fn words(mut self, words: &'static [&'static str]) -> Self {
+        self.words = Some(words);
+        self
     }
     /// In the code font, as an editor field whose text is code.
     pub fn monospace(mut self) -> Self {
@@ -627,6 +705,7 @@ impl Widget for VarText<'_> {
             state,
             keys,
             true,
+            self.words,
         );
         // Bruno's setupLinkAware: Ctrl/Cmd+click on a link opens it.
         let pointer = output.response.hover_pos();
@@ -1378,6 +1457,7 @@ fn code_editor(
         state,
         keys,
         false,
+        None,
     );
     (changed || output.response.changed(), jump)
 }

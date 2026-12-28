@@ -1063,6 +1063,34 @@ pub(super) fn edit_environment(
     apply(text, edits)
 }
 
+/// Put the rows of `block` in the order `perm` gives (`perm[k]` is the row
+/// that comes k-th). Each row moves whole: its annotation lines and the
+/// comment and blank lines above it go with it (B20's drag reorder).
+pub(super) fn reorder_rows(text: &str, block: &str, perm: &[usize]) -> Result<String> {
+    let file = Bru::parse(text)?;
+    let rows = file.rows(block)?;
+    let inner = file
+        .block(block)?
+        .ok_or(Invalid("missing variables block"))?
+        .inner
+        .clone();
+    if rows.len() != perm.len() {
+        return Err(Unsupported("reordering variables"));
+    }
+    let mut bounds = vec![inner.start];
+    bounds.extend(rows.iter().map(|row| row.line.end));
+    let chunks: Vec<&str> = bounds.windows(2).map(|w| &text[w[0]..w[1]]).collect();
+    if chunks.iter().any(|chunk| !chunk.ends_with('\n')) {
+        return Err(Unsupported("reordering variables"));
+    }
+    let mut out = text[..inner.start].to_owned();
+    for &i in perm {
+        out.push_str(chunks.get(i).ok_or(Invalid("missing environment row"))?);
+    }
+    out.push_str(&text[*bounds.last().unwrap_or(&inner.start)..]);
+    Ok(out)
+}
+
 pub(super) fn set_meta(text: &str, name: Option<&str>, seq: Option<usize>) -> Result<String> {
     let file = Bru::parse(text)?;
     let mut edits = Vec::new();

@@ -141,6 +141,9 @@ fn path_field(ui: &mut Ui, label: &str, text: &mut String) {
     });
 }
 
+/// Set for one pass when PAC "Refetch" was clicked.
+pub const PAC_REFETCH: &str = "pac-refetch";
+
 fn proxy_form(ui: &mut Ui, proxy: &mut ProxySettings, global: bool) {
     proxy_fields(ui, proxy, global, true);
 }
@@ -189,11 +192,28 @@ fn proxy_fields(ui: &mut Ui, proxy: &mut ProxySettings, global: bool, heading: b
             proxy.source = "pac".into();
         }
     });
+    if global && inherit && !proxy.disabled {
+        // Bruno's System mode shows the System Proxy panel.
+        let id = Id::new("system-proxy-panel");
+        let panel = ui.data_mut(|d| {
+            d.get_temp_mut_or_default::<std::sync::Arc<std::sync::Mutex<super::system_proxy::Panel>>>(id)
+                .clone()
+        });
+        panel
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .show(ui);
+    }
     if proxy.disabled || inherit {
         return;
     }
     if global && proxy.source == "pac" {
         path_field(ui, "PAC URL or file", &mut proxy.pac.source);
+        if !proxy.pac.source.is_empty()
+            && super::system_proxy::refresh_link(ui, "Refetch").clicked()
+        {
+            ui.data_mut(|d| d.insert_temp(Id::new(PAC_REFETCH), true));
+        }
         ui.weak("FindProxyForURL runs for each request and redirect. Routes are tried in order if a connection fails.");
         return;
     }

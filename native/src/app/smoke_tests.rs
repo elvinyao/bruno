@@ -96,6 +96,11 @@ impl Harness {
         }
     }
 
+    /// Run frames until the variable writes started so far are done.
+    pub(super) fn settle_vars(&mut self) {
+        self.until("the variable writes", |h| h.app.vars.jobs == 0);
+    }
+
     pub(super) fn find(&self, text: &str) -> Option<Rect> {
         painted(&self.painted, text).copied()
     }

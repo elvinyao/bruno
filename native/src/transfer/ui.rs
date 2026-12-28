@@ -430,6 +430,25 @@ impl Transfer {
         self.read_paths(runtime, ctx, paths);
     }
 
+    /// The open dialog's kind, for tests.
+    #[cfg(test)]
+    pub fn dialog_kind(&self) -> Option<&'static str> {
+        self.dialog.as_ref().map(|d| match d {
+            Dialog::Import(_) => "import",
+            Dialog::Location(_) => "location",
+            Dialog::Bulk(_) => "bulk",
+            Dialog::Share(_) => "share",
+            Dialog::Postman(_) => "postman",
+            Dialog::Docs(_) => "docs",
+        })
+    }
+
+    /// Close the open dialog, for tests.
+    #[cfg(test)]
+    pub fn close_for_test(&mut self) {
+        self.dialog = None;
+    }
+
     pub fn open_share(&mut self, root: &Path, name: &str) {
         let skipped = super::export::read_collection(root)
             .map(|r| r.skipped)

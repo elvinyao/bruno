@@ -592,6 +592,17 @@ impl Client {
         })
     }
 
+    /// Forget the session's downloaded PAC script (Bruno's "Refetch"):
+    /// the next request downloads it again. False while a download runs.
+    pub fn clear_pac_cache(&self) -> bool {
+        self.pac.clear()
+    }
+
+    /// Whether the session keeps a downloaded PAC script.
+    pub fn pac_cached(&self) -> bool {
+        self.pac.cached()
+    }
+
     /// Whether two clients belong to one cookie session.
     pub fn shares_cookies_with(&self, other: &Client) -> bool {
         Arc::ptr_eq(&self.jar, &other.jar)

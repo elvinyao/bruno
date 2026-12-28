@@ -7,11 +7,12 @@
 //! one gets no warning, as in Bruno.
 
 use crate::codeedit::{Known, Scope};
-use crate::theme::*;
 use eframe::egui::*;
 
 pub const USED_AS_PLAIN_TEXT: &str = "Store sensitive info as a secret variable or in a .env file";
 pub const MARK_AS_SECRET: &str = "Mark the environment variable as secret for better security";
+pub const USED_IN_SENSITIVE_FIELD: &str =
+    "This variable is used in sensitive fields. Add it as a secret for security";
 
 /// Why a sensitive field warns.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -150,17 +151,22 @@ pub fn used_request_vars(
     used
 }
 
-/// The warning icon after a sensitive field, with the message on hover.
-/// Draws nothing when the value is safe.
-pub fn icon(ui: &mut Ui, value: &str) {
+/// A value kept in a `.env` file (`{{process.env.NAME}}`): Bruno Native's
+/// secret (D10, D37).
+pub fn is_dotenv_reference(value: &str) -> bool {
+    crate::network::is_dotenv_reference(value)
+}
+
+/// The warning icon after a sensitive field, with Bruno's popover: its
+/// message and action, and the "Save as a secret variable" form. Draws
+/// nothing when the value is safe; true when the field's value changed.
+pub fn icon(ui: &mut Ui, value: &mut String) -> bool {
     let known = crate::codeedit::known(ui.ctx());
     let Some(found) = classify(value, known.as_deref()) else {
-        return;
+        return false;
     };
-    let (rect, response) = ui.allocate_exact_size(vec2(18., 22.), Sense::hover());
-    Icon::AlertTriangle.paint(ui, rect.center(), 14., warning());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &found.message));
-    response.on_hover_text(found.message);
+    let id = ui.id().with("sensitive-warning");
+    crate::secret_popover::show(ui, id, &found, Some(value), "", known.as_deref(), None)
 }
 
 #[cfg(test)]

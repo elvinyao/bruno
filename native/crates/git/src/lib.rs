@@ -10,6 +10,13 @@ mod ui;
 pub use git::clone::Found;
 pub use ui::{set_colors, CloneDialog, CloneEvent, Colors};
 
+/// Whether Git ignores `file`, a path in the repository holding `dir`:
+/// None outside a repository or without Git (B20's warning before a
+/// secret is written in plain text).
+pub fn ignored(dir: &Path, file: &Path) -> Option<bool> {
+    Repo::open(dir).ok()?.ignores(file)
+}
+
 #[cfg(test)]
 #[path = "../tests/git/mod.rs"]
 mod tests;

@@ -55,7 +55,9 @@ mod prettify;
 mod query;
 mod response;
 mod runner;
+mod secret_popover;
 mod sensitive;
+mod sensitive_scan;
 mod sidebar;
 mod sse;
 #[cfg(all(test, unix))]
@@ -66,6 +68,7 @@ mod theme;
 mod toast;
 mod transfer;
 mod uploads;
+mod varpanel;
 mod vartype;
 mod workspace;
 mod workspaces;

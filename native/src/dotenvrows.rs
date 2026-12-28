@@ -1,5 +1,6 @@
 //! Window-free rules of Bruno's .env file editor: the table and raw views,
 //! their conversions, dirty tracking and name checks.
+use std::collections::HashMap;
 
 /// Bruno's `INVALID_VARIABLE_NAME_ERROR`.
 pub const INVALID_NAME: &str =
@@ -360,3 +361,82 @@ mod tests {
 #[cfg(test)]
 #[path = "dotenvrows_qa_tests.rs"]
 mod qa_tests;
+
+/// The ways `NAME=value` can be written, in the order tried: Bruno's own
+/// `jsonToDotenv` quoting first, then each quote kind.
+fn encodings(name: &str, value: &str) -> Vec<String> {
+    let escaped = value.replace('\r', "\\r").replace('\n', "\\n");
+    vec![
+        to_raw(&[(name.to_owned(), value.to_owned())]),
+        format!("{name}={value}"),
+        format!("{name}='{value}'"),
+        format!("{name}=`{value}`"),
+        format!("{name}=\"{escaped}\""),
+        format!("{name}=\"{value}\""),
+    ]
+}
+
+/// The values dotenv reads in `text`, the last of each name winning.
+fn values(text: &str) -> HashMap<String, String> {
+    bruno_files::dotenv_entries(text)
+        .into_iter()
+        .map(|e| (e.name, e.value))
+        .collect()
+}
+
+/// `text` with `name` set to `value` (B20, D37): the last assignment of
+/// `name` that dotenv reads is replaced whole (a multi-line quoted value
+/// included, its `export ` prefix, indent and trailing comment kept), or
+/// a line is appended; every other byte stays. A `NAME=` inside another
+/// value's body is never taken for it. The result is read back: when no
+/// quoting lets dotenv read exactly `value` while every other variable
+/// keeps its value, this refuses rather than write a changed value.
+pub fn set_line(text: &str, name: &str, value: &str) -> Result<String, String> {
+    if name_error(name).is_some() {
+        return Err(format!("\"{name}\" is not a valid .env variable name"));
+    }
+    let before = values(text);
+    let last = bruno_files::dotenv_entries(text)
+        .into_iter()
+        .rfind(|e| e.name == name);
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    for line in encodings(name, value) {
+        let candidate = match &last {
+            Some(entry) => format!(
+                "{}{line}{}",
+                &text[..entry.span.start],
+                &text[entry.span.end..]
+            ),
+            None if text.is_empty() => line,
+            None if text.ends_with('\n') => format!("{text}{line}{newline}"),
+            None => format!("{text}{newline}{line}"),
+        };
+        let mut expected = before.clone();
+        expected.insert(name.to_owned(), value.to_owned());
+        if values(&candidate) == expected {
+            return Ok(candidate);
+        }
+    }
+    Err(format!(
+        "The value of \"{name}\" can't be written to a .env file: dotenv would read it differently"
+    ))
+}
+
+/// What writing the secret `name` = `value` to the `.env` text needs
+/// (D37): None when the file already holds that value, the new text
+/// otherwise. A name the file already holds with another value is
+/// refused, so no secret is ever overwritten.
+pub fn add_secret(
+    text: &str,
+    file: &str,
+    name: &str,
+    value: &str,
+) -> Result<Option<String>, String> {
+    match values(text).get(name) {
+        Some(existing) if existing == value => Ok(None),
+        Some(_) => Err(format!(
+            "\"{name}\" already exists in {file} with a different value. Use a different name, or change it in {file} first."
+        )),
+        None => set_line(text, name, value).map(Some),
+    }
+}

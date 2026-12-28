@@ -53,11 +53,12 @@ impl App {
             || self.c.scan.is_some()
             || self.mock_page_shown()
             || (self.c.page == Page::Preferences && self.preferences.recording())
+            || self.vars.panel.typing()
     }
 
     /// The app's keybindings, unless [`App::shortcuts_held`].
     pub(super) fn global_shortcuts(&mut self, ctx: &egui::Context) {
-        if !self.shortcuts_held() {
+        if !self.shortcuts_held() && !crate::secret_popover::keys_held(ctx) {
             self.shortcuts(ctx);
         }
     }

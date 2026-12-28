@@ -86,19 +86,19 @@ JS 根目录：`packages/bruno-app/src`（下文省略）。Rust 根目录：`na
 | EV-079 | 变量表 · 表头 Name / Value / Description | EnvironmentVariablesTable | 固定表头 | 已有 | B4：env_table 表头 Name/Value/Description |
 | EV-080 | 变量表 · Name 表头排序 | EnvironmentVariablesTable `useSortCycle` | 点击在 默认/升序/降序 间循环，按环境+Tab 持久化 | 已有 | B4：默认/A-Z/Z-A 循环，按环境+Tab 记住，新行追加在后 |
 | EV-081 | 变量表 · 列宽拖拽调整 | useResizableColumns `env-vars-resize-handle-*` | 拖动 Name/Value 列边界，宽度按 Tab 持久化 | 部分 | B4：拖动列边界，按 Tab 记住（仅本次会话） |
-| EV-082 | 变量行 · 拖拽手柄排序 | useMouseRowDrag `drag-handle` | 默认排序且无搜索时可拖动行重排 | 缺失 | — |
+| EV-082 | 变量行 · 拖拽手柄排序 | useMouseRowDrag `drag-handle` | 默认排序且无搜索时可拖动行重排 | 部分 | B20：app/env_table.rs 默认排序且无搜索时行首显示拖拽手柄（"Drag to reorder"），拖到目标行重排（EnvironmentDocument::move_variable），保存时整行移动（.bru 行连同其注解和上方注释，YAML 条目连同全部键与注释）并原子写入；差异：secret 声明行不可拖动、保持原位（D10/D37） |
 | EV-083 | 变量行 · 启用复选框 | EnvironmentVariablesTable `env-var-enabled-checkbox` | 勾选/取消启用 | 已有 | `Checkbox::without_text(&mut field.enabled)` hover "Enable variable" |
 | EV-084 | 变量行 · Name 输入框（placeholder "Name"） | EnvironmentVariablesTable `env-var-name-input` | 编辑变量名；Enter 触发校验 | 已有 | B4：placeholder Name |
 | EV-085 | 变量行 · 名称错误图标+提示 | EnvironmentVariablesTable `ErrorMessage` | 非法名/空名/重复 secret 名 "Secret names must be unique" 时红色图标悬停提示 | 部分 | B4：空名/非法名红色图标+提示；Secrets 只读故无重复 secret 校验 |
 | EV-086 | 变量行 · Value 编辑器（MultiLineEditor） | EnvVarValueCell | CodeMirror 单/多行，{{ 变量高亮与自动补全，Cmd+S 保存 | 部分 | 普通 TextEdit，含换行时 2 行多行；无高亮/补全 |
-| EV-087 | 变量行 · Secret 值遮罩 + 眼睛切换 | EnvVarValueCell `secret-reveal-toggle` | secret 值显示为 *，点眼睛显示/隐藏 | 缺失 | — |
+| EV-087 | 变量行 · Secret 值遮罩 + 眼睛切换 | EnvVarValueCell `secret-reveal-toggle` | secret 值显示为 *，点眼睛显示/隐藏 | 部分 | B20：环境 secret 按 D10 只存名称不存值，表内无可显隐的 secret 值；变量侧栏/悬停卡片里 process.env 值遮罩 + "Show value"/"Hide value" |
 | EV-088 | 变量行 · 数据类型选择器 | components/DataTypeSelector | 下拉 string/number/boolean/object；窄列时显示图标；值与类型不符时黄色警告图标 | 已有 | B4：editor::type_selector，string/number/boolean/object + 警告；环境 .bru/.yml 读写类型 |
 | EV-089 | 变量行 · 窄列紧凑布局 | components/VarValueCell | 宽度<150px 时类型选择器变图标并悬停显示 | 部分 | B4：Value 列设最小宽度，不做图标紧凑模式 |
 | EV-090 | 变量行 · Description 编辑器（placeholder "Description"） | EnvironmentVariablesTable | 编辑描述（支持 {{ 补全） | 已有 | `cell(ui, &mut field.description, ...)` |
 | EV-091 | 变量行 · 删除（垃圾桶） | EnvironmentVariablesTable `handleRemoveVar` | 删除该行 | 已有 | Icon::Trash "Remove variable" |
 | EV-092 | 变量表 · 末尾空行自动新增 | EnvironmentVariablesTable | 在最后空行输入名称/值/描述即自动追加下一空行 | 已有 | B4：末尾空行输入即追加（搜索时隐藏） |
-| EV-093 | 变量行 · 敏感字段警告（三角） | SensitiveFieldWarning/SensitiveWarningPopover | 变量被用于敏感字段且非 secret 时显示；悬停弹出 "This variable is used in sensitive fields. Add it as a secret for security" | 缺失 | — |
-| EV-094 | 敏感警告弹层 · "Mark as secret" | SensitiveWarningPopover `ACTION_LABELS` | 把变量标记为 secret 并保存，toast "X is moved to Secrets" | 缺失 | — |
+| EV-093 | 变量行 · 敏感字段警告（三角） | SensitiveFieldWarning/SensitiveWarningPopover | 变量被用于敏感字段且非 secret 时显示；悬停弹出 "This variable is used in sensitive fields. Add it as a secret for security" | 部分 | B20：env_table 行内，变量被当前集合请求的敏感字段（auth 密码/token 等）引用且不是 secret 时显示三角；悬停弹出同文案浮层（secret_popover.rs，扫描在后台线程 sensitive_scan.rs，集合重新扫描或变量写入后重读，不定时轮询）；差异：JS 还扫描代理密码与客户端证书口令、未保存的草稿、其他集合对全局变量的引用，这里只扫已保存的请求/文件夹/集合文件 |
+| EV-094 | 敏感警告弹层 · "Mark as secret" | SensitiveWarningPopover `ACTION_LABELS` | 把变量标记为 secret 并保存，toast "X is moved to Secrets" | 部分 | B20：按 D37，"Mark as secret" 把值移入当前 .env 并把变量值改为 {{process.env.NAME}}；toast `"X" is moved to .env`（JS："X is moved to Secrets"） |
 | EV-095 | 变量表 · 继承分组标题 "Inherited Variables (n)" / "Variables (n)" | EnvironmentVariablesTable `ROW_SECTION_HEADER` | 有继承变量时分两组，点标题折叠/展开 | 已有 | B4：Inherited Variables (n) / Variables (n)，可折叠 |
 | EV-096 | 继承变量行（只读） | EnvironmentVariablesTable/InheritedVariableRow | 禁用的复选框、名称、值、类型、描述，灰色只读 | 已有 | B4：只读行含类型 |
 | EV-097 | 继承变量行 · secret 遮罩 + 眼睛 | InheritedVariableRow `inherited-secret-reveal-toggle` | 遮罩 *，可切换显示 | 部分 | 固定显示 "••••••"，不能切换 |
@@ -155,36 +155,36 @@ JS 根目录：`packages/bruno-app/src`（下文省略）。Rust 根目录：`na
 | EV-148 | 全局导入/导出模态 | ImportEnvironmentModal type=global / ExportEnvironmentModal type=global | 标题 "Import global environments"；导出分组 "Global Environments" | 已有 | B4：Import global environments；导出分组 Global Environments |
 | EV-149 | 全局设置 · 工作区 ".env Files" 区 | WorkspaceEnvironments/EnvironmentList（createWorkspaceDotEnvFile 等） | 工作区级多个 .env 文件的新建/编辑/表格·原文/删除（无 Use/In use） | 部分 | B4：工作区（含 workspace.yml）的 .env 新建/表格·原文/删除，无 Use；默认工作区不显示 .env 区；B14：.env 区跟随当前工作区（不再按集合所在目录推断）；B14b 返修：运行请求与编辑器变量读取的工作区 .env、集合环境页的 "Edit workspace .env" 也跟随当前工作区（此前仍按集合所在目录推断） |
 | EV-150 | 关闭全局环境 Tab 未保存确认 | ConfirmCloseEnvironment `isGlobal` | "...global environment settings." | 部分 | B4：同 EV-140，无可关闭 Tab；全局草稿计入退出确认 |
-| EV-151 | 集合标题栏 · "Variables" 按钮 | RequestTabs/CollectionHeader `variables-sidebar-toggle` | 切换变量侧栏，打开时按钮高亮 | 缺失 | Rust 无变量查看面板 |
-| EV-152 | 变量侧栏 · 头部 "Variables" + 关闭 X | VariablesSidebar `variables-sidebar-close` | "Close variables sidebar" | 缺失 | — |
-| EV-153 | 变量侧栏 · 拖动调整宽度 | VariablesSidebar `variables-sidebar-resize-handle` | 340–720px，宽度存 localStorage | 缺失 | — |
-| EV-154 | 变量侧栏 · Tab "Used in request"（计数） | VariablesSidebar `viewTabs` | 仅当前请求用到的变量（仅请求 Tab 时出现） | 缺失 | — |
-| EV-155 | 变量侧栏 · Tab "All variables"（计数） | VariablesSidebar | 按作用域列出所有可解析变量 | 缺失 | — |
-| EV-156 | 变量侧栏 · 作用域分组 | VariablesSidebar/ScopeSection + constants `SCOPE_TITLES` | 分组 "Not defined"/"Runtime Variable"/"OAuth2"/"Request Variable"/"Folder Variable"/"Collection Environment"/"Collection Variable"/"Global Environment"/"Process Env (.env)"，带图标与数量，点头部折叠（按上下文持久化） | 缺失 | — |
-| EV-157 | 变量侧栏 · 分组标题跳转 | ScopeSection `onTitleClick` | "Open <title>" 跳到定义处（请求/文件夹/环境/集合/全局设置） | 缺失 | — |
-| EV-158 | 变量侧栏 · 作用域药丸 | VariablesSidebar/ScopePill | 显示文件夹名或环境名（带环境颜色） | 缺失 | — |
-| EV-159 | 变量侧栏 · Name/Value 表格（可调列宽） | VariablesSidebar/ScopeTable | 每分组一张只读名称表，列宽按分组持久化 | 缺失 | — |
-| EV-160 | 变量侧栏 · 点击值行内编辑 | VariablesSidebar/VariableCell + ValueEditor | 可编辑作用域点击进入编辑（含类型选择），Esc 取消、点外提交；失败 toast "Failed to save the variable" | 缺失 | — |
-| EV-161 | 变量侧栏 · 行操作 "Expand" | VariablesSidebar/VariableValue | 对象/数组值打开 ObjectView | 缺失 | — |
-| EV-162 | 变量侧栏 · 行操作 "Show value"/"Hide value" | VariableValue `variable-row-secret-toggle` | secret 显隐（切换环境后重置） | 缺失 | — |
-| EV-163 | 变量侧栏 · 行操作 "Copy value" | VariableValue `variable-row-copy` | 复制值，短暂显示勾 | 缺失 | — |
-| EV-164 | 变量侧栏 · 行操作 "Clear value" | VariableValue `variable-row-clear` | 清空可编辑变量的值 | 缺失 | — |
-| EV-165 | 变量侧栏 · ObjectView | VariablesSidebar/ObjectView | "Back"、作用域标题+药丸、变量名、JSON 查看器、"Copy value" | 缺失 | — |
-| EV-166 | 变量侧栏 · 未定义变量的定义编辑器 | VariablesSidebar/DefineVariableEditor | 值输入 placeholder "Value" + 类型选择 + "Add to" 作用域菜单（"Add to <scope>"/"Choose where to add it"），Esc 清空 | 缺失 | — |
-| EV-167 | 变量侧栏 · 空状态 | VariablesSidebar `variables-sidebar-empty` | "This request does not use any variables" / "No variables available" | 缺失 | — |
-| EV-168 | 运行期变量查看 | VariablesSidebar `SCOPES.RUNTIME` 分组 | 运行期（脚本设置）变量在侧栏 "Runtime Variable" 组中查看/编辑/清空 | 缺失 | Rust engine 有运行期变量但无查看 UI |
-| EV-169 | process.env 查看 | VariablesSidebar `SCOPES.PROCESS_ENV` 分组 | "Process Env (.env)" 组列出 {{process.env.X}}（默认遮罩） | 缺失 | — |
+| EV-151 | 集合标题栏 · "Variables" 按钮 | RequestTabs/CollectionHeader `variables-sidebar-toggle` | 切换变量侧栏，打开时按钮高亮 | 已有 | B20：app/variables.rs 集合头 Variables 按钮（Glyph::Variable），打开时高亮 |
+| EV-152 | 变量侧栏 · 头部 "Variables" + 关闭 X | VariablesSidebar `variables-sidebar-close` | "Close variables sidebar" | 已有 | B20：varpanel/ui.rs 头部 "Variables" + X "Close" |
+| EV-153 | 变量侧栏 · 拖动调整宽度 | VariablesSidebar `variables-sidebar-resize-handle` | 340–720px，宽度存 localStorage | 部分 | B20：SidePanel 340–720 可拖动；宽度只在本次运行内保留（JS 存 localStorage） |
+| EV-154 | 变量侧栏 · Tab "Used in request"（计数） | VariablesSidebar `viewTabs` | 仅当前请求用到的变量（仅请求 Tab 时出现） | 已有 | B20：仅请求页出现，计数同 JS |
+| EV-155 | 变量侧栏 · Tab "All variables"（计数） | VariablesSidebar | 按作用域列出所有可解析变量 | 已有 | B20：同 JS 计数 |
+| EV-156 | 变量侧栏 · 作用域分组 | VariablesSidebar/ScopeSection + constants `SCOPE_TITLES` | 分组 "Not defined"/"Runtime Variable"/"OAuth2"/"Request Variable"/"Folder Variable"/"Collection Environment"/"Collection Variable"/"Global Environment"/"Process Env (.env)"，带图标与数量，点头部折叠（按上下文持久化） | 部分 | B20：分组标题/顺序同 SCOPE_TITLES；无 "OAuth2" 组（Rust 令牌不作为变量暴露）；全局环境只对当前集合计算 |
+| EV-157 | 变量侧栏 · 分组标题跳转 | ScopeSection `onTitleClick` | "Open <title>" 跳到定义处（请求/文件夹/环境/集合/全局设置） | 已有 | B20："Open <title>" 打开请求 Vars 页、文件夹/集合设置 Vars、环境或全局环境设置 |
+| EV-158 | 变量侧栏 · 作用域药丸 | VariablesSidebar/ScopePill | 显示文件夹名或环境名（带环境颜色） | 已有 | B20：文件夹名或环境名药丸，环境带颜色点 |
+| EV-159 | 变量侧栏 · Name/Value 表格（可调列宽） | VariablesSidebar/ScopeTable | 每分组一张只读名称表，列宽按分组持久化 | 部分 | B20：每组 Name/Value 表，列宽可拖；列宽与折叠状态只在本次运行内保留（JS 持久化） |
+| EV-160 | 变量侧栏 · 点击值行内编辑 | VariablesSidebar/VariableCell + ValueEditor | 可编辑作用域点击进入编辑（含类型选择），Esc 取消、点外提交；失败 toast "Failed to save the variable" | 已有 | B20：点值行内编辑（多行+类型下拉），Esc 取消，点外/失焦/Cmd+S 提交，经原子写入写回作用域；失败 toast "Failed to save the variable" |
+| EV-161 | 变量侧栏 · 行操作 "Expand" | VariablesSidebar/VariableValue | 对象/数组值打开 ObjectView | 已有 | B20：对象/数组值 "Expand" 打开 ObjectView |
+| EV-162 | 变量侧栏 · 行操作 "Show value"/"Hide value" | VariableValue `variable-row-secret-toggle` | secret 显隐（切换环境后重置） | 已有 | B20："Show value"/"Hide value"，切换环境后重置 |
+| EV-163 | 变量侧栏 · 行操作 "Copy value" | VariableValue `variable-row-copy` | 复制值，短暂显示勾 | 已有 | B20："Copy value"，短暂显示勾 |
+| EV-164 | 变量侧栏 · 行操作 "Clear value" | VariableValue `variable-row-clear` | 清空可编辑变量的值 | 已有 | B20："Clear value" 清空可编辑变量 |
+| EV-165 | 变量侧栏 · ObjectView | VariablesSidebar/ObjectView | "Back"、作用域标题+药丸、变量名、JSON 查看器、"Copy value" | 已有 | B20："Back"、标题+药丸、变量名、JSON 只读视图、"Copy value" |
+| EV-166 | 变量侧栏 · 未定义变量的定义编辑器 | VariablesSidebar/DefineVariableEditor | 值输入 placeholder "Value" + 类型选择 + "Add to" 作用域菜单（"Add to <scope>"/"Choose where to add it"），Esc 清空 | 已有 | B20：占位 "Value" + 类型 + "Add to <label>"/"Choose where to add it" 菜单（顺序/文案同 SCOPE_CONFIG），Esc 清空 |
+| EV-167 | 变量侧栏 · 空状态 | VariablesSidebar `variables-sidebar-empty` | "This request does not use any variables" / "No variables available" | 已有 | B20：两种空态文案同 JS |
+| EV-168 | 运行期变量查看 | VariablesSidebar `SCOPES.RUNTIME` 分组 | 运行期（脚本设置）变量在侧栏 "Runtime Variable" 组中查看/编辑/清空 | 已有 | B20："Runtime Variable" 组可查看/编辑/清空（engine.set_runtime_var/remove_runtime_var） |
+| EV-169 | process.env 查看 | VariablesSidebar `SCOPES.PROCESS_ENV` 分组 | "Process Env (.env)" 组列出 {{process.env.X}}（默认遮罩） | 已有 | B20："Process Env (.env)" 组，值默认遮罩 |
 | EV-170 | 系统环境变量白名单（Rust 特有） | （JS 无：系统变量自动并入 process.env） | — | 部分 | environments.rs "System variables" + collection.rs `system_variables`（"Variable name" 输入 + "Add"），需决定是否保留 |
 | EV-171 | 编辑器变量着色（有效/无效） | CodeEditor tokenStyles `.cm-variable-valid/.cm-variable-invalid`、brunovariables mode | {{var}} 已定义显示绿色，未定义显示红色 | 已有 | B7：codeedit 布局按能否解析着色（Bruno 浅色主题绿/红），用于请求各编辑器、GraphQL Variables、文件夹/集合设置（Headers/Vars/Script/Tests）；同 JS 覆盖层 `{{` 至下一个 `}}` 整段着色（`{{}}`、`{{a}b}}` 为红）；动态变量 $… 识别；`{{ name }}` 按 Rust 插值去空格；B7b：WebSocket/gRPC 的 URL、消息与脚本编辑器，WebSocket Headers 名/值与 Auth 非密文字段、gRPC Metadata 名/值与 Auth 非密文字段（codeedit::var_field 单行编辑器）同样着色/悬停/补全；密文字段仍为遮罩输入不着色（同 HTTP Auth） |
 | EV-172 | 编辑器 {{ 自动补全 | utils/codemirror/autocomplete.js (`AUTOCOMPLETE_TRIGGER.DOUBLE_BRACE`) | 输入 {{ 弹出变量/动态变量候选及详情面板 | 部分 | B7：`{{` 弹出变量/动态变量候选（作用域排序与标签）；缺详情面板、OAuth2、分段提示（B7b） |
 | EV-173 | 变量悬停提示 · 头部（名称+作用域徽标） | utils/codemirror/brunoVarInfo.js | 悬停变量显示名称与作用域徽标（Runtime/Environment/Global/Collection/Folder/Request/process.env/OAuth2/dynamic） | 部分 | B7：名称 + 文字作用域徽标（Global/Collection/Environment/Folder/Request/Runtime/Process Env/Dynamic，未定义为 Undefined）；无图标、无 OAuth2 |
-| EV-174 | 悬停提示 · 名称跳转到定义 | brunoVarInfo `var-name-link` → goToVariableDefinition | 点击变量名打开定义所在设置并关闭提示 | 缺失 | — |
+| EV-174 | 悬停提示 · 名称跳转到定义 | brunoVarInfo `var-name-link` → goToVariableDefinition | 点击变量名打开定义所在设置并关闭提示 | 已有 | B20：codeedit/card_edit.rs 可编辑作用域的变量名为链接，点击打开定义处并关闭卡片 |
 | EV-175 | 悬停提示 · 警告/只读说明 | brunoVarInfo | "Invalid variable name! ..."、"Unknown dynamic variable ..."、"Generates current timestamp/random value on each request"、"OAuth2 token not found..."、"read-only"/"Set by scripts (read-only)"/"No active environment"/"Inherited from X (read-only)" | 部分 | B7：有 "Invalid variable name! …"、"Unknown dynamic variable …"、"Generates current timestamp/random value on each request"、"read-only"、"Set by scripts (read-only)"、"No active environment"；缺 OAuth2 与 "Inherited from X (read-only)" |
-| EV-176 | 悬停提示 · 行内编辑值 | brunoVarInfo `var-value-editor` | 点击值进入 CodeMirror 编辑，Enter 保存、Shift+Enter 换行、失焦保存，写回对应作用域 | 缺失 | — |
+| EV-176 | 悬停提示 · 行内编辑值 | brunoVarInfo `var-value-editor` | 点击值进入 CodeMirror 编辑，Enter 保存、Shift+Enter 换行、失焦保存，写回对应作用域 | 已有 | B20：点值进入编辑，Enter 保存、Shift+Enter 换行、Esc 取消、失焦保存，写回对应作用域 |
 | EV-177 | 悬停提示 · secret 眼睛与复制按钮 | brunoVarInfo + copyButton.js | 显隐遮罩值；"Copy" 复制解析后的值 | 部分 | B7：Copy 按钮复制插值后的值（同 JS，短暂显示勾）；无 secret 眼睛：按 D10 环境 secret 值不在文件中，无可遮罩对象 |
-| EV-178 | 悬停提示 · 未定义变量 "Add to" 作用域切换 | utils/codemirror/addToScopeSwitcher.js | 选择添加到的作用域，"Secret" 勾选，无环境时 "No X selected" + "Create One"/"Create"（行内新建环境） | 缺失 | — |
-| EV-179 | VariableScopeList / VariableScopeIcon | components/VariableScopeList, VariableScopeIcon | 作用域选择列表（图标+标签，选中态）；禁用作用域行内 "Enter environment name" 新建环境 | 缺失 | 用于 SetAsVariablePopover、SecretVariableForm |
-| EV-180 | 敏感警告 · "Save as a secret variable" 表单 | SensitiveWarningPopover/SecretVariableForm | 标签 "Name"/"Value"/"Save to"，保存后 toast `Secret "X" created` | 缺失 | — |
+| EV-178 | 悬停提示 · 未定义变量 "Add to" 作用域切换 | utils/codemirror/addToScopeSwitcher.js | 选择添加到的作用域，"Secret" 勾选，无环境时 "No X selected" + "Create One"/"Create"（行内新建环境） | 部分 | B20："Add to" 作用域切换 + "No X selected"/"Create One"/"Create" 行内新建环境同 JS；无 "Secret" 勾选（D10/D37） |
+| EV-179 | VariableScopeList / VariableScopeIcon | components/VariableScopeList, VariableScopeIcon | 作用域选择列表（图标+标签，选中态）；禁用作用域行内 "Enter environment name" 新建环境 | 部分 | B20：作用域列表（图标+标签+选中态）与 "Enter environment name" 行内新建在悬停卡片与 secret 表单中实现；SetAsVariablePopover 未做 |
+| EV-180 | 敏感警告 · "Save as a secret variable" 表单 | SensitiveWarningPopover/SecretVariableForm | 标签 "Name"/"Value"/"Save to"，保存后 toast `Secret "X" created` | 部分 | B20：secret_popover.rs 表单 "Name"/"Value"/"Save to"（环境/全局），保存后 toast `Secret "X" created`；按 D37 值写入 .env、变量值为 {{process.env.NAME}} |
 
 ## Notes
 

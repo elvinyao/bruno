@@ -305,6 +305,7 @@ pub(super) fn owns(slot: &CollectionState, event: &Event) -> bool {
         Event::ItemDeleted(done) => slot.root.as_deref() == Some(done.root.as_path()),
         Event::ItemsMoved(done) => slot.root.as_deref() == Some(done.root.as_path()),
         Event::RequestAdded(done) => slot.root.as_deref() == Some(done.root.as_path()),
+        Event::VarJob(done) => slot.root.as_deref() == Some(done.root.as_path()),
         _ => false,
     }
 }

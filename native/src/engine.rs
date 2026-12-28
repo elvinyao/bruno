@@ -331,6 +331,33 @@ impl Engine {
         (engine, vars)
     }
 
+    /// Whether the session keeps a downloaded PAC script.
+    #[cfg(test)]
+    pub fn pac_cached(&self) -> bool {
+        self.client
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pac_cached()
+    }
+
+    /// Use `client` as this engine's session (tests).
+    #[cfg(test)]
+    pub fn set_client_for_test(&self, client: bruno_http::Client) {
+        *self
+            .client
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            crate::network::Session::with_client(client);
+    }
+
+    /// Preferences > Proxy > PAC "Refetch".
+    pub fn refresh_pac(&self) -> bool {
+        self.client
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear_pac()
+    }
+
     /// A client of this session, for reading and editing its cookies.
     pub fn cookie_client(&self) -> bruno_http::Client {
         self.client
@@ -346,6 +373,25 @@ impl Engine {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .runtime
             .clone()
+    }
+
+    /// Set a runtime variable of this session, as Bruno's
+    /// `appSetRuntimeVariable` does from the Variables sidebar.
+    pub fn set_runtime_var(&self, name: &str, value: String) {
+        self.session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .runtime
+            .insert(name.to_owned(), value);
+    }
+
+    /// Remove a runtime variable of this session (`deleteRuntimeVariable`).
+    pub fn remove_runtime_var(&self, name: &str) {
+        self.session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .runtime
+            .remove(name);
     }
 
     /// A runtime variable of this session, for tests.

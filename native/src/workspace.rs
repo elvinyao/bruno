@@ -93,7 +93,10 @@ impl<'de> Deserialize<'de> for Preferences {
 
 #[derive(Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Selection {
-    #[serde(skip)]
+    /// The collection's JavaScript sandbox choice: local CommonJS and JSON
+    /// modules allowed. Kept locally per collection, as Bruno keeps
+    /// `jsSandboxMode` in the app's own store, not in the collection.
+    #[serde(default)]
     pub modules: bool,
     pub environment: Option<String>,
     pub dotenv: Option<String>,
@@ -478,7 +481,11 @@ impl Preferences {
     /// takes tens of milliseconds on Windows, which the UI thread must not
     /// wait for. A write that failed since the last save is reported here.
     pub fn save(&self) -> Result<()> {
-        let path = Self::path().context("No configuration folder")?;
+        self.save_in(Self::path().context("No configuration folder")?)
+    }
+
+    /// [Preferences::save] to `path`.
+    pub fn save_in(&self, path: PathBuf) -> Result<()> {
         let bytes = serde_json::to_vec(self)?;
         if let Some(error) = writer::queue(path, bytes) {
             bail!(error);

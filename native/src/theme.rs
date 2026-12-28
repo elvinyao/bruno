@@ -515,10 +515,11 @@ pub fn secret_edit_with(
 }
 
 /// Draws the sensitive field warning after a secret field's value.
-static SENSITIVE_HINT: std::sync::OnceLock<fn(&mut Ui, &str)> = std::sync::OnceLock::new();
+static SENSITIVE_HINT: std::sync::OnceLock<fn(&mut Ui, &mut String) -> bool> =
+    std::sync::OnceLock::new();
 
 /// Set what secret fields draw after their value (once, at start).
-pub fn set_sensitive_hint(hint: fn(&mut Ui, &str)) {
+pub fn set_sensitive_hint(hint: fn(&mut Ui, &mut String) -> bool) {
     let _ = SENSITIVE_HINT.set(hint);
 }
 
@@ -547,7 +548,7 @@ fn secret_field(
     let response = ui
         .horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.;
-            let response = ui.add(
+            let mut response = ui.add(
                 TextEdit::singleline(value)
                     .id(id.with("input"))
                     .password(!shown)
@@ -568,7 +569,9 @@ fn secret_field(
             }
             // Bruno's SensitiveFieldWarning beside a secret field.
             if let Some(hint) = SENSITIVE_HINT.get().filter(|_| sensitive) {
-                hint(ui, value);
+                if hint(ui, value) {
+                    response.mark_changed();
+                }
             }
             response
         })
@@ -640,6 +643,16 @@ pub enum Glyph {
     SortDescending,
     /// An up and a down arrow: clear the sort.
     ArrowsSort,
+    /// A circled exclamation mark: not defined.
+    AlertCircle,
+    /// A lightning bolt: runtime variables.
+    Bolt,
+    /// `(x)`: variables.
+    Variable,
+    /// Two arrows out to opposite corners: expand.
+    ArrowsDiagonal,
+    /// An arrow pointing left: back.
+    ChevronLeft,
 }
 
 pub fn paint_glyph(ui: &Ui, glyph: Glyph, center: Pos2, size: f32, color: Color32) {
@@ -1033,6 +1046,64 @@ pub fn paint_glyph(ui: &Ui, glyph: Glyph, center: Pos2, size: f32, color: Color3
                 [
                     center + vec2(-s * 0.5, s * 0.25),
                     center + vec2(-s * 0.35, s * 0.8),
+                ],
+                stroke,
+            );
+        }
+        Glyph::AlertCircle => {
+            painter.circle_stroke(center, s * 0.8, stroke);
+            painter.line_segment(
+                [center - vec2(0., s * 0.4), center + vec2(0., s * 0.08)],
+                stroke,
+            );
+            painter.circle_filled(center + vec2(0., s * 0.38), stroke.width * 0.7, color);
+        }
+        Glyph::Bolt => {
+            painter.add(Shape::closed_line(
+                vec![
+                    center + vec2(s * 0.15, -s * 0.85),
+                    center + vec2(-s * 0.55, s * 0.1),
+                    center + vec2(-s * 0.02, s * 0.1),
+                    center + vec2(-s * 0.15, s * 0.85),
+                    center + vec2(s * 0.55, -s * 0.1),
+                    center + vec2(s * 0.02, -s * 0.1),
+                ],
+                stroke,
+            ));
+        }
+        Glyph::Variable => {
+            for side in [-1., 1.] {
+                painter.add(epaint::QuadraticBezierShape::from_points_stroke(
+                    [
+                        center + vec2(side * s * 0.55, -s * 0.8),
+                        center + vec2(side * s * 0.95, 0.),
+                        center + vec2(side * s * 0.55, s * 0.8),
+                    ],
+                    false,
+                    Color32::TRANSPARENT,
+                    stroke,
+                ));
+            }
+            let r = s * 0.28;
+            painter.line_segment([center + vec2(-r, -r), center + vec2(r, r)], stroke);
+            painter.line_segment([center + vec2(-r, r), center + vec2(r, -r)], stroke);
+        }
+        Glyph::ArrowsDiagonal => {
+            let a = center + vec2(-s * 0.7, s * 0.7);
+            let b = center + vec2(s * 0.7, -s * 0.7);
+            painter.line_segment([a, b], stroke);
+            let h = s * 0.45;
+            painter.line_segment([b, b + vec2(-h, 0.)], stroke);
+            painter.line_segment([b, b + vec2(0., h)], stroke);
+            painter.line_segment([a, a + vec2(h, 0.)], stroke);
+            painter.line_segment([a, a + vec2(0., -h)], stroke);
+        }
+        Glyph::ChevronLeft => {
+            painter.line(
+                vec![
+                    center + vec2(s * 0.25, -s * 0.5),
+                    center + vec2(-s * 0.25, 0.),
+                    center + vec2(s * 0.25, s * 0.5),
                 ],
                 stroke,
             );

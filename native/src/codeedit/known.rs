@@ -90,7 +90,11 @@ impl Known {
                 continue;
             }
             if saved {
-                self.saved.insert(name.to_owned(), (scope, false));
+                // A value kept in a .env file counts as a secret (D37).
+                self.saved.insert(
+                    name.to_owned(),
+                    (scope, crate::sensitive::is_dotenv_reference(value)),
+                );
             }
             self.vars.insert(
                 name.to_owned(),
@@ -127,6 +131,11 @@ impl Known {
     /// The selected collection environment's name.
     pub fn set_environment(&mut self, name: Option<String>) {
         self.environment = name;
+    }
+
+    /// The `process.env` names and values.
+    pub fn process_env(&self) -> &BTreeMap<String, String> {
+        &self.process_env
     }
 
     pub fn environment(&self) -> Option<&str> {

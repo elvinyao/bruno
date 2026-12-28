@@ -22,6 +22,16 @@ pub struct EnvironmentDocument {
     // identify which row owns a comment, annotation or typed YAML value.
     slots: Vec<Option<Field>>,
     added: Vec<Field>,
+    /// The rows in the order shown, after a drag reorder; None while it is
+    /// the source order (slots, then added rows).
+    order: Option<Vec<Pos>>,
+}
+
+/// Where a shown row lives: a source slot or an added row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pos {
+    Slot(usize),
+    Added(usize),
 }
 
 fn parse_local(path: &Path, source: &str) -> Result<scope::Environment> {
@@ -111,6 +121,7 @@ impl EnvironmentDocument {
             original,
             slots,
             added: Vec::new(),
+            order: None,
         })
     }
 
@@ -190,32 +201,110 @@ impl EnvironmentDocument {
         &self.active_secrets
     }
 
-    pub fn variables(&self) -> impl Iterator<Item = &Field> {
-        self.slots.iter().flatten().chain(&self.added)
+    /// The rows in source order: present slots, then added rows.
+    fn natural(&self) -> Vec<Pos> {
+        let slots = self
+            .slots
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.is_some())
+            .map(|(i, _)| Pos::Slot(i));
+        slots.chain((0..self.added.len()).map(Pos::Added)).collect()
     }
 
-    /// Indices are stable until a removal or successful save.
+    /// The rows in the order shown.
+    fn positions(&self) -> Vec<Pos> {
+        self.order.clone().unwrap_or_else(|| self.natural())
+    }
+
+    fn at(&self, pos: Pos) -> Option<&Field> {
+        match pos {
+            Pos::Slot(i) => self.slots.get(i)?.as_ref(),
+            Pos::Added(i) => self.added.get(i),
+        }
+    }
+
+    pub fn variables(&self) -> impl Iterator<Item = &Field> {
+        self.positions()
+            .into_iter()
+            .filter_map(move |pos| self.at(pos))
+    }
+
+    /// Indices are stable until a removal, a move or a successful save.
     pub fn variables_mut(&mut self) -> impl Iterator<Item = (usize, &mut Field)> {
-        self.slots
+        let positions = self.positions();
+        let count = self.slots.len();
+        let mut rows: Vec<Option<&mut Field>> = self
+            .slots
             .iter_mut()
-            .flatten()
-            .chain(&mut self.added)
-            .enumerate()
+            .map(Option::as_mut)
+            .chain(self.added.iter_mut().map(Some))
+            .collect();
+        let ordered: Vec<&mut Field> = positions
+            .into_iter()
+            .filter_map(|pos| match pos {
+                Pos::Slot(i) => rows.get_mut(i)?.take(),
+                Pos::Added(i) => rows.get_mut(count + i)?.take(),
+            })
+            .collect();
+        ordered.into_iter().enumerate()
     }
 
     pub fn push(&mut self, field: Field) {
         self.added.push(field);
+        if let Some(order) = &mut self.order {
+            order.push(Pos::Added(self.added.len() - 1));
+        }
+    }
+
+    /// Move the variable at `from` to `to` (Bruno's drag reorder). Each
+    /// row moves whole when saved: a .bru row with its annotations and the
+    /// comments above it, a YAML item with all its keys and comments.
+    /// False when nothing moved.
+    pub fn move_variable(&mut self, from: usize, to: usize) -> bool {
+        let mut order = self.positions();
+        if from == to || from >= order.len() || to >= order.len() {
+            return false;
+        }
+        let pos = order.remove(from);
+        order.insert(to, pos);
+        self.order = (order != self.natural()).then_some(order);
+        true
     }
 
     pub fn remove(&mut self, index: usize) -> Option<Field> {
-        let mut remaining = index;
-        for row in self.slots.iter_mut().filter(|row| row.is_some()) {
-            if remaining == 0 {
-                return row.take();
-            }
-            remaining -= 1;
+        let mut order = self.positions();
+        if index >= order.len() {
+            return None;
         }
-        (remaining < self.added.len()).then(|| self.added.remove(remaining))
+        let removed = match order.remove(index) {
+            Pos::Slot(i) => self.slots.get_mut(i)?.take(),
+            Pos::Added(i) => {
+                for pos in &mut order {
+                    if let Pos::Added(j) = pos {
+                        if *j > i {
+                            *j -= 1;
+                        }
+                    }
+                }
+                Some(self.added.remove(i))
+            }
+        };
+        if self.order.is_some() {
+            self.order = (order != self.natural()).then_some(order);
+        }
+        removed
+    }
+
+    /// Where each shown row stands among the rows in source order: the
+    /// permutation a writer applies after editing rows in place.
+    fn permutation(&self) -> Option<Vec<usize>> {
+        let order = self.order.as_ref()?;
+        let natural = self.natural();
+        order
+            .iter()
+            .map(|pos| natural.iter().position(|p| p == pos))
+            .collect()
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -231,7 +320,10 @@ impl EnvironmentDocument {
             return Ok(self.source.clone());
         }
         let kind = format(&self.path)?;
-        let mut names: HashSet<&str> = self.secret_names().iter().map(String::as_str).collect();
+        let secrets: HashSet<&str> = self.secret_names().iter().map(String::as_str).collect();
+        // A disabled row may share its name with an enabled one, as
+        // Bruno's resolveOrCreateEnabledVariable adds beside `~name`.
+        let mut enabled = HashSet::new();
         for field in self.variables() {
             let name = field.name.as_str();
             if name.trim().is_empty() || name.trim() != name || name.chars().any(char::is_control) {
@@ -239,7 +331,7 @@ impl EnvironmentDocument {
                     "enter a variable name without surrounding whitespace",
                 ));
             }
-            if !names.insert(name) {
+            if secrets.contains(name) || (field.enabled && !enabled.insert(name)) {
                 return Err(Invalid("duplicate variable or reserved secret name"));
             }
             if matches!(kind, Format::Bru)
@@ -260,6 +352,12 @@ impl EnvironmentDocument {
         } else {
             text.to_owned()
         };
+        if let Some(perm) = self.permutation() {
+            out = match kind {
+                Format::Bru => bru::reorder_rows(&out, "vars", &perm)?,
+                Format::Yaml => yaml::reorder_environment(&out, &perm)?,
+            };
+        }
         if self.parent != self.original.parent {
             out = match kind {
                 Format::Bru => metadata::bru_parent(&out, self.parent_name()),

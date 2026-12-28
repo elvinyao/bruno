@@ -5,9 +5,10 @@ mod b5_qa_tests;
 #[cfg(test)]
 mod b9_tests;
 mod editor;
+pub mod system_proxy;
 #[cfg(test)]
 mod tests;
-pub use editor::{AppDefaults, Editor, Part};
+pub use editor::{AppDefaults, Editor, Part, PAC_REFETCH};
 
 use crate::workspace::Preferences;
 use anyhow::{bail, ensure, Context, Result};
@@ -36,6 +37,28 @@ impl Session {
     /// The session's client, for its cookie jar (shared by every version).
     pub fn cookie_client(&self) -> Client {
         self.base.clone()
+    }
+
+    /// Bruno's "Refetch": forget the downloaded PAC script, so the next
+    /// request reads it again. False while a download holds the cache.
+    pub fn clear_pac(&self) -> bool {
+        self.base.clear_pac_cache()
+    }
+
+    /// Whether the session keeps a downloaded PAC script.
+    #[cfg(test)]
+    pub fn pac_cached(&self) -> bool {
+        self.base.pac_cached()
+    }
+
+    /// A session around `client` (tests).
+    #[cfg(test)]
+    pub fn with_client(client: Client) -> Self {
+        Self {
+            base: client,
+            versions: Vec::new(),
+            warnings: Vec::new(),
+        }
     }
 
     pub fn new() -> Result<Self> {

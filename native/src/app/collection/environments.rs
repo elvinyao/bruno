@@ -597,6 +597,32 @@ impl App {
                     self.dotenv_details(ui);
                     return;
                 }
+                // Plain rows a sensitive field sends warn (B20).
+                let target = if global {
+                    crate::sensitive_scan::Target::Global
+                } else {
+                    crate::sensitive_scan::Target::Environment
+                };
+                let viewed: Vec<bruno_files::Field> = self
+                    .c
+                    .env_editor
+                    .doc
+                    .as_ref()
+                    .map(|doc| {
+                        let mut rows: Vec<bruno_files::Field> = doc.variables().cloned().collect();
+                        if let Ok(inherited) = doc.inherited_variables() {
+                            rows.extend(inherited.map(|r| r.field.clone()));
+                        }
+                        rows
+                    })
+                    .unwrap_or_default();
+                let used = if global {
+                    let environment = self.active_environment_fields(ui.ctx());
+                    self.sensitive_used(ui.ctx(), &target, environment, Some(viewed))
+                } else {
+                    self.sensitive_used(ui.ctx(), &target, viewed, None)
+                };
+                self.c.env_editor.sensitive = (used, if global { "global" } else { "environment" });
                 ScrollArea::vertical().id_salt("env-details").show(ui, |ui| {
                     let files = self.c.sidebar.tree.environments.clone();
                     outcome = Some(self.c.env_editor.show(

@@ -293,6 +293,8 @@ pub enum Insert {
     SingleBrace,
     /// Asked for with Ctrl+Space elsewhere: a whole `{{name}}`.
     Whole,
+    /// A word of a field's own list (B20), inserted as it is.
+    Word,
 }
 
 /// Where completion replaces text: `{{word|` at the cursor, Bruno's
@@ -396,6 +398,7 @@ pub fn apply_completion(text: &mut String, at: &Completion, name: &str) -> usize
         Insert::Whole => format!("{{{{{name}}}}}"),
         Insert::SingleBrace => format!("{{{name}{}", "}".repeat(2 - closing)),
         Insert::Braces => format!("{name}{}", "}".repeat(2 - closing)),
+        Insert::Word => name.to_owned(),
     };
     text.replace_range(at.from..at.to, &insert);
     at.from + insert.len()

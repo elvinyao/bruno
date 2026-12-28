@@ -333,7 +333,12 @@ fn edit(ui: &mut Ui, fields: &mut Vec<Field>) -> bool {
                 "grant_type",
                 "Grant",
                 "",
-                &["client_credentials", "authorization_code", "password"],
+                &[
+                    "client_credentials",
+                    "authorization_code",
+                    "implicit",
+                    "password",
+                ],
             );
             if changed {
                 fields.retain(|f| {
@@ -347,12 +352,18 @@ fn edit(ui: &mut Ui, fields: &mut Vec<Field>) -> bool {
                             | "password"
                     )
                 });
-                if value(fields, "grant_type", "") == "authorization_code" {
-                    fields.push(field("pkce", "true"));
-                    fields.push(field("callback_url", callback::DEFAULT_CALLBACK));
+                match value(fields, "grant_type", "") {
+                    "authorization_code" => {
+                        fields.push(field("pkce", "true"));
+                        fields.push(field("callback_url", callback::DEFAULT_CALLBACK));
+                    }
+                    "implicit" => fields.push(field("callback_url", callback::DEFAULT_CALLBACK)),
+                    _ => {}
                 }
             }
-            if value(fields, "grant_type", "") == "authorization_code" {
+            let grant = value(fields, "grant_type", "").to_owned();
+            let browser = matches!(grant.as_str(), "authorization_code" | "implicit");
+            if browser {
                 changed |= input(
                     ui,
                     fields,
@@ -369,21 +380,23 @@ fn edit(ui: &mut Ui, fields: &mut Vec<Field>) -> bool {
                     callback::DEFAULT_CALLBACK,
                     &[],
                 );
-                changed |= input(
-                    ui,
-                    fields,
-                    "pkce",
-                    "PKCE (S256)",
-                    "true",
-                    &["true", "false"],
-                );
+                if grant == "authorization_code" {
+                    changed |= input(
+                        ui,
+                        fields,
+                        "pkce",
+                        "PKCE (S256)",
+                        "true",
+                        &["true", "false"],
+                    );
+                }
                 changed |= input(ui, fields, "state", "State (optional)", "", &[]);
             }
             if value(fields, "grant_type", "") == "password" {
                 changed |= input(ui, fields, "username", "Username", "", &[]);
                 changed |= input(ui, fields, "password", "Password", "", &[]);
             }
-            if value(fields, "grant_type", "") != "authorization_code" {
+            if !browser {
                 changed |= input(
                     ui,
                     fields,
@@ -409,16 +422,27 @@ fn edit(ui: &mut Ui, fields: &mut Vec<Field>) -> bool {
                 ("scope", "Scope"),
                 ("credentials_id", "Credentials ID"),
             ] {
+                // Bruno's implicit grant has no token endpoint or secret.
+                if grant == "implicit"
+                    && matches!(
+                        key,
+                        "access_token_url" | "refresh_token_url" | "client_secret"
+                    )
+                {
+                    continue;
+                }
                 changed |= input(ui, fields, key, label, "", &[]);
             }
-            changed |= input(
-                ui,
-                fields,
-                "credentials_placement",
-                "Send credentials in",
-                "body",
-                &["body", "basic_auth_header"],
-            );
+            if grant != "implicit" {
+                changed |= input(
+                    ui,
+                    fields,
+                    "credentials_placement",
+                    "Send credentials in",
+                    "body",
+                    &["body", "basic_auth_header"],
+                );
+            }
             changed |= input(
                 ui,
                 fields,
