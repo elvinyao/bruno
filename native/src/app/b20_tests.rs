@@ -540,8 +540,12 @@ fn smoke_plain_auth_value_saved_as_a_secret_variable() -> Result<()> {
     h.until("the secret", |_| {
         fs::read_to_string(root.join(".env")).is_ok_and(|t| t == "tok=abc")
     });
-    let env = fs::read_to_string(root.join("environments").join("Local.bru"))?;
-    assert!(env.contains("tok: {{process.env.tok}}"), "{env}");
+    // The .env file is written first and the environment file after it,
+    // both on the job's thread, so wait for the second write too.
+    let env_file = root.join("environments").join("Local.bru");
+    h.until("the environment row", |_| {
+        fs::read_to_string(&env_file).is_ok_and(|t| t.contains("tok: {{process.env.tok}}"))
+    });
     h.until("the field to refer to it", |h| {
         let tab = &h.app.c.tabs[h.app.c.active];
         tab.request
