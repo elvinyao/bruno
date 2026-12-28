@@ -39,7 +39,7 @@ use tempfile::NamedTempFile;
 pub use scope::{
     dotenv_entries, environment_inputs, parse_dotenv, read_active_dotenv, read_collection,
     read_dotenv, read_environment, read_environment_color, read_environment_with_secrets,
-    read_inheritance, read_scope, valid_dotenv_name, DotenvEntry, Scope,
+    read_inheritance, read_inheritance_layers, read_scope, valid_dotenv_name, DotenvEntry, Scope,
 };
 
 #[derive(Debug, thiserror::Error)]

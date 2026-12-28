@@ -19,6 +19,8 @@ pub struct Engine {
     tokens: crate::oauth2::Tokens,
     /// Records the next send for the response pane's timeline.
     pub trace: Option<crate::response::timeline::Recorder>,
+    /// Whether this send asks for `{{?prompt}}` values first, or has them.
+    pub prompts: crate::prompts::Prompts,
 }
 
 #[derive(Clone, Default)]
@@ -302,6 +304,7 @@ impl Engine {
             session: Default::default(),
             tokens: Default::default(),
             trace: None,
+            prompts: Default::default(),
         })
     }
 
@@ -322,6 +325,7 @@ impl Engine {
             session: run.clone(),
             tokens: self.tokens.clone(),
             trace: None,
+            prompts: Default::default(),
         };
         let vars = RunVars {
             app: self.session.clone(),
@@ -508,6 +512,7 @@ impl Engine {
         let uploads = self.uploads.clone();
         let tokens = self.tokens.clone();
         let cache = self.client.clone();
+        let prompts = self.prompts.clone();
         let (outgoing, mut state, mut log, scripts) = tokio::task::spawn_blocking(move || {
             let mut state = State {
                 url: req.url.clone(),
@@ -540,6 +545,32 @@ impl Engine {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .apply(&mut state);
+            // Bruno asks for {{?prompt}} values before anything runs.
+            if prompts == crate::prompts::Prompts::Ask {
+                let scoped = &state.scopes;
+                let headers = scopes
+                    .iter()
+                    .flat_map(|scope| &scope.headers)
+                    .chain(&req.headers)
+                    .filter(|h| h.enabled);
+                let asked = crate::prompts::for_request(
+                    &req,
+                    [
+                        &scoped.global_env,
+                        &scoped.collection,
+                        &state.env,
+                        &scoped.folder,
+                        &scoped.request,
+                        &state.vars,
+                    ],
+                    headers,
+                    effective_auth(&req, &scopes).1,
+                );
+                if !asked.is_empty() {
+                    return Err(crate::prompts::NeedPrompts(asked).into());
+                }
+            }
+            let prompt_vars = crate::prompts::variables(&prompts);
             for scope in &scopes {
                 log.run(&mut state, &scope.pre_script, "Inherited pre-request")?;
             }
@@ -548,6 +579,7 @@ impl Engine {
             wire.body = state.body.clone();
             wire.headers = state.headers.clone();
             wire.vars = variables(&state);
+            wire.vars.extend(prompt_vars);
             wire.url = request_url(&req, &state.url, &wire.vars);
             let oauth = resolve_auth(
                 &tokens,
@@ -964,7 +996,8 @@ fn substitute_path(url: &str, fields: &[Field], vars: Option<&BTreeMap<String, S
     if fields.is_empty() {
         return url.to_owned();
     }
-    let (base, tail) = url.split_at(url.find(['?', '#']).unwrap_or(url.len()));
+    let (base, tail) =
+        url.split_at(bruno_http::find_outside_prompts(url, &['?', '#']).unwrap_or(url.len()));
     let mut output = String::with_capacity(url.len());
     for (index, segment) in base.split('/').enumerate() {
         if index != 0 {
@@ -1742,6 +1775,10 @@ mod b5_qa_tests;
 #[cfg(test)]
 #[path = "engine/b6b_qa_tests.rs"]
 mod b6b_qa_tests;
+
+#[cfg(test)]
+#[path = "engine/b21_qa_tests.rs"]
+mod b21_qa_tests;
 
 #[cfg(test)]
 #[path = "engine/b8_tests.rs"]

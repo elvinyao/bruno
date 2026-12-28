@@ -20,6 +20,9 @@ pub(super) enum Then {
     },
     /// A plain variable was removed: nothing to say unless it failed.
     Removed,
+    /// "Set as variable" wrote the variable: the editor `id` replaces its
+    /// selection only now.
+    FromSelection { id: egui::Id, name: String },
 }
 
 /// What a job's disk work found.
@@ -200,6 +203,17 @@ impl App {
                         }
                     }
                     Then::Removed => {}
+                    Then::FromSelection { id, name } => {
+                        self.toasts
+                            .success(crate::varpanel::write::saved_toast(&name, outcome.existed));
+                        crate::codeedit::answer_set_as_variable(
+                            ctx,
+                            id,
+                            crate::codeedit::SetAsVariableSaved::Done {
+                                save_request: false,
+                            },
+                        );
+                    }
                 }
                 if let Some(warning) = outcome.warning {
                     self.toasts.warning(warning);
@@ -207,6 +221,14 @@ impl App {
             }
             Err(error) => match then {
                 Then::SecretSaved { id, .. } => crate::secret_popover::answer(ctx, id, Err(error)),
+                Then::FromSelection { id, .. } => {
+                    self.toasts.error(error);
+                    crate::codeedit::answer_set_as_variable(
+                        ctx,
+                        id,
+                        crate::codeedit::SetAsVariableSaved::Failed,
+                    );
+                }
                 _ => self.toasts.error(error),
             },
         }

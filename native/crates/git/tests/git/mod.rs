@@ -8,6 +8,8 @@ use tempfile::TempDir;
 
 mod b10;
 mod b10_qa;
+mod b21;
+mod b21_qa;
 mod management;
 mod operations;
 

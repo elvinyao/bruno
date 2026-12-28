@@ -106,6 +106,8 @@ pub(super) struct Response {
     pub timeline: Timeline,
     /// Response below the request instead of beside it.
     pub vertical: bool,
+    /// Bruno's ResponseAlertsSection: the call's script errors.
+    pub alerts: crate::response::alerts::Alerts,
 }
 
 /// Messages this long are shown as plain rows that only lay out what is
@@ -156,7 +158,28 @@ pub(super) fn status_label(status: &Status) -> String {
     }
 }
 
+/// The errors card's kind of a hook phase: each gRPC hook is its own
+/// (Bruno's SCRIPT_ERROR_LABELS), and the tests are "test".
+pub(super) fn error_kind(phase: &str) -> &'static str {
+    match phase {
+        "grpc:before-call-start" => "grpc:before-call-start",
+        "grpc:before-message-send" => "grpc:before-message-send",
+        "grpc:after-message-receive" => "grpc:after-message-receive",
+        "grpc:after-call-end" => "grpc:after-call-end",
+        _ => "test",
+    }
+}
+
 impl Response {
+    /// A script failed during the call: it joins the errors card.
+    pub fn script_error(&mut self, phase: &str, message: &str) {
+        self.alerts
+            .add_error(crate::response::timeline::PaneError::script(
+                error_kind(phase),
+                message,
+            ));
+    }
+
     pub fn started(streaming: bool) -> Self {
         Self {
             status: Some(if streaming {
@@ -351,6 +374,10 @@ impl Response {
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                // Bruno's ResponseErrorsIcon while the card is closed.
+                if self.alerts.card_closed(self.tab == Tab::Response) && self.alerts.icon(ui) {
+                    self.tab = Tab::Response;
+                }
                 let (icon, tip) = if self.vertical {
                     (Icon::LayoutColumns, "Response beside the request")
                 } else {
@@ -394,6 +421,10 @@ impl Response {
     }
 
     fn messages_view(&mut self, ui: &mut Ui) {
+        self.alerts.show(ui);
+        if self.alerts.full_pane(true) {
+            return;
+        }
         if let Some(error) = self.error.clone().filter(|_| !self.dismissed) {
             egui::Frame::new()
                 .fill(red().gamma_multiply(0.12))

@@ -182,12 +182,25 @@ pub struct PaneError {
 }
 
 impl PaneError {
-    pub fn script(kind: &'static str, message: &str) -> Self {
-        let label = match kind {
-            "pre-request" => "Pre-Request",
-            "post-response" => "Post-Response",
-            _ => "Test",
-        };
+    /// Bruno's SCRIPT_ERROR_LABELS, in its order: the kind (script type)
+    /// and its label.
+    pub const SCRIPT_KINDS: [(&'static str, &'static str); 7] = [
+        ("pre-request", "Pre-Request"),
+        ("post-response", "Post-Response"),
+        ("test", "Test"),
+        ("grpc:before-call-start", "Before Call Start"),
+        ("grpc:before-message-send", "Before Message Send"),
+        ("grpc:after-message-receive", "After Message Receive"),
+        ("grpc:after-call-end", "After Call End"),
+    ];
+
+    /// A script error of `kind` (one of [Self::SCRIPT_KINDS]; anything
+    /// else counts as a test).
+    pub fn script(kind: &str, message: &str) -> Self {
+        let (kind, label) = Self::SCRIPT_KINDS
+            .into_iter()
+            .find(|(k, _)| *k == kind)
+            .unwrap_or(("test", "Test"));
         Self {
             id: kind,
             title: format!("{label} Script Error"),

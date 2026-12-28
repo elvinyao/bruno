@@ -110,11 +110,41 @@ impl Repo {
             .map_err(|_| "Invalid branch name.")
     }
 
+    /// Bruno's "Switch anyway": `git switch` with the uncommitted changes in
+    /// place, which Git carries over or refuses to overwrite.
+    pub(super) fn switch_anyway(
+        &self,
+        previous: &Status,
+        s: &Status,
+        target: &super::Action,
+    ) -> Result<&'static str> {
+        if !s.prefix.is_empty() {
+            return Err("Open the repository root to switch branches.");
+        }
+        if s.operation || s.conflicts > 0 {
+            return Err("Switching requires a clean repository.");
+        }
+        if previous.files != s.files {
+            return Err(STALE);
+        }
+        self.switch_with(s, target, None, true)
+    }
+
     pub(super) fn switch(
         &self,
         s: &Status,
         target: &super::Action,
         stash: Option<&Status>,
+    ) -> Result<&'static str> {
+        self.switch_with(s, target, stash, false)
+    }
+
+    fn switch_with(
+        &self,
+        s: &Status,
+        target: &super::Action,
+        stash: Option<&Status>,
+        carry: bool,
     ) -> Result<&'static str> {
         let (name, create, remote) = match target {
             super::Action::Switch { name, create } => (name.as_str(), *create, None),
@@ -131,7 +161,7 @@ impl Repo {
             {
                 return Err(STALE);
             }
-        } else if let Some(reason) = s.switch_guard() {
+        } else if let Some(reason) = s.switch_guard().filter(|_| !carry) {
             return Err(reason);
         }
         self.validate_branch(name)?;
@@ -170,9 +200,14 @@ impl Repo {
             args.push(name);
         }
         if let Some(previous) = stash {
-            self.stash(previous, s, &format!("Before switching to {name}"))?;
-            let stopped =
-                "Changes stashed. Branch switch stopped. Check the worktree and stash list.";
+            // Bruno names the stash after the branch it switches to: the
+            // remote branch for a checkout of one.
+            self.stash(
+                previous,
+                s,
+                &format!("Before switching to {}", remote.unwrap_or(name)),
+            )?;
+            let stopped = super::STASH_KEPT;
             let clean = self.status().map_err(|_| stopped)?;
             if !clean.same_head(s)
                 || clean.switch_guard().is_some()

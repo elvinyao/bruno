@@ -61,9 +61,14 @@ impl GitPanel {
                             .hint_text("Stash message (optional)")
                             .char_limit(256),
                     );
+                    // Bruno's StashList hint for a collection below the
+                    // repository root.
+                    if let Some(hint) = stash_scope_hint(status) {
+                        caption(ui, hint);
+                    }
                     if ui
                         .add_enabled(
-                            !status.files.is_empty(),
+                            !status.files.is_empty() && status.outside == 0,
                             Button::new("Stash changes + untracked"),
                         )
                         .clicked()
@@ -211,6 +216,7 @@ impl GitPanel {
         }
         if let Some(confirm) = &self.confirm {
             let mut accept = false;
+            let mut alternative = false;
             let mut cancel = false;
             let result = Modal::new(id).show(ui.ctx(), |ui| {
                 ui.set_max_width(360.);
@@ -221,6 +227,11 @@ impl GitPanel {
                 ui.label(&confirm.message);
                 ui.add_space(6.);
                 ui.horizontal(|ui| {
+                    if let Some(label) = confirm.alternative {
+                        alternative = ui
+                            .add_enabled(self.job.is_none(), Button::new(label).frame(false))
+                            .clicked();
+                    }
                     cancel = ui.button("Cancel").clicked();
                     let mut button = Button::new(if confirm.danger {
                         egui::RichText::new(confirm.label)
@@ -235,13 +246,19 @@ impl GitPanel {
                     accept = ui.add_enabled(self.job.is_none(), button).clicked();
                 });
             });
-            if accept {
+            if accept || alternative {
                 if self
                     .status
                     .as_ref()
                     .is_some_and(|s| Arc::ptr_eq(&confirm.status, s))
                 {
-                    return self.confirm.take().map(|c| c.action);
+                    return self.confirm.take().map(|c| match c.action {
+                        // "Switch anyway": the same switch without the stash.
+                        Action::StashAndSwitch(target) if alternative => {
+                            Action::SwitchAnyway(target)
+                        }
+                        action => action,
+                    });
                 }
                 self.notice = Some(Err("Status changed. Review the operation again."));
                 cancel = true;
@@ -294,6 +311,7 @@ impl GitPanel {
                     message,
                     label,
                     danger: true,
+                    alternative: None,
                     action,
                     status: status_arc.clone(),
                 }),
@@ -355,28 +373,60 @@ impl GitPanel {
             _ => return Some(action),
         };
         let status = status?;
-        let (message, action) = if matches!(action, Action::Switch { .. } | Action::Track { .. })
-            && status.can_stash_and_switch()
-        {
-            (format!("{message} Git will first stash staged, unstaged and untracked files. Use Pop to restore them later."), Action::StashAndSwitch(Box::new(action)))
+        // Bruno offers the stash only when a tracked file changed; untracked
+        // files alone are carried over by switching at once, unasked.
+        let switch = matches!(action, Action::Switch { .. } | Action::Track { .. });
+        if switch && status.can_stash_and_switch() && !status.has_tracked_changes() {
+            return Some(Action::SwitchAnyway(Box::new(action)));
+        }
+        self.confirm = Some(if switch && status.can_stash_and_switch() {
+            stash_switch_confirm(action, status.clone())
         } else {
-            (message, action)
-        };
-        let label = if matches!(action, Action::StashAndSwitch(_)) {
-            "Stash and switch"
-        } else {
-            "Confirm"
-        };
-        self.confirm = Some(Confirm {
-            title: None,
-            message,
-            label,
-            danger: false,
-            action,
-            status: status.clone(),
+            Confirm {
+                title: None,
+                message,
+                label: "Confirm",
+                danger: false,
+                alternative: None,
+                action,
+                status: status.clone(),
+            }
         });
         ui.ctx().request_repaint();
         None
+    }
+}
+
+/// Bruno's StashList line for a collection in a subfolder of the
+/// repository: stashing saves only that folder, and is refused while
+/// changes outside it are staged.
+pub(crate) fn stash_scope_hint(status: &Status) -> Option<&'static str> {
+    if status.prefix.is_empty() {
+        None
+    } else if status.outside > 0 {
+        Some("Unstage changes outside this folder to stash here.")
+    } else {
+        Some("Stash saves this folder. Apply and Pop affect the whole repository.")
+    }
+}
+
+/// The confirmation Bruno's BranchesModal shows when a switch would
+/// carry uncommitted changes: stash them first (the default), or
+/// "Switch anyway" without stashing.
+pub(crate) fn stash_switch_confirm(target: Action, status: Arc<Status>) -> Confirm {
+    let name = match &target {
+        Action::Switch { name, .. } => name.clone(),
+        Action::Track { remote, .. } => remote.clone(),
+        _ => String::new(),
+    };
+    Confirm {
+        title: Some("You have uncommitted changes".into()),
+        message: format!("Stash them first so they can be popped back later? Switching anyway carries them over, or fails if they clash with {name}."),
+        label: "Stash and switch",
+        danger: false,
+        alternative: Some("Switch anyway"),
+        action: Action::StashAndSwitch(Box::new(target)),
+        status,
     }
 }
 
@@ -392,6 +442,7 @@ pub(crate) fn discard_confirm(files: Vec<ReviewedFile>, status: Arc<Status>) -> 
         ),
         label: "Discard",
         danger: true,
+        alternative: None,
         action: Action::Discard(files),
         status,
     }
@@ -404,6 +455,7 @@ pub(crate) fn force_delete_confirm(name: String, status: Arc<Status>) -> Confirm
         message: "Its commits are not on any other branch. Deleting it may lose them.".into(),
         label: "Delete anyway",
         danger: true,
+        alternative: None,
         action: Action::DeleteBranch { name, force: true },
         status,
     }

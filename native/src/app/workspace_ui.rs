@@ -186,6 +186,9 @@ pub(super) struct WorkspaceUi {
     pub(super) overview: Option<OverviewCache>,
     /// The workspace a clone or an import was started in.
     pub(super) clone_origin: Option<PathBuf>,
+    /// The Open collection modal's Git page: Bruno's inline clone form
+    /// (GitPage › "From Git repo URL").
+    pub(super) git_page: Option<bruno_git::CloneDialog>,
     pub(super) import_origin: Option<PathBuf>,
     /// What the main area showed at the end of the last frame.
     pub(super) last_view: Option<ViewKey>,
@@ -843,9 +846,16 @@ impl App {
                 self.open_collection_import();
             }
             OpenPage::Git => {
+                self.cancel_folder_search();
+                if self.workspace_ui.git_page.is_none() {
+                    let location = self.prefs.app.general.default_location.clone();
+                    self.workspace_ui.git_page = Some(bruno_git::CloneDialog::new(location));
+                }
+                if self.workspace_ui.open_page != page || !self.workspace_ui.open_modal {
+                    self.workspace_ui.open_note = None;
+                }
                 self.workspace_ui.open_page = page;
-                self.workspace_ui.open_modal = false;
-                self.clone_from_git();
+                self.workspace_ui.open_modal = true;
             }
             _ => {
                 if wsm::prune(&mut self.prefs.recent_collections) {
@@ -2053,6 +2063,7 @@ impl App {
         let mut choose = false;
         let mut open: Vec<PathBuf> = Vec::new();
         let mut list_action = None;
+        let mut git_event = None;
         let mut clear_result = false;
         let now = wsm::now_ms();
         // The found list's header (Bruno's "Selected folder").
@@ -2086,13 +2097,22 @@ impl App {
                     ui.set_width(170.);
                     ui.label(RichText::new("Open collection").font(bold(13.)));
                     ui.add_space(8.);
+                    // Bruno locks the modal's pages while its Git page clones.
+                    let locked = self
+                        .workspace_ui
+                        .git_page
+                        .as_ref()
+                        .is_some_and(|d| d.busy());
                     for item in OpenPage::ALL {
                         if item == OpenPage::MyComputer {
                             ui.add_space(8.);
                             ui.label(RichText::new("Sources").size(11.).color(muted()));
                         }
                         if ui
-                            .selectable_label(item == page.host(), item.label())
+                            .add_enabled(
+                                !locked || item == page.host(),
+                                egui::Button::selectable(item == page.host(), item.label()),
+                            )
                             .clicked()
                         {
                             go = Some(item);
@@ -2146,6 +2166,7 @@ impl App {
                             self.my_computer_page(ui, &mut list_action, &mut go)
                         }
                         OpenPage::Locations => self.locations_page(ui),
+                        OpenPage::Git => git_event = self.git_page(ui),
                         _ => self.recents_page(ui, now, &mut choose, &mut open, &mut close),
                     }
                 });
@@ -2165,7 +2186,14 @@ impl App {
             self.workspace_ui.pages.result = None;
             self.workspace_ui.open_note = None;
         }
+        if let Some(event) = git_event {
+            self.git_page_event(ctx, event);
+            return;
+        }
         if let Some(page) = go {
+            if page != OpenPage::Git {
+                self.workspace_ui.git_page = None;
+            }
             self.open_collection_modal(Some(page));
             return;
         }
@@ -2206,6 +2234,46 @@ impl App {
             self.workspace_ui.open_modal = false;
             self.workspace_ui.home = None;
             self.request_open_several(ctx, open);
+        }
+    }
+
+    /// The Git page's inline clone form (GT-140): its one tab, "From Git
+    /// repo URL", with no tab header as Bruno shows none for one tab.
+    fn git_page(&mut self, ui: &mut Ui) -> Option<bruno_git::CloneEvent> {
+        if self.workspace_ui.clone_origin.is_none() {
+            self.workspace_ui.clone_origin = Some(self.workspace.clone());
+        }
+        if let Some(dir) = crate::picker::answer::<PathBuf>(ui.ctx(), Id::new("clone-location")) {
+            if let Some(dialog) = &mut self.workspace_ui.git_page {
+                dialog.set_location(&dir);
+            }
+        }
+        let dialog = self.workspace_ui.git_page.as_mut()?;
+        let event = dialog.show_inline(ui);
+        for text in dialog.take_toasts() {
+            self.toasts.success(text);
+        }
+        event
+    }
+
+    fn git_page_event(&mut self, ctx: &egui::Context, event: bruno_git::CloneEvent) {
+        match event {
+            bruno_git::CloneEvent::Browse => {
+                let picker = rfd::FileDialog::new().set_title("Clone to location");
+                crate::picker::open(ctx, Id::new("clone-location"), move || picker.pick_folder());
+            }
+            bruno_git::CloneEvent::Close => {
+                self.workspace_ui.git_page = None;
+                self.workspace_ui.clone_origin = None;
+                self.close_open_modal();
+            }
+            bruno_git::CloneEvent::Open(paths) => {
+                self.workspace_ui.git_page = None;
+                self.workspace_ui.open_modal = false;
+                self.workspace_ui.home = None;
+                let origin = self.workspace_ui.clone_origin.take();
+                self.open_in_workspace(ctx, origin, paths);
+            }
         }
     }
 

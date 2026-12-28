@@ -1,4 +1,4 @@
-mod alerts;
+pub(crate) mod alerts;
 pub mod events;
 pub(crate) mod format;
 pub(crate) mod highlight;

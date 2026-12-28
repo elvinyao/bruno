@@ -38,6 +38,16 @@ struct Job {
     result: mpsc::Receiver<Report>,
 }
 
+/// Bruno's toast after a stash-and-switch whose switch failed.
+fn stash_kept_text(target: &Action) -> String {
+    let name = match target {
+        Action::Track { remote, .. } => remote.as_str(),
+        Action::Switch { name, .. } => name.as_str(),
+        _ => "",
+    };
+    format!("Your changes are saved in the stash \"Before switching to {name}\". Pop it to get them back.")
+}
+
 struct Report {
     init_root: Option<PathBuf>,
     review: Option<Result<Vec<git::ReviewedFile>>>,
@@ -52,6 +62,9 @@ struct Report {
     conflict: Option<Arc<Conflict>>,
     resolved: bool,
     stashed: bool,
+    /// Bruno's toast after a stash-and-switch that stashed but did not
+    /// switch, naming the stash.
+    stash_kept: Option<String>,
 }
 
 impl Report {
@@ -69,6 +82,7 @@ impl Report {
         let mut stashed = false;
         let mut review = None;
         let mut unmerged = None;
+        let mut stash_kept = None;
         let mut selection = selected;
         let status = repo.as_ref().map_err(|e| *e).and_then(|repo| {
             match &action {
@@ -103,6 +117,11 @@ impl Report {
                         if result == Err(git::UNMERGED) {
                             unmerged = Some(name.clone());
                         }
+                    }
+                    if let (Action::StashAndSwitch(target), Err(git::STASH_KEPT)) =
+                        (&action, result)
+                    {
+                        stash_kept = Some(stash_kept_text(target));
                     }
                     notice = Some(result);
                 }
@@ -169,6 +188,7 @@ impl Report {
             conflict,
             resolved,
             stashed,
+            stash_kept,
         }
     }
 }
@@ -182,6 +202,9 @@ struct Confirm {
     message: String,
     label: &'static str,
     danger: bool,
+    /// A second choice left of Cancel (Bruno's `footerLeft`), which runs
+    /// `action` in its other form.
+    alternative: Option<&'static str>,
     action: Action,
     status: Arc<Status>,
 }
@@ -206,6 +229,9 @@ pub struct GitPanel {
     /// Visual diff sections the user folded or opened, by title.
     folded: std::collections::HashMap<&'static str, bool>,
     notice: Option<Result<&'static str>>,
+    /// The notice's text when it needs a name: the stash a stopped
+    /// stash-and-switch left (with `notice` [`git::STASH_KEPT`]).
+    detail: Option<String>,
     /// The window's focus last frame, to refresh when it comes back.
     focused: Option<bool>,
     /// Focus came back while a dialog was open; refresh once it closes.
@@ -236,6 +262,7 @@ impl GitPanel {
             diff_view: DiffView::default(),
             folded: Default::default(),
             notice: None,
+            detail: None,
             focused: None,
             focus_refresh: false,
             job: None,
@@ -375,6 +402,7 @@ impl GitPanel {
                 self.preview = report.preview;
                 self.visual = report.visual;
                 self.notice = report.notice;
+                self.detail = report.stash_kept;
                 self.status = match report.status {
                     Ok(status) => {
                         // A saved or externally edited URL invalidates the draft for that remote.

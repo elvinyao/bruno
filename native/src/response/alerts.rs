@@ -39,6 +39,24 @@ impl Alerts {
     }
 
     /// Bruno's responseCleared: the notice goes, the errors card stays.
+    /// One more error of this send, unless one of its kind is shown
+    /// already (Bruno keeps one message per script kind).
+    /// One error per script type, the latest kept (Bruno stores one
+    /// message per type on the request), listed in Bruno's order.
+    pub fn add_error(&mut self, error: PaneError) {
+        match self.errors.iter_mut().find(|e| e.id == error.id) {
+            Some(slot) => *slot = error,
+            None => self.errors.push(error),
+        }
+        let order = |id: &str| {
+            PaneError::SCRIPT_KINDS
+                .iter()
+                .position(|(kind, _)| *kind == id)
+                .unwrap_or(usize::MAX)
+        };
+        self.errors.sort_by_key(|e| order(e.id));
+    }
+
     pub fn clear_unresolved(&mut self) {
         self.unresolved.clear();
     }

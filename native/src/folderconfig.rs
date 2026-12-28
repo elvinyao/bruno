@@ -104,6 +104,55 @@ pub fn has_effective_auth(own_mode: &str, inherited: &Inherited) -> bool {
     !matches!(mode, "" | "none" | "inherit")
 }
 
+/// What an inheriting request takes its authentication from (Bruno's
+/// `getEffectiveAuthSource` with the source's auth), for the Auth tab's
+/// "Auth inherited from …" line and its read-only fields.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RequestInherited {
+    /// `None` for the collection.
+    pub folder: Option<PathBuf>,
+    pub mode: String,
+    pub auth: Vec<bruno_files::Field>,
+}
+
+/// [`RequestInherited`] for the request at `path`: the nearest folder
+/// above it whose folder file sets a mode other than Inherit, else the
+/// collection. Reads files (the app reads the layers once for this and the
+/// editors, see [inherited_from]).
+#[cfg(test)]
+pub fn request_inherited(root: &Path, path: &Path) -> RequestInherited {
+    let layers = bruno_files::read_inheritance_layers(root, path).unwrap_or_default();
+    let (dirs, scopes): (Vec<_>, Vec<_>) = layers.into_iter().unzip();
+    inherited_from(root, &dirs, &scopes)
+}
+
+/// [`RequestInherited`] from the layers a send reads
+/// ([bruno_files::read_inheritance_layers]), split into their folders and
+/// scopes; the source is the one [crate::editor::auth_source] picks.
+pub fn inherited_from(
+    root: &Path,
+    dirs: &[PathBuf],
+    scopes: &[bruno_files::Scope],
+) -> RequestInherited {
+    match crate::editor::auth_source(scopes) {
+        Some(i) => RequestInherited {
+            folder: dirs.get(i).filter(|dir| dir.as_path() != root).cloned(),
+            mode: scopes[i].auth_type.clone(),
+            auth: scopes[i].auth.clone(),
+        },
+        None => RequestInherited {
+            folder: None,
+            mode: "none".into(),
+            // A collection set to Inherit keeps its fields.
+            auth: dirs
+                .iter()
+                .position(|dir| dir.as_path() == root)
+                .map(|i| scopes[i].auth.clone())
+                .unwrap_or_default(),
+        },
+    }
+}
+
 /// The folders between the collection root and `dir`, outermost first,
 /// excluding both.
 pub fn parent_dirs(root: &Path, dir: &Path) -> Vec<PathBuf> {

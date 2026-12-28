@@ -18,6 +18,8 @@ mod manager;
 pub(crate) mod visual;
 pub use clone::{CloneDialog, CloneEvent};
 pub(super) use controls::{discard_confirm, force_delete_confirm};
+#[cfg(test)]
+pub(crate) use controls::{stash_scope_hint, stash_switch_confirm};
 pub(super) use manager::Manager;
 
 /// The colours the Git panel paints with: the host app's theme.
@@ -181,6 +183,10 @@ impl GitPanel {
             } else if let Some(notice) = self.notice {
                 let (color, text) = match notice {
                     Ok(text) => (GREEN(), text),
+                    Err(crate::git::STASH_KEPT) => (
+                        RED(),
+                        self.detail.as_deref().unwrap_or(crate::git::STASH_KEPT),
+                    ),
                     Err(text) => (RED(), text),
                 };
                 if notice.is_err()

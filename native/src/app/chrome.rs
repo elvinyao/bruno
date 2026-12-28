@@ -661,6 +661,7 @@ impl App {
     pub(super) fn strip(&mut self, ui: &mut Ui) {
         let mut close = None;
         let mut menu = None;
+        let mut drag_to: Option<(u64, usize)> = None;
         let strip = ScrollArea::horizontal()
             .id_salt("strip")
             .scroll_bar_visibility(scroll_area::ScrollBarVisibility::AlwaysHidden)
@@ -690,6 +691,17 @@ impl App {
                         // Bruno's double click on a tab keeps it.
                         if response.double_clicked() || response.triple_clicked() {
                             self.c.tabs[i].preview = false;
+                        }
+                        // Bruno's DraggableTab: the dragged tab takes the
+                        // place of the tab it is dragged over. egui's
+                        // drag-and-drop payload ends with the drag (release
+                        // or Escape), so it never outlives it.
+                        let tab_id = self.c.tabs[i].id;
+                        response.dnd_set_drag_payload(TabDrag(tab_id));
+                        if let Some(dragged) = response.dnd_hover_payload::<TabDrag>() {
+                            if dragged.0 != tab_id && ui.input(|i| i.pointer.primary_down()) {
+                                drag_to = Some((dragged.0, i));
+                            }
                         }
                         let mut command = None;
                         response.context_menu(|ui| self.tab_menu(ui, i, &mut command));
@@ -808,6 +820,10 @@ impl App {
                 });
             });
         rule(ui, strip.inner_rect);
+        if let Some((dragged, to)) = drag_to {
+            self.move_tab_to(dragged, to);
+            ui.ctx().request_repaint();
+        }
         if let Some(i) = close {
             self.close_tabs(ui.ctx(), vec![self.c.tabs[i].id]);
         }
@@ -855,6 +871,9 @@ fn example_tab(ui: &mut Ui, title: &str, selected: bool, dirty: bool) -> (bool, 
 /// `method` is None for an example tab.
 /// A tab of the strip; `preview` writes its name in italics (Bruno's
 /// preview tab).
+/// The request tab being dragged in the tab strip.
+struct TabDrag(u64);
+
 fn tab_chip(
     ui: &mut Ui,
     lead: Option<&str>,
@@ -890,7 +909,13 @@ fn tab_chip(
         painter.layout_job(job)
     };
     let width = method_width + name.size().x.min(170.) + 30.;
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 35.), Sense::click());
+    // Request tabs drag to reorder (Bruno's DraggableTab).
+    let sense = if lead.is_some() {
+        Sense::click_and_drag()
+    } else {
+        Sense::click()
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 35.), sense);
     let painter = ui.painter_at(rect);
     painter.rect_filled(
         rect,

@@ -30,11 +30,28 @@ pub type Result<T> = std::result::Result<T, &'static str>;
 
 const FAILED: &str = "Git failed. Check the repository and its permissions.";
 pub(crate) const STALE: &str = "The repository changed. Review the updated files and retry.";
+/// A stash-and-switch whose stash was made but whose switch stopped; the
+/// panel names the stash in its notice (Bruno's toast).
+pub const STASH_KEPT: &str =
+    "Changes stashed. Branch switch stopped. Check the worktree and stash list.";
 pub(crate) const MISSING: &str = "Install Git and make sure it is on PATH.";
 pub(crate) const NO_REPO: &str = "Open a collection inside a Git working tree.";
 const MAX_DIFF: u64 = 512 * 1024;
 /// Git's ssh for network commands when the user has not chosen one.
 const SSH: &str = "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=30";
+/// The options [SSH] adds, also added to the command the SSH fallback wrote
+/// into a clone's core.sshCommand.
+const SSH_HARDENING: &str = "-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=30";
+
+/// Where a network command's ssh settings come from.
+enum OwnSsh {
+    /// GIT_SSH_COMMAND or GIT_SSH (with GIT_SSH_VARIANT) from the environment.
+    Env(Vec<(&'static str, std::ffi::OsString)>),
+    /// The repository's core.sshCommand.
+    Config(String),
+    /// Nothing of the user's: Bruno's [SSH].
+    None,
+}
 
 // Coordinate writes from different open collections. Git's own locks still
 // arbitrate with other processes. Never take this lock on the rendering thread.
@@ -72,6 +89,9 @@ pub enum Action {
         local: String,
     },
     StashAndSwitch(Box<Action>),
+    /// Bruno's "Switch anyway": switch with the uncommitted changes left
+    /// in place. Git carries them over, or refuses when they clash.
+    SwitchAnyway(Box<Action>),
     DeleteBranch {
         name: String,
         force: bool,
@@ -98,6 +118,7 @@ impl Action {
             Self::Switch { .. }
                 | Self::Track { .. }
                 | Self::StashAndSwitch(_)
+                | Self::SwitchAnyway(_)
                 | Self::Discard(_)
                 | Self::Pull { .. }
                 | Self::Stash(_)
@@ -117,7 +138,7 @@ impl Action {
             Self::Review(_) => "Reading changes",
             Self::Discard(_) => "Discarding changes",
             Self::Commit(_) => "Committing",
-            Self::Switch { .. } | Self::Track { .. } => "Switching branch",
+            Self::Switch { .. } | Self::Track { .. } | Self::SwitchAnyway(_) => "Switching branch",
             Self::StashAndSwitch(_) => "Stashing and switching",
             Self::DeleteBranch { .. } => "Deleting branch",
             Self::Remote(_) => "Updating remotes",
@@ -321,6 +342,7 @@ impl Repo {
             Action::Switch { .. }
                 | Action::Track { .. }
                 | Action::StashAndSwitch(_)
+                | Action::SwitchAnyway(_)
                 | Action::DeleteBranch { .. }
                 | Action::Remote(_)
                 | Action::Fetch
@@ -358,6 +380,7 @@ impl Repo {
             Action::Commit(message) => self.commit(previous, &current, message),
             Action::Switch { .. } | Action::Track { .. } => self.switch(&current, action, None),
             Action::StashAndSwitch(target) => self.switch(&current, target, Some(previous)),
+            Action::SwitchAnyway(target) => self.switch_anyway(previous, &current, target),
             Action::DeleteBranch { name, force } => self.delete_branch(&current, name, *force),
             Action::Remote(edit) => self.edit_remote(&current, edit),
             Action::Fetch => self.fetch_branches(&current),
@@ -452,14 +475,23 @@ impl Repo {
 
     /// Bruno's ssh options for a network command (no prompts, known hosts
     /// only, a connect timeout), unless the user chose their own ssh with
-    /// GIT_SSH_COMMAND, GIT_SSH or core.sshCommand, which are kept.
+    /// GIT_SSH_COMMAND, GIT_SSH or core.sshCommand, which are kept. The key
+    /// command the SSH fallback wrote into a clone's core.sshCommand gets the
+    /// same options, so a later fetch, pull or push never waits on a prompt.
     fn ssh(&self, cmd: &mut Command) {
-        if let Some(own) = self.own_ssh() {
-            for (key, value) in own {
-                cmd.env(key, value);
+        match self.own_ssh() {
+            OwnSsh::Env(own) => {
+                for (key, value) in own {
+                    cmd.env(key, value);
+                }
             }
-        } else {
-            cmd.env("GIT_SSH_COMMAND", SSH);
+            OwnSsh::Config(command) if clone::is_key_command(&command) => {
+                cmd.env("GIT_SSH_COMMAND", format!("{command} {SSH_HARDENING}"));
+            }
+            OwnSsh::Config(_) => {}
+            OwnSsh::None => {
+                cmd.env("GIT_SSH_COMMAND", SSH);
+            }
         }
     }
 
@@ -468,20 +500,22 @@ impl Repo {
         self.ssh(cmd)
     }
 
-    /// The user's own ssh settings: their environment variables, or none
-    /// needed when core.sshCommand is configured. None means use [SSH].
-    fn own_ssh(&self) -> Option<Vec<(&'static str, std::ffi::OsString)>> {
+    /// The user's own ssh settings: their environment variables, or
+    /// core.sshCommand.
+    fn own_ssh(&self) -> OwnSsh {
         let vars: Vec<_> = ["GIT_SSH_COMMAND", "GIT_SSH", "GIT_SSH_VARIANT"]
             .into_iter()
             .filter_map(|key| Some((key, std::env::var_os(key).filter(|v| !v.is_empty())?)))
             .collect();
         if vars.iter().any(|(key, _)| *key != "GIT_SSH_VARIANT") {
-            return Some(vars);
+            return OwnSsh::Env(vars);
         }
         self.line(&["config", "--get", "core.sshCommand"])
             .ok()
             .filter(|command| !command.trim().is_empty())
-            .map(|_| vars)
+            .map_or(OwnSsh::None, |command| {
+                OwnSsh::Config(command.trim().to_owned())
+            })
     }
 
     fn network(&self, args: &[&str]) -> Result<()> {

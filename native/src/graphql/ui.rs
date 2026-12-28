@@ -14,8 +14,11 @@ use eframe::egui::*;
 enum Page {
     #[default]
     Query,
-    Variables,
 }
+
+/// Bruno's Variables section under the query: closed at first, 150 px
+/// when opened.
+pub const VARIABLES_HEIGHT: f32 = 150.;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Source {
@@ -54,6 +57,9 @@ pub struct Panel {
     fetching: Option<String>,
     /// The query editor had the keyboard focus last frame.
     query_focused: bool,
+    /// Bruno's `variablesPaneOpen` and `variablesPaneHeight` for the tab.
+    pub variables_open: bool,
+    pub variables_height: Option<f32>,
 }
 
 fn operation_picker(ui: &mut Ui, body: &mut Graphql) -> bool {
@@ -323,9 +329,6 @@ impl Panel {
             toast::post(ui.ctx(), kind, text);
         }
         let mut edited = false;
-        for (page, label) in [(Page::Query, "Query"), (Page::Variables, "Variables")] {
-            ui.selectable_value(&mut self.page, page, label);
-        }
         if self.page == Page::Query
             && ui
                 .selectable_label(self.builder.open, "Query Builder")
@@ -443,6 +446,7 @@ impl Panel {
                 None => {}
             }
         }
+        edited |= self.variables_section(ui, req);
         edited
             | CentralPanel::default()
                 .frame(Frame::new())
@@ -451,14 +455,7 @@ impl Panel {
                         ScrollArea::both()
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
-                                if self.page == Page::Variables {
-                                    code(
-                                        ui,
-                                        &mut req.graphql.variables,
-                                        r#"{"id": "{{id}}"}"#,
-                                        crate::codeedit::Mode::Json,
-                                    )
-                                } else {
+                                {
                                     let service = super::service::GraphqlService {
                                         schema: self.schema.as_ref(),
                                         generation: self.generation,
@@ -485,6 +482,87 @@ impl Panel {
                     .inner
                 })
                 .inner
+    }
+}
+
+impl Panel {
+    /// Bruno's Variables section below the query: a drag bar (dragged
+    /// under 40 px it closes; else 80 px to 60 % of the pane), the
+    /// "Variables" header that opens and closes it, and the JSON editor.
+    fn variables_section(&mut self, ui: &mut Ui, req: &mut Request) -> bool {
+        let container = ui.max_rect();
+        let header = 26.;
+        let open_height = self.variables_height.unwrap_or(VARIABLES_HEIGHT);
+        let height = if self.variables_open {
+            open_height + header + 4.
+        } else {
+            header + 4.
+        };
+        let mut edited = false;
+        TopBottomPanel::bottom(ui.id().with("graphql-variables"))
+            .resizable(false)
+            .exact_height(height)
+            .frame(Frame::new())
+            .show_separator_line(false)
+            .show_inside(ui, |ui| {
+                // The drag bar along the section's top edge.
+                let top = ui.max_rect().top();
+                let bar = Rect::from_min_max(
+                    pos2(ui.max_rect().left(), top - 2.),
+                    pos2(ui.max_rect().right(), top + 3.),
+                );
+                let drag = ui
+                    .interact(bar, ui.id().with("variables-dragbar"), Sense::drag())
+                    .on_hover_cursor(CursorIcon::ResizeVertical);
+                ui.painter()
+                    .hline(bar.x_range(), top, Stroke::new(1_f32, edge()));
+                if drag.dragged() {
+                    if let Some(pointer) = drag.interact_pointer_pos() {
+                        let wanted = container.bottom() - pointer.y - 30.;
+                        let (open, height) = variables_drag(wanted, container.height());
+                        self.variables_open = open;
+                        if let Some(height) = height {
+                            self.variables_height = Some(height);
+                        }
+                    }
+                }
+                ui.add_space(4.);
+                let chevron = if self.variables_open { "⏷" } else { "⏵" };
+                if ui
+                    .add(
+                        Button::new(RichText::new(format!("{chevron} Variables")).size(12.))
+                            .frame(false),
+                    )
+                    .clicked()
+                {
+                    self.variables_open = !self.variables_open;
+                }
+                if self.variables_open {
+                    ui.push_id("graphql-variables-editor", |ui| {
+                        ScrollArea::both()
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                edited |= code(
+                                    ui,
+                                    &mut req.graphql.variables,
+                                    r#"{"id": "{{id}}"}"#,
+                                    crate::codeedit::Mode::Json,
+                                );
+                            });
+                    });
+                }
+            });
+        edited
+    }
+}
+
+/// Bruno's Variables drag: whether the section stays open and its new
+/// height, for a wanted height in a pane `container` high.
+pub fn variables_drag(wanted: f32, container: f32) -> (bool, Option<f32>) {
+    if wanted < 40. {
+        (false, None)
+    } else {
+        (true, Some(wanted.min(container * 0.6).max(80.)))
     }
 }
 
@@ -533,5 +611,18 @@ impl Panel {
 
     pub fn set_query_focused_for_test(&mut self, focused: bool) {
         self.query_focused = focused;
+    }
+}
+
+#[cfg(test)]
+mod b21_tests {
+    #[test]
+    fn variables_drag_follows_bruno() {
+        use super::variables_drag;
+        assert_eq!(variables_drag(39., 500.), (false, None));
+        assert_eq!(variables_drag(50., 500.), (true, Some(80.)));
+        assert_eq!(variables_drag(200., 500.), (true, Some(200.)));
+        assert_eq!(variables_drag(450., 500.), (true, Some(300.)));
+        assert_eq!(super::VARIABLES_HEIGHT, 150.);
     }
 }

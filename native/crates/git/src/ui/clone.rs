@@ -50,7 +50,8 @@ struct Step {
 }
 
 enum Message {
-    Cloned(Result<PathBuf, String>),
+    /// The clone, or its error with the SSH clone to offer instead.
+    Cloned(Result<PathBuf, (String, Option<clone::SshOffer>)>),
     Scanned(Result<(Vec<Found>, Vec<PathBuf>), String>),
 }
 
@@ -81,6 +82,19 @@ pub struct CloneDialog {
     selected: BTreeSet<PathBuf>,
     search: String,
     toasts: Vec<&'static str>,
+    /// Bruno's SshFallbackPanel: an HTTPS clone failed for want of
+    /// credentials and `~/.ssh` holds keys.
+    ssh: Option<SshFallback>,
+    /// The SSH fallback is the view (Bruno's `view === 'ssh-fallback'`);
+    /// false while its clone runs or after it failed.
+    ssh_view: bool,
+}
+
+struct SshFallback {
+    offer: clone::SshOffer,
+    key: String,
+    url: String,
+    details: bool,
 }
 
 /// Bruno's useBranchListing debounce.
@@ -131,6 +145,8 @@ impl CloneDialog {
             selected: BTreeSet::new(),
             search: String::new(),
             toasts: Vec::new(),
+            ssh: None,
+            ssh_view: false,
         }
     }
 
@@ -221,6 +237,12 @@ impl CloneDialog {
     }
 
     fn confirm_disabled(&self) -> bool {
+        if self.ssh_view && self.steps.is_empty() {
+            return self
+                .ssh
+                .as_ref()
+                .is_none_or(|ssh| ssh.url.trim().is_empty());
+        }
         self.scan_completed() && !self.found.is_empty() && self.selected.is_empty()
     }
 
@@ -248,7 +270,26 @@ impl CloneDialog {
             return;
         }
         let url = self.url.trim().to_owned();
+        self.clone_url(url, None);
+    }
+
+    /// Bruno's Clone from the SSH fallback: the SSH address with the key
+    /// chosen.
+    fn start_ssh_clone(&mut self) {
+        let Some(ssh) = &self.ssh else { return };
+        let url = ssh.url.trim().to_owned();
+        if url.is_empty() {
+            return;
+        }
+        let key = ssh.key.clone();
+        self.ssh_view = false;
+        self.clone_url(url, Some(key));
+    }
+
+    fn clone_url(&mut self, url: String, key: Option<String>) {
         let Some(name) = clone::repo_name(&url) else {
+            self.step(StepKind::Clone, "Cloning failed", true, true);
+            self.error = Some("Please enter a valid git repository URL".into());
             return;
         };
         let target = Path::new(self.location.trim()).join(name);
@@ -269,9 +310,28 @@ impl CloneDialog {
         let spawned = thread::Builder::new()
             .name("bruno-git-clone".into())
             .spawn(move || {
-                let cloned =
-                    clone::clone_with(&url, &target, &branch, &progress, &cancel, clone::STALL)
-                        .map(|()| target);
+                let ssh_dir = clone::ssh_dir();
+                let cloned = match (&key, &ssh_dir) {
+                    (Some(key), Some(dir)) => clone::clone_with_key(
+                        &url,
+                        &target,
+                        &branch,
+                        Some((dir, key)),
+                        &progress,
+                        &cancel,
+                        clone::STALL,
+                    ),
+                    (Some(_), None) => Err("SSH keys are not available here.".to_owned()),
+                    (None, _) => {
+                        clone::clone_with(&url, &target, &branch, &progress, &cancel, clone::STALL)
+                    }
+                }
+                .map(|()| target)
+                .map_err(|error| {
+                    // Reading ~/.ssh stays on this worker thread.
+                    let offer = clone::ssh_offer(&url, &error, ssh_dir.as_deref());
+                    (error, offer)
+                });
                 let next = cloned.clone().ok();
                 let _ = sender.send(Message::Cloned(cloned));
                 if let Some(target) = next {
@@ -310,10 +370,23 @@ impl CloneDialog {
                         self.step(StepKind::Scan, "Scanning for Bruno files", false, false);
                         self.cloned = Some(path);
                     }
-                    Ok(Message::Cloned(Err(error))) => {
+                    Ok(Message::Cloned(Err((error, offer)))) => {
+                        self.job = None;
+                        if let Some(offer) = offer {
+                            // Bruno's SSH fallback replaces the progress view.
+                            self.steps.clear();
+                            self.error = None;
+                            self.ssh = Some(SshFallback {
+                                key: offer.keys[0].clone(),
+                                url: offer.url.clone(),
+                                offer,
+                                details: false,
+                            });
+                            self.ssh_view = true;
+                            break;
+                        }
                         self.step(StepKind::Clone, "Cloning failed", true, true);
                         self.error = Some(error);
-                        self.job = None;
                         break;
                     }
                     Ok(Message::Scanned(Ok((found, skipped)))) => {
@@ -392,7 +465,17 @@ impl CloneDialog {
         }
     }
 
+    /// Bruno's Back: from a failed SSH clone to the SSH fallback, else to
+    /// the form.
     fn back(&mut self) {
+        if self.ssh.is_some() && !self.ssh_view {
+            self.steps.clear();
+            self.error = None;
+            self.ssh_view = true;
+            return;
+        }
+        self.ssh = None;
+        self.ssh_view = false;
         self.steps.clear();
         self.error = None;
         self.selected.clear();
@@ -436,7 +519,9 @@ impl CloneDialog {
                 });
             });
             ui.separator();
-            if self.steps.is_empty() {
+            if self.steps.is_empty() && self.ssh_view {
+                self.ssh_panel(ui);
+            } else if self.steps.is_empty() {
                 if let Some(e) = self.form(ui) {
                     event = Some(e);
                 }
@@ -460,6 +545,102 @@ impl CloneDialog {
             event = Some(CloneEvent::Close);
         }
         event
+    }
+
+    /// The same dialog inside the Open collection modal's Git page
+    /// (Bruno's `variant="inline"`: InlineLayout with GitPageFooter): no
+    /// title of its own, and a "← Back" / Cancel / confirm footer.
+    pub fn show_inline(&mut self, ui: &mut Ui) -> Option<CloneEvent> {
+        self.poll();
+        if self.job.is_some()
+            || self.listing_job.is_some()
+            || self.edited_at.is_some()
+            || self.git_check.is_some()
+        {
+            ui.ctx().request_repaint_after(Duration::from_millis(60));
+        }
+        ui.spacing_mut().item_spacing = vec2(8., 6.);
+        if self.git_missing {
+            ui.label("Git was not found on this computer. Install Git, then restart Bruno.");
+            return None;
+        }
+        let mut event = None;
+        let footer = 34.;
+        let height = (ui.available_height() - footer).max(120.);
+        ScrollArea::vertical()
+            .id_salt("clone-inline-body")
+            .max_height(height)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                if self.steps.is_empty() && self.ssh_view {
+                    self.ssh_panel(ui);
+                } else if self.steps.is_empty() {
+                    event = self.form(ui);
+                } else {
+                    self.progress_view(ui, height + 200.);
+                }
+            });
+        ui.add_space(8.);
+        if self.running() {
+            // Bruno hides the footer while Git runs; Cancel stays here so a
+            // clone can be stopped (D39).
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button("Cancel").clicked() {
+                    self.cancel_clone();
+                    event = Some(CloneEvent::Close);
+                }
+            });
+        } else if let Some(e) = self.page_footer(ui) {
+            event = Some(e);
+        }
+        event
+    }
+
+    /// Bruno's GitPageFooter: "← Back" and the selection count on the
+    /// left, Cancel and the confirm button on the right.
+    fn page_footer(&mut self, ui: &mut Ui) -> Option<CloneEvent> {
+        let mut event = None;
+        let failed = self.failed();
+        let hide_cancel = failed || (self.scan_completed() && self.found.is_empty());
+        ui.horizontal(|ui| {
+            if (failed || self.ssh_view) && ui.button("← Back").clicked() {
+                self.back();
+            }
+            if self.scan_completed() && !self.found.is_empty() {
+                ui.label(
+                    RichText::new(format!(
+                        "{} of {} selected",
+                        self.selected.len(),
+                        self.found.len()
+                    ))
+                    .color(MUTED()),
+                );
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                event = self.confirm_button(ui);
+                if !hide_cancel && ui.button("Cancel").clicked() {
+                    event = Some(CloneEvent::Close);
+                }
+            });
+        });
+        event
+    }
+
+    fn confirm_button(&mut self, ui: &mut Ui) -> Option<CloneEvent> {
+        let text = self.confirm_text();
+        let button = Button::new(RichText::new(text).color(ON_ACCENT()).strong())
+            .fill(ACCENT())
+            .min_size(vec2(64., 26.));
+        if !ui.add_enabled(!self.confirm_disabled(), button).clicked() {
+            return None;
+        }
+        match text {
+            "Clone" if self.ssh_view => self.start_ssh_clone(),
+            "Clone" => self.start_clone(),
+            "Open" => return Some(CloneEvent::Open(self.selected_in_order())),
+            _ => return Some(CloneEvent::Close),
+        }
+        None
     }
 
     fn missing_git(&mut self, ui: &mut Ui) -> Option<CloneEvent> {
@@ -750,12 +931,79 @@ impl CloneDialog {
             .collect()
     }
 
+    /// Bruno's SshFallbackPanel.
+    fn ssh_panel(&mut self, ui: &mut Ui) {
+        let Some(ssh) = &mut self.ssh else { return };
+        ui.horizontal_top(|ui| {
+            ui.colored_label(ACCENT(), "ⓘ");
+            ui.vertical(|ui| {
+                ui.label(RichText::new("Use your SSH credentials instead?").strong());
+                ui.add(
+                    Label::new(format!(
+                        "We ran into a {} error while cloning over HTTPS, Bruno can't read stored credentials for this repo. We found SSH keys on your machine. Want to clone with one of those instead?",
+                        ssh.offer.reason
+                    ))
+                    .wrap(),
+                );
+                let toggle = if ssh.details { "Hide details" } else { "Show details" };
+                if ui
+                    .add(Button::new(RichText::new(toggle).color(ACCENT())).frame(false))
+                    .clicked()
+                {
+                    ssh.details = !ssh.details;
+                }
+                if ssh.details {
+                    ScrollArea::vertical()
+                        .id_salt("ssh-fallback-details")
+                        .max_height(120.)
+                        .show(ui, |ui| {
+                            ui.add(
+                                Label::new(RichText::new(&ssh.offer.raw).monospace().color(MUTED()))
+                                    .wrap(),
+                            );
+                        });
+                }
+            });
+        });
+        ui.add_space(10.);
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.strong("SSH account");
+                egui::ComboBox::from_id_salt("ssh-account")
+                    .selected_text(format!("🔑 {}", ssh.key))
+                    .width(170.)
+                    .show_ui(ui, |ui| {
+                        for key in &ssh.offer.keys {
+                            ui.selectable_value(&mut ssh.key, key.clone(), key);
+                        }
+                    });
+                let n = ssh.offer.keys.len();
+                ui.label(
+                    RichText::new(format!(
+                        "{n} {} found in ~/.ssh",
+                        if n == 1 { "key" } else { "keys" }
+                    ))
+                    .size(11.)
+                    .color(MUTED()),
+                );
+            });
+            ui.vertical(|ui| {
+                ui.strong("Repository URL");
+                ui.add(
+                    TextEdit::singleline(&mut ssh.url)
+                        .font(egui::TextStyle::Monospace)
+                        .desired_width(f32::INFINITY),
+                );
+            });
+        });
+    }
+
     fn footer(&mut self, ui: &mut Ui) -> Option<CloneEvent> {
         let mut event = None;
         let failed = self.failed();
         let hide_cancel = failed || (self.scan_completed() && self.found.is_empty());
         ui.horizontal(|ui| {
-            if failed {
+            if failed || self.ssh_view {
                 if ui.button("Back").clicked() {
                     self.back();
                 }
@@ -770,19 +1018,7 @@ impl CloneDialog {
                 );
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let text = self.confirm_text();
-                let button = Button::new(RichText::new(text).color(ON_ACCENT()).strong())
-                    .fill(ACCENT())
-                    .min_size(vec2(64., 26.));
-                if ui.add_enabled(!self.confirm_disabled(), button).clicked() {
-                    match text {
-                        "Clone" => self.start_clone(),
-                        "Open" => {
-                            event = Some(CloneEvent::Open(self.selected_in_order()));
-                        }
-                        _ => event = Some(CloneEvent::Close),
-                    }
-                }
+                event = self.confirm_button(ui);
                 if !hide_cancel && ui.button("Cancel").clicked() {
                     event = Some(CloneEvent::Close);
                 }
@@ -850,6 +1086,24 @@ impl CloneDialog {
     /// What Open would hand over: every ticked collection, in order.
     pub(crate) fn test_selected(&self) -> Vec<PathBuf> {
         self.selected_in_order()
+    }
+
+    /// Hand the dialog a failed clone of `url` as the worker would.
+    pub(crate) fn test_failed(&mut self, url: &str, error: &str, ssh_dir: Option<&Path>) {
+        let (sender, receiver) = mpsc::channel();
+        let offer = clone::ssh_offer(url, error, ssh_dir);
+        let _ = sender.send(Message::Cloned(Err((error.to_owned(), offer))));
+        // As a clone started from the form or the SSH choice.
+        self.ssh_view = false;
+        self.step(StepKind::Clone, "Cloning repository", false, false);
+        self.job = Some(receiver);
+        self.poll();
+    }
+
+    pub(crate) fn test_ssh(&self) -> Option<(bool, &str, &str)> {
+        self.ssh
+            .as_ref()
+            .map(|ssh| (self.ssh_view, ssh.key.as_str(), ssh.url.as_str()))
     }
 
     pub(crate) fn test_submitted_errors(&self) -> (Option<&'static str>, Option<&'static str>) {

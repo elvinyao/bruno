@@ -27,6 +27,18 @@ pub enum CardAction {
     },
     /// Create and select an environment for a scope that has none.
     CreateEnvironment { scope: AddScope, name: String },
+    /// "Set as variable": add or overwrite `name` with the selected text,
+    /// typed as it reads (Bruno's `inferDataTypeFromText`).
+    SetFromSelection {
+        /// The editor whose selection it was: the outcome goes back to it.
+        id: Id,
+        name: String,
+        scope: AddScope,
+        value: String,
+    },
+    /// After "Set as variable" to the request replaced the selection:
+    /// save the request (Bruno's `saveRequest` after the replace).
+    SaveRequest,
 }
 
 /// Where the card may add an undefined variable this pass, and the scope
@@ -36,6 +48,9 @@ pub enum CardAction {
 pub struct CardContext {
     pub targets: Vec<AddTarget>,
     pub initial: Option<AddScope>,
+    /// "Set as variable" is offered (Bruno's `supportsSetAsVariable`: not
+    /// for GraphQL, gRPC or WebSocket requests).
+    pub set_as_variable: bool,
 }
 
 #[derive(Clone)]
@@ -55,14 +70,14 @@ pub fn set_card_context(ctx: &Context, context: Arc<CardContext>) {
     ctx.data_mut(|d| d.insert_temp(context_id(), Current(pass, context)));
 }
 
-fn card_context(ctx: &Context) -> Option<Arc<CardContext>> {
+pub(super) fn card_context(ctx: &Context) -> Option<Arc<CardContext>> {
     let pass = ctx.cumulative_pass_nr();
     ctx.data(|d| d.get_temp::<Current>(context_id()))
         .filter(|c| c.0 == pass)
         .map(|c| c.1)
 }
 
-fn push(ctx: &Context, action: CardAction) {
+pub(super) fn push(ctx: &Context, action: CardAction) {
     ctx.data_mut(|d| d.insert_temp(action_id(), Some(action)));
 }
 

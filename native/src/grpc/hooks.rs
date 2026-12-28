@@ -270,6 +270,7 @@ impl Hooks {
                 phase: SEND,
                 message: Some(self.sent.len()),
                 tests: vec![],
+                error_text: Some(reason.into()),
             });
             bail!(reason);
         }
@@ -374,6 +375,7 @@ impl Hooks {
         let _ = self.events.send(Event::Script {
             passed,
             failed,
+            error_text: error.as_ref().map(|e| format!("{message_number}{e}")),
             error: error.is_some(),
             text: format!("{message_number}{phase}    {passed} passed    {failed} failed\n{text}"),
             phase: phase_key,

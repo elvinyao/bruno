@@ -58,13 +58,43 @@ pub fn interpolate_json(text: &str, vars: &BTreeMap<String, String>) -> String {
 
 pub(crate) fn interpolate_url(text: &str, vars: &BTreeMap<String, String>) -> String {
     let mut pass = Pass::new(vars);
-    let Some((base, query)) = text.split_once('?') else {
+    let split = find_outside_prompts(text, &['?']);
+    let Some((base, query)) = split.map(|i| (&text[..i], &text[i + 1..])) else {
         return pass.run(text, Target::Text);
     };
     let mut out = pass.run(base, Target::Text);
     out.push('?');
     out.push_str(&pass.run(query, Target::Query));
     out
+}
+
+/// The first of `chars` in `text` that is not inside a prompt variable
+/// (`{{?Prompt text}}`, Bruno's PROMPT_VARIABLE_TEMPLATE_PATTERN): Bruno
+/// interpolates the whole URL before it splits off the query, so a `?` in a
+/// prompt's text ("{{?Which id?}}") never starts the query.
+pub fn find_outside_prompts(text: &str, chars: &[char]) -> Option<usize> {
+    let mut at = 0;
+    while at < text.len() {
+        let rest = &text[at..];
+        if let Some(inner) = rest.strip_prefix("{{?") {
+            let end = inner.find(['{', '}']);
+            if let Some(end) = end.filter(|&end| end > 0 && inner[end..].starts_with("}}")) {
+                let name = &inner[..end];
+                let trimmed =
+                    !name.starts_with(char::is_whitespace) && !name.ends_with(char::is_whitespace);
+                if trimmed {
+                    at += 3 + end + 2;
+                    continue;
+                }
+            }
+        }
+        let ch = rest.chars().next()?;
+        if chars.contains(&ch) {
+            return Some(at);
+        }
+        at += ch.len_utf8();
+    }
+    None
 }
 
 /// Replace each `{{$word}}` (Bruno's `/\{\{\$(\w+)\}\}/g`, found anywhere,
@@ -320,5 +350,32 @@ mod dynamic_tests {
         );
         let url = interpolate_url("https://h/?d={{$isoTimestamp}}", &BTreeMap::new());
         assert!(url.starts_with("https://h/?d=2"));
+    }
+
+    #[test]
+    fn prompt_variables_in_the_path_are_not_the_query() {
+        let vars: BTreeMap<String, String> = [
+            ("?Item Id".into(), "a&b".into()),
+            ("?q".into(), "x&y".into()),
+        ]
+        .into();
+        assert_eq!(
+            interpolate_url("http://h/items/{{?Item Id}}?q={{?q}}", &vars),
+            "http://h/items/a&b?q=x%26y"
+        );
+        assert_eq!(
+            interpolate_url("http://h/{{?Item Id}}", &vars),
+            "http://h/a&b"
+        );
+        let vars: BTreeMap<String, String> = [("?Which id?".into(), "7".into())].into();
+        assert_eq!(
+            interpolate_url("http://h/u/{{?Which id?}}?x=1", &vars),
+            "http://h/u/7?x=1"
+        );
+        // An unclosed or blank-edged template is no prompt: its `?` starts
+        // the query.
+        assert_eq!(find_outside_prompts("h/{{?a?b", &['?']), Some(4));
+        assert_eq!(find_outside_prompts("h/{{? a}}?b", &['?']), Some(4));
+        assert_eq!(find_outside_prompts("h/{{?a?}}#f?", &['?', '#']), Some(9));
     }
 }

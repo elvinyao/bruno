@@ -55,6 +55,8 @@ enum Event {
         phase: &'static str,
         message: Option<usize>,
         tests: Vec<bruno_script::TestResult>,
+        /// The script's error, for the errors card.
+        error_text: Option<String>,
     },
     Finished(Result<()>, Duration),
     Grpcurl(Result<String>),
@@ -623,7 +625,11 @@ impl Workspace {
                     phase,
                     message,
                     tests,
+                    error_text,
                 }) => {
+                    if let Some(error_text) = &error_text {
+                        self.response.script_error(phase, error_text);
+                    }
                     self.response.add_tests(phase, message, tests);
                     self.response.passed += passed;
                     self.response.failed_tests += failed;
@@ -1089,6 +1095,10 @@ mod b15_tests;
 mod b15d_qa_tests;
 #[cfg(test)]
 mod b15d_tests;
+#[cfg(test)]
+mod b21_qa_tests;
+#[cfg(test)]
+mod b21_tests;
 #[cfg(test)]
 mod cache_qa_tests;
 #[cfg(test)]

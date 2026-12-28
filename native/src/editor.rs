@@ -28,7 +28,7 @@ mod method;
 mod settings;
 
 pub(crate) use logic::{auth_mode_label, AUTH_MODES, COLLECTION_AUTH_MODES};
-pub use logic::{inherited_auth, Sort};
+pub use logic::{auth_source, inherited_auth, Sort};
 use logic::{Cell, SortMode};
 pub(crate) use settings::tag_list;
 
@@ -60,6 +60,12 @@ pub struct Context {
     pub bru: bool,
     /// An inheriting request resolves to some authentication.
     pub inherited_auth: bool,
+    /// The source's name ("Collection" or the folder's) and the
+    /// authentication an inheriting request takes from it.
+    pub inherited: Option<(
+        String,
+        std::sync::Arc<crate::folderconfig::RequestInherited>,
+    )>,
     /// Collection, environment, folder and process variables, for whole
     /// `{{reference}}` values in the Vars tab.
     pub variables: std::sync::Arc<crate::vartype::Resolvable>,
@@ -72,6 +78,7 @@ impl Default for Context {
             inherited_tags: Default::default(),
             bru: true,
             inherited_auth: false,
+            inherited: None,
             variables: Default::default(),
         }
     }
@@ -87,6 +94,9 @@ pub struct Pane {
     pub bulk_headers: Option<bulk::Bulk>,
     /// Name column sort of the Pre Request and Post Response tables.
     pub vars_sort: [Sort; 2],
+    /// The inherited auth's source to open, from "Auth inherited from …"
+    /// (`None` inside: the collection).
+    pub open_auth: Option<Option<std::path::PathBuf>>,
 }
 
 #[derive(Default)]
@@ -888,15 +898,90 @@ pub(crate) fn auth_panel(
     auth_form(ui, req, oauth, owner)
 }
 
+/// Bruno's Auth tab of an inheriting request: the mode menu, "Auth
+/// inherited from {source}:" with the source's mode as a link to its Auth
+/// settings, and the source's fields, read-only.
+fn inherited_auth_view(
+    ui: &mut Ui,
+    req: &mut Request,
+    oauth: &mut crate::oauth2::Controls<'_>,
+    context: &Context,
+    open: &mut Option<Option<std::path::PathBuf>>,
+) -> bool {
+    let Some((name, source)) = &context.inherited else {
+        return auth_panel(ui, req, oauth, false);
+    };
+    let mut changed = false;
+    let before = req.auth_type.clone();
+    changed |= auth_mode_menu(ui, &mut req.auth_type, false);
+    if before != req.auth_type {
+        // Another mode: its form, without drawing the mode menu twice.
+        return auth_body(ui, req, oauth, AuthOwner::Request, &before) || changed;
+    }
+    ui.add_space(6.);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.;
+        ui.label(
+            RichText::new("Auth inherited from")
+                .color(muted())
+                .size(12.5),
+        )
+        .on_hover_text(format!("Auth inherited from {name}"));
+        ui.label(RichText::new(format!("{name}:")).size(12.5).strong());
+        let label = auth_mode_label(&source.mode).to_owned();
+        let response = ui
+            .add(Label::new(RichText::new(&label).color(accent()).size(12.5)).sense(Sense::click()))
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text(format!("Open {label} auth in {name}"));
+        if response.clicked() {
+            *open = Some(source.folder.clone());
+        }
+    });
+    ui.add_space(10.);
+    // The inherited OAuth 2.0 keeps its own review and token panel.
+    if source.mode == "oauth2" {
+        return oauth.show(ui, req) || changed;
+    }
+    let mut shown = Request {
+        auth_type: source.mode.clone(),
+        auth: source.auth.clone(),
+        ..Default::default()
+    };
+    ui.add_enabled_ui(false, |ui| {
+        ui.push_id("inherited-auth-fields", |ui| {
+            // The form's own mode menu is left out: the fields only.
+            auth_fields_only(ui, &mut shown, oauth);
+        });
+    });
+    changed
+}
+
 pub(crate) fn auth_form(
     ui: &mut Ui,
     req: &mut Request,
     oauth: &mut crate::oauth2::Controls<'_>,
     owner: AuthOwner,
 ) -> bool {
-    let mut changed = false;
     let before = req.auth_type.clone();
-    changed |= auth_mode_menu(ui, &mut req.auth_type, owner == AuthOwner::Collection);
+    let changed = auth_mode_menu(ui, &mut req.auth_type, owner == AuthOwner::Collection);
+    auth_body(ui, req, oauth, owner, &before) || changed
+}
+
+/// The fields of `req`'s mode, as the folder settings show them (missing
+/// fields filled in), for the read-only inherited view.
+fn auth_fields_only(ui: &mut Ui, req: &mut Request, oauth: &mut crate::oauth2::Controls<'_>) {
+    let mode = req.auth_type.clone();
+    auth_body(ui, req, oauth, AuthOwner::Folder, &mode);
+}
+
+fn auth_body(
+    ui: &mut Ui,
+    req: &mut Request,
+    oauth: &mut crate::oauth2::Controls<'_>,
+    owner: AuthOwner,
+    before: &str,
+) -> bool {
+    let mut changed = false;
     if owner == AuthOwner::Folder && req.auth_type == "inherit" {
         if before != req.auth_type {
             req.auth.clear();
@@ -1252,7 +1337,13 @@ pub fn editor(
                         query.changed() || path_changed
                     }
                     Headers => headers_inline(ui, &mut req.headers, &mut pane.bulk_headers),
-                    Auth => auth_panel(ui, req, oauth, false),
+                    Auth => {
+                        if req.auth_type == "inherit" {
+                            inherited_auth_view(ui, req, oauth, context, &mut pane.open_auth)
+                        } else {
+                            auth_panel(ui, req, oauth, false)
+                        }
+                    }
                     Vars => {
                         let warned = crate::sensitive::used_request_vars(
                             &req.auth_type,

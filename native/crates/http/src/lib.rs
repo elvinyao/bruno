@@ -47,7 +47,7 @@ mod upload;
 pub use cookies::{
     parse_set_cookie, set_cookie_string, CookieError, CookieInput, ParsedCookie, StoredCookie,
 };
-pub use interpolate::{interpolate, interpolate_json, unresolved};
+pub use interpolate::{find_outside_prompts, interpolate, interpolate_json, unresolved};
 pub use network::{
     ClientCertificate, CookiePolicy, HttpVersion, IdentityFiles, Network, Proxy, TlsPolicy,
 };

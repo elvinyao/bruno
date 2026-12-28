@@ -486,10 +486,11 @@ fn qa_open_modal_prunes_deleted_recents_and_remembers_its_page() -> Result<()> {
     assert_eq!(paths, [keep]);
     let text = frame(&mut app, &ctx);
     assert!(text.contains("keep") && !text.contains("doomed"), "{text}");
-    // Git hands over to the clone dialog; the next open starts there.
+    // Git shows Bruno's inline clone form on the modal's Git page (B21).
     app.open_collection_modal(Some(OpenPage::Git));
-    assert!(!app.workspace_ui.open_modal);
-    assert!(app.git_clone.is_some());
+    assert!(app.workspace_ui.open_modal);
+    assert!(app.workspace_ui.git_page.is_some());
+    assert!(app.git_clone.is_none());
     Ok(())
 }
 

@@ -74,6 +74,12 @@ impl Status {
             && !self.files.is_empty()
     }
 
+    /// A tracked file has staged or unstaged changes (Bruno's
+    /// `repoHasTrackedChanges`), so a switch first offers a stash.
+    pub fn has_tracked_changes(&self) -> bool {
+        self.outside > 0 || self.files.iter().any(|f| f.kind != '?')
+    }
+
     pub fn switch_guard(&self) -> Option<&'static str> {
         if !self.prefix.is_empty() {
             Some("Open the repository root to switch branches.")

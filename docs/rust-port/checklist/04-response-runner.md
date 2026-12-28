@@ -19,7 +19,7 @@ Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `comp
 | RS-012 | 发送中遮罩 Overlay · 计时 + 旋转图标 | Overlay/index.js | 显示 StopWatch 计时和旋转刷新图标 | 已有 | B3：发送中显示 StopWatch 计时 + spinner |
 | RS-013 | 发送中遮罩 · "Cancel Request" 按钮 | Overlay/index.js | 取消进行中的请求 | 已有 | B3：发送中面板 "Cancel Request" 按钮（请求栏 Cancel 保留）；请求已结束时按下不再重新发送 |
 | RS-014 | StopWatch 组件 | StopWatch/index.js | 前 250ms 显示 "Loading..."，之后每 100ms 显示 "{s.s}s" | 已有 | B3：`stopwatch`：<250ms "Loading..."，之后每 100ms "{s.s}s" |
-| RS-015 | 跳过请求视图 SkippedRequest | SkippedRequest/index.js | 被跳过的请求显示禁用图标和 "Request skipped" | 缺失 | Rust 没有"跳过"状态 |
+| RS-015 | 跳过请求视图 SkippedRequest | SkippedRequest/index.js | 被跳过的请求显示禁用图标和 "Request skipped" | 缺失 | 下一批做：需先在脚本引擎加 bru.runner.skipRequest 和 Runner 的“已跳过”状态 |
 | RS-016 | 请求错误显示 | QueryResult/index.js | 红色显示错误，去掉 "Error invoking remote method 'send-http-request':" 前缀；有脚本错误时隐藏 | 已有 | B3：`request_error` 去掉 IPC 前缀，红字可选中 |
 | RS-017 | 自签名证书提示 | QueryResult/index.js | 错误含 self signed certificate 时提示 "You can disable SSL verification in the Preferences…" | 部分 | B15：错误含 "self signed certificate" 时显示 "You can disable SSL verification in the Preferences. / To open the Preferences, click on the gear icon in the bottom left corner."（B9 已有该偏好，左下角齿轮）；rustls 把自签名证书报为 UnknownIssuer，也显示此提示（JS 对 unable to get local issuer 不显示）R3 复核：rustls 的 UnknownIssuer（含 unable to get local issuer）也显示此提示，JS 不显示 |
 | RS-018 | 格式下拉按钮 QueryResultTypeSelector | QueryResultTypeSelector/index.jsx | 右上角显示格式图标 + 名称 + 下拉箭头；不在编辑/预览 tab 时第一次点击只切回编辑器 | 部分 | B3：格式按钮（图标 + 名称 + ▾）弹出菜单；只在 Response tab 显示，故无"先切回编辑器"逻辑。R3 复核：只在 Response tab 显示（JS 在其他 tab 也显示，选择后切回 Response） |
@@ -66,7 +66,7 @@ Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `comp
 | RS-059 | 布局切换按钮 | ResponseLayoutToggle/index.js | 提示 "Switch to vertical layout" / "Switch to horizontal layout"，切换响应面板方向并存入偏好 | 已有 | B3：响应面板上布局按钮，提示 "Switch to vertical/horizontal layout"；标题栏按钮保留 |
 | RS-060 | 快捷键 Cmd/Ctrl+J 切换布局 | providers/Hotkeys/keyMappings.js `changeLayout` | 切换响应面板方向 | 已有 | B3：Cmd/Ctrl+J 切换布局 |
 | RS-061 | "Clear Timeline" 链接 | ClearTimeline/index.js | 在 Timeline tab 时替代操作按钮，清空本请求时间线和已存条目 | 已有 | B6：timeline.rs，仅主面板 Timeline tab 上替代操作按钮，清空本标签页条目；Rust 不持久化条目，无"已存条目"可清 |
-| RS-062 | 响应文本右键 "设为变量" | ResponsePane/index.js `setAsVariable.openFromDomSelection` | 选中文本后右键，把选中内容设为变量 | 缺失 | |
+| RS-062 | 响应文本右键 "设为变量" | ResponsePane/index.js `setAsVariable.openFromDomSelection` | 选中文本后右键，把选中内容设为变量 | 缺失 | 下一轮做：响应正文的选中文字右键 "Set as variable"；编辑器与输入框中的见 RQ-153 |
 | RS-063 | Headers 表格 "Name"/"Value" 表头 | ResponseHeaders/index.js | 两列表格，带表头 | 已有 | B3："Name"/"Value" 表头 |
 | RS-064 | Headers 滚动位置记忆 | ResponseHeaders/index.js | 每个请求记住滚动位置 | 已有 | B3：每个请求 tab 独立滚动状态 |
 | RS-065 | Tests · 空状态 | TestResults/index.js | "No tests found" | 已有 | B3："No tests found"；console 输出放在可折叠 "Console (n)" 组 |
@@ -101,7 +101,7 @@ Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `comp
 | RS-094 | Timeline · 网络日志 | Timeline/TimelineItem/Network | request/response/tls/info/timing/error 分色日志，带分隔线 | 部分 | B6：bruno_http 记录每跳 Preparing/Current time/请求行/请求体/Proxy mode（不含凭据）/请求头（含默认 accept 与 Cookie）/响应行与头/耗时/重定向（相对地址解析、改 GET、D9 跨源剥离的头名）/错误；reqwest 不暴露 DNS/TCP/TLS 阶段与证书，无 tls 行；Host/Content-Length/Accept-Encoding 等由 hyper 自动加的头不列出；B6b：代理关闭时写 "Proxy mode: off (Collection-level / App-level proxy is disabled)"，URL 在 bypass 列表时与 JS 一样仍写 "Proxy mode: on | …"；请求体日志行最多 64 KiB 并注明总字节数 |
 | RS-095 | WS 响应 tab "Messages"/"Headers"/"Timeline" | WsResponsePane/index.js | WebSocket 消息、握手响应头、时间线 | 部分 | ws/mod.rs 只有 "EVENTS" 列表，无握手头与时间线 tab |
 | RS-096 | WS 消息行 | WSMessagesList/index.js | 类型图标、内容、ISO 时间戳、展开箭头；新消息高亮 2.5 秒 | 部分 | ws/mod.rs：相对秒数 + RECV/SENT/INFO/ERROR，点击打开 "Event preview" 窗口（含 "Copy preview"） |
-| RS-097 | WS 消息展开 · "hexdump"/数据类型切换 | WSMessagesList/index.js | 在 hexdump 与 JSON/text 视图间切换 | 缺失 | |
+| RS-097 | WS 消息展开 · "hexdump"/数据类型切换 | WSMessagesList/index.js | 在 hexdump 与 JSON/text 视图间切换 | 部分 | 与 PR-197 重复：B13 已做 hexdump 与 json / raw 切换，差异见 PR-197 |
 | RS-098 | WS/gRPC · 清除响应、布局切换、Clear Timeline | WsResponsePane、GrpcResponsePane | 右上角 ResponseClear、ResponseLayoutToggle、ClearTimeline | 部分 | WS 事件区有 "Clear"；gRPC 无清除 |
 | RS-099 | gRPC 响应 tab "Response"/"Metadata"/"Trailers"/"Timeline"/"Tests" | GrpcResponsePane/index.js | 分 tab 显示消息、元数据、Trailers、时间线、测试 | 部分 | grpc/mod.rs 合在一个文本日志里（含 Trailers 段），测试只显示一行汇总，有 "Copy" |
 | RS-100 | gRPC 消息列表 "Latest" 徽章 / 错误横幅关闭 | GrpcQueryResult、GrpcError | 消息可展开，最新一条带 "Latest"；错误横幅可关闭 | 部分 | 状态行红/绿显示；无徽章与关闭 |
@@ -131,7 +131,7 @@ Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `comp
 | RS-124 | 结果 · "Run Again" | RunnerResults/index.jsx | 结束后按保存的配置重跑 | 已有 | B6："Run Again" 按上次运行的范围、延迟和（Runner tab 运行时）当前配置重跑，标签用当前值；JS 总是递归运行并用 Runner 页的延迟（D11） |
 | RS-125 | 结果 · 运行后 "Reset" | RunnerResults/index.jsx | 清空结果，回到配置页 | 已有 | B6：运行结束后 "Reset"，回到配置页并重置标签/配置/延迟；结果过滤保持不变（同 JS activeFilter） |
 | RS-126 | 结果 · 标签摘要 "Tags:" | RunnerResults/index.jsx | 显示本次 include（绿）/ exclude（灰）标签 | 已有 | B6："Tags:" + include（绿）/ exclude（灰） |
-| RS-127 | 结果 · 运行状态错误文本 | RunnerResults/index.jsx `runnerInfo.statusText` | 运行级错误红字显示 | 缺失 | B6a 去掉了运行级错误区：Rust 运行启动不会失败；JS 的 statusText 来自运行异常和脚本 stopExecution（脚本引擎暂无 stopExecution） |
+| RS-127 | 结果 · 运行状态错误文本 | RunnerResults/index.jsx `runnerInfo.statusText` | 运行级错误红字显示 | 缺失 | 下一批做：需先在脚本引擎加 bru.runner.stopExecution，让运行能以错误结束并显示 statusText |
 | RS-128 | 结果 · 条目行图标与名称 | RunnerResults/index.jsx | 通过/失败/跳过图标，名称着色，运行中显示旋转图标 | 已有 | B6：自绘圆形勾/叉/斜线图标，失败红字、跳过灰字，等待/运行中名称后显示 spinner |
 | RS-129 | 结果 · 状态链接 "{status} - {statusText}" | RunnerResults/index.jsx | 点击在右侧打开该请求的响应详情 | 已有 | B6："{status} - {statusText}" 蓝色链接，点击右侧打开详情；statusText 用服务器的原因短语，服务器没有给时用标准短语，都没有时只显示状态码；跳过项显示 "skipped - {原因}"（同 JS） |
 | RS-130 | 结果 · "(request failed)" 链接 | RunnerResults/index.jsx | 请求失败时显示，点击打开详情 | 已有 | B6：红色 "(request failed)"，点击打开详情（显示请求错误） |
@@ -155,7 +155,7 @@ Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `comp
 | RS-148 | Devtools · Tab "Console" | Devtools/Console/index.js | 全局脚本控制台日志 | 已有 | B11：全局 Console：请求、Runner、gRPC、WebSocket 脚本的 console.log/info/warn/error/debug 都进来（runtime.js 记录级别与时间），最多 1000 行；脚本抛错、超时前写的行也照样进来（同 JS 的实时控制台） |
 | RS-149 | Devtools · Tab "Network" | Devtools/Console/index.js | 工作区内所有请求的网络列表 | 部分 | B11：列出本次运行发出的全部 HTTP 请求（含 Runner 与 OAuth2 取 token），最多 500 条、正文合计 64 MiB；JS 另从工作区存储读历史，Rust 不持久化 |
 | RS-150 | Devtools · Tab "Performance" | Devtools/Performance/index.js | 进程资源监控 | 部分 | B11：见 RS-168 |
-| RS-151 | Devtools · Tab "Terminal" | Devtools/Console/TerminalTab | 内置终端 | 缺失 | |
+| RS-151 | Devtools · Tab "Terminal" | Devtools/Console/TerminalTab | 内置终端 | 缺失 | B21 跳过：内置终端需 PTY 与终端模拟依赖（新 crate），按 D19 用系统终端 |
 | RS-152 | Devtools · 关闭 "Close console" | Devtools/Console/index.js | X 按钮关闭 devtools | 已有 | B11：X 按钮（提示 "Close console"） |
 | RS-153 | Console · 日志条目 | Devtools/Console/index.js | 时间戳 HH:MM:SS.mmm、类型图标（log/info/warn/error）；对象参数用 JSON 树显示（Map/Set 特殊展示） | 部分 | B11：时间戳 HH:MM:SS.mmm（本地时区）与 log/info/warn/error/debug 图标；对象参数仍是脚本引擎序列化的文本，没有可折叠 JSON 树；多行或超长内容悬停查看全文；Windows 上时间按 UTC 显示（现有依赖里没有可用的 Windows 本地时区接口） |
 | RS-154 | Console · 空状态 | Devtools/Console/index.js | "No logs to display" / "Logs will appear here as your application runs" | 已有 | B11："No logs to display" / "Logs will appear here as your application runs" |
@@ -173,10 +173,10 @@ Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `comp
 | RS-166 | 请求详情 · tab "Response" | RequestDetailsPanel/index.js | "Response Headers"、"Response Body"（QueryResponse）或 "No response data" | 部分 | B11：Response Headers 表与 Response Body（按文本显示，截到 64 KiB）；JS 用响应查看器格式化 |
 | RS-167 | 请求详情 · tab "Network" | RequestDetailsPanel/index.js | "Network Logs" 或 "No network logs available" | 已有 | B11：Network Logs 复用 Timeline 的网络日志视图；无日志时 "No network logs available" |
 | RS-168 | Performance · "System Resources" 卡片 | Devtools/Performance/index.js | "CPU Usage"、"Memory Usage"、"Uptime"、"Process ID"，按阈值着色 | 部分 | B11："System Resources" 四张卡片（CPU Usage / Memory Usage / Uptime / Process ID，按阈值着色，每 2 秒刷新），只统计本进程：Linux 读 /proc，其它系统 CPU 与内存显示 0 |
-| RS-169 | Performance · 进程选择器 | Devtools/Performance/index.js | "Cumulative (All Processes)" 或 "PID {n} - {title} ({type})" | 缺失 | B11：Rust 只有一个进程，不做进程选择器 |
-| RS-170 | Terminal · 会话列表 | TerminalTab/index.js、SessionList.js | "Sessions" 列表，"Loading sessions..." / "No active sessions"，点击切换，可关闭会话 | 缺失 | |
-| RS-171 | Terminal · "New Terminal Session" | TerminalTab/index.js | + 按钮新建 shell 会话 | 缺失 | |
-| RS-172 | Terminal · 终端视图 | TerminalTab/index.js | xterm 交互终端；未选中时显示 "No terminal session selected" | 缺失 | |
+| RS-169 | Performance · 进程选择器 | Devtools/Performance/index.js | "Cumulative (All Processes)" 或 "PID {n} - {title} ({type})" | 缺失 | B21 跳过：Rust 只有一个进程，没有可选的进程 |
+| RS-170 | Terminal · 会话列表 | TerminalTab/index.js、SessionList.js | "Sessions" 列表，"Loading sessions..." / "No active sessions"，点击切换，可关闭会话 | 缺失 | B21 跳过：同 RS-151 |
+| RS-171 | Terminal · "New Terminal Session" | TerminalTab/index.js | + 按钮新建 shell 会话 | 缺失 | B21 跳过：同 RS-151 |
+| RS-172 | Terminal · 终端视图 | TerminalTab/index.js | xterm 交互终端；未选中时显示 "No terminal session selected" | 缺失 | B21 跳过：同 RS-151 |
 | RS-173 | Cookies · 状态栏 "Cookies" 按钮 | StatusBar/index.js | 饼干图标 + "Cookies"（aria "Open Cookies"），打开 Cookie 管理弹窗 | 已有 | B11：状态栏 "Cookies"（提示 "Open Cookies"）打开管理弹窗；列出的是会话 cookie jar（与发送请求、Runner 共用）；保存 Network 设置仍会重置会话 |
 | RS-174 | Cookies · 弹窗与 "Search by domain" | Cookies/index.js | 标题 "Cookies"，按域名搜索 | 已有 | B11：标题 "Cookies"，"Search by domain" 不区分大小写 |
 | RS-175 | Cookies · 头部 "Add Cookie" | Cookies/index.js | 打开 "Add Cookie" 弹窗 | 已有 | B11：头部 "Add Cookie" 打开空表单 |
@@ -192,8 +192,8 @@ Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `comp
 | RS-185 | Cookie 编辑弹窗 · 不可改字段提示 | Cookies/ModifyCookieModal | 编辑已有 cookie 时锁定 Key/Path/Domain，提示 "Key, Path, and Domain are immutable properties and cannot be modified for existing cookies" | 已有 | B11：编辑已有 cookie 时 Domain/Path/Key 不可改，Raw 模式旁 info 提示同 JS 文案 |
 | RS-186 | 错误弹窗 IpcErrorModal | Errors/IpcErrorModal/index.js | 标题 "Error"，`<pre>` 显示错误；只能点 X 关闭（Esc 和点外部无效） | 部分 | app.rs 底部红色错误条 + "Dismiss" |
 | RS-187 | 错误弹窗 SaveFileErrorModal | Errors/SaveFileErrorModal/index.js | 标题 "Save File Error"，其余同上 | 部分 | 错误条显示 "Save failed — {error}" |
-| RS-188 | ErrorCapture 错误捕获 | ErrorCapture/index.js | React ErrorBoundary + 劫持 console.error，写入 debug errors（展示用的 Debug tab 已注释，无可见 UI） | 缺失 | 无对应；Rust 侧 panic 无捕获展示 |
-| RS-189 | Toast 通知 | react-hot-toast（多处） | 复制/下载/示例/cookie 等操作的成功与失败提示 | 缺失 | Rust 没有 toast 机制，只有底部错误条 |
+| RS-188 | ErrorCapture 错误捕获 | ErrorCapture/index.js | React ErrorBoundary + 劫持 console.error，写入 debug errors（展示用的 Debug tab 已注释，无可见 UI） | 缺失 | B21 跳过：JS 无可见 UI（Debug tab 已注释）；Rust 无对应 |
+| RS-189 | Toast 通知 | react-hot-toast（多处） | 复制/下载/示例/cookie 等操作的成功与失败提示 | 已有 | B1 起 src/toast.rs 通用 toast（成功 / 错误），复制、下载、示例、cookie 等提示都走它；各处文案见对应行 |
 | RS-190 | 请求右键 "Create Example" | Sidebar/.../CollectionItemRow/index.jsx | 打开 CreateExampleModal，从空白创建示例，创建后以编辑模式打开 | 已有 | B16：见 SH-104/SH-134 |
 | RS-191 | CreateExampleModal | ResponseExample/CreateExampleModal | 标题 "Create Response Example"（存响应时为 "Save Response as Example"）；"Name" 必填（带错误）、"Description"；"Cancel"/"Create Example" | 已有 | B16：标题 "Create Response Example" / "Save Response as Example"；"Example Name" 必填（错误 "Example name is required"，输入后清除）、"Description"；"Cancel"/"Create Example"；名称与描述保存前 trim |
 | RS-192 | 存为示例后自动打开 | ResponseBookmark/index.js | 保存请求文件后在新 tab 打开示例；toast "Example "{name}" created successfully" | 已有 | B16：写入示例后在新标签打开，toast "Example "{name}" created successfully"；只改写示例块（D28）。存为示例：正文类型按 getExampleBodyType（先按字节嗅探二进制媒体，再按 content-type），二进制存 base64，JSON 按两空格缩进美化，XML/HTML 保存原文（JS 会格式化）；状态文字取服务器原因短语或标准短语 |

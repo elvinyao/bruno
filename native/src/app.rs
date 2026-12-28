@@ -36,6 +36,10 @@ mod b20_qa_tests;
 #[cfg(test)]
 mod b20_tests;
 #[cfg(test)]
+mod b21_qa_tests;
+#[cfg(test)]
+mod b21_tests;
+#[cfg(test)]
 mod b6b_qa_tests;
 #[cfg(test)]
 mod b9_qa_tests;
@@ -124,8 +128,22 @@ struct Tab {
     /// The running send's timeline record, kept for a cancel.
     recording: Option<crate::response::timeline::Recorder>,
     sent_at: Option<std::time::Instant>,
+    /// The last response, kept while a send checks for `{{?prompt}}`
+    /// values: it comes back when the send stops to ask.
+    before_prompt: Option<Box<BeforePrompt>>,
+    /// Bruno's "Input Required" form for this tab's send.
+    prompt: Option<crate::prompts::Form>,
+    /// The values typed in it, for the next send of this tab.
+    prompt_answer: Option<std::collections::BTreeMap<String, String>>,
     /// When auto save last saw this tab edited.
     edited_at: Option<std::time::Instant>,
+}
+
+/// What a send clears and puts back when it stops for prompts.
+struct BeforePrompt {
+    reply: Option<Result<Reply>>,
+    stream: Stream,
+    sent_at: Option<std::time::Instant>,
 }
 
 impl Drop for Tab {
@@ -158,7 +176,19 @@ impl Tab {
             running: None,
             recording: None,
             sent_at: None,
+            before_prompt: None,
+            prompt: None,
+            prompt_answer: None,
             edited_at: None,
+        }
+    }
+    /// Put back the response a send cleared before it stopped to ask for
+    /// prompt values (or was stopped while checking).
+    fn restore_before_prompt(&mut self) {
+        if let Some(before) = self.before_prompt.take() {
+            self.reply = before.reply;
+            self.stream = before.stream;
+            self.sent_at = before.sent_at;
         }
     }
     fn path(&self) -> Option<&Path> {
@@ -348,6 +378,8 @@ type SurroundingsKey = (PathBuf, PathBuf, Option<String>);
 struct Surroundings {
     /// An inheriting request resolves to some authentication.
     auth: bool,
+    /// Where an inheriting request's authentication comes from.
+    inherited: Option<std::sync::Arc<crate::folderconfig::RequestInherited>>,
     /// Variables that whole `{{reference}}` values resolve against.
     variables: std::sync::Arc<crate::vartype::Resolvable>,
     /// Variables with their scopes, for the editors.
@@ -971,17 +1003,31 @@ impl App {
                     if let Some(tab) = self.c.tabs.iter_mut().find(|tab| {
                         tab.id == tab_id && tab.running.as_ref().is_some_and(|(id, _)| *id == job)
                     }) {
-                        match &result {
-                            Ok(reply) => tab.viewer.on_reply(reply),
-                            // A failed request leaves nothing of the last
-                            // response in the viewer.
-                            Err(_) => tab.viewer.clear(),
+                        // The send stopped for {{?prompt}} values: nothing
+                        // ran, and the last response comes back.
+                        if let Some(need) = result
+                            .as_ref()
+                            .err()
+                            .and_then(|e| e.downcast_ref::<crate::prompts::NeedPrompts>())
+                        {
+                            tab.prompt = Some(crate::prompts::Form::new(need.0.clone()));
+                            tab.recording = None;
+                            tab.running = None;
+                            tab.restore_before_prompt();
+                        } else {
+                            tab.before_prompt = None;
+                            match &result {
+                                Ok(reply) => tab.viewer.on_reply(reply),
+                                // A failed request leaves nothing of the last
+                                // response in the viewer.
+                                Err(_) => tab.viewer.clear(),
+                            }
+                            tab.viewer.on_outcome(&outcome);
+                            tab.recording = None;
+                            tab.reply = Some(result);
+                            tab.stream = Stream::default();
+                            tab.running = None;
                         }
-                        tab.viewer.on_outcome(&outcome);
-                        tab.recording = None;
-                        tab.reply = Some(result);
-                        tab.stream = Stream::default();
-                        tab.running = None;
                     }
                 }
                 _ => {}
@@ -1291,6 +1337,9 @@ impl App {
         let tab = &mut self.c.tabs[self.c.active];
         if let Some((_, handle)) = tab.running.take() {
             handle.abort();
+            // A send stopped while it checked for prompts leaves the last
+            // response as it was.
+            tab.restore_before_prompt();
             // Bruno keeps a cancelled send in the timeline as
             // REQUEST_CANCELLED.
             if let Some(recorder) = tab.recording.take() {
@@ -1304,8 +1353,28 @@ impl App {
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         let mut engine = self.c.engine.clone();
-        tab.stream = Stream::default();
-        tab.reply = None;
+        // Bruno asks for {{?prompt}} values first; a send from the form
+        // carries them.
+        engine.prompts = match tab.prompt_answer.take() {
+            Some(values) => crate::prompts::Prompts::Answered(values),
+            None if introspect => crate::prompts::Prompts::Off,
+            None => crate::prompts::Prompts::Ask,
+        };
+        // Which prompts a request has is known only once the engine has read
+        // its surroundings, off this thread. Until then the last response is
+        // kept aside, to come back if the send stops to ask (Bruno asks
+        // before it clears anything).
+        let stream = std::mem::take(&mut tab.stream);
+        let reply = tab.reply.take();
+        if engine.prompts == crate::prompts::Prompts::Ask {
+            tab.before_prompt = Some(Box::new(BeforePrompt {
+                reply,
+                stream,
+                sent_at: tab.sent_at,
+            }));
+        } else {
+            tab.before_prompt = None;
+        }
         tab.sent_at = Some(std::time::Instant::now());
         engine.on_sse = Some(tab.stream.observer(ctx.clone()));
         engine.uploads = tab.uploads.clone();
@@ -1342,6 +1411,23 @@ impl App {
         // The reply lives on the tab here (in Bruno, on the request), so
         // a sent preview tab is kept rather than replaced and its reply lost.
         tab.preview = false;
+    }
+    /// Bruno's PromptVariablesModal: Continue sends the request with the
+    /// values, Cancel sends nothing.
+    fn prompt_dialog(&mut self, ctx: &egui::Context) {
+        let Some(index) = self.c.tabs.iter().position(|t| t.prompt.is_some()) else {
+            return;
+        };
+        let tab = &mut self.c.tabs[index];
+        let Some(answer) = tab.prompt.as_mut().and_then(|form| form.show(ctx)) else {
+            return;
+        };
+        tab.prompt = None;
+        if let crate::prompts::Answer::Continue(values) = answer {
+            tab.prompt_answer = Some(values);
+            self.c.active = index;
+            self.send(ctx, false, false);
+        }
     }
     fn perform(&mut self, ctx: &egui::Context, action: Confirm) {
         match action {
@@ -1834,6 +1920,7 @@ impl App {
         let mut save = false;
         let mut generate = false;
         let mut reply_action = None;
+        let mut open_auth = None;
         let stacked = self.stacked;
         let send = ui
             .push_id(tab.id, |ui| {
@@ -1896,6 +1983,7 @@ impl App {
                         if changed && matches!(tab.section, Section::Vars | Section::Auth) {
                             tab.oauth = Default::default();
                         }
+                        open_auth = tab.pane.open_auth.take();
                         tab.dirty |= changed;
                     });
                 send
@@ -1923,6 +2011,17 @@ impl App {
         if generate {
             self.generate_code_active(ui.ctx());
         }
+        // "Auth inherited from …": the source's Auth settings.
+        match open_auth {
+            Some(Some(dir)) => {
+                self.open_folder_settings(dir, Some(crate::folderconfig::FolderTab::Auth))
+            }
+            Some(None) => {
+                self.c.page = Page::Overview;
+                self.c.collection_section = collection::Section::Auth;
+            }
+            None => {}
+        }
     }
     /// The collection facts the active request editor shows: tag
     /// suggestions, folder tags, the file format and inherited auth.
@@ -1940,6 +2039,7 @@ impl App {
                 .as_deref()
                 .is_none_or(|path| path.extension().is_some_and(|ext| ext == "bru")),
             inherited_auth: false,
+            inherited: None,
             variables: Default::default(),
         };
         let inherits = tab.request.auth_type == "inherit";
@@ -1948,6 +2048,13 @@ impl App {
         // around the request are read for each.
         if let Some(known) = self.surroundings_of(ctx, path) {
             context.inherited_auth = inherits && known.auth;
+            context.inherited = known.inherited.map(|source| {
+                let name = match &source.folder {
+                    Some(dir) => self.folder_title(dir),
+                    None => "Collection".to_owned(),
+                };
+                (name, source)
+            });
             context.variables = known.variables;
             self.hand_known(ctx, known.known, &request_vars);
         } else {
@@ -1981,15 +2088,25 @@ impl App {
                 let tx = self.tx.clone();
                 let ctx = ctx.clone();
                 self.runtime.spawn_blocking(move || {
-                    let scopes = match &path {
-                        Some(path) => {
-                            bruno_files::read_inheritance(&root, path).unwrap_or_default()
-                        }
-                        None => bruno_files::read_collection(&root).into_iter().collect(),
+                    let (dirs, scopes): (Vec<_>, Vec<_>) = match &path {
+                        Some(path) => bruno_files::read_inheritance_layers(&root, path)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .unzip(),
+                        None => bruno_files::read_collection(&root)
+                            .into_iter()
+                            .map(|scope| (root.clone(), scope))
+                            .unzip(),
                     };
                     let (variables, known) = selection.editor_surroundings(&root, &scopes);
+                    let inherited = path.as_ref().map(|_| {
+                        std::sync::Arc::new(crate::folderconfig::inherited_from(
+                            &root, &dirs, &scopes,
+                        ))
+                    });
                     let value = Surroundings {
                         auth: editor::inherited_auth(&scopes),
+                        inherited,
                         variables: variables.into(),
                         known: known.into(),
                     };
@@ -2205,6 +2322,23 @@ impl App {
     }
 
     /// Bruno's Move Tab Left / Right.
+    /// Put the tab `id` at `to`, the active tab staying active (Bruno's
+    /// `reorderTabs` while a tab is dragged over another).
+    fn move_tab_to(&mut self, id: u64, to: usize) {
+        let Some(from) = self.c.tabs.iter().position(|t| t.id == id) else {
+            return;
+        };
+        if from == to || to >= self.c.tabs.len() {
+            return;
+        }
+        let active = self.c.tabs[self.c.active].id;
+        let tab = self.c.tabs.remove(from);
+        self.c.tabs.insert(to, tab);
+        if let Some(i) = self.c.tabs.iter().position(|t| t.id == active) {
+            self.c.active = i;
+        }
+    }
+
     fn move_tab(&mut self, step: isize) {
         let target = self.c.active as isize + step;
         if target >= 0 && (target as usize) < self.c.tabs.len() {
@@ -2423,6 +2557,7 @@ impl eframe::App for App {
             }
         }
         self.git_clone_dialog(ctx);
+        self.prompt_dialog(ctx);
         if let Some(saved) = self.network.as_mut().and_then(|editor| editor.show(ctx)) {
             self.network = None;
             if saved {

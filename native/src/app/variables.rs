@@ -400,32 +400,102 @@ impl App {
         scope: AddScope,
         data_type: Option<&str>,
     ) {
-        let owner = match scope {
+        match self.add_owner(focus, scope) {
+            Ok(owner) => self.save_variable(ctx, scope.kind(), &owner, name, text, data_type),
+            Err(Some(error)) => self.toasts.error(error),
+            Err(None) => {}
+        }
+    }
+
+    /// Where an added variable of `scope` goes; the error to show, if any.
+    fn add_owner(&self, focus: &Focus, scope: AddScope) -> Result<Owner, Option<&'static str>> {
+        Ok(match scope {
             AddScope::Request => match focus {
                 Focus::Request(path, _) => Owner::Request(path.clone()),
-                _ => return,
+                _ => return Err(None),
             },
             AddScope::Folder => match self.add_folder(focus) {
                 Some(dir) => Owner::Folder(dir),
-                None => return,
+                None => return Err(None),
             },
             AddScope::Collection => Owner::Collection,
             AddScope::Environment => match &self.c.selection.environment {
                 Some(file) => Owner::Environment(file.clone()),
-                None => {
-                    self.toasts.error("Environment not found");
-                    return;
-                }
+                None => return Err(Some("Environment not found")),
             },
             AddScope::Global => match &self.global.active {
                 Some(file) => Owner::Global(file.clone()),
-                None => {
-                    self.toasts.error("No active global environment");
-                    return;
-                }
+                None => return Err(Some("No active global environment")),
             },
+        })
+    }
+
+    /// Save the open request at `path` to its file, as it stands.
+    fn save_request_file(&mut self, ctx: &egui::Context, path: &Path) {
+        let Some(tab) = self.c.tabs.iter().find(|t| t.path() == Some(path)) else {
+            return;
         };
-        self.save_variable(ctx, scope.kind(), &owner, name, text, data_type);
+        if let Some((path, doc)) = &tab.file {
+            let (id, path, existing) = (tab.id, path.clone(), Some(doc.clone()));
+            let request = Self::prepared(tab);
+            self.spawn_save(ctx, id, path, request, existing);
+        }
+    }
+
+    /// Bruno's SetAsVariablePopover save: write the variable, then answer
+    /// the editor `id`, which replaces its selection only on success. A
+    /// request-scope variable is written to the tab and the request is
+    /// saved once the selection is replaced (Bruno's `saveRequest`).
+    pub(super) fn set_from_selection(
+        &mut self,
+        ctx: &egui::Context,
+        focus: &Focus,
+        id: egui::Id,
+        name: &str,
+        value: &str,
+        scope: AddScope,
+    ) {
+        use crate::codeedit::{answer_set_as_variable, SetAsVariableSaved};
+        let data_type = varpanel::infer_data_type(value);
+        let written = match self.add_owner(focus, scope) {
+            Ok(owner) => self
+                .write_variable_then(
+                    ctx,
+                    scope.kind(),
+                    &owner,
+                    name,
+                    value,
+                    Some(data_type),
+                    super::var_jobs::Then::FromSelection {
+                        id,
+                        name: name.to_owned(),
+                    },
+                )
+                .map_err(|error| {
+                    let message = format!("{error:#}");
+                    if message.is_empty() {
+                        "Failed to save variable".to_owned()
+                    } else {
+                        message
+                    }
+                }),
+            Err(error) => Err(error.unwrap_or("Failed to save variable").to_owned()),
+        };
+        self.vars.invalidate();
+        self.surroundings.clear();
+        self.known.0 = 0;
+        match written {
+            // Written now (the request or a runtime variable): answer now.
+            Ok(Some(save_request)) => {
+                answer_set_as_variable(ctx, id, SetAsVariableSaved::Done { save_request })
+            }
+            // Written off the UI thread: answered when the job is done.
+            Ok(None) => {}
+            Err(error) => {
+                self.toasts.error(error);
+                answer_set_as_variable(ctx, id, SetAsVariableSaved::Failed);
+            }
+        }
     }
 
     /// Write `name` = `text` where `owner` defines it, as Bruno's
@@ -462,6 +532,29 @@ impl App {
         text: &str,
         data_type: Option<&str>,
     ) -> anyhow::Result<()> {
+        let then = super::var_jobs::Then::Saved {
+            name: name.to_owned(),
+        };
+        self.write_variable_then(ctx, kind, owner, name, text, data_type, then)
+            .map(|_| ())
+    }
+
+    /// [write_variable] answered by `then`. `Some(save_request)` when it
+    /// was written at once (a request or runtime variable; for a
+    /// "Set as variable", the request is saved later and `save_request`
+    /// says whether there is a file to save to), None when a job on
+    /// another thread writes it.
+    #[allow(clippy::too_many_arguments)]
+    fn write_variable_then(
+        &mut self,
+        ctx: &egui::Context,
+        kind: Kind,
+        owner: &Owner,
+        name: &str,
+        text: &str,
+        data_type: Option<&str>,
+        then: super::var_jobs::Then,
+    ) -> anyhow::Result<Option<bool>> {
         use super::var_jobs::{Outcome, Then};
         if name.is_empty() {
             anyhow::bail!("Invalid scope information or variable name");
@@ -471,9 +564,7 @@ impl App {
             .root
             .clone()
             .ok_or_else(|| anyhow::anyhow!("Collection not found"))?;
-        let then = Then::Saved {
-            name: name.to_owned(),
-        };
+        let from_selection = matches!(then, Then::FromSelection { .. });
         let (name, text) = (name.to_owned(), text.to_owned());
         let data_type = data_type.map(str::to_owned);
         match (kind, owner) {
@@ -484,6 +575,7 @@ impl App {
                 let existed = self.c.engine.runtime_vars().contains_key(&name);
                 self.c.engine.set_runtime_var(&name, value);
                 self.toasts.success(write::saved_toast(&name, existed));
+                return Ok(Some(false));
             }
             (Kind::Request, Owner::Request(path)) => {
                 let index = match path {
@@ -500,12 +592,17 @@ impl App {
                 );
                 tab.dirty = true;
                 tab.preview = false;
-                if let Some((path, doc)) = &tab.file {
-                    let (id, path, existing) = (tab.id, path.clone(), Some(doc.clone()));
-                    let request = Self::prepared(tab);
-                    self.spawn_save(ctx, id, path, request, existing);
+                let has_file = tab.file.is_some();
+                // "Set as variable" saves once the selection is replaced.
+                if !from_selection {
+                    if let Some((path, doc)) = &tab.file {
+                        let (id, path, existing) = (tab.id, path.clone(), Some(doc.clone()));
+                        let request = Self::prepared(tab);
+                        self.spawn_save(ctx, id, path, request, existing);
+                    }
                 }
                 self.toasts.success(write::saved_toast(&name, existed));
+                return Ok(Some(has_file));
             }
             (Kind::Folder, Owner::Folder(dir)) => {
                 let draft = self
@@ -609,7 +706,7 @@ impl App {
             }
             _ => anyhow::bail!("Invalid scope information or variable name"),
         }
-        Ok(())
+        Ok(None)
     }
 
     /// Open where `kind` / `owner` defines its variables (Bruno's
@@ -664,6 +761,17 @@ impl App {
         let context = crate::codeedit::CardContext {
             targets: varpanel::add_targets(&self.add_context(&focus)),
             initial: Some(initial),
+            // Bruno's supportsSetAsVariable: HTTP requests and anything that
+            // is no request; not GraphQL, gRPC or WebSocket requests.
+            set_as_variable: match self.c.page {
+                Page::Requests => self
+                    .c
+                    .tabs
+                    .get(self.c.active)
+                    .is_none_or(|tab| tab.request.body_type != "graphql"),
+                Page::WebSocket | Page::Grpc => false,
+                _ => true,
+            },
         };
         crate::codeedit::set_card_context(ctx, Arc::new(context));
     }
@@ -697,6 +805,17 @@ impl App {
             }
             CardAction::CreateEnvironment { scope, name } => {
                 self.create_scope_environment(scope, &name)
+            }
+            CardAction::SetFromSelection {
+                id,
+                name,
+                scope,
+                value,
+            } => self.set_from_selection(ctx, &focus, id, &name, &value, scope),
+            CardAction::SaveRequest => {
+                if let Focus::Request(Some(path), _) = &focus {
+                    self.save_request_file(ctx, path);
+                }
             }
         }
     }

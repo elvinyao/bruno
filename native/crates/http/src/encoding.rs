@@ -37,10 +37,11 @@ pub(crate) fn authority_start(raw: &str) -> Option<usize> {
 }
 
 pub(crate) fn encode_url(template: &str, vars: &BTreeMap<String, String>) -> String {
-    let (base, query) = template
-        .trim()
-        .split_once('?')
-        .map_or((template.trim(), None), |(base, q)| (base, Some(q)));
+    let template = template.trim();
+    let (base, query) = crate::interpolate::find_outside_prompts(template, &['?'])
+        .map_or((template, None), |at| {
+            (&template[..at], Some(&template[at + 1..]))
+        });
     let resolved = interpolate(base, vars);
     let (base, embedded) = resolved
         .split_once('?')

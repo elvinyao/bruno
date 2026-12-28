@@ -34,6 +34,146 @@ pub fn repo_name(url: &str) -> Option<String> {
     (!name.is_empty() && name != "." && name != "..").then(|| name.to_owned())
 }
 
+/// Bruno's `toSshRepositoryUrl`: the scp-style SSH address of an HTTP(S)
+/// repository URL, such as `git@github.com:team/api.git`.
+pub fn to_ssh_url(url: &str) -> Option<String> {
+    // `new URL()`: the WHATWG parser, which percent-encodes the path,
+    // resolves dot segments, reads a backslash as a slash and refuses an
+    // invalid port.
+    let parsed = url::Url::parse(url.trim()).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return None;
+    }
+    let host = parsed.host_str()?;
+    let path = parsed.path().trim_matches('/');
+    if path.is_empty() {
+        return None;
+    }
+    let path = if path.ends_with(".git") {
+        path.to_owned()
+    } else {
+        format!("{path}.git")
+    };
+    Some(format!("git@{host}:{path}"))
+}
+
+/// Bruno's `getMissingHttpsCredentialsReason`: the reason Git gave after
+/// `could not read Username|Password for '…': `, such as `terminal prompts
+/// disabled`.
+pub fn missing_credentials_reason(error: &str) -> Option<String> {
+    // /could not read (?:Username|Password) for '[^']*': ([^\n]+)/i, which
+    // may span lines inside the quotes and keeps looking after a near miss.
+    let lower = error.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(at) = [
+        "could not read username for '",
+        "could not read password for '",
+    ]
+    .iter()
+    .filter_map(|needle| Some(from + lower[from..].find(needle)? + needle.len()))
+    .min()
+    {
+        from = at;
+        let Some(close) = error[at..].find('\'').map(|close| at + close) else {
+            continue;
+        };
+        let reason = error[close + 1..].strip_prefix(": ").unwrap_or_default();
+        // A Windows line ending is not part of the reason shown.
+        let reason = reason[..reason.find('\n').unwrap_or(reason.len())].trim_end_matches('\r');
+        if !reason.is_empty() {
+            return Some(reason.to_owned());
+        }
+    }
+    None
+}
+
+/// Bruno's `listSshPrivateKeys`: the names in `~/.ssh` that have both a
+/// key file and its `.pub`, with only `[A-Za-z0-9_.@-]` in the name,
+/// sorted.
+pub fn ssh_keys(ssh_dir: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(ssh_dir) else {
+        return Vec::new();
+    };
+    let files: std::collections::BTreeSet<String> = entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .collect();
+    files
+        .iter()
+        .filter_map(|name| name.strip_suffix(".pub"))
+        .filter(|name| {
+            files.contains(*name)
+                && !name.is_empty()
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '@' | '-'))
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The user's `~/.ssh`, or none where Bruno offers no SSH fallback
+/// (Windows) or no home is known.
+pub fn ssh_dir() -> Option<PathBuf> {
+    if cfg!(windows) {
+        return None;
+    }
+    std::env::var_os("HOME")
+        .filter(|home| !home.is_empty())
+        .map(|home| PathBuf::from(home).join(".ssh"))
+}
+
+/// Bruno's `buildSshCommandForKey`: ssh with only that key, the path
+/// quoted for the shell Git runs it through.
+pub fn ssh_command_for_key(ssh_dir: &Path, key: &str) -> Result<String, String> {
+    if !ssh_keys(ssh_dir).iter().any(|k| k == key) {
+        return Err(format!(
+            "SSH key \"{key}\" was not found in {}",
+            ssh_dir.display()
+        ));
+    }
+    let path = ssh_dir.join(key).to_string_lossy().replace('\\', "/");
+    Ok(format!(
+        "ssh -i '{}' -o IdentitiesOnly=yes",
+        path.replace('\'', "'\\''")
+    ))
+}
+
+/// Whether `command` is one [ssh_command_for_key] writes (Bruno's
+/// `ssh -i '<key>' -o IdentitiesOnly=yes`), so network commands may add the
+/// app's no-prompt options to it.
+pub fn is_key_command(command: &str) -> bool {
+    command
+        .strip_prefix("ssh -i '")
+        .and_then(|rest| rest.strip_suffix("' -o IdentitiesOnly=yes"))
+        .is_some_and(|path| !path.is_empty() && !path.replace("'\\''", "").contains('\''))
+}
+
+/// What the clone dialog needs to offer an SSH clone after an HTTPS clone
+/// failed for want of credentials (Bruno's `handleCloneFailure`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SshOffer {
+    pub reason: String,
+    pub raw: String,
+    pub keys: Vec<String>,
+    pub url: String,
+}
+
+/// The SSH offer for a clone of `url` that failed with `error`, when the
+/// error is a missing HTTPS credential and `~/.ssh` holds a key.
+pub fn ssh_offer(url: &str, error: &str, ssh_dir: Option<&Path>) -> Option<SshOffer> {
+    let ssh_url = to_ssh_url(url)?;
+    let reason = missing_credentials_reason(error)?;
+    let keys = ssh_keys(ssh_dir?);
+    (!keys.is_empty()).then(|| SshOffer {
+        reason,
+        raw: error.to_owned(),
+        keys,
+        url: ssh_url,
+    })
+}
+
 /// Bruno's `parseRemoteBranches`: branch names from `git ls-remote --symref`
 /// output and the default branch HEAD points at.
 pub fn parse_branches(output: &str) -> (Vec<String>, Option<String>) {
@@ -154,6 +294,21 @@ pub fn clone_with(
     cancel: &Cancel,
     stall: Duration,
 ) -> Result<(), String> {
+    clone_with_key(url, target, branch, None, progress, cancel, stall)
+}
+
+/// [clone_with], over SSH with one key of `~/.ssh` when `key` names one
+/// (Bruno's SSH fallback). The key's command is kept in the clone's own
+/// `core.sshCommand`, as Bruno does, so later fetches use it too.
+pub fn clone_with_key(
+    url: &str,
+    target: &Path,
+    branch: &str,
+    key: Option<(&Path, &str)>,
+    progress: &Progress,
+    cancel: &Cancel,
+    stall: Duration,
+) -> Result<(), String> {
     let url = url.trim();
     if !valid_url(url) {
         return Err("Please enter a valid git repository URL".into());
@@ -189,8 +344,25 @@ pub fn clone_with(
         }
         args.extend(["--branch", branch]);
     }
+    let key_command = key
+        .map(|(dir, name)| ssh_command_for_key(dir, name))
+        .transpose()?;
+    let key_config = key_command
+        .as_ref()
+        .map(|command| format!("core.sshCommand={command}"));
+    if let Some(config) = &key_config {
+        args.extend(["--config", config]);
+    }
     args.extend(["--", url, &target_text]);
     let mut cmd = network_command(&repo, &args);
+    if let Some(command) = &key_command {
+        // Bruno's command, without prompts and with known hosts checked
+        // like every other network command here.
+        cmd.env(
+            "GIT_SSH_COMMAND",
+            format!("{command} {}", super::SSH_HARDENING),
+        );
+    }
     // Its own process group, so a cancel stops Git's transport helpers too.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);

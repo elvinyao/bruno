@@ -26,7 +26,7 @@ JS 来源路径均相对 `packages/bruno-app/src/components/`（Docs Explorer �
 | PR-018 | GraphQL › 请求页签 `Settings` | GraphQLRequestPane | 请求级设置 | 已有 | editor.rs Settings（共用 HTTP） |
 | PR-019 | GraphQL › 页签栏宽度不足时折叠为更多菜单 | ui/ResponsiveTabs | 响应式隐藏溢出页签 | 已有 | editor.rs `More request tabs`（ChevronsRight 弹出菜单） |
 | PR-020 | GraphQL › Query 工具栏 `Prettify`（魔杖图标） | GraphQLRequestPane handlePrettify | prettier 格式化 query，同时格式化 Variables JSON；toast `Query prettified` | 部分 | B13：graphql/ui.rs 工具栏 `Prettify`：graphql/format.rs 按 prettier 3.8 布局（两空格、一行一字段、参数行内、保留注释与单个空行、参数间有注释或空行时逐行），先按 Bruno 填充空 `{}` 再还原，变量指令可解析，格式化前后记号一致才写回；Variables 为 JSON 时一并格式化（保留 {{变量}} 与数字原文）；toast `Query prettified` / `Error occurred while prettifying GraphQL query`。差异：不按 80 列折行长参数。R3 复核：不按 80 列折行长参数（prettier 会折） |
-| PR-021 | GraphQL › Query 工具栏 `Show Query Builder` / `Hide Query Builder` | GraphQLRequestPane | 切换左侧可视化 Query Builder | 缺失 | — |
+| PR-021 | GraphQL › Query 工具栏 `Show Query Builder` / `Hide Query Builder` | GraphQLRequestPane | 切换左侧可视化 Query Builder | 已有 | 与 PR-046 重复：B13 Query 页工具栏 Query Builder 开关，悬停 "Show/Hide Query Builder" |
 | PR-022 | GraphQL › Query 工具栏 `More actions`（三点菜单） | GraphQLRequestPane queryMenuItems | 打开含 Docs / 加载 schema 的菜单 | 部分 | B13：工具栏 `Docs` 开关 + `Schema` 菜单（Load/Refresh from Introspection、Load from File）+ `Prettify`；Query/Variables 仍为子页（见 PR-039） |
 | PR-023 | GraphQL › 菜单项 `Docs` | GraphQLRequestPane | 切换右侧 Documentation Explorer 面板 | 已有 | B13：`Docs` 开关在编辑器右侧打开可调宽的 Documentation Explorer 面板，按标签页保留开关 |
 | PR-024 | GraphQL › 菜单项 `Load from Introspection` / `Refresh from Introspection` | GraphQLRequestPane + useGraphqlSchema | 执行内省请求加载 schema；加载中禁用 | 已有 | B13：`Schema` 菜单 `Load from Introspection`；已从内省加载后显示 `Refresh from Introspection`；加载中禁用并显示转圈 |
@@ -44,8 +44,8 @@ JS 来源路径均相对 `packages/bruno-app/src/components/`（Docs Explorer �
 | PR-036 | GraphQL › Query 编辑器 快捷键 `Shift-Ctrl-P` / `Shift-Ctrl-F` / 全局 Prettify `Alt+Shift+F` | QueryEditor extraKeys、useKeybinding('prettify') | 格式化 query | 已有 | B13：Prettify 快捷键（Preferences 的 prettify，默认 Alt+Shift+F）及 Query 页 Shift-Ctrl-P / Shift-Ctrl-F |
 | PR-037 | GraphQL › Query 编辑器 粘贴时规范化特殊空白 | QueryEditor _onBeforeChange | 将   等替换为空格 | 已有 | B13：GraphQL 编辑器粘贴时 U+2000–U+200A、U+2028、U+2029、U+202F、U+00A0 换成空格 |
 | PR-038 | GraphQL › Query 编辑器 `Cmd/Ctrl+Enter` 发送、`Cmd/Ctrl+S` 保存 | RequestTabPanel useKeybinding | 发送/保存 | 已有 | app.rs 快捷键（Key::Enter / Key::S） |
-| PR-039 | GraphQL › `Variables` 折叠区（标题按钮+箭头） | GraphQLRequestPane variables-header | 点击展开/折叠查询下方变量区 | 部分 | graphql/ui.rs 独立子页 `Variables`，不与 Query 同屏 |
-| PR-040 | GraphQL › Variables 拖拽条调整高度 | GraphQLRequestPane variables-dragbar | 拖动改变高度，拖到 <40px 自动折叠 | 缺失 | — |
+| PR-039 | GraphQL › `Variables` 折叠区（标题按钮+箭头） | GraphQLRequestPane variables-header | 点击展开/折叠查询下方变量区 | 已有 | B21：graphql/ui.rs：Query 下方 Variables 折叠区（⏵ / ⏷ Variables 标题按钮），默认收起、展开 150px，按标签页记住；去掉原来独立的 Variables 子页 |
+| PR-040 | GraphQL › Variables 拖拽条调整高度 | GraphQLRequestPane variables-dragbar | 拖动改变高度，拖到 <40px 自动折叠 | 已有 | B21：折叠区顶部拖拽条，高度 80px 到面板 60%，拖到不足 40px 收起（`variables_drag`） |
 | PR-041 | GraphQL › Variables JSON 编辑器 | RequestPane/GraphQLVariables | JSON 模式、变量高亮与补全、Cmd+Enter 发送 | 已有 | B7：graphql/ui.rs Variables 用 codeedit JSON 模式（高亮、变量着色/悬停/补全、查找替换）；Cmd+Enter 走全局发送 |
 | PR-042 | GraphQL › 操作选择 `OPERATION`（Auto/具体操作） | （JS 无） | — | 部分 | graphql/ui.rs `operation_picker`：native 额外功能，JS 无对应 UI，需确认是否保留。R3 复核：JS 无此 UI（Rust 独有的操作选择器），未决定是否保留 |
 | PR-043 | GraphQL › 订阅（subscription）传输 | （JS 无） | JS 无订阅支持 | 部分 | graphql/mod.rs prepare（SSE）+ graphql/websocket.rs（graphql-transport-ws / graphql-ws）；工具栏提示 `HTTP for SSE · ws:// or wss:// for WebSocket`；native 额外。R3 复核：JS 没有 GraphQL 订阅传输（Rust 独有） |
@@ -158,7 +158,7 @@ JS 来源路径均相对 `packages/bruno-app/src/components/`（Docs Explorer �
 | PR-150 | gRPC 响应 › `Clear response` | ResponsePane/ResponseClear | 清空响应 | 已有 | B13：垃圾桶图标 `Clear response` |
 | PR-151 | gRPC 响应 › 布局切换（上下/左右） | ResponsePane/ResponseLayoutToggle | 切换响应方向 | 已有 | B13：响应头部布局按钮在左右两列与上下（下方面板可拖高）之间切换，新调用与清空保留选择 |
 | PR-152 | gRPC 响应 › 复制 | （JS 编辑器内复制） | — | 部分 | `Copy` 复制全部日志（native 额外按钮）R3 复核：JS 无此按钮（Rust 独有） |
-| PR-153 | gRPC 响应 › 错误卡片/图标（ResponseAlertsSection、ResponseErrorsIcon） | GrpcResponsePane | 脚本等错误汇总卡片，可关闭后图标重开 | 缺失 | — |
+| PR-153 | gRPC 响应 › 错误卡片/图标（ResponseAlertsSection、ResponseErrorsIcon） | GrpcResponsePane | 脚本等错误汇总卡片，可关闭后图标重开 | 部分 | B21：gRPC Response 页顶部错误卡片（复用 HTTP 的 ResponseAlertsSection），切到其他页或关闭后标题栏错误图标可重开，新调用清空。四个钩子各自一条，标签同 JS（Before Call Start、Before Message Send、After Message Receive、After Call End、Test），同一钩子再次出错时保留最新一条，按 JS 顺序排列。差异：错误没有文件与行号、堆栈（脚本引擎不提供） |
 | PR-154 | gRPC 响应 › 加载遮罩 / 占位 | ResponsePane/Overlay、Placeholder | 调用中遮罩，无响应占位 | 部分 | B13：调用中状态 `PENDING`/`STREAMING` + 转圈；无占位页 |
 | PR-155 | gRPC › 多请求标签页并存 | RequestTabPanel | 每个 gRPC 请求独立标签 | 部分 | native 仅一个 gRPC 工作区（app.rs grpc: Workspace），顶部一个 gRPC 标签 |
 | PR-156 | 集合设置 › Protobuf › `Proto Files (n)` 表（Name/Path，`No proto files added`，无效警告） | CollectionSettings/Protobuf | 管理集合 proto 文件 | 已有 | B13：核对：B5 集合设置 Protobuf 已实现（ST-100～ST-102） |

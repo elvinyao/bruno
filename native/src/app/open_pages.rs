@@ -339,6 +339,9 @@ impl App {
     /// closeOpenCollectionModal).
     pub(super) fn close_open_modal(&mut self) {
         self.workspace_ui.open_modal = false;
+        // Closing the modal stops a clone on its Git page (the dialog's
+        // drop cancels Git and removes the half-made folder).
+        self.workspace_ui.git_page = None;
         self.cancel_folder_search();
         if let Some(running) = self.workspace_ui.pages.scan.take() {
             running.stop();

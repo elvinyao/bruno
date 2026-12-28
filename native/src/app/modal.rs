@@ -26,6 +26,7 @@ impl App {
         collection
             || self.network.is_some()
             || self.git_clone.is_some()
+            || self.c.tabs.iter().any(|t| t.prompt.is_some())
             || self.confirm.is_some()
             || self.untitled.is_some()
             || self.removal.is_some()

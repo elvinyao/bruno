@@ -52,6 +52,7 @@ mod palettes;
 mod picker;
 mod prefs;
 mod prettify;
+mod prompts;
 mod query;
 mod response;
 mod runner;

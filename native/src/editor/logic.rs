@@ -357,11 +357,16 @@ mod tests {
 /// Whether an inheriting request resolves to authentication: the innermost
 /// folder or collection that sets a mode decides, as `hasEffectiveAuth`.
 pub fn inherited_auth(scopes: &[bruno_files::Scope]) -> bool {
+    auth_source(scopes).is_some_and(|i| scopes[i].auth_type != "none")
+}
+
+/// The scope an inheriting request takes its authentication from: the
+/// deepest one (collection first, then folders) that sets a mode other
+/// than Inherit.
+pub fn auth_source(scopes: &[bruno_files::Scope]) -> Option<usize> {
     scopes
         .iter()
-        .rev()
-        .find(|scope| !matches!(scope.auth_type.as_str(), "" | "inherit"))
-        .is_some_and(|scope| scope.auth_type != "none")
+        .rposition(|scope| !matches!(scope.auth_type.as_str(), "" | "inherit"))
 }
 
 #[cfg(test)]

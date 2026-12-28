@@ -19,6 +19,8 @@ mod b15_tests;
 #[cfg(test)]
 mod b15d_tests;
 #[cfg(test)]
+mod b21_qa_tests;
+#[cfg(test)]
 mod b7a_qa_tests;
 #[cfg(test)]
 mod b7b_qa_tests;
@@ -32,6 +34,7 @@ mod layout;
 mod lint;
 mod marks;
 mod service;
+mod set_var;
 mod statusbar;
 #[cfg(test)]
 mod tests;
@@ -43,6 +46,9 @@ pub use card_edit::{set_card_context, take_card_action, CardAction, CardContext}
 pub use known::{Found, Known, Scope};
 pub use layout::Mode;
 pub use service::{Hint, HintList, Info, LintError, Service};
+#[cfg(test)]
+pub use set_var::take_answer as take_set_as_variable_answer;
+pub use set_var::{answer as answer_set_as_variable, Saved as SetAsVariableSaved};
 
 use crate::theme::*;
 use eframe::egui::text::{CCursor, CCursorRange};
@@ -683,6 +689,7 @@ impl Widget for VarText<'_> {
             }
             layout::galley(ui, id, text, mode, &marks, font.clone(), wrap)
         };
+        let selected = selection(ui.ctx(), id, self.text);
         let mut edit = TextEdit::singleline(self.text)
             .id(id)
             .frame(false)
@@ -696,6 +703,15 @@ impl Widget for VarText<'_> {
         let before =
             text_edit::TextEditState::load(ui.ctx(), id).and_then(|s| s.cursor.char_range());
         let mut output = edit.show(ui);
+        keep_selection_on_right_press(ui, id, before, &mut output);
+        // Bruno's SingleLineEditor / MultiLineEditor offer "Set as
+        // variable" on a right-click over a selection too.
+        if output.response.secondary_clicked() {
+            set_var::on_secondary_click(ui, id, self.text, selected);
+        }
+        if set_var::show(ui, id, Some(self.text)) {
+            output.response.mark_changed();
+        }
         assist(
             ui,
             id,
@@ -1096,6 +1112,35 @@ impl Find {
 }
 
 /// The selection of a text edit, as sorted byte offsets.
+/// A right press inside the selection leaves it selected, as CodeMirror
+/// does for its context menu (egui's text edit moves the cursor to the
+/// press of any button). `before` is the selection before the text edit ran.
+fn keep_selection_on_right_press(
+    ui: &Ui,
+    id: Id,
+    before: Option<CCursorRange>,
+    output: &mut text_edit::TextEditOutput,
+) {
+    if !ui.input(|i| i.pointer.button_pressed(PointerButton::Secondary)) {
+        return;
+    }
+    let Some(before) = before else {
+        return;
+    };
+    let kept = before.as_sorted_char_range();
+    if kept.is_empty() {
+        return;
+    }
+    let Some(now) = output.state.cursor.char_range() else {
+        return;
+    };
+    let at = now.primary.index;
+    if now.as_sorted_char_range().is_empty() && kept.start <= at && at <= kept.end {
+        output.state.cursor.set_char_range(Some(before));
+        output.state.clone().store(ui.ctx(), id);
+    }
+}
+
 fn selection(ctx: &Context, id: Id, text: &str) -> Option<Range<usize>> {
     let range = TextEdit::load_state(ctx, id)?.cursor.char_range()?;
     let chars = range.as_sorted_char_range();
@@ -1362,7 +1407,10 @@ fn code_editor(
                 };
                 layout::galley(ui, id, buffer, mode, &marks, font.clone(), wrap)
             };
-            let output = TextEdit::multiline(text)
+            let selected = selection(ui.ctx(), id, text);
+            let before =
+                text_edit::TextEditState::load(ui.ctx(), id).and_then(|s| s.cursor.char_range());
+            let mut output = TextEdit::multiline(text)
                 .id(id)
                 .code_editor()
                 .frame(false)
@@ -1371,6 +1419,10 @@ fn code_editor(
                 .min_size(vec2((width - gutter::WIDTH - 12.).max(100.), height))
                 .layouter(&mut layouter)
                 .show(ui);
+            keep_selection_on_right_press(ui, id, before, &mut output);
+            if output.response.secondary_clicked() {
+                set_var::on_secondary_click(ui, id, text, selected);
+            }
             if output.response.changed() {
                 // The blocks and folds found before the text edit belong
                 // to the text before its keystroke: carry them over.
@@ -1408,6 +1460,7 @@ fn code_editor(
         }
     }
     ui.data_mut(|d| d.insert_temp(gutter_id, gutter));
+    changed |= set_var::show(ui, id, Some(text));
     if find.jump {
         find.jump = false;
         if let Some(range) = find.matches.get(find.current).cloned() {
