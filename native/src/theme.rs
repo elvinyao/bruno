@@ -258,6 +258,23 @@ pub fn method_color(method: &str) -> Color32 {
     }
 }
 
+/// A dialog's filled primary button (Bruno's `button2` primary): accent
+/// fill, the theme's text on it.
+pub fn primary_fill(label: &str) -> Button<'_> {
+    Button::new(RichText::new(label).color(on_accent()).strong())
+        .fill(accent())
+        .stroke(Stroke::NONE)
+        .corner_radius(4)
+}
+
+/// A dialog's filled danger button.
+pub fn danger_fill(label: &str) -> Button<'_> {
+    Button::new(RichText::new(label).color(on_accent()).strong())
+        .fill(red())
+        .stroke(Stroke::NONE)
+        .corner_radius(4)
+}
+
 pub fn primary(ui: &mut Ui, label: &str) -> Response {
     ui.add_sized(
         [if label.len() > 6 { 94. } else { 66. }, 34.],

@@ -433,6 +433,9 @@ impl App {
                 if ui.available_width() > 28. {
                     self.openapi_header_icon(ui);
                 }
+                if ui.available_width() > 120. {
+                    self.migrate_pill(ui);
+                }
             });
         });
     }

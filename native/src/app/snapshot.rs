@@ -1,5 +1,5 @@
 use super::*;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 // Store only collection-relative paths and view choices. Always reload the
 // documents on the scan worker, including after a Git worktree change.
@@ -105,11 +105,59 @@ impl Snapshot {
     }
 }
 
+impl Snapshot {
+    /// B22: point the tabs of migrated files at their `.yml` paths
+    /// (Bruno's `remapCollectionTabPaths` with the migration's tabPathMap).
+    pub(super) fn remap(&mut self, root: &Path, map: &BTreeMap<PathBuf, PathBuf>) {
+        let relative: HashMap<PathBuf, PathBuf> = map
+            .iter()
+            .filter_map(|(old, new)| {
+                Some((
+                    old.strip_prefix(root).ok()?.to_owned(),
+                    new.strip_prefix(root).ok()?.to_owned(),
+                ))
+            })
+            .collect();
+        let fix = |path: &mut PathBuf| {
+            if let Some(new) = relative.get(path) {
+                path.clone_from(new);
+            }
+        };
+        for (path, _) in &mut self.requests {
+            fix(path);
+        }
+        self.previews.iter_mut().for_each(fix);
+        for path in [&mut self.active, &mut self.websocket, &mut self.grpc]
+            .into_iter()
+            .flatten()
+        {
+            fix(path);
+        }
+    }
+
+    /// Come up on the collection's Overview, as Bruno does after a
+    /// migration.
+    pub(super) fn show_overview(&mut self) {
+        self.page = Page::Overview;
+        self.collection = collection::Section::Overview;
+    }
+}
+
 impl App {
     pub(super) fn remember_tabs(&mut self) {
+        let Some(view) = self.tab_view() else { return };
         let Some(root) = &self.c.root else { return };
+        if self.prefs.tabs.get(root) != Some(&view) {
+            self.prefs.tabs.insert(root.clone(), view);
+            self.store();
+        }
+    }
+
+    /// The open tabs and view of the collection in `c`, as stored.
+    pub(super) fn tab_view(&self) -> Option<Snapshot> {
+        let root = self.c.root.as_ref()?;
         let relative = |p: &Path| p.strip_prefix(root).ok().map(Path::to_owned);
-        let view = Snapshot {
+        Some(Snapshot {
             requests: self
                 .c
                 .tabs
@@ -132,11 +180,7 @@ impl App {
             settings_section: self.c.settings_section,
             viewed_environment: self.c.viewed_environment.clone(),
             stacked: self.stacked,
-        };
-        if self.prefs.tabs.get(root) != Some(&view) {
-            self.prefs.tabs.insert(root.clone(), view);
-            self.store();
-        }
+        })
     }
 
     pub(super) fn restore_tabs(&mut self, loaded: Loaded) {

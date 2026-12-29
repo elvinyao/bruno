@@ -38,6 +38,54 @@ pub(super) struct ListState {
     pub(super) selected: Vec<PathBuf>,
     shown: Vec<usize>,
     shown_for: Option<(String, usize)>,
+    /// The row a Shift+click selects from (rangeAnchorKey).
+    anchor: Option<PathBuf>,
+    /// The shown row (its place in `shown`) that takes keyboard focus on
+    /// the next frame, after an arrow key (focusRow).
+    focus: Option<usize>,
+    /// The shown rows drawn on the last frame.
+    drawn: std::ops::Range<usize>,
+}
+
+impl ListState {
+    /// Every row shown, as with an empty search, for tests.
+    #[cfg(test)]
+    pub(super) fn show_all_for_tests(&mut self, rows: &[ListRow]) {
+        self.shown = (0..rows.len()).collect();
+    }
+
+    /// Give the shown row at `pos` keyboard focus on the next frame.
+    #[cfg(test)]
+    pub(super) fn focus_for_tests(&mut self, pos: usize) {
+        self.focus = Some(pos);
+    }
+
+    /// Bruno's `toggleRow`: a click ticks or unticks the row; with Shift
+    /// it ticks every shown row from the last one clicked.
+    pub(super) fn toggle(&mut self, rows: &[ListRow], path: &Path, shift: bool) {
+        let shown: Vec<&PathBuf> = self.shown.iter().map(|&i| &rows[i].path).collect();
+        let anchor = self
+            .anchor
+            .as_ref()
+            .and_then(|a| shown.iter().position(|p| *p == a));
+        let index = shown.iter().position(|p| *p == path);
+        self.anchor = Some(path.to_owned());
+        if let (true, Some(a), Some(i)) = (shift, anchor, index) {
+            if a != i {
+                for p in &shown[a.min(i)..=a.max(i)] {
+                    if !self.selected.contains(p) {
+                        self.selected.push((*p).clone());
+                    }
+                }
+                return;
+            }
+        }
+        if let Some(at) = self.selected.iter().position(|p| p == path) {
+            self.selected.remove(at);
+        } else {
+            self.selected.push(path.to_owned());
+        }
+    }
 }
 
 /// A row of a CollectionList.
@@ -62,6 +110,8 @@ pub(super) enum ScanState {
     Idle,
     Scanning,
     Done,
+    /// The scan stopped with an error (its thread failed).
+    Failed,
 }
 
 #[derive(Default)]
@@ -168,48 +218,130 @@ pub(super) fn collection_list(
         });
     } else {
         let row_height = 38.;
-        ScrollArea::vertical()
+        let mut scroll = ScrollArea::vertical()
             .max_height(230.)
-            .auto_shrink([false, true])
-            .show_rows(ui, row_height, state.shown.len(), |ui, range| {
-                for &i in &state.shown[range] {
-                    let row = &rows[i];
-                    let mut ticked = state.selected.contains(&row.path);
-                    ui.horizontal(|ui| {
-                        ui.set_height(row_height - 4.);
-                        if ui.add(Checkbox::without_text(&mut ticked)).changed() {
-                            if ticked {
-                                state.selected.push(row.path.clone());
-                            } else {
-                                state.selected.retain(|p| *p != row.path);
-                            }
-                        }
-                        ui.vertical(|ui| {
-                            ui.label(RichText::new(&row.name).strong());
-                            ui.label(
+            .auto_shrink([false, true]);
+        // A row moved to with the arrow keys that is not drawn yet: scroll
+        // it into view first.
+        if let Some(target) = state.focus.filter(|t| !state.drawn.contains(t)) {
+            let step = row_height + ui.spacing().item_spacing.y;
+            scroll = scroll.vertical_scroll_offset(target as f32 * step);
+        }
+        scroll.show_rows(ui, row_height, state.shown.len(), |ui, range| {
+            state.drawn = range.clone();
+            let mut toggled: Option<(PathBuf, bool)> = None;
+            let mut moved: Option<usize> = None;
+            for (pos, &i) in state
+                .shown
+                .iter()
+                .enumerate()
+                .skip(range.start)
+                .take(range.len())
+            {
+                let row = &rows[i];
+                let mut ticked = state.selected.contains(&row.path);
+                // A click on the row itself ticks it too (the row's
+                // onClick); its own buttons sit on top of it.
+                let rect = Rect::from_min_size(
+                    ui.cursor().min,
+                    vec2(ui.available_width(), row_height - 4.),
+                );
+                let whole = ui.interact(
+                    rect,
+                    ui.id().with(("collection-row", &row.path)),
+                    Sense::click(),
+                );
+                ui.horizontal(|ui| {
+                    ui.set_height(row_height - 4.);
+                    let check = ui.add(Checkbox::without_text(&mut ticked));
+                    let label = format!("Select {}", row.name);
+                    check.widget_info(|| {
+                        WidgetInfo::selected(WidgetType::Checkbox, true, ticked, &label)
+                    });
+                    // Enter on the checkbox opens the row; Space ticks it.
+                    let enter = check.has_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                    if enter {
+                        action = Some(ListAction::Open(vec![row.path.clone()]));
+                    } else if check.changed() {
+                        toggled = Some((row.path.clone(), ui.input(|i| i.modifiers.shift)));
+                    }
+                    // The name and path are text only: a click on them
+                    // is the row's.
+                    ui.vertical(|ui| {
+                        ui.add(Label::new(RichText::new(&row.name).strong()).selectable(false));
+                        ui.add(
+                            Label::new(
                                 RichText::new(fs_search::tildify(&row.path, home))
                                     .size(11.)
                                     .color(muted()),
-                            );
-                        });
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui
-                                .button("Open")
-                                .on_hover_text(format!("Open {}", row.name))
-                                .clicked()
-                            {
-                                action = Some(ListAction::Open(vec![row.path.clone()]));
-                            }
-                            let meta = if opened(&row.path) {
-                                "Opened"
-                            } else {
-                                row.meta.as_str()
-                            };
-                            ui.label(RichText::new(meta).size(11.).color(muted()));
-                        });
+                            )
+                            .selectable(false),
+                        );
                     });
+                    let mut open_button = None;
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let open = ui
+                            .button("Open")
+                            .on_hover_text(format!("Open {}", row.name));
+                        if open.clicked() {
+                            action = Some(ListAction::Open(vec![row.path.clone()]));
+                        }
+                        let meta = if opened(&row.path) {
+                            "Opened"
+                        } else {
+                            row.meta.as_str()
+                        };
+                        ui.add(
+                            Label::new(RichText::new(meta).size(11.).color(muted()))
+                                .selectable(false),
+                        );
+                        open_button = Some(open);
+                    });
+                    // Up and Down move between rows (onMoveFocus).
+                    for focusable in [Some(&check), open_button.as_ref()].into_iter().flatten() {
+                        ui.memory_mut(|m| {
+                            m.set_focus_lock_filter(
+                                focusable.id,
+                                EventFilter {
+                                    vertical_arrows: true,
+                                    ..Default::default()
+                                },
+                            )
+                        });
+                        if focusable.has_focus() {
+                            let step = ui.input_mut(|i| {
+                                if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
+                                    Some(1_isize)
+                                } else if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
+                                    Some(-1)
+                                } else {
+                                    None
+                                }
+                            });
+                            if let Some(step) = step {
+                                moved = pos.checked_add_signed(step);
+                            }
+                        }
+                    }
+                    if state.focus == Some(pos) {
+                        check.request_focus();
+                        check.scroll_to_me(None);
+                        state.focus = None;
+                    }
+                });
+                if whole.clicked() && toggled.is_none() && action.is_none() {
+                    toggled = Some((row.path.clone(), ui.input(|i| i.modifiers.shift)));
                 }
-            });
+            }
+            if let Some(next) = moved.filter(|&n| n < state.shown.len()) {
+                state.focus = Some(next);
+                ui.ctx().request_repaint();
+            }
+            if let Some((path, shift)) = toggled {
+                // The checkbox flipped its own copy; the list decides.
+                state.toggle(rows, &path, shift);
+            }
+        });
     }
     ui.add_space(8.);
     ui.horizontal(|ui| {
@@ -221,13 +353,7 @@ pub(super) fn collection_list(
                 .collect();
             let label = format!("Open {}", count_of(selected.len(), "collection"));
             if ui
-                .add_enabled(
-                    !selected.is_empty(),
-                    Button::new(RichText::new(label).color(on_accent()).strong())
-                        .fill(accent())
-                        .stroke(Stroke::NONE)
-                        .corner_radius(4),
-                )
+                .add_enabled(!selected.is_empty(), crate::theme::primary_fill(&label))
                 .clicked()
             {
                 action = Some(ListAction::Open(selected));
@@ -463,8 +589,11 @@ impl App {
             )),
         }
         if !gone.is_empty() {
+            // Bruno's myComputerCollectionsGone: the rows go, and with them
+            // their ticks.
             let pages = &mut self.workspace_ui.pages;
             pages.computer_rows.retain(|r| !gone.contains(&r.path));
+            pages.computer.selected.retain(|p| !gone.contains(p));
         }
         if paths.is_empty() {
             return;
@@ -532,11 +661,18 @@ impl App {
         let documents = if cfg!(test) { None } else { documents };
         let mut workspaces = vec![self.default_workspace.clone()];
         workspaces.extend(self.prefs.workspaces.last_opened_workspaces.iter().cloned());
-        mc::locations(
+        let home = directories::BaseDirs::new().map(|d| d.home_dir().to_owned());
+        let root = mc::system_root();
+        let whole = (self.prefs.app.open_collection.search_whole_computer && !cfg!(test))
+            .then_some(())
+            .and(home.as_deref())
+            .map(|home| (home, root.as_path()));
+        mc::locations_with(
             &self.prefs.app.general.default_location,
             documents.as_deref(),
             &workspaces,
             &self.prefs.app.open_collection.search_folders,
+            whole,
         )
     }
 
@@ -563,9 +699,17 @@ impl App {
             return;
         }
         let running = pages.scan.take().unwrap();
-        let Ok(Some(scanned)) = running.handle.join() else {
-            pages.scan_state = ScanState::Idle;
-            return;
+        let scanned = match running.handle.join() {
+            Ok(Some(scanned)) => scanned,
+            // Cancelled for a new scan.
+            Ok(None) => {
+                pages.scan_state = ScanState::Idle;
+                return;
+            }
+            Err(_) => {
+                pages.scan_state = ScanState::Failed;
+                return;
+            }
         };
         let now = wsm_now();
         pages.statuses = scanned.statuses;
@@ -710,6 +854,20 @@ impl App {
                 *action = Some(ListAction::ChooseFolder);
             }
         };
+        if pages.scan_state == ScanState::Failed && pages.computer_rows.is_empty() {
+            let mut retry = false;
+            ui.add_space(24.);
+            ui.vertical_centered(|ui| {
+                ui.label(RichText::new("Collection discovery isn’t available").font(bold(14.)));
+                ui.add_space(8.);
+                open_folder(ui, list_action);
+                retry = ui.button("Try again").clicked();
+            });
+            if retry {
+                self.scan_my_computer();
+            }
+            return;
+        }
         if pages.scan_state == ScanState::Done && pages.computer_rows.is_empty() {
             let count = mc::count_locations(locations);
             let places = if count > 0 {
@@ -817,11 +975,41 @@ impl App {
         if self.workspace_ui.pages.locations.is_none() {
             self.workspace_ui.pages.locations = Some(self.search_locations());
         }
+        let mut add = false;
+        let mut remove = None;
+        // Bruno's "Search my whole computer" card.
+        let mut whole = self.prefs.app.open_collection.search_whole_computer;
+        let mut toggled = false;
+        Frame::new()
+            .stroke(Stroke::new(1_f32, edge()))
+            .corner_radius(6)
+            .inner_margin(Margin::symmetric(10, 6))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Search my whole computer").strong());
+                        ui.label(
+                            RichText::new("A best-effort search of your whole computer.")
+                                .size(12.)
+                                .color(muted()),
+                        );
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        toggled = ui.checkbox(&mut whole, "").changed();
+                    });
+                });
+            });
+        ui.add_space(8.);
+        if toggled {
+            self.prefs.app.open_collection.search_whole_computer = whole;
+            self.store();
+            self.workspace_ui.pages.locations = Some(self.search_locations());
+            self.rescan_if_scanned();
+        }
         let home = self.workspace_ui.pages.home();
         let pages = &self.workspace_ui.pages;
         let rows = mc::location_rows(pages.locations.as_deref().unwrap_or(&[]), &pages.statuses);
-        let mut add = false;
-        let mut remove = None;
         ui.horizontal(|ui| {
             ui.label(RichText::new("Search locations").font(bold(13.)));
             ui.label(RichText::new("ⓘ").color(muted()))

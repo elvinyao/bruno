@@ -1,4 +1,5 @@
 mod document;
+pub(crate) use document::{auth_keys as editor_auth_keys, bru_to_yml};
 mod messages;
 use crate::app::FileAction;
 pub(crate) use document::{replace_saved, set_yaml_docs, yaml_docs, yaml_scalar, Document};

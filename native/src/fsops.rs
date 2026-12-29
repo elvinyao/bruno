@@ -458,7 +458,7 @@ fn folder_file(dir: &Path) -> Option<PathBuf> {
         .find(|p| fs::symlink_metadata(p).is_ok_and(|m| m.is_file()))
 }
 
-fn new_folder_text(format: Format, name: &str, seq: Option<usize>) -> Result<String> {
+pub(crate) fn new_folder_text(format: Format, name: &str, seq: Option<usize>) -> Result<String> {
     Ok(match format {
         Format::Bru => {
             let seq = seq.map(|n| format!("  seq: {n}\n")).unwrap_or_default();

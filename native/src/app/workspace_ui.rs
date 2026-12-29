@@ -2396,12 +2396,7 @@ impl App {
 }
 
 pub(super) fn primary(ui: &mut Ui, label: &str) -> Response {
-    ui.add(
-        Button::new(RichText::new(label).color(on_accent()).strong())
-            .fill(accent())
-            .stroke(Stroke::NONE)
-            .corner_radius(4),
-    )
+    ui.add(crate::theme::primary_fill(label))
 }
 
 /// Bruno's RenameWorkspace check.

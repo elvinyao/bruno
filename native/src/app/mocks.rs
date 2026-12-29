@@ -66,6 +66,7 @@ impl App {
         };
         self.mocks.side_command(&host, command);
         if opens_page {
+            self.api_specs.shown = false;
             self.workspace_ui.home = None;
             self.workspace_ui.manage = false;
         }

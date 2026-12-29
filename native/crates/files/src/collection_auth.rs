@@ -101,7 +101,7 @@ impl CollectionAuth {
                 Ok(())
             };
         }
-        validate(&doc.original, &doc.request)?;
+        validate(&doc.original, &doc.request, true)?;
         let input = strip_bom(&doc.source);
         let mut output = match format(&doc.path)? {
             Format::Bru => bru::edit_collection_auth(input, &doc.original, &doc.request)?,

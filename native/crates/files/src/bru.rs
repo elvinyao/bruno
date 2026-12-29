@@ -3,7 +3,7 @@
 use super::*;
 mod upload;
 
-const METHODS: &[&str] = &[
+pub(super) const METHODS: &[&str] = &[
     "get", "post", "put", "delete", "patch", "options", "head", "trace", "connect",
 ];
 
@@ -1081,6 +1081,12 @@ pub(super) fn environment(text: &str, editing: bool) -> Result<scope::Environmen
     })
 }
 
+/// The `vars:secret` names of an environment as written, a disabled one
+/// still with its `~`.
+pub(super) fn environment_secret_rows(text: &str) -> Result<Vec<String>> {
+    Ok(Bru::parse(text)?.secrets)
+}
+
 pub(super) fn edit_environment(
     text: &str,
     fields: &[Option<Field>],
@@ -1632,4 +1638,61 @@ pub(super) fn edit_collection_auth(text: &str, old: &Request, new: &Request) -> 
     }
     set_auth(&file, &mut edits, old, new)?;
     apply(text, edits)
+}
+
+/// The names of the file's top-level blocks, in file order (B22: the
+/// migration to YML refuses blocks it cannot carry over).
+pub(super) fn block_names(text: &str) -> Result<Vec<String>> {
+    Ok(Bru::parse(text)?
+        .blocks
+        .iter()
+        .map(|b| b.name.to_owned())
+        .collect())
+}
+
+/// B22: the parts of a gRPC or WebSocket request that its own editor
+/// does not write, and the auth it names, read for the migration.
+pub(super) struct ProtocolParts {
+    pub vars: Vec<Field>,
+    pub post_vars: Vec<Field>,
+    pub assertions: Vec<Field>,
+    pub post_script: String,
+    pub tests: String,
+    /// The `auth` key of the `grpc`/`ws` block.
+    pub auth_mode: String,
+    /// The keys of that mode's `auth:<mode>` block.
+    pub auth_keys: Vec<String>,
+}
+
+pub(super) fn protocol_parts(text: &str, block: &str) -> Result<ProtocolParts> {
+    let file = Bru::parse(text)?;
+    let auth_mode = file.scalar(block, "auth", "")?;
+    let auth_keys = file
+        .rows(&format!("auth:{auth_mode}"))?
+        .into_iter()
+        .map(|r| r.field.name)
+        .collect();
+    Ok(ProtocolParts {
+        vars: file.fields("vars:pre-request")?,
+        post_vars: file.fields("vars:post-response")?,
+        assertions: file.fields("assert")?,
+        post_script: file.content("script:post-response")?,
+        tests: file.content("tests")?,
+        auth_mode,
+        auth_keys,
+    })
+}
+
+/// The `meta` block's name and sequence text.
+pub(super) fn meta_name_seq(text: &str) -> Result<(String, String)> {
+    let file = Bru::parse(text)?;
+    Ok((
+        file.scalar("meta", "name", "")?,
+        file.scalar("meta", "seq", "")?,
+    ))
+}
+
+/// The `meta` block's type, http when it names none.
+pub(super) fn meta_type(text: &str) -> Result<String> {
+    Bru::parse(text)?.scalar("meta", "type", "http")
 }

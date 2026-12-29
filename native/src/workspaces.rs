@@ -394,6 +394,104 @@ fn write_text(path: &Path, text: &str) -> Result<()> {
     Ok(())
 }
 
+/// One read-change-write of a workspace.yml at a time in this process
+/// (Bruno's `withLock(getWorkspaceLockKey(...))`): the API Specs list is
+/// written off the UI thread while the collections list is written on it.
+fn lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The workspace's API specs (Bruno's `getWorkspaceApiSpecs`): each
+/// entry's name and its path made absolute. Entries without a path are
+/// left out.
+pub fn specs(dir: &Path, config: &Config) -> Vec<(String, PathBuf)> {
+    config
+        .specs
+        .iter()
+        .filter_map(|spec| {
+            let path = spec.path.as_deref().filter(|p| !p.trim().is_empty())?;
+            Some((
+                spec.name.clone().unwrap_or_default(),
+                resolve(dir, &posix(path)),
+            ))
+        })
+        .collect()
+}
+
+fn same_spec(dir: &Path, spec: &Spec, path: &Path) -> bool {
+    spec.path
+        .as_deref()
+        .filter(|p| !p.is_empty())
+        .is_some_and(|p| path_key(&resolve(dir, &posix(p))) == path_key(path))
+}
+
+/// Bruno's `addApiSpecToWorkspace`: the entry for `path` takes `name`,
+/// or a new entry is added at the end.
+pub fn add_spec(dir: &Path, name: &str, path: &Path) -> Result<()> {
+    let name = name.trim();
+    if name.is_empty() {
+        bail!("Invalid API spec: name and path are required");
+    }
+    let _guard = lock();
+    let mut config = read(dir)?;
+    let entry = Spec {
+        name: Some(name.to_owned()),
+        path: Some(make_relative(dir, path)),
+    };
+    match config.specs.iter().position(|s| same_spec(dir, s, path)) {
+        Some(i) => config.specs[i] = entry,
+        None => config.specs.push(entry),
+    }
+    write(dir, &config)
+}
+
+/// Bruno's `renameApiSpecInWorkspace`.
+pub fn rename_spec(dir: &Path, path: &Path, name: &str) -> Result<()> {
+    let name = spec_name(name)?;
+    let _guard = lock();
+    let mut config = read(dir)?;
+    let spec = config
+        .specs
+        .iter_mut()
+        .find(|s| same_spec(dir, s, path))
+        .context("API spec not found in workspace")?;
+    spec.name = Some(name);
+    write(dir, &config)
+}
+
+/// Bruno's `removeApiSpecFromWorkspace`: whether an entry was removed.
+pub fn remove_spec(dir: &Path, path: &Path) -> Result<bool> {
+    let _guard = lock();
+    let mut config = read(dir)?;
+    let before = config.specs.len();
+    config.specs.retain(|s| !same_spec(dir, s, path));
+    let removed = config.specs.len() != before;
+    write(dir, &config)?;
+    Ok(removed)
+}
+
+/// Whether `path` is one of the workspace's API specs.
+pub fn has_spec(dir: &Path, path: &Path) -> bool {
+    read(dir).is_ok_and(|c| c.specs.iter().any(|s| same_spec(dir, s, path)))
+}
+
+/// Bruno's `assertWritableApiSpecName`.
+pub fn spec_name(name: &str) -> Result<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        bail!("API spec name is required");
+    }
+    if name
+        .chars()
+        .any(|c| (c as u32) < 0x20 || (0x7f..=0x9f).contains(&(c as u32)))
+    {
+        bail!("API spec name cannot contain line breaks or control characters");
+    }
+    Ok(name.to_owned())
+}
+
 pub fn write(dir: &Path, config: &Config) -> Result<()> {
     write_text(&dir.join(FILE), &config.generate())
 }
@@ -486,6 +584,7 @@ pub fn members(dir: &Path, config: &Config) -> Vec<Member> {
 /// pull, or a collection known only by its remote) stays as it is.
 /// Returns whether the file changed.
 pub fn set_members(dir: &Path, before: &[PathBuf], open: &[(PathBuf, String)]) -> Result<bool> {
+    let _guard = lock();
     let mut config = read(dir)?;
     let original = sanitize_collections(&config.collections);
     let open_keys: Vec<String> = open.iter().map(|(p, _)| path_key(p)).collect();
@@ -546,6 +645,7 @@ pub fn set_members(dir: &Path, before: &[PathBuf], open: &[(PathBuf, String)]) -
 
 /// Bruno's `updateWorkspaceName`.
 pub fn rename(dir: &Path, name: &str) -> Result<()> {
+    let _guard = lock();
     let mut config = read(dir)?;
     config.name = Some(name.to_owned());
     config.name_not_text = false;
@@ -584,6 +684,7 @@ pub fn set_remote(dir: &Path, collection: &Path, url: &str) -> Result<()> {
     if url.is_empty() {
         bail!("A non-empty Git remote URL is required");
     }
+    let _guard = lock();
     let mut config = read(dir)?;
     each_entry(dir, &mut config, collection, |e| {
         e.remote = Some(url.to_owned())
@@ -594,6 +695,7 @@ pub fn set_remote(dir: &Path, collection: &Path, url: &str) -> Result<()> {
 
 /// Bruno's `clearCollectionGitRemote`.
 pub fn clear_remote(dir: &Path, collection: &Path) -> Result<()> {
+    let _guard = lock();
     let mut config = read(dir)?;
     each_entry(dir, &mut config, collection, |e| e.remote = None)?;
     write(dir, &config)?;

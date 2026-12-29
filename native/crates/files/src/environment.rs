@@ -9,6 +9,7 @@ mod metadata;
 mod seed;
 mod settings;
 
+pub(crate) use seed::seeded_text;
 pub use seed::EnvironmentSeed;
 
 pub struct EnvironmentDocument {

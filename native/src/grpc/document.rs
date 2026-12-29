@@ -55,7 +55,7 @@ pub(super) const PHASES: [(&str, &str); 5] = [
     ("tests", "Tests"),
 ];
 
-pub(super) fn auth_keys(mode: &str) -> &'static [&'static str] {
+pub(crate) fn auth_keys(mode: &str) -> &'static [&'static str] {
     match mode {
         "basic" => &["username", "password"],
         "bearer" => &["token"],
@@ -365,6 +365,38 @@ impl Document {
         self.path = Some(bruno_files::paths::canonical(path).unwrap_or_else(|_| path.into()));
         Ok(())
     }
+}
+
+/// B22 "Migrate to YML": the `.yml` text of a gRPC `.bru` request, written
+/// by the YAML writer through a new file at `staging` (a free path in a
+/// private folder, removed again) and read back. Scripts pass through
+/// `rewrite`. Its variables and assertions are left out: the migration
+/// adds them in Bruno's YML form
+/// (`bruno_files::convert::add_protocol_extras`).
+pub(crate) fn bru_to_yml(
+    bru_text: &str,
+    staging: &Path,
+    rewrite: impl Fn(&str) -> String,
+) -> Result<String> {
+    let mut request = parse(true, bru_text)?;
+    request.vars.clear();
+    for code in request.scripts.values_mut() {
+        *code = rewrite(code);
+    }
+    let mut doc = Document::new();
+    doc.request = request;
+    let saved = doc.save(staging);
+    let text = fs::read_to_string(staging);
+    let _ = fs::remove_file(staging);
+    saved?;
+    let text = text?;
+    let mut expected = doc.request.clone();
+    expected.scripts.retain(|_, code| !code.trim().is_empty());
+    ensure!(
+        parse(false, &text)? == expected,
+        "The request would change in YML"
+    );
+    Ok(text)
 }
 
 #[cfg(test)]

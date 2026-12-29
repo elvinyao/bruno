@@ -57,6 +57,11 @@ enum Message {
 
 type ListingResult = Result<(Vec<String>, Option<String>), &'static str>;
 
+/// SkippedPathsWarning's line, with the clone's `itemNoun`.
+fn skipped_text(count: usize) -> String {
+    format!("{count} collections were skipped because their config could not be read.")
+}
+
 pub struct CloneDialog {
     url: String,
     location: String,
@@ -79,6 +84,8 @@ pub struct CloneDialog {
     cloned: Option<PathBuf>,
     found: Vec<Found>,
     skipped: Vec<PathBuf>,
+    /// SkippedPathsWarning's View Details.
+    skipped_details: bool,
     selected: BTreeSet<PathBuf>,
     search: String,
     toasts: Vec<&'static str>,
@@ -142,6 +149,7 @@ impl CloneDialog {
             cloned: None,
             found: Vec::new(),
             skipped: Vec::new(),
+            skipped_details: false,
             selected: BTreeSet::new(),
             search: String::new(),
             toasts: Vec::new(),
@@ -899,25 +907,29 @@ impl CloneDialog {
                 });
         }
         if !self.skipped.is_empty() {
-            ui.colored_label(
-                ACCENT(),
-                format!(
-                    "{} collection{} could not be read and {} skipped:",
-                    self.skipped.len(),
-                    if self.skipped.len() == 1 { "" } else { "s" },
-                    if self.skipped.len() == 1 {
-                        "was"
+            // Bruno's SkippedPathsWarning.
+            ui.horizontal(|ui| {
+                ui.colored_label(ACCENT(), "⚠");
+                ui.label(skipped_text(self.skipped.len()));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let label = if self.skipped_details {
+                        "Hide Details"
                     } else {
-                        "were"
+                        "View Details"
+                    };
+                    if ui.link(label).clicked() {
+                        self.skipped_details = !self.skipped_details;
                     }
-                ),
-            );
-            for path in &self.skipped {
-                ui.label(
-                    RichText::new(path.display().to_string())
-                        .size(11.)
-                        .color(MUTED()),
-                );
+                });
+            });
+            if self.skipped_details {
+                for path in &self.skipped {
+                    ui.label(
+                        RichText::new(path.display().to_string())
+                            .size(11.)
+                            .color(MUTED()),
+                    );
+                }
             }
         }
     }
@@ -1108,5 +1120,16 @@ impl CloneDialog {
 
     pub(crate) fn test_submitted_errors(&self) -> (Option<&'static str>, Option<&'static str>) {
         (self.url_error(), self.location_error())
+    }
+}
+
+#[cfg(test)]
+mod skipped_tests {
+    #[test]
+    fn the_skipped_warning_reads_like_bruno_s() {
+        assert_eq!(
+            super::skipped_text(2),
+            "2 collections were skipped because their config could not be read."
+        );
     }
 }

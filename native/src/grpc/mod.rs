@@ -1,6 +1,7 @@
 mod cache;
 mod collection;
 mod document;
+pub(crate) use document::{auth_keys as editor_auth_keys, bru_to_yml};
 mod editor;
 mod hooks;
 pub(crate) mod picked;

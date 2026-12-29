@@ -67,7 +67,7 @@ impl Default for Request {
     }
 }
 
-pub(super) fn auth_keys(mode: &str) -> &'static [&'static str] {
+pub(crate) fn auth_keys(mode: &str) -> &'static [&'static str] {
     match mode {
         "basic" => &["username", "password"],
         "bearer" => &["token"],
@@ -347,4 +347,36 @@ impl Document {
         self.path = Some(path.to_owned());
         Ok(())
     }
+}
+
+/// B22 "Migrate to YML": the `.yml` text of a WebSocket `.bru` request,
+/// written by the YAML writer through a new file at `staging` (a free
+/// `.yml` path in a private folder, removed again) and read back. The
+/// script passes through `rewrite`. Its variables, post-response script
+/// and tests are left out: the migration adds them in Bruno's YML form
+/// (`bruno_files::convert::add_protocol_extras`).
+pub(crate) fn bru_to_yml(
+    bru_text: &str,
+    staging: &Path,
+    rewrite: impl Fn(&str) -> String,
+) -> Result<String> {
+    let mut request = parse(Path::new("request.bru"), bru_text)?;
+    request.pre_script = rewrite(&request.pre_script);
+    request.vars.clear();
+    let mut doc = Document {
+        original: Request::default(),
+        request,
+        path: None,
+        source: String::new(),
+    };
+    let saved = doc.save(staging);
+    let text = fs::read_to_string(staging);
+    let _ = fs::remove_file(staging);
+    saved?;
+    let text = text?;
+    ensure!(
+        parse(staging, &text)? == doc.request,
+        "The request would change in YML"
+    );
+    Ok(text)
 }

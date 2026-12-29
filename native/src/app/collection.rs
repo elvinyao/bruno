@@ -270,6 +270,8 @@ impl App {
                         {
                             open_docs = true;
                         }
+                        // Bruno's Overview/Migration (B22).
+                        self.migration_section(ui);
                     });
                     ui.add_space(20.);
                     ui.vertical(|ui| {

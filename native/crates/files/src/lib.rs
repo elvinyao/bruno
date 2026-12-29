@@ -6,6 +6,7 @@ pub mod atomic;
 mod bru;
 mod collection_auth;
 mod collection_settings;
+pub mod convert;
 mod environment;
 mod example;
 mod folder_settings;
@@ -539,10 +540,22 @@ impl Document {
     /// Preview changes. Check both the representation and semantic round trip
     /// before allowing any write to the destination.
     pub fn render(&self) -> Result<String> {
+        self.render_with(true)
+    }
+
+    /// `render` for a file converted as it is (Migrate to YML): an OAuth 2
+    /// secret or password the file already holds as plain text is carried
+    /// over, as Bruno's converter does, rather than refused by the editor's
+    /// use-a-variable rule.
+    pub(crate) fn render_as_is(&self) -> Result<String> {
+        self.render_with(false)
+    }
+
+    fn render_with(&self, secret_rule: bool) -> Result<String> {
         if !self.is_dirty() {
             return Ok(self.source.clone());
         }
-        validate(&self.original, &self.request)?;
+        validate(&self.original, &self.request, secret_rule)?;
         let input = strip_bom(&self.source);
         let mut output = match format(&self.path)? {
             Format::Bru => bru::edit(input, &self.original, &self.request)?,
@@ -813,7 +826,7 @@ fn assertions_trimmed(request: &Request) -> Request {
     request
 }
 
-fn validate(old: &Request, new: &Request) -> Result<()> {
+fn validate(old: &Request, new: &Request, secret_rule: bool) -> Result<()> {
     // Bruno takes any text the custom method box upper-cases; the file
     // keeps one trimmed line, and lower case would read back upper case.
     if old.method != new.method
@@ -860,7 +873,7 @@ fn validate(old: &Request, new: &Request) -> Result<()> {
                 return Err(Unsupported("editing this authentication mode"));
             }
         }
-        if new.auth_type == "oauth2" {
+        if secret_rule && new.auth_type == "oauth2" {
             for field in &new.auth {
                 if !matches!(field.name.as_str(), "client_secret" | "password")
                     || field.value.is_empty()
@@ -961,3 +974,6 @@ fn align<'a>(old: &[Field], new: &'a [Field]) -> (Vec<Option<&'a Field>>, &'a [F
 
 #[cfg(test)]
 mod b21p2_qa_tests;
+
+#[cfg(test)]
+mod b22_qa_tests;

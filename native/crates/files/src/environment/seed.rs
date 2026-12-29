@@ -152,3 +152,23 @@ impl EnvironmentDocument {
         Ok(doc)
     }
 }
+
+/// The text an environment written from `seed` at `path` holds, checked by
+/// parsing it back, without touching the disk (B22 migration). Secret
+/// declarations come after the plain variables, as Bruno lists them.
+pub(crate) fn seeded_text(path: &Path, name: &str, seed: &EnvironmentSeed) -> Result<String> {
+    let doc = EnvironmentDocument::seeded(path.to_owned(), name, seed)?;
+    let text = match format(path)? {
+        Format::Bru => doc.source,
+        Format::Yaml => yaml::secrets_last(&doc.source)?,
+    };
+    let back = parse_local(path, &text)?;
+    if back.fields != doc.original.fields
+        || back.secrets != doc.original.secrets
+        || back.color != doc.original.color
+        || back.parent != doc.original.parent
+    {
+        return Err(Unsupported("environment would change in YML"));
+    }
+    Ok(text)
+}

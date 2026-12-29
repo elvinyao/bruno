@@ -205,6 +205,8 @@ pub struct Docs {
     pub include_git: bool,
     pub git_url: Option<String>,
     pub generating: bool,
+    /// The Include / Exclude TagPickers' input (B22).
+    pub pickers: [crate::runner::tagpicker::Picker; 2],
 }
 
 /// Tags typed as a comma-separated list.
@@ -224,7 +226,7 @@ enum Dialog {
     Bulk(Box<super::bulk::Bulk>),
     Share(Share),
     Postman(PostmanExport),
-    Docs(Docs),
+    Docs(Box<Docs>),
 }
 
 /// The dialogs, one at a time.
@@ -430,6 +432,25 @@ impl Transfer {
         self.read_paths(runtime, ctx, paths);
     }
 
+    /// The open Import Collection dialog's form, for tests.
+    #[cfg(test)]
+    pub fn location_for_test(&mut self) -> Option<&mut Location> {
+        match &mut self.dialog {
+            Some(Dialog::Location(l)) => Some(l),
+            _ => None,
+        }
+    }
+
+    /// The open Generate Documentation dialog's Include / Exclude Tags,
+    /// for tests.
+    #[cfg(test)]
+    pub fn docs_tags_for_test(&self) -> Option<(&str, &str)> {
+        match &self.dialog {
+            Some(Dialog::Docs(d)) => Some((&d.include, &d.exclude)),
+            _ => None,
+        }
+    }
+
     /// The open dialog's kind, for tests.
     #[cfg(test)]
     pub fn dialog_kind(&self) -> Option<&'static str> {
@@ -471,7 +492,7 @@ impl Transfer {
     ) {
         let git_url = super::docs::git_remote(root);
         let selected = vec![false; environments.len()];
-        self.dialog = Some(Dialog::Docs(Docs {
+        self.dialog = Some(Dialog::Docs(Box::new(Docs {
             root: root.to_owned(),
             name: name.to_owned(),
             environments,
@@ -484,7 +505,8 @@ impl Transfer {
             include_git: true,
             git_url,
             generating: false,
-        }));
+            pickers: Default::default(),
+        })));
     }
 
     fn spawn<F: FnOnce() -> Work + Send + 'static>(
@@ -1701,7 +1723,7 @@ impl Transfer {
         &mut self,
         ctx: &Context,
         runtime: &tokio::runtime::Runtime,
-        mut d: Docs,
+        mut d: Box<Docs>,
         _events: &mut Vec<Event>,
     ) -> Option<Dialog> {
         let mut generate = false;
@@ -1741,16 +1763,20 @@ impl Transfer {
                     ui.radio_value(&mut d.filter_by_tags, false, "All requests");
                     ui.radio_value(&mut d.filter_by_tags, true, "Filter by Tags");
                     if d.filter_by_tags {
-                        ui.horizontal(|ui| {
-                            ui.label("Include Tags");
-                            ui.add(
-                                TextEdit::singleline(&mut d.include).hint_text(d.tags.join(", ")),
-                            );
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label("Exclude Tags");
-                            ui.add(TextEdit::singleline(&mut d.exclude));
-                        });
+                        // Bruno's IncludeExcludeTags, as the Runner shows it.
+                        let mut tags = crate::runner::plan::Tags {
+                            include: split_tags(&d.include),
+                            exclude: split_tags(&d.exclude),
+                        };
+                        if crate::runner::tagpicker::include_exclude(
+                            ui,
+                            &mut tags,
+                            &d.tags,
+                            &mut d.pickers,
+                        ) {
+                            d.include = tags.include.join(", ");
+                            d.exclude = tags.exclude.join(", ");
+                        }
                     }
                     if d.git_url.is_some() {
                         setting_row(ui, "Include Git repo URL", "Show", true, |ui| {
@@ -1939,7 +1965,7 @@ fn share_id() -> Id {
 /// Import from URL with the app's network settings (Preferences > Proxy
 /// and Certificates, the same client single requests use outside a
 /// collection), within [`FETCH_TIMEOUT`].
-async fn fetch_configured(url: &str) -> anyhow::Result<Source> {
+pub(crate) async fn fetch_configured(url: &str) -> anyhow::Result<Source> {
     let configured =
         tokio::task::spawn_blocking(|| crate::network::interactive(None, &Default::default()))
             .await;

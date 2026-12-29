@@ -127,7 +127,7 @@ impl FolderSettings {
         let (old, old_tags) = &self.original;
         let old_auth = auth_request(old);
         let new_auth = auth_request(&self.scope);
-        validate(&old_auth, &new_auth)?;
+        validate(&old_auth, &new_auth, true)?;
         // Settings edits leave authentication to the auth writer below.
         let settings = Scope {
             auth_type: old.auth_type.clone(),

@@ -8,7 +8,7 @@
 | MS-002 | [打开集合模态框] 菜单项 "Recents" | sidebar/pages.js, RecentsPage | 列出最近在工作区添加/移除的集合，可勾选后打开 | 已有 | app/chrome.rs "My Workspace" 下拉列出 prefs.selections 中打开过的集合；B14：点击加入侧栏；无多选/时间；B14：见 SH-153：Recents 列表可勾选多个后 "Open" |
 | MS-003 | [打开集合模态框] Recents 主按钮 "Open a collection folder…" | RecentsPage, ChooseFolderHint | 跳到 Choose folder 并直接弹系统选目录 | 已有 | 等价于 "Open collection…"（rfd pick_folder）；B14：Recents 与 Choose folder 页的主按钮 "Open a collection folder…" 直接弹系统选目录 |
 | MS-004 | [打开集合模态框] Recents 空状态 "No Recent collections here.." + "Choose folder" + "Start with a sample collection" | RecentsPage | 无最近记录时提示，提供选目录/示例集合 | 已有 | B14：空状态 "No Recent collections here.."、"Start with a sample collection" 文字与 "Choose folder" 按钮 |
-| MS-005 | [打开集合模态框] Recents 错误态 "Recents isn’t available" + "Try again" | RecentsPage | 读取失败时重试 | 缺失 | B14：Recents 存在偏好文件，读不出时为空列表，不会出现错误态 |
+| MS-005 | [打开集合模态框] Recents 错误态 "Recents isn’t available" + "Try again" | RecentsPage | 读取失败时重试 | 缺失 | B22 复核：Recents 同步读自偏好文件，没有失败路径，因此不显示 "Recents isn’t available"/"Try again"；未做 |
 | MS-006 | [打开集合模态框] 菜单项 "Choose folder" 页（拖放区 "Drop Bruno collection folders here"） | ChooseFolderPage, components/DropZone | 拖入或选择文件夹，扫描其中含 opencollection.yml / bruno.json 的集合 | 已有 | 仅 rfd 单选目录；无拖放、无子目录扫描；B15：同 SH-154 |
 | MS-007 | [打开集合模态框] 链接 "choose folders" | ChooseFolderPage | 多选文件夹的系统对话框 | 已有 | rfd pick_folder 只能单选；B15：rfd pick_folders 多选后搜索 |
 | MS-008 | [打开集合模态框] 空状态 "No collections found in this folder" | ChooseFolderPage, components/EmptyState | 所选目录无集合时提示 | 已有 | native 打开非集合目录时走扫描错误；B15：搜索结果为空列表时 "No collections found in this folder"；其他情况按 folder-results 的提示 |
@@ -25,21 +25,21 @@
 | MS-019 | [打开集合模态框] 图标按钮 "Rescan locations" | MyComputerSubtitle | 重新扫描 | 已有 | B15：⟳ "Rescan locations"，扫描中禁用 |
 | MS-020 | [打开集合模态框] 横幅 "Showing collections from default and workspace folders" + "Manage locations" + Dismiss | MyComputerPage/SearchLocationsBanner | 引导添加搜索目录，可关闭 | 已有 | B15：同 SH-157 |
 | MS-021 | [打开集合模态框] My computer 主按钮 "Open a collection folder…" | MyComputerPage | 同 Recents | 已有 | 同 rfd 选目录；B15："Open a collection folder…"（悬停 "Select a Bruno collection folder manually (快捷键)"）进入 Choose folder 并弹多选 |
-| MS-022 | [打开集合模态框] My computer 错误态 "Collection discovery isn’t available" + "Try again" | MyComputerPage | 扫描失败重试 | 缺失 |  |
+| MS-022 | [打开集合模态框] My computer 错误态 "Collection discovery isn’t available" + "Try again" | MyComputerPage | 扫描失败重试 | 已有 | B22："Collection discovery isn’t available" + "Open a collection folder…" + "Try again"（扫描线程失败且无结果时显示，Try again 重扫），同 JS |
 | MS-023 | [打开集合模态框] My computer 空状态 "No collections found on this computer" + "Manage search locations" + "Import it" | MyComputerPage | 无结果时引导 | 已有 | B15："No collections found on this computer"、"Bruno searched N locations. …"、"Open a collection folder…"、"Manage search locations"、"Have a .yml, .zip or a Postman export? Import it" |
-| MS-024 | [打开集合模态框] 子页 "Locations"：开关 "Search my whole computer" | LocationsPage | 尽力全盘搜索开关 | 缺失 |  |
+| MS-024 | [打开集合模态框] 子页 "Locations"：开关 "Search my whole computer" | LocationsPage | 尽力全盘搜索开关 | 已有 | B22：Locations 顶部卡片 "Search my whole computer" / "A best-effort search of your whole computer." + 开关，保存到偏好（search_whole_computer），开启后加入主目录与系统根目录（计为 1 个位置、不在列表中列出），重扫；测试中不扫全盘 |
 | MS-025 | [打开集合模态框] "Search locations" 列表 + 帮助图标 "What Bruno skips" | LocationsPage | 列出搜索目录，tooltip 说明跳过的目录 | 已有 | B15：同 SH-158，ⓘ 悬停为 SKIPS_TEXT；B15c：所列跳过项（系统与隐藏目录、依赖缓存、网络盘、iCloud Drive/OneDrive/Dropbox）扫描时确实跳过，差异见 SH-157（扫描差异按 D25） |
 | MS-026 | [打开集合模态框] 按钮 "Add folder" | LocationsPage | 添加搜索目录（系统对话框） | 已有 | B15："+ Add folder"：rfd 选目录，已存在的不重复，加入后已扫描过则重扫 |
 | MS-027 | [打开集合模态框] 行删除按钮 "Stop looking in {path}" | LocationsPage/LocationRow | 移除搜索目录 | 已有 | B15：用户目录行 × "Stop looking in {path}" |
 | MS-028 | [打开集合模态框] 目录状态标签 Scanning… / No access / Not found / Not scanned | utils/search-locations.js | 每个搜索目录的扫描状态 | 已有 | B15："Scanning…" / "No access" / "Not found" / "N found" / "Not scanned"，工作区行取最显著的状态并合计数量 |
-| MS-029 | [打开集合模态框] 菜单项 "Git"（标题 "Clone from Git"，tab "From Git repo URL"） | GitPage, GitPageTabs | 在模态框内克隆 Git 仓库集合 | 缺失 | 克隆表单本身归 Git 组；native 无克隆 |
-| MS-030 | [打开集合模态框] 集合列表搜索框 "Search collections" + "Clear search" | components/CollectionList | 过滤扫描到的集合 | 缺失 |  |
-| MS-031 | [打开集合模态框] 复选框 "Select all" + 每行复选框 "Select {name}" | CollectionList, CollectionListRow | 多选集合 | 缺失 |  |
-| MS-032 | [打开集合模态框] 行按钮 "Open"（aria "Open {name}"） | CollectionListRow | 直接打开单个集合 | 缺失 |  |
-| MS-033 | [打开集合模态框] 列表内 "Choose folder" 按钮 | CollectionList | 列表头/空态再选目录 | 部分 | rfd |
-| MS-034 | [打开集合模态框] 底栏 "Cancel" / "Open {n} collection(s)" | CollectionList | 批量打开所选集合 | 缺失 | B14：可同时打开多个集合，但 Open Collection 仍是系统选目录对话框，一次选一个；批量列表未做 |
+| MS-029 | [打开集合模态框] 菜单项 "Git"（标题 "Clone from Git"，tab "From Git repo URL"） | GitPage, GitPageTabs | 在模态框内克隆 Git 仓库集合 | 已有 | B21：Git 页为内联克隆表单（标题 "Clone from Git"）；只有一个 tab，JS 此时也不显示 "From Git repo URL" 头；B22 复核 |
+| MS-030 | [打开集合模态框] 集合列表搜索框 "Search collections" + "Clear search" | components/CollectionList | 过滤扫描到的集合 | 已有 | B15c：搜索框 "Search {n} collections" + ✕ "Clear search"，按名称/路径过滤；无匹配时 "No collection matches “q”"；B22 复核 |
+| MS-031 | [打开集合模态框] 复选框 "Select all" + 每行复选框 "Select {name}" | CollectionList, CollectionListRow | 多选集合 | 已有 | B15c："Select all"（含半选）+ 每行复选框（B22：无障碍名 "Select {name}"）；B22：点击整行（含名称与路径）切换勾选，Shift+点击从上次点击行勾选一段（rangeAnchorKey）；↑/↓ 在行间移动焦点（滚到看不见的行），复选框上 Space 勾选、Enter 打开该行（同 CollectionListRow handleKeyDown） |
+| MS-032 | [打开集合模态框] 行按钮 "Open"（aria "Open {name}"） | CollectionListRow | 直接打开单个集合 | 已有 | B15c：行按钮 "Open"（悬停 "Open {name}"），已打开的显示 "Opened"；B22 复核 |
+| MS-033 | [打开集合模态框] 列表内 "Choose folder" 按钮 | CollectionList | 列表头/空态再选目录 | 已有 | B15c：列表头与无匹配空态的 "Choose folder"（rfd 选目录后重新搜索）；B22 复核 |
+| MS-034 | [打开集合模态框] 底栏 "Cancel" / "Open {n} collection(s)" | CollectionList | 批量打开所选集合 | 已有 | B15c：底栏 "Cancel" / "Open {n} collection(s)"（未勾选时禁用），批量打开；B22 复核 |
 | MS-035 | [打开集合模态框] 提示条 Note 动作 "Import it" / "Open workspace" / "Open as workspace" / "Add to search locations" + Dismiss | components/Note, ModalShell | 拖入的是导出文件/工作区/新目录时给出对应动作 | 部分 | B15：Open collection 弹窗提示条：拖入工作区文件夹时 "Open workspace"（打开并切换），其他文件夹提示不是集合，✕ Dismiss；无 "Import it"、"Open as workspace"、"Add to search locations"（Rust 无文件夹搜索与 My computer） |
-| MS-036 | [打开集合模态框] 页头 "Back" / "Close" 图标按钮 | components/PageHeader | 子页返回、关闭模态框 | 缺失 |  |
+| MS-036 | [打开集合模态框] 页头 "Back" / "Close" 图标按钮 | components/PageHeader | 子页返回、关闭模态框 | 已有 | B15：子页头 "←"（悬停 "Back"）与 ✕ "Close"；B22 复核 |
 | MS-037 | [打开集合模态框] 忙碌遮罩 "Opening…" + "Cancel" | components/BusyOverlay | 打开中可取消 | 部分 | native 扫描中禁用 UI（file_pending/scan），无取消按钮 |
 | MS-038 | [打开集合模态框] 快捷键 importCollection（Cmd/Ctrl+O 组合） | providers/Hotkeys/keyMappings.js, ModalShell | 直接打开 Import 页 | 已有 | B12：Cmd/Ctrl+O 打开 Import 页（openCollection 仍打开目录） |
 | MS-039 | [导入集合] "Import Collection" 模态框 | Sidebar/ImportCollectionLocation | 单个导入源解析后选择保存位置 | 已有 | B12：transfer/ui.rs Location |
@@ -94,22 +94,22 @@
 | MS-088 | [导出 / 分享] "Generate Documentation" 模态框 | Sidebar/Collections/Collection/GenerateDocumentation | 生成集合 HTML 文档 | 已有 | B12：docs.rs，HTML 写盘后用系统浏览器打开（D3） |
 | MS-089 | [导出 / 分享] 文档生成：折叠 "Advanced" | GenerateDocumentation/Advanced | 展开高级选项 | 已有 | B12 |
 | MS-090 | [导出 / 分享] 文档生成："Requests to include" 单选 All requests / Filter by Tags + tooltip | GenerateDocumentation/Advanced | 按标签过滤请求 | 已有 | B12 |
-| MS-091 | [导出 / 分享] 文档生成：Include Tags / Exclude Tags 输入 | IncludeExcludeTags（复用） | 标签过滤 | 部分 | B12：逗号分隔文本输入（JS 为标签选择器） |
+| MS-091 | [导出 / 分享] 文档生成：Include Tags / Exclude Tags 输入 | IncludeExcludeTags（复用） | 标签过滤 | 已有 | B22：改用 Runner 的 IncludeExcludeTags（runner/tagpicker.rs）：两列 TagPicker、建议下拉、chip 删除与校验信息同 JS（RS-105..108） |
 | MS-092 | [导出 / 分享] 文档生成："Include Git repo URL" 开关 "Show" | GenerateDocumentation/Advanced | 文档中加入仓库链接 | 已有 | B12：git remote 去凭据 |
 | MS-093 | [导出 / 分享] 文档生成：环境选择列表 + "Select All" | GenerateDocumentation/EnvironmentSelectionList | 选择要包含的环境 | 已有 | B12：默认全不选，同 JS |
 | MS-094 | [导出 / 分享] 文档生成：按钮 "Generate" / "Loading..." / "Cancel"；集合丢失时 "Close" | GenerateDocumentation | 生成 HTML，toast 结果 | 部分 | B12：Generate / Loading... / Cancel；集合丢失时的 "Close" 状态未做 |
 | MS-095 | [集合文件格式 / 迁移到 YML] 读取 .yml（opencollection.yml）与 .bru 集合 | app.rs is_yaml_collection, workspace.rs | 两种格式都能打开、浏览、编辑 | 已有 | native/src/app.rs:902, workspace.rs |
 | MS-096 | [集合文件格式 / 迁移到 YML] 新建请求按集合格式选择扩展名 | app.rs:622, grpc/mod.rs:213, env_editor.rs | 保存新请求/环境时 yml 或 bru 跟随集合 | 已有 |  |
 | MS-097 | [集合文件格式 / 迁移到 YML] 新建集合 "File Format" 下拉（Options 内） | Sidebar/CreateCollection | 新建集合时选 yml / bru | 已有 | native 无新建集合；B15：同 SH-144：Options 内 File Format 下拉，默认 yml |
-| MS-098 | [集合文件格式 / 迁移到 YML] 另存临时请求时新建集合的 "File Format" 下拉 | SaveTransientRequest | 同上 | 缺失 |  |
-| MS-099 | [集合文件格式 / 迁移到 YML] 头部药丸按钮 "Migrate to YML" + Dismiss（入口） | RequestTabs/CollectionHeader | bru 集合显示迁移入口，可永久关闭 | 缺失 | 入口在 CollectionHeader |
-| MS-100 | [集合文件格式 / 迁移到 YML] "Migrate to YML format" 模态框 + "What will happen" 说明 | MigrateCollectionToYmlModal | 说明转换内容 | 缺失 |  |
-| MS-101 | [集合文件格式 / 迁移到 YML] 加载中提示 "Waiting for the collection to finish loading…" | MigrateCollectionToYmlModal | 集合未加载完禁止迁移 | 缺失 |  |
-| MS-102 | [集合文件格式 / 迁移到 YML] "Backup" 区 + 按钮 "Export Collection" / "Exporting…" | MigrateCollectionToYmlModal | 迁移前导出 zip 备份 | 缺失 |  |
-| MS-103 | [集合文件格式 / 迁移到 YML] 按钮 "Migrate" / 运行中 "Cancel" / "Cancelling…" + 进度条 | MigrateCollectionToYmlModal | 执行/取消迁移（取消会回滚） | 缺失 |  |
-| MS-104 | [集合文件格式 / 迁移到 YML] "Unsaved changes" 模态框（"Hold on.."） | MigrateCollectionToYmlModal | 迁移前存在未保存草稿时拦截 | 部分 | native 有通用 "Discard unsaved changes?"（Keep editing/Discard），但无迁移流程 |
-| MS-105 | [集合文件格式 / 迁移到 YML] 未保存临时请求列表 + 行按钮 "Save" | MigrateCollectionToYmlModal | 临时请求需逐个保存 | 缺失 |  |
-| MS-106 | [集合文件格式 / 迁移到 YML] 按钮 "Discard All" / "Back" / "Save and Migrate" / "Save All and Migrate" / "Saving…" | MigrateCollectionToYmlModal | 处理草稿后继续迁移 | 缺失 |  |
+| MS-098 | [集合文件格式 / 迁移到 YML] 另存临时请求时新建集合的 "File Format" 下拉 | SaveTransientRequest | 同上 | 缺失 | B22：依赖 Save Request 的 "New collection"（MS-320）未做，跳过 |
+| MS-099 | [集合文件格式 / 迁移到 YML] 头部药丸按钮 "Migrate to YML" + Dismiss（入口） | RequestTabs/CollectionHeader | bru 集合显示迁移入口，可永久关闭 | 已有 | B22：bru 集合的集合栏显示药丸 "Migrate to YML" + ✕ Dismiss（按集合路径记入偏好 migrate_pill_dismissed，永久隐藏）；Overview 另有 "Migration" 区与 "Convert to YML" |
+| MS-100 | [集合文件格式 / 迁移到 YML] "Migrate to YML format" 模态框 + "What will happen" 说明 | MigrateCollectionToYmlModal | 说明转换内容 | 部分 | B22：标题 "Migrate to YML format"、说明与 "What will happen:" 四条同 JS；转换由 Rust 的 yml 写入器完成，字节排版与 JS 不同、未知块拒绝迁移（D44） |
+| MS-101 | [集合文件格式 / 迁移到 YML] 加载中提示 "Waiting for the collection to finish loading…" | MigrateCollectionToYmlModal | 集合未加载完禁止迁移 | 已有 | B22：集合扫描未完成时显示 "Waiting for the collection to finish loading before migration can start…" 并禁用 Migrate |
+| MS-102 | [集合文件格式 / 迁移到 YML] "Backup" 区 + 按钮 "Export Collection" / "Exporting…" | MigrateCollectionToYmlModal | 迁移前导出 zip 备份 | 部分 | B22："Backup" 区 + "Export Collection" / "Exporting…"：选保存位置后后台打 ZIP（同 Share 的导出），toast "Collection backup exported" / "Failed to export backup: …"。差异：ZIP 不含 .env（D14，用户选择）也不含符号链接（D24），JS 的备份 ZIP 两者都含 |
+| MS-103 | [集合文件格式 / 迁移到 YML] 按钮 "Migrate" / 运行中 "Cancel" / "Cancelling…" + 进度条 | MigrateCollectionToYmlModal | 执行/取消迁移（取消会回滚） | 部分 | B22：Migrate 后显示进度条与阶段（"Converting files"/"Writing yml files"/"Removing bru files"）、"Cancel"/"Cancelling…"；后台线程，原子写入，原 .bru 先复制到备份目录再删除，取消/失败/线程 panic 都回滚（恢复的文件保留原权限，恢复不了的原文件保留其 .yml 并报告）；结束 toast 同 JS 并重新加载为 yml 集合，打开的标签按 tabPathMap 换到 .yml 重新打开（取消/失败时原样），其他工作区里同一集合的副本一并重载。运行中关窗口会等迁移结束再关；有保存/移动等文件操作进行中时拒绝开始；写入前记下恢复标记，崩溃/断电后下次打开该集合时从备份还原。差异见 D44（字节排版、未知块拒绝、标签不关闭） |
+| MS-104 | [集合文件格式 / 迁移到 YML] "Unsaved changes" 模态框（"Hold on.."） | MigrateCollectionToYmlModal | 迁移前存在未保存草稿时拦截 | 已有 | B22："Unsaved changes" / "Hold on.."，说明句与最多 5 条 "Request:/Folder:/Collection:/Environment: <名称>"（同 renderDraftLabel），其余 "...N additional item(s) not shown"；其他工作区里同一集合副本的草稿也列出（后缀 "(workspace …)"），一并保存或丢弃 |
+| MS-105 | [集合文件格式 / 迁移到 YML] 未保存临时请求列表 + 行按钮 "Save" | MigrateCollectionToYmlModal | 临时请求需逐个保存 | 已有 | B22：未保存临时请求逐行列出，行按钮 "Save" 打开保存对话框，全部保存前不能继续 |
+| MS-106 | [集合文件格式 / 迁移到 YML] 按钮 "Discard All" / "Back" / "Save and Migrate" / "Save All and Migrate" / "Saving…" | MigrateCollectionToYmlModal | 处理草稿后继续迁移 | 部分 | B22："Discard All" / "Back" / "Save and Migrate"（多个时 "Save All and Migrate"），有临时请求时禁用并悬停 "Save transient requests individually first"，同 JS；Save All 前同 JS 检查环境草稿的变量名，有非法名时 toast "Cannot save environment \"…\": invalid variable name(s) — …" 并停在本页；保存在 UI 线程同步完成，没有 "Saving…" 状态；保存失败停在本页 |
 | MS-107 | [文档] 集合文档预览（Markdown 渲染） | Documentation/DocsEditor, MarkDown, ui/RichTextEditor | tiptap 只读渲染 GFM（标题/列表/表格/代码块/任务列表/链接/HTML） | 部分 | app/collection.rs documentation() 仅支持 #/## 标题、"- " 列表、普通行 |
 | MS-108 | [文档] 请求级 Docs 标签页 | Documentation（RequestPane docs tab） | 每个请求的文档查看/编辑 | 缺失 | editor.rs sections 无 Docs |
 | MS-109 | [文档] 文件夹 Docs | Documentation（FolderSettings） | 文件夹文档 | 缺失 |  |
@@ -137,25 +137,25 @@
 | MS-131 | [文档] 链接编辑弹窗 "Text"（"Text to display"）/ "URL"（"https://example.com"） | EditorLinkEditPopover | 编辑链接文本与地址 | 缺失 |  |
 | MS-132 | [文档] 代码块 "Copy code" 按钮 + 语言标签 | extensions/EditorCodeBlock | 复制代码块 | 缺失 |  |
 | MS-133 | [文档] 空文档占位 | Documentation | 无文档时的空状态 | 部分 | native "No collection documentation yet." |
-| MS-134 | [Changelog / Deprecation] Changelog 特殊标签页（升级后自动打开） | ChangelogTab, providers/App/useChangelogOnUpdate | 渲染内置 CHANGELOG.md，链接可跳到 Preferences | 缺失 |  |
-| MS-135 | [Changelog / Deprecation] DeprecationWarning 横幅（"… will be removed in v3.0.0" + "this post" + support 邮箱） | DeprecationWarning | 弃用功能提示 | 缺失 | JS 当前无引用，可低优先 |
-| MS-136 | [文件模式 / 文件选择器 / 通用小组件] 文件视图模式按钮 "File view"（入口） | RequestTabs/CollectionHeader | 切换集合到原始文件编辑模式 | 缺失 | 入口在 CollectionHeader |
-| MS-137 | [文件模式 / 文件选择器 / 通用小组件] FileEditor 原始文件编辑器（js/json/text） | FileEditor, FileEditor/CodeEditor | 直接编辑集合中的非请求文件 | 缺失 |  |
-| MS-138 | [文件模式 / 文件选择器 / 通用小组件] FileEditor 保存图标（软盘，有改动时高亮）+ Ctrl+S | FileEditor | 保存文件 | 缺失 |  |
-| MS-139 | [文件模式 / 文件选择器 / 通用小组件] FilePickerEditor 按钮 "Select File" / "Select Files"（label/icon/labelAndIcon） | FilePickerEditor | 选择单个/多个文件（相对集合路径） | 部分 | uploads/editor.rs "Choose…" + "File path" 输入 |
+| MS-134 | [Changelog / Deprecation] Changelog 特殊标签页（升级后自动打开） | ChangelogTab, providers/App/useChangelogOnUpdate | 渲染内置 CHANGELOG.md，链接可跳到 Preferences | 缺失 | B22：跳过：native 没有内置 CHANGELOG 内容与升级检测（网络部分不做） |
+| MS-135 | [Changelog / Deprecation] DeprecationWarning 横幅（"… will be removed in v3.0.0" + "this post" + support 邮箱） | DeprecationWarning | 弃用功能提示 | 缺失 | JS 当前无引用，可低优先；B22：跳过：JS 当前无引用，没有可显示的弃用功能 |
+| MS-136 | [文件模式 / 文件选择器 / 通用小组件] 文件视图模式按钮 "File view"（入口） | RequestTabs/CollectionHeader | 切换集合到原始文件编辑模式 | 部分 | B21（RQ-042）：入口在集合设置菜单 "Switch to File Mode"/"Switch to Code Mode"，不是集合头的视图模式按钮；B22 复核 |
+| MS-137 | [文件模式 / 文件选择器 / 通用小组件] FileEditor 原始文件编辑器（js/json/text） | FileEditor, FileEditor/CodeEditor | 直接编辑集合中的非请求文件 | 部分 | B21（RQ-042）：File Mode 下请求标签显示 .bru/.yml 纯文本编辑；集合中的非请求文件（js/json/text）不能在此打开；B22 复核 |
+| MS-138 | [文件模式 / 文件选择器 / 通用小组件] FileEditor 保存图标（软盘，有改动时高亮）+ Ctrl+S | FileEditor | 保存文件 | 已有 | B21（RQ-042）：FileEditor 保存图标（有改动时高亮）+ Ctrl/Cmd+S，文本读不成请求时拒绝保存；B22 复核 |
+| MS-139 | [文件模式 / 文件选择器 / 通用小组件] FilePickerEditor 按钮 "Select File" / "Select Files"（label/icon/labelAndIcon） | FilePickerEditor | 选择单个/多个文件（相对集合路径） | 部分 | uploads/editor.rs "Choose…" + "File path" 输入；B22 复核：native 上传走授权模型（D 系列 uploads），不改 |
 | MS-140 | [文件模式 / 文件选择器 / 通用小组件] 已选文件显示（文件名 / "{n} file(s) selected"）+ 点击重新选择 | FilePickerEditor | 显示已选文件 | 部分 | native 显示路径与 "Not authorized" |
 | MS-141 | [文件模式 / 文件选择器 / 通用小组件] 清除按钮 "Remove file" | FilePickerEditor | 清空选择 | 部分 | native 行删除 "×"/"Revoke" |
-| MS-142 | [文件模式 / 文件选择器 / 通用小组件] 缺失文件警告图标 + tooltip "The file above is not in the given directory, please upload it again." | FilePickerEditor | 文件不存在时警告 | 缺失 |  |
-| MS-143 | [文件模式 / 文件选择器 / 通用小组件] TagPicker 标签输入（回车添加） | TagPicker | 输入标签 | 缺失 |  |
-| MS-144 | [文件模式 / 文件选择器 / 通用小组件] TagPicker 建议下拉（↑↓ 选择） | TagPicker | 已有标签自动补全 | 缺失 |  |
-| MS-145 | [文件模式 / 文件选择器 / 通用小组件] TagPicker 标签 chip 删除 "Remove {tag}" | TagPicker | 移除标签 | 缺失 |  |
-| MS-146 | [文件模式 / 文件选择器 / 通用小组件] SelectionList 搜索框 "Search {title}" | SelectionList | 过滤列表项 | 缺失 |  |
-| MS-147 | [文件模式 / 文件选择器 / 通用小组件] SelectionList "Select all"（含半选）+ 项复选框 | SelectionList, SelectionFooter | 批量勾选 | 缺失 |  |
+| MS-142 | [文件模式 / 文件选择器 / 通用小组件] 缺失文件警告图标 + tooltip "The file above is not in the given directory, please upload it again." | FilePickerEditor | 文件不存在时警告 | 缺失 | B22：跳过：native 文件路径只来自授权列表，不提示"文件不在给定目录" |
+| MS-143 | [文件模式 / 文件选择器 / 通用小组件] TagPicker 标签输入（回车添加） | TagPicker | 输入标签 | 已有 | B6：Runner 的 TagPicker（runner/tagpicker.rs），Enter 添加；B22：文档生成也用它 |
+| MS-144 | [文件模式 / 文件选择器 / 通用小组件] TagPicker 建议下拉（↑↓ 选择） | TagPicker | 已有标签自动补全 | 已有 | B6：建议下拉，上下键选择、Enter 添加；B22 复核 |
+| MS-145 | [文件模式 / 文件选择器 / 通用小组件] TagPicker 标签 chip 删除 "Remove {tag}" | TagPicker | 移除标签 | 已有 | B6：chip 上 X，悬停 "Remove {tag}"；B22 复核 |
+| MS-146 | [文件模式 / 文件选择器 / 通用小组件] SelectionList 搜索框 "Search {title}" | SelectionList | 过滤列表项 | 已有 | B15d：Bulk Import 的 SelectionList 搜索框 "Search Collections"，无匹配 "No matching collections found"；B22 复核 |
+| MS-147 | [文件模式 / 文件选择器 / 通用小组件] SelectionList "Select all"（含半选）+ 项复选框 | SelectionList, SelectionFooter | 批量勾选 | 已有 | B15d："Select all"（含半选）+ 每项复选框；B22 复核 |
 | MS-148 | [文件模式 / 文件选择器 / 通用小组件] TypeToConfirmDeleteModal：说明 + 名称/路径卡片 + 警告文字 | TypeToConfirmDeleteModal | 删除集合/工作区文件夹前确认 | 部分 | B15：type_to_confirm（app/workspace_files.rs）：标题、"Are you sure you want to delete "名称"? It goes to the trash."（JS 为 "permanently delete"，按 D22）、名称/路径卡片、警告文字、"Type delete to confirm"（大小写不限）、Delete（未输入时禁用，回车也可）/Cancel；用于 Delete Workspace 与 Delete Collection，两者都移到回收站、Windows 上禁用（D22）。R3 复核：确认按钮没有 JS 的 "Deleting..." 进行中状态（Rust 在界面线程里同步移动）；警告文字与 JS 不同（按 D22 改为回收站说法）；回收站：Linux 按 freedesktop 规范（~/.local/share/Trash，先建 .trashinfo 占名，DeletionDate 用本地时间（localtime_r）），macOS 移到 ~/.Trash（Finder 无法 "放回原处"），改名用 renameat2(RENAME_NOREPLACE) / renamex_np(RENAME_EXCL)，绝不覆盖回收站里已有的同名项（被占用时换下一个编号；只有"不存在"才算空名，读取出错即报错）；只在同一磁盘内移动，跨盘或 Windows（无回收站接口，不新增依赖）在关闭任何东西之前就拒绝，工作区留在列表、集合保持打开、文件夹保留；Windows 上 Delete 菜单项禁用并显示提示；绝不永久删除；额外拒绝根目录、包含主目录或默认工作区的文件夹、内含其他已打开工作区的文件夹；任一工作区（当前或已切走的）有未保存内容时拒绝，工作区文档编辑中也算；文件夹内的集合在所有工作区中关闭 |
-| MS-149 | [文件模式 / 文件选择器 / 通用小组件] TypeToConfirmDeleteModal：输入框 "Type delete to confirm" | TypeToConfirmDeleteModal | 输入 delete 才能启用删除 | 缺失 |  |
-| MS-150 | [文件模式 / 文件选择器 / 通用小组件] TypeToConfirmDeleteModal：按钮 "Delete" / "Deleting..." / "Cancel" | TypeToConfirmDeleteModal | 执行删除 | 缺失 |  |
-| MS-151 | [文件模式 / 文件选择器 / 通用小组件] SkippedPathsWarning 文本 "{n} … were skipped because their config could not be read." | SkippedPathsWarning | 扫描/克隆时跳过损坏集合的警告 | 缺失 |  |
-| MS-152 | [文件模式 / 文件选择器 / 通用小组件] SkippedPathsWarning 按钮 "View Details" / "Hide Details" + 路径列表 | SkippedPathsWarning | 展开跳过的路径 | 缺失 |  |
+| MS-149 | [文件模式 / 文件选择器 / 通用小组件] TypeToConfirmDeleteModal：输入框 "Type delete to confirm" | TypeToConfirmDeleteModal | 输入 delete 才能启用删除 | 已有 | B15："Type delete to confirm"，输入 delete（大小写不限）才启用 Delete，回车也可；B22 复核 |
+| MS-150 | [文件模式 / 文件选择器 / 通用小组件] TypeToConfirmDeleteModal：按钮 "Delete" / "Deleting..." / "Cancel" | TypeToConfirmDeleteModal | 执行删除 | 部分 | B15："Delete"/"Cancel"；删除很快，没有 JS 的 "Deleting..." 进行中状态；B22 复核 |
+| MS-151 | [文件模式 / 文件选择器 / 通用小组件] SkippedPathsWarning 文本 "{n} … were skipped because their config could not be read." | SkippedPathsWarning | 扫描/克隆时跳过损坏集合的警告 | 已有 | B22：克隆后扫描跳过损坏集合时显示 ⚠ "{n} collections were skipped because their config could not be read."，同 JS |
+| MS-152 | [文件模式 / 文件选择器 / 通用小组件] SkippedPathsWarning 按钮 "View Details" / "Hide Details" + 路径列表 | SkippedPathsWarning | 展开跳过的路径 | 已有 | B22："View Details"/"Hide Details" 切换跳过的路径列表 |
 | MS-153 | [集合 App] 视图切换按钮 "Request view" / "App view"（入口） | RequestTabs/CollectionHeader | 请求与 App 视图切换 | 缺失 | 入口在 CollectionHeader |
 | MS-154 | [集合 App] "New App" 模态框："Name" 输入 + "Create" | Sidebar/NewApp | 新建 App 文件 | 缺失 |  |
 | MS-155 | [集合 App] App 工具栏标题 "App - {name}" | CollectionApp | 显示当前 App | 缺失 |  |
@@ -190,32 +190,32 @@
 | MS-184 | [AI 助手] 输入框（占位随类型，如 "Describe the tests you want..." / "Ask to modify or add tests..."） | AiChatSidebar PLACEHOLDER_BY_TYPE | 输入提问 | 缺失 | cloud/AI |
 | MS-185 | [AI 助手] 模型选择下拉（Default: Auto + 各 provider 分组，显示 Responses API/倍率） | AiChatSidebar modelMenuItems | 选择模型 | 缺失 | cloud/AI |
 | MS-186 | [AI 助手] 按钮 "Send" / "Stop" | AiChatSidebar | 发送（Enter）或中止 | 缺失 | cloud/AI |
-| MS-187 | [API Spec] 侧栏分区 "API Specs" + "+" 菜单 "Add new API Spec" | Sidebar/Sections/ApiSpecsSection | 分区入口 | 缺失 |  |
-| MS-188 | [API Spec] 菜单项 "Create API Spec" | ApiSpecsSection | 打开创建模态框 | 缺失 |  |
-| MS-189 | [API Spec] 菜单项 "Open API Spec" | ApiSpecsSection | 打开已有规范文件 | 缺失 |  |
-| MS-190 | [API Spec] 空状态 "No API Specs found." + "Open" 链接 | Sidebar/ApiSpecs | 无规范时引导 | 缺失 |  |
-| MS-191 | [API Spec] 规范行（点击打开 API Spec 标签） | Sidebar/ApiSpecs/ApiSpecItem | 打开规范；非法文件 toast | 缺失 |  |
-| MS-192 | [API Spec] 行菜单 "Generate Collection" | ApiSpecItem/getApiSpecMenuItems | 从规范生成集合（走导入流程） | 缺失 |  |
-| MS-193 | [API Spec] 行菜单 "Create Mock Server" | getApiSpecMenuItems | 基于规范建 Mock | 缺失 | 依赖 API Spec 功能 |
-| MS-194 | [API Spec] 行菜单 "Clone" → "Clone API Spec" 模态框（Name、Clone） | CloneApiSpec | 复制规范 | 缺失 |  |
-| MS-195 | [API Spec] 行菜单 "Rename" → "Rename API Spec" 模态框（Name、Rename） | RenameApiSpec | 重命名 | 缺失 |  |
-| MS-196 | [API Spec] 行菜单 "Reveal in Finder / Show in Folder" | getRevealInFolderLabel | 在文件管理器中显示 | 缺失 |  |
-| MS-197 | [API Spec] 行菜单 "Remove" → "Remove API Spec" 确认 | RemoveApiSpec | 从工作区移除 | 缺失 |  |
-| MS-198 | [API Spec] 行菜单 "Delete" → "Delete API Spec" 确认 | DeleteApiSpec | 删除文件 | 缺失 |  |
-| MS-199 | [API Spec] "Create API Spec" 模态框："Source" 单选 Blank Spec / Bruno Collection / Spec URL | Sidebar/ApiSpecs/CreateApiSpec | 选择规范来源 | 缺失 |  |
-| MS-200 | [API Spec] Create：集合来源分段 From workspace / From filesystem | CreateApiSpec/CollectionSourceFields | 选择集合来源 | 缺失 |  |
-| MS-201 | [API Spec] Create：下拉 "Choose a collection" | CollectionSourceFields | 选工作区集合 | 缺失 |  |
-| MS-202 | [API Spec] Create：输入 "Select collection folder" + "Browse" | CollectionSourceFields | 选磁盘集合目录 | 缺失 |  |
-| MS-203 | [API Spec] Create："Environment" 下拉 | CollectionSourceFields | 生成时使用的环境 | 缺失 |  |
-| MS-204 | [API Spec] Create：URL 输入 "https://api.example.com/openapi.json" | CreateApiSpec/UrlSourceField | 从 URL 拉取规范 | 缺失 |  |
-| MS-205 | [API Spec] Create："Name" 输入 + "Location" + "Browse" | CreateApiSpec, SpecLocationField | 规范名与存放目录 | 缺失 |  |
-| MS-206 | [API Spec] Create：警告横幅 + 按钮 "Create" | ApiSpecWarnings, CreateApiSpec | 创建；跳过文件提示 | 缺失 |  |
-| MS-207 | [API Spec] API Spec 标签页：YAML 代码编辑器 | ApiSpecTab, ApiSpecPanel/SpecViewer | 编辑规范源码 | 缺失 |  |
-| MS-208 | [API Spec] API Spec 标签页：保存图标（软盘） | SpecViewer | 保存规范 | 缺失 |  |
-| MS-209 | [API Spec] API Spec 标签页：可拖拽分隔条 | SpecViewer dragbar | 调整左右宽度（按标签记忆） | 缺失 |  |
-| MS-210 | [API Spec] API Spec 标签页：Swagger UI 预览（含 "Generating preview…"、解析错误、超时） | ApiSpecPanel/Renderers/Swagger | 右侧渲染交互文档 | 缺失 | 需要 HTML 渲染/webview |
-| MS-211 | [API Spec] Swagger 预览 "Try it out" 请求体序列化（File upload / Multipart form data 等） | Renderers/Swagger/serializeBody.js | 预览中发请求 | 缺失 |  |
-| MS-212 | [API Spec] 加载态 "Loading API spec..." | ApiSpecTab | 加载中 | 缺失 |  |
+| MS-187 | [API Spec] 侧栏分区 "API Specs" + "+" 菜单 "Add new API Spec" | Sidebar/Sections/ApiSpecsSection | 分区入口 | 已有 | B22：侧栏分区 "API Specs"（Mock Servers 上方，可调高度）+ "+" 菜单（悬停 "Add new API Spec"）；规范列表存在工作区 workspace.yml 的 specs: |
+| MS-188 | [API Spec] 菜单项 "Create API Spec" | ApiSpecsSection | 打开创建模态框 | 已有 | B22：菜单项 "Create API Spec" 打开创建模态框 |
+| MS-189 | [API Spec] 菜单项 "Open API Spec" | ApiSpecsSection | 打开已有规范文件 | 已有 | B22："Open API Spec"：rfd 选 .yaml/.yml/.json，校验扩展名与 OpenAPI 内容后加入工作区，toast 同 JS |
+| MS-190 | [API Spec] 空状态 "No API Specs found." + "Open" 链接 | Sidebar/ApiSpecs | 无规范时引导 | 已有 | B22："No API Specs found." + 链接 "Open" + " API Spec." |
+| MS-191 | [API Spec] 规范行（点击打开 API Spec 标签） | Sidebar/ApiSpecs/ApiSpecItem | 打开规范；非法文件 toast | 部分 | B22：点击行在主区打开规范页（非请求标签，D45）；扩展名不对时 toast INVALID_EXTENSION 文案 |
+| MS-192 | [API Spec] 行菜单 "Generate Collection" | ApiSpecItem/getApiSpecMenuItems | 从规范生成集合（走导入流程） | 已有 | B22："Generate Collection"：把规范交给现有 OpenAPI 导入流程（Import Collection 对话框） |
+| MS-193 | [API Spec] 行菜单 "Create Mock Server" | getApiSpecMenuItems | 基于规范建 Mock | 缺失 | B22：菜单项显示，点击 toast "Mock servers from an API spec are not available in Bruno Native yet"（Mock 未接规范，D29/D45） |
+| MS-194 | [API Spec] 行菜单 "Clone" → "Clone API Spec" 模态框（Name、Clone） | CloneApiSpec | 复制规范 | 已有 | B22："Clone API Spec"（Name、Clone），同目录写新文件并加入工作区，toast "API Spec cloned" |
+| MS-195 | [API Spec] 行菜单 "Rename" → "Rename API Spec" 模态框（Name、Rename） | RenameApiSpec | 重命名 | 已有 | B22："Rename API Spec"（Name、Rename），只改 workspace.yml 条目的名称，文件名不变（同 JS renameApiSpecInWorkspace），toast "API Spec renamed" |
+| MS-196 | [API Spec] 行菜单 "Reveal in Finder / Show in Folder" | getRevealInFolderLabel | 在文件管理器中显示 | 已有 | B22：按平台 "Reveal in Finder"/"Reveal in File Explorer"/"Reveal in File Manager"（同其他行菜单的 reveal_label） |
+| MS-197 | [API Spec] 行菜单 "Remove" → "Remove API Spec" 确认 | RemoveApiSpec | 从工作区移除 | 已有 | B22："Remove API Spec" 确认（信息卡、说明），只从工作区移除，toast "API Spec removed from workspace" |
+| MS-198 | [API Spec] 行菜单 "Delete" → "Delete API Spec" 确认 | DeleteApiSpec | 删除文件 | 部分 | B22："Delete API Spec" 确认后删除文件；按 D22 移到回收站（Windows 上禁用），JS 为永久删除；同 assertKnownApiSpec 只删工作区列出的规范；条目指向文件夹、链接或设备时拒绝（D45⑧），文件已不在时只移出列表（同 JS rm force） |
+| MS-199 | [API Spec] "Create API Spec" 模态框："Source" 单选 Blank Spec / Bruno Collection / Spec URL | Sidebar/ApiSpecs/CreateApiSpec | 选择规范来源 | 部分 | B22：Source 单选 Blank Spec / Spec URL；"Bruno Collection" 不显示（需 OpenAPI 导出器，D45④） |
+| MS-200 | [API Spec] Create：集合来源分段 From workspace / From filesystem | CreateApiSpec/CollectionSourceFields | 选择集合来源 | 缺失 | B22：跳过：集合来源需要把集合导出为 OpenAPI，native 未移植导出器（D45） |
+| MS-201 | [API Spec] Create：下拉 "Choose a collection" | CollectionSourceFields | 选工作区集合 | 缺失 | B22：同 MS-200（D45） |
+| MS-202 | [API Spec] Create：输入 "Select collection folder" + "Browse" | CollectionSourceFields | 选磁盘集合目录 | 缺失 | B22：同 MS-200（D45） |
+| MS-203 | [API Spec] Create："Environment" 下拉 | CollectionSourceFields | 生成时使用的环境 | 缺失 | B22：同 MS-200（D45） |
+| MS-204 | [API Spec] Create：URL 输入 "https://api.example.com/openapi.json" | CreateApiSpec/UrlSourceField | 从 URL 拉取规范 | 已有 | B22：URL 输入（占位同 JS），按 Preferences 的网络设置后台拉取，"Fetching specification…"，错误显示在表单 |
+| MS-205 | [API Spec] Create："Name" 输入 + "Location" + "Browse" | CreateApiSpec, SpecLocationField | 规范名与存放目录 | 已有 | B22："Name" + 扩展名、"Location" + "Browse"（默认工作区下 apispec 目录），名称/目录校验 |
+| MS-206 | [API Spec] Create：警告横幅 + 按钮 "Create" | ApiSpecWarnings, CreateApiSpec | 创建；跳过文件提示 | 部分 | B22："Create" 写入并打开规范，toast "ApiSpec created"；警告横幅只用于集合来源（未做），不显示 |
+| MS-207 | [API Spec] API Spec 标签页：YAML 代码编辑器 | ApiSpecTab, ApiSpecPanel/SpecViewer | 编辑规范源码 | 部分 | B22：左侧代码编辑器编辑规范源码，脏标记、关闭时 "Unsaved changes" 确认（Don't Save/Cancel/Save）；外部改动在窗口获得焦点时、页面显示时每 3 秒、否则每 30 秒读入（代替 apiSpecsWatcher，D45⑦），未保存草稿保留；无 YAML 语法着色 |
+| MS-208 | [API Spec] API Spec 标签页：保存图标（软盘） | SpecViewer | 保存规范 | 部分 | B22：保存图标（软盘，有改动时高亮）+ Ctrl/Cmd+S，原子写入，toast "Saved API spec successfully!" / "Error saving file"；只在文件仍是草稿开始时的内容时替换，否则提示已在磁盘上改动、不写，再存一次才覆盖（JS 直接覆盖，D45⑦）；链接写穿到目标文件，链接保留 |
+| MS-209 | [API Spec] API Spec 标签页：可拖拽分隔条 | SpecViewer dragbar | 调整左右宽度（按标签记忆） | 已有 | B22：可拖拽分隔条（左右最小 300/450），双击恢复对半，宽度按规范记忆 |
+| MS-210 | [API Spec] API Spec 标签页：Swagger UI 预览（含 "Generating preview…"、解析错误、超时） | ApiSpecPanel/Renderers/Swagger | 右侧渲染交互文档 | 部分 | B22：没有网页引擎（D3），右侧改为只读大纲（info 标题与版本、servers 的 URL 与说明、按路径列出 method 与 summary），解析错误显示 JS 的 SPEC_PREVIEW_ERRORS 文案；按文件版本缓存，超过 64 KB 的规范在后台解析，期间显示 "Generating preview…"（D45） |
+| MS-211 | [API Spec] Swagger 预览 "Try it out" 请求体序列化（File upload / Multipart form data 等） | Renderers/Swagger/serializeBody.js | 预览中发请求 | 缺失 | B22：跳过：依赖 Swagger UI 的 "Try it out"（D3） |
+| MS-212 | [API Spec] 加载态 "Loading API spec..." | ApiSpecTab | 加载中 | 部分 | B22：读取在后台，读取中显示 "Loading API spec..."；读取失败显示错误；只读普通文件（跟随链接），超过 32 MB、文件夹、设备拒绝（D45⑨，JS 无上限） |
 | MS-213 | [API Spec] OpenAPI 规范只读标签页（"Loading spec..."、"No spec file found. Sync your collection first."、"Showing spec file from {url}."） | OpenAPISpecTab | 查看同步集合的规范文件，本地缺失时远程获取 | 部分 | B18：openapi_sync/ui.rs SpecTab，三句文案同 JS；先读已存规范，缺失时按 sourceUrl 远程获取并显示 "Showing spec file from {url}."；JSON 缩进美化、YAML 原样。内容为只读代码文本，没有 JS SpecViewer 的左侧大纲/可调宽度（D30） |
 | MS-214 | [OpenAPI 同步] 入口：头部 "OpenAPI" 图标 / 设置菜单项 "OpenAPI" | RequestTabs/CollectionHeader | 打开同步标签 | 已有 | B18：配置后集合栏出现 OpenAPI 图标（绘制 JS 的 OpenAPISync 图形），提示 "OpenAPI" / "OpenAPI Updates Available" / "OpenAPI Error" 并带警告/错误色小圆点；未配置时集合菜单有 "OpenAPI" 项（同 JS 仅未配置时显示） |
 | MS-215 | [OpenAPI 同步] 连接页 "Connect to OpenAPI Spec" + 说明 | OpenAPISyncTab/ConnectSpecForm | 未配置时显示 | 已有 | B18：ConnectSpecForm 标题、两行说明、四条功能列表与 JS 相同 |
@@ -340,7 +340,7 @@
 | MS-334 | [错误 / 通用交互组件] SensitiveFieldWarning 警告图标 + tooltip 动作 | SensitiveFieldWarning | 明文敏感值提示 | 部分 | B15：警告图标 + 悬停文案已有（RQ-116）；浮层动作未做（D10，见 RQ-117） |
 | MS-335 | [错误 / 通用交互组件] "Save as a secret variable" 表单（Name、Value、"Save to"、Close） | SensitiveWarningPopover/SecretVariableForm | 转存为秘密变量 | 缺失 |  |
 | MS-336 | [错误 / 通用交互组件] ColorPicker "Change color" / "No color" / 预设色 / "Custom color" | ColorPicker | 选择颜色 | 缺失 |  |
-| MS-337 | [错误 / 通用交互组件] IncludeExcludeTags "Include Tags" / "Exclude Tags"（"e.g. Production ready"/"e.g. Work in progress"） | IncludeExcludeTags | 标签过滤（Runner、文档生成） | 缺失 |  |
+| MS-337 | [错误 / 通用交互组件] IncludeExcludeTags "Include Tags" / "Exclude Tags"（"e.g. Production ready"/"e.g. Work in progress"） | IncludeExcludeTags | 标签过滤（Runner、文档生成） | 已有 | B6：Runner（RS-105..108）；B22：文档生成也用 runner/tagpicker.rs，占位符同 JS |
 | MS-338 | [错误 / 通用交互组件] TagList 标签输入 "e.g. Production ready" + "Remove tag" + 继承标签展开 | TagList | 请求标签 | 缺失 |  |
 | MS-339 | [错误 / 通用交互组件] InheritableSettingsInput "Override" / "Inherit" + 来源链接 tooltip | InheritableSettingsInput | 继承式设置 | 缺失 |  |
 | MS-340 | [错误 / 通用交互组件] Help / InfoTip / ToolHint 提示气泡 | Help, InfoTip, ToolHint | 悬停说明 | 部分 | egui on_hover_text |

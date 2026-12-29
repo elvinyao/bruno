@@ -1,3 +1,4 @@
+mod api_specs;
 mod auth_editor;
 #[cfg(test)]
 mod b14_qa_tests;
@@ -44,6 +45,12 @@ mod b21b_tests;
 #[cfg(test)]
 mod b21p2_qa_tests;
 #[cfg(test)]
+mod b22_qa_tests;
+#[cfg(test)]
+mod b22_rework_tests;
+#[cfg(test)]
+mod b22_tests;
+#[cfg(test)]
 mod b6b_qa_tests;
 #[cfg(test)]
 mod b9_qa_tests;
@@ -70,6 +77,7 @@ mod git_tokens_qa_tests;
 mod git_tokens_tests;
 mod install_packages;
 mod items;
+mod migrate_ui;
 mod mocks;
 mod modal;
 mod open_pages;
@@ -437,6 +445,9 @@ enum Event {
     /// A variable write of the sidebar, hover card or secret popovers
     /// finished (B20).
     VarJob(Box<var_jobs::Done>),
+    /// An interrupted Migrate to YML found when a collection opened was
+    /// rolled back: what to tell the user (B22).
+    MigrationRecovered(Vec<String>),
 }
 
 /// The collection root, the request path (empty for an unsaved tab) and
@@ -564,6 +575,10 @@ pub struct App {
     background: bool,
     /// The Remove Collection dialog, while open.
     removal: Option<slots::Removal>,
+    /// The workspace's API Specs: sidebar section, page and dialogs (B22).
+    api_specs: crate::apispec::ApiSpecs,
+    /// Bruno's Migrate to YML modal and its running migration (B22).
+    migration: Option<migrate_ui::Migration>,
     /// Bruno's collection sort order for the session.
     collection_sort: slots::SortOrder,
     /// The sidebar's search, row focus and drag state, shared by every
@@ -674,6 +689,8 @@ impl App {
             switches: 0,
             background: false,
             removal: None,
+            migration: None,
+            api_specs: Default::default(),
             collection_sort: Default::default(),
             shell: Default::default(),
             workspace: PathBuf::new(),
@@ -800,6 +817,12 @@ impl App {
         let ctx = ctx.clone();
         self.runtime.spawn_blocking(move || {
             let root = crate::workspaces::canonical(&path);
+            // A migration a crash or power loss stopped is rolled back
+            // before the collection is read (B22).
+            let recovered = crate::migrate::recover(&root, &crate::migrate::backup_root());
+            if !recovered.is_empty() {
+                let _ = tx.send(Event::MigrationRecovered(recovered));
+            }
             let result = Tree::scan(&root);
             let tabs = snapshot.and_then(|snapshot| {
                 let tree = result.as_ref().ok()?;
@@ -1030,6 +1053,7 @@ impl App {
                 Event::ItemDeleted(deleted) => self.item_deleted(ctx, *deleted),
                 Event::ItemsMoved(moved) => self.items_moved(ctx, *moved),
                 Event::CollectionCloned(result) => self.collection_cloned(ctx, result),
+                Event::MigrationRecovered(messages) => self.migration_recovered(messages),
                 Event::RequestAdded(added) => self.request_added(ctx, *added),
                 Event::Saved(id, Err(error))
                     if matches!(
@@ -1686,6 +1710,21 @@ impl App {
                     .id_salt("mock-servers-scroll")
                     .auto_shrink([false, true])
                     .show(ui, |ui| self.mock_section(ui));
+            });
+        TopBottomPanel::bottom("api-specs-section")
+            .resizable(true)
+            .default_height(120.)
+            .height_range(30.0..=(ui.available_height() * 0.5).max(30.))
+            .frame(
+                Frame::new()
+                    .fill(rail())
+                    .inner_margin(Margin::symmetric(4, 4)),
+            )
+            .show_inside(ui, |ui| {
+                ScrollArea::vertical()
+                    .id_salt("api-specs-scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| self.spec_section(ui));
             });
         let current: Option<PathBuf> = match self.c.page {
             Page::WebSocket => self.c.ws.doc.path.clone(),
@@ -2670,6 +2709,7 @@ impl eframe::App for App {
         self.follow_run();
         self.picked(ctx);
         self.mock_frame(ctx);
+        self.spec_frame(ctx);
         self.openapi_frame(ctx);
         self.check_files(ctx);
         // Idle parked collections stay parked: only one whose file check
@@ -2689,10 +2729,16 @@ impl eframe::App for App {
         // A save dialog of an untitled request still up holds the window
         // open too: its answer is written when it comes.
         // A sidebar drop or clone still writing holds the window open too.
-        let busy =
-            self.file_pending || switching || self.untitled.is_some() || self.side_state.jobs > 0;
+        // A running migration holds it open until it ends, then closes
+        // it (B22).
+        let busy = self.file_pending
+            || switching
+            || self.untitled.is_some()
+            || self.side_state.jobs > 0
+            || self.migration_running();
         if busy && ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.close_after_migration();
         }
         if ctx.input(|i| i.viewport().close_requested())
             && !self.quitting
@@ -2756,8 +2802,18 @@ impl eframe::App for App {
         }
         let previous = self.c.selection.clone();
         let switches = self.switches;
-        // A mock server page takes the main area (B17).
-        if self.mock_page_shown() {
+        // An API Spec page takes the main area (B22).
+        if self.api_specs.page_shown() {
+            CentralPanel::default()
+                .frame(
+                    Frame::new()
+                        .fill(bg())
+                        .inner_margin(Margin::symmetric(16, 12)),
+                )
+                .show(ctx, |ui| {
+                    ui.add_enabled_ui(!switching, |ui| self.spec_page(ui));
+                });
+        } else if self.mock_page_shown() {
             CentralPanel::default()
                 .frame(
                     Frame::new()
@@ -2840,6 +2896,7 @@ impl eframe::App for App {
             self.new_tab_with(request);
             self.toasts.success("New request created!");
         }
+        self.migrate_dialog(ctx);
         if self.confirm.is_none() {
             self.welcome_modal(ctx);
             self.create_collection_dialog(ctx);
@@ -2850,6 +2907,7 @@ impl eframe::App for App {
             self.dialogs(ctx);
             self.example_dialogs(ctx);
             self.mock_dialogs(ctx);
+            self.spec_dialogs(ctx);
             self.env_dialogs(ctx);
             self.env_io(ctx);
             self.tool_dialogs(ctx);

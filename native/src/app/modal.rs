@@ -30,6 +30,8 @@ impl App {
             || self.confirm.is_some()
             || self.untitled.is_some()
             || self.removal.is_some()
+            || self.migration.is_some()
+            || self.api_specs.modal_open()
             || self.dialog.is_some()
             || self.side_state.dialog.is_some()
             || self.example_dialog.is_some()
@@ -53,6 +55,7 @@ impl App {
             || self.file_pending
             || self.c.scan.is_some()
             || self.mock_page_shown()
+            || self.api_specs.page_shown()
             || (self.c.page == Page::Preferences && self.preferences.recording())
             || self.vars.panel.typing()
     }

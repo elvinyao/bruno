@@ -208,16 +208,25 @@ pub enum Kind {
     Documents,
     Workspace,
     User,
+    /// "Search my whole computer": the home folder…
+    Home,
+    /// …and the system root.
+    Computer,
 }
 
 impl Kind {
+    /// Whether the location is the whole computer's search.
+    pub fn whole_computer(self) -> bool {
+        matches!(self, Self::Home | Self::Computer)
+    }
+
     /// LocationRow's label of a location that is not the user's own.
     pub fn label(self) -> &'static str {
         match self {
             Self::DefaultLocation => "Default collection location",
             Self::Documents => "Documents/bruno",
             Self::Workspace => "All open workspace folders",
-            Self::User => "",
+            Self::User | Self::Home | Self::Computer => "",
         }
     }
 }
@@ -229,15 +238,33 @@ pub struct Location {
     pub kind: Kind,
 }
 
-/// Bruno's `buildScanLocations` (without the whole computer): the default
-/// location, Documents/bruno and every workspace folder when they are
-/// folders, and the user's own folders; one row per folder, a user folder
-/// taking over a built-in one.
+/// Bruno's `buildScanLocations`: the default location, Documents/bruno and
+/// every workspace folder when they are folders, the user's own folders
+/// and, with "Search my whole computer", the home folder; one row per
+/// folder, a user folder taking over a built-in one; then the system root.
+#[cfg(test)]
 pub fn locations(
     default_location: &str,
     documents: Option<&Path>,
     workspaces: &[PathBuf],
     search_folders: &[String],
+) -> Vec<Location> {
+    locations_with(
+        default_location,
+        documents,
+        workspaces,
+        search_folders,
+        None,
+    )
+}
+
+/// [`locations`] with the whole computer's (home folder, system root).
+pub fn locations_with(
+    default_location: &str,
+    documents: Option<&Path>,
+    workspaces: &[PathBuf],
+    search_folders: &[String],
+    whole: Option<(&Path, &Path)>,
 ) -> Vec<Location> {
     let mut candidates: Vec<(Kind, PathBuf)> =
         vec![(Kind::DefaultLocation, PathBuf::from(default_location))];
@@ -250,9 +277,16 @@ pub fn locations(
             .iter()
             .map(|f| (Kind::User, PathBuf::from(f))),
     );
+    if let Some((home, _)) = whole {
+        candidates.push((Kind::Home, home.to_owned()));
+    }
     let mut out: Vec<Location> = Vec::new();
     for (kind, path) in candidates {
-        if !path.is_absolute() || (kind != Kind::User && !path.is_dir()) {
+        let checked = matches!(
+            kind,
+            Kind::DefaultLocation | Kind::Documents | Kind::Workspace
+        );
+        if !path.is_absolute() || (checked && !path.is_dir()) {
             continue;
         }
         let path = crate::workspaces::normalize(&path);
@@ -265,7 +299,23 @@ pub fn locations(
         }
         out.push(Location { id, path, kind });
     }
+    if let Some((_, root)) = whole {
+        out.push(Location {
+            id: "computer".into(),
+            path: root.to_owned(),
+            kind: Kind::Computer,
+        });
+    }
     out
+}
+
+/// The system root the whole computer's search starts at.
+pub fn system_root() -> PathBuf {
+    if cfg!(windows) {
+        PathBuf::from(std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into()) + "\\")
+    } else {
+        PathBuf::from("/")
+    }
 }
 
 fn id_of(path: &Path) -> String {
@@ -387,6 +437,9 @@ pub fn location_rows(locations: &[Location], statuses: &[LocStatus]) -> Vec<Loca
     let mut rows = Vec::new();
     let mut grouped = false;
     for (i, location) in locations.iter().enumerate() {
+        if location.kind.whole_computer() {
+            continue;
+        }
         if location.kind == Kind::Workspace {
             if grouped {
                 continue;
@@ -426,13 +479,16 @@ pub fn location_rows(locations: &[Location], statuses: &[LocStatus]) -> Vec<Loca
     rows
 }
 
-/// `countSearchLocations`: the workspaces count once.
+/// `countSearchLocations`: the workspaces count once, and so does the
+/// whole computer.
 pub fn count_locations(locations: &[Location]) -> usize {
     let separate = locations
         .iter()
-        .filter(|l| l.kind != Kind::Workspace)
+        .filter(|l| l.kind != Kind::Workspace && !l.kind.whole_computer())
         .count();
-    separate + usize::from(locations.iter().any(|l| l.kind == Kind::Workspace))
+    separate
+        + usize::from(locations.iter().any(|l| l.kind == Kind::Workspace))
+        + usize::from(locations.iter().any(|l| l.kind.whole_computer()))
 }
 
 /// Bruno's SKIPS_TEXT ("What Bruno skips").
@@ -450,4 +506,42 @@ pub fn added_folders(saved: &[String], picked: &[PathBuf]) -> Vec<String> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod b22_tests {
+    use super::*;
+
+    #[test]
+    fn the_whole_computer_adds_home_and_root_counted_once_and_unlisted() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&ws).unwrap();
+        let root = dir.path().join("root");
+        let user = home.join("projects").display().to_string();
+        let found = locations_with(
+            "",
+            None,
+            std::slice::from_ref(&ws),
+            &[user],
+            Some((&home, &root)),
+        );
+        let kinds: Vec<Kind> = found.iter().map(|l| l.kind).collect();
+        assert_eq!(
+            kinds,
+            [Kind::Workspace, Kind::User, Kind::Home, Kind::Computer]
+        );
+        assert_eq!(found[3].id, "computer");
+        // Workspaces count once and the whole computer once.
+        assert_eq!(count_locations(&found), 3);
+        // The Locations list shows neither home nor the root.
+        let rows = location_rows(&found, &[]);
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|r| !r.kind.whole_computer()));
+        // Off: as before.
+        let found = locations_with("", None, &[ws], &[], None);
+        assert_eq!(found.len(), 1);
+    }
 }

@@ -759,7 +759,8 @@ fn sh113_selection_clicks_ranges_escape_and_background() -> Result<()> {
     assert_eq!(h.app.shell.selected, [path("b")]);
     h.click_held(row(&h, "d"), primary());
     assert_eq!(h.app.shell.selected, [path("b"), path("d")]);
-    h.click_at(pos2(120., 700.));
+    // Below the last row, in the list's own area.
+    h.click_at(row(&h, "d") + vec2(0., 80.));
     assert!(h.app.shell.selected.is_empty());
     // A plain click clears and opens.
     h.click_held(b, primary());

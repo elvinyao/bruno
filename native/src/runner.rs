@@ -16,7 +16,7 @@ mod b6b_qa_tests;
 mod modal;
 mod page;
 pub mod plan;
-mod tagpicker;
+pub(crate) mod tagpicker;
 #[cfg(test)]
 mod tests;
 

@@ -75,6 +75,42 @@ impl Harness {
         self.cursor = output.platform_output.cursor_icon;
     }
 
+    /// One frame in which the window is asked to close (its close
+    /// button), returning the commands the frame sent to the window.
+    pub(super) fn request_close(&mut self) -> Vec<egui::ViewportCommand> {
+        self.step_viewport(vec![egui::ViewportEvent::Close])
+    }
+
+    /// One frame, returning the commands it sent to the window.
+    pub(super) fn step_commands(&mut self) -> Vec<egui::ViewportCommand> {
+        self.step_viewport(vec![])
+    }
+
+    fn step_viewport(&mut self, events: Vec<egui::ViewportEvent>) -> Vec<egui::ViewportCommand> {
+        let mut input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1300., 820.))),
+            ..Default::default()
+        };
+        input.viewports.insert(
+            egui::ViewportId::ROOT,
+            egui::ViewportInfo {
+                events,
+                ..Default::default()
+            },
+        );
+        let Self {
+            ctx, frame, app, ..
+        } = self;
+        let output = ctx.run(input, |ctx| eframe::App::update(app, ctx, frame));
+        self.painted = texts(&output);
+        self.cursor = output.platform_output.cursor_icon;
+        output
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .map(|v| v.commands.clone())
+            .unwrap_or_default()
+    }
+
     pub(super) fn frames(&mut self, n: usize) {
         for _ in 0..n {
             self.step(vec![]);
@@ -303,7 +339,7 @@ pub(super) fn opened(dir: &Path, path: &str) -> Result<(Harness, PathBuf, Seen)>
 }
 
 /// Click the request in the sidebar and wait for its tab.
-fn open_request(h: &mut Harness, path: &Path) {
+pub(super) fn open_request(h: &mut Harness, path: &Path) {
     h.click("Ping");
     h.until("the request tab", |h| {
         h.app.c.page == Page::Requests && h.app.c.tabs[h.app.c.active].path() == Some(path)
@@ -342,7 +378,7 @@ fn tab_chip(h: &Harness) -> Option<Rect> {
 }
 
 /// Click the URL box, put the cursor at its end and type `text`.
-fn type_into_url(h: &mut Harness, url: &str, text: &str) {
+pub(super) fn type_into_url(h: &mut Harness, url: &str, text: &str) {
     let at = h.wait_for(url);
     h.click_at(at.center());
     h.key(Key::End, Modifiers::NONE);

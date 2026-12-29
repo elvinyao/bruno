@@ -1306,3 +1306,16 @@ mod tests;
 #[cfg(test)]
 #[path = "collconfig_qa_tests.rs"]
 mod qa_tests;
+
+/// B22 "Migrate to YML": `seed` (an opencollection.yml text) with the
+/// settings of `bruno_json` (bruno.json text) written in by the settings
+/// writer, checked by reading it back.
+pub fn yaml_from_bruno_json(seed: &str, bruno_json: &str) -> Result<String> {
+    let config = parse(bruno_json, Format::Json)?;
+    let old = parse(seed, Format::Yaml)?;
+    let output = render(Some(seed), Format::Yaml, &old, &config)?;
+    if parse(&output, Format::Yaml)? != config {
+        bail!("The collection settings would change in YML");
+    }
+    Ok(output)
+}

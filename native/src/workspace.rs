@@ -29,6 +29,10 @@ pub struct Preferences {
     /// Bruno's Recents, newest first.
     #[serde(default)]
     pub recent_collections: Vec<crate::workspaces::Recent>,
+    /// Collections whose "Migrate to YML" pill was dismissed (Bruno's
+    /// localStorage `bruno.migrateToYmlPill.dismissed`, B22).
+    #[serde(default)]
+    pub migrate_pill_dismissed: Vec<PathBuf>,
     /// Preferences: Bruno's app-wide settings under its own keys.
     #[serde(flatten)]
     pub app: crate::prefs::AppPrefs,
@@ -77,8 +81,16 @@ impl<'de> Deserialize<'de> for Preferences {
                 .collect(),
             _ => Vec::new(),
         };
+        let migrate_pill_dismissed = match map.remove("migrate_pill_dismissed") {
+            Some(serde_json::Value::Array(items)) => items
+                .into_iter()
+                .filter_map(|item| serde_json::from_value(item).ok())
+                .collect(),
+            _ => Vec::new(),
+        };
         let app = crate::prefs::AppPrefs::lenient(&serde_json::Value::Object(map));
         Ok(Self {
+            migrate_pill_dismissed,
             last,
             open,
             selections,

@@ -9,6 +9,8 @@ use super::*;
 /// Everything that belongs to one open collection. The active one is the
 /// app's `c`; every other open collection's is parked in its `Open`.
 pub(super) struct CollectionState {
+    /// The tabs a Migrate to YML closed, to open again when it ends (B22).
+    pub(super) migration_tabs: Option<Snapshot>,
     /// Bruno's File Mode (`collection.fileMode`): request tabs edit their
     /// file as plain text. Not kept between runs, as in Bruno.
     pub(super) file_mode: bool,
@@ -77,6 +79,7 @@ impl CollectionState {
             collection_section: Default::default(),
             settings_section: Default::default(),
             settings: Default::default(),
+            migration_tabs: None,
             config_page: Default::default(),
             collection_auth: Default::default(),
             folder: None,
@@ -734,6 +737,8 @@ impl App {
         dirty |= self.docs_draft_of(&self.workspace);
         // The open mock response being edited (B17).
         dirty |= self.mocks.any_page_dirty();
+        // An API spec being edited (B22).
+        dirty |= self.api_specs.any_dirty();
         // Workspaces switched away from keep their drafts (B14b).
         dirty || self.parked_workspace_drafts()
     }

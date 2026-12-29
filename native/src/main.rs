@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod apispec;
 mod app;
 #[cfg(test)]
 mod b15_qa_tests;
@@ -40,6 +41,7 @@ mod globalenv;
 mod graphql;
 mod grpc;
 mod markdown;
+mod migrate;
 mod mock;
 mod mounts;
 mod mycomputer;

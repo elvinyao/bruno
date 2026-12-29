@@ -311,7 +311,9 @@ pub(super) fn scope(text: &str) -> Result<Scope> {
     let root = load(text)?;
     let request = &root["request"];
     let [pre_script, post_script, tests] = scripts(request)?;
-    let (auth_type, auth) = auth(&request["auth"], "inherit")?;
+    // bruno-filestore's toBrunoAuth: a folder or collection with no auth
+    // reads as No Auth (its writer leaves `none` out).
+    let (auth_type, auth) = auth(&request["auth"], "none")?;
     Ok(Scope {
         docs: docs(&root),
         headers: described_fields(&request["headers"])?,
@@ -707,7 +709,9 @@ fn set_auth_fields(http: &mut Value, old: &Request, new: &Request) -> Result<()>
         }
         match new.auth_type.as_str() {
             "none" => {
-                http.as_mapping_mut().unwrap().remove("auth");
+                if let Some(map) = http.as_mapping_mut() {
+                    map.remove("auth");
+                }
                 return Ok(());
             }
             "inherit" => {
@@ -1085,6 +1089,110 @@ pub(super) fn edit_collection_auth(text: &str, old: &Request, new: &Request) -> 
     Ok(output)
 }
 
+/// B22: add what a gRPC or WebSocket editor does not write to the `.yml`
+/// text of a migrated request: `runtime.variables`, `runtime.assertions`
+/// and scripts of the given types (appended to `runtime.scripts`). The
+/// parts must be absent; each is read back afterwards.
+pub(super) fn add_runtime(
+    text: &str,
+    vars: &[Field],
+    assertions: &[Field],
+    scripts: &[(&str, &str)],
+) -> Result<String> {
+    let original = load(text)?;
+    if !original.is_mapping()
+        || !(original["runtime"].is_mapping() || original["runtime"].is_null())
+    {
+        return Err(Unsupported("expected a runtime mapping"));
+    }
+    let mut desired = original.clone();
+    let runtime = &mut desired["runtime"];
+    if !vars.is_empty() {
+        if !runtime["variables"].is_null() {
+            return Err(Unsupported("the request already has runtime variables"));
+        }
+        set_fields(&mut runtime["variables"], None, &[], vars)?;
+    }
+    if !assertions.is_empty() {
+        if !runtime["assertions"].is_null() {
+            return Err(Unsupported("the request already has runtime assertions"));
+        }
+        set_assertions(&mut runtime["assertions"], &[], assertions)?;
+    }
+    for (kind, code) in scripts.iter().filter(|(_, code)| !code.is_empty()) {
+        let node = &mut runtime["scripts"];
+        if node.is_null() {
+            *node = Value::Sequence(vec![]);
+        }
+        let rows = node
+            .as_sequence_mut()
+            .ok_or(Invalid("expected scripts list"))?;
+        if rows.iter().any(|r| r["type"] == *kind) {
+            return Err(Unsupported("the request already has this script"));
+        }
+        let mut row = Value::Mapping(Mapping::new());
+        row["type"] = (*kind).into();
+        row["code"] = (*code).into();
+        rows.push(row);
+    }
+    if desired == original {
+        return Ok(text.to_owned());
+    }
+    let output = patch::render(text, &original, &desired, None, None)?;
+    let back = load(&output)?;
+    if back != desired {
+        return Err(Unsupported("runtime edit would change other YAML data"));
+    }
+    // Read the parts back as a request's runtime reads them.
+    let runtime = &back["runtime"];
+    let plain = |f: &Field| Field {
+        data_type: stored_data_type(&f.data_type).to_owned(),
+        ..f.clone()
+    };
+    let got = variables(&runtime["variables"])?;
+    if got.iter().map(plain).ne(vars.iter().map(plain)) {
+        return Err(Unsupported("the request's variables would change in YML"));
+    }
+    let mut got = Vec::new();
+    for row in list(&runtime["assertions"])? {
+        let operator = scalar(&row["operator"], "")?;
+        let expected = scalar(&row["value"], "")?;
+        let description = row["description"]
+            .as_str()
+            .or_else(|| row["description"]["content"].as_str())
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        got.push((
+            scalar(&row["expression"], "")?,
+            format!("{operator} {expected}").trim_end().to_owned(),
+            row["disabled"] != true,
+            description,
+        ));
+    }
+    let want = assertions.iter().map(|f| {
+        (
+            f.name.clone(),
+            f.value.trim_end().to_owned(),
+            f.enabled,
+            f.description.trim().to_owned(),
+        )
+    });
+    if got.into_iter().ne(want) {
+        return Err(Unsupported("the request's assertions would change in YML"));
+    }
+    for (kind, code) in scripts.iter().filter(|(_, code)| !code.is_empty()) {
+        let row = list(&runtime["scripts"])?
+            .iter()
+            .find(|r| r["type"] == *kind)
+            .ok_or(Unsupported("a script would change in YML"))?;
+        if scalar(&row["code"], "")? != *code {
+            return Err(Unsupported("a script would change in YML"));
+        }
+    }
+    Ok(output)
+}
+
 pub(super) fn set_meta(text: &str, name: Option<&str>, seq: Option<usize>) -> Result<String> {
     let original = load(text)?;
     if !original.is_mapping() {
@@ -1173,4 +1281,21 @@ pub(super) fn patch_value(
         return Err(Unsupported("edit would change other YAML data"));
     }
     Ok(output)
+}
+
+/// Move an environment's secret declarations after its plain variables,
+/// the order Bruno's envToJson lists them in (B22 migration).
+pub(super) fn secrets_last(text: &str) -> Result<String> {
+    let original = load(text)?;
+    if original["variables"].is_null() {
+        return Ok(text.to_owned());
+    }
+    let rows = list(&original["variables"])?;
+    let (secret, plain): (Vec<usize>, Vec<usize>) =
+        (0..rows.len()).partition(|&i| rows[i]["secret"] == true);
+    let order: Vec<usize> = plain.into_iter().chain(secret).collect();
+    if order.iter().copied().eq(0..rows.len()) {
+        return Ok(text.to_owned());
+    }
+    patch::reorder_sequence(text, "variables", &order)
 }
