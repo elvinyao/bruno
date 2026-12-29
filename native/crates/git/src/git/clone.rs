@@ -329,7 +329,12 @@ pub fn clone_with_key(
     };
     let target_text = target.to_string_lossy();
     let low_speed_time = format!("http.lowSpeedTime={}", stall.as_secs().max(1));
+    // A clone reads no credential helper from the folder it runs in
+    // (only the user's config and the new repository's, which holds
+    // nothing yet), and never lets a helper ask.
     let mut args = vec![
+        "-c",
+        "credential.interactive=false",
         "-c",
         "http.lowSpeedLimit=1000",
         "-c",
@@ -457,7 +462,7 @@ fn read_progress(mut stderr: impl Read, progress: &Progress, heard: &Mutex<Insta
 
 /// Stop Git and the helpers it started (git-remote-https, ssh), which
 /// would otherwise hold the connection until the network gives up.
-fn kill_tree(child: &mut std::process::Child) {
+pub(super) fn kill_tree(child: &mut std::process::Child) {
     let pid = child.id().to_string();
     let mut killer = if cfg!(windows) {
         let mut cmd = std::process::Command::new("taskkill");

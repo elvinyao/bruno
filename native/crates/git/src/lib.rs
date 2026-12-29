@@ -246,6 +246,16 @@ pub struct GitPanel {
     confirm: Option<Confirm>,
     pub has_drafts: bool,
     switched: bool,
+    /// The Access tokens dialog, while open.
+    tokens: Option<ui::Tokens>,
+    /// Saves and removals still running after their dialog was closed.
+    token_jobs: Vec<ui::TokenJob>,
+    /// The hosts a token was saved for here (the host app keeps them in
+    /// its preferences; never a token).
+    token_hosts: Vec<String>,
+    token_hosts_changed: bool,
+    credential_env: git::credentials::Env,
+    toasts: Vec<String>,
 }
 
 impl GitPanel {
@@ -275,6 +285,12 @@ impl GitPanel {
             confirm: None,
             has_drafts: false,
             switched: false,
+            tokens: None,
+            token_jobs: Vec::new(),
+            token_hosts: Vec::new(),
+            token_hosts_changed: false,
+            credential_env: Default::default(),
+            toasts: Vec::new(),
         };
         panel.refresh();
         panel
@@ -303,7 +319,51 @@ impl GitPanel {
     }
 
     pub fn dialog_open(&self) -> bool {
-        self.editing.is_some() || self.confirm.is_some() || self.manager.is_some()
+        self.editing.is_some()
+            || self.confirm.is_some()
+            || self.manager.is_some()
+            || self.tokens.is_some()
+    }
+
+    /// The hosts the host app keeps for the Access tokens dialog (from its
+    /// preferences). The dialog asks the Git credential helper about
+    /// these and the repository's HTTPS remote hosts.
+    pub fn set_token_hosts(&mut self, hosts: &[String]) {
+        if !self.token_hosts_changed && self.token_hosts != hosts {
+            self.token_hosts = hosts.to_vec();
+        }
+    }
+
+    /// The new host list once a token was saved or removed, for the host
+    /// app to keep in its preferences.
+    pub fn take_token_hosts(&mut self) -> Option<Vec<String>> {
+        std::mem::take(&mut self.token_hosts_changed).then(|| self.token_hosts.clone())
+    }
+
+    /// Success toasts ("Saved the token for {host}") for the host's toast
+    /// stack.
+    pub fn take_toasts(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.toasts)
+    }
+
+    /// Run the credential helper with Git config only from `home` (tests:
+    /// never the user's own config or credential store).
+    #[doc(hidden)]
+    pub fn isolate_credentials(&mut self, home: &Path) {
+        self.credential_env = git::credentials::Env::isolated(home);
+    }
+
+    fn open_tokens(&mut self, status: &Status) {
+        let mut hosts = self.token_hosts.clone();
+        hosts.extend(
+            status
+                .remotes
+                .iter()
+                .filter_map(|remote| git::credentials::https_host(remote.url.as_deref()?)),
+        );
+        hosts.sort();
+        hosts.dedup();
+        self.tokens = Some(ui::Tokens::open(&self.credential_env, &self.root, hosts));
     }
 
     pub fn editing_conflict(&self) -> bool {

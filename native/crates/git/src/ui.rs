@@ -15,12 +15,16 @@ use crate::{
 mod clone;
 mod controls;
 mod manager;
+mod tokens;
 pub(crate) mod visual;
 pub use clone::{CloneDialog, CloneEvent};
 pub(super) use controls::{discard_confirm, force_delete_confirm};
 #[cfg(test)]
 pub(crate) use controls::{stash_scope_hint, stash_switch_confirm};
 pub(super) use manager::Manager;
+#[cfg(test)]
+pub(crate) use tokens::token_id;
+pub(super) use tokens::{Pending as TokenJob, Tokens};
 
 /// The colours the Git panel paints with: the host app's theme.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -128,6 +132,10 @@ impl GitPanel {
                             if ui.button("Remotes…").clicked() {
                                 self.manager = Some(Manager::remotes(status));
                                 self.notice = None;
+                                ui.close();
+                            }
+                            if ui.button("Access tokens…").clicked() {
+                                self.open_tokens(status);
                                 ui.close();
                             }
                         })
@@ -561,6 +569,7 @@ enum Glyph {
     Plus,
     Minus,
     Undo,
+    Trash,
 }
 
 /// A small icon button at `rect`, as Bruno's ActionIcon with a tooltip.
@@ -591,6 +600,18 @@ fn icon(ui: &mut Ui, rect: Rect, id: egui::Id, glyph: Glyph, label: &str, enable
             if matches!(glyph, Glyph::Plus) {
                 ui.painter().vline(c.x, c.y - 5. ..=c.y + 5., stroke);
             }
+        }
+        Glyph::Trash => {
+            // A bin: lid with its handle, then the body.
+            ui.painter().hline(c.x - 5. ..=c.x + 5., c.y - 3.5, stroke);
+            ui.painter().hline(c.x - 1.5..=c.x + 1.5, c.y - 5.5, stroke);
+            let body = [
+                c + vec2(-3.8, -3.5),
+                c + vec2(-3., 5.),
+                c + vec2(3., 5.),
+                c + vec2(3.8, -3.5),
+            ];
+            ui.painter().add(egui::Shape::line(body.to_vec(), stroke));
         }
         Glyph::Undo => {
             // An arc turning back to the left, with its arrow head.

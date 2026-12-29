@@ -12,6 +12,8 @@ mod b21;
 mod b21_qa;
 mod management;
 mod operations;
+mod tokens;
+mod tokens_qa;
 
 use super::{
     git::{Action, Repo},

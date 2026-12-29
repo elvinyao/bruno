@@ -13,6 +13,7 @@ use crate::status::{Area, File, Status, INVALID};
 
 mod branches;
 pub mod clone;
+pub mod credentials;
 pub mod diff;
 mod discard;
 mod operations;
@@ -34,6 +35,8 @@ pub(crate) const STALE: &str = "The repository changed. Review the updated files
 /// panel names the stash in its notice (Bruno's toast).
 pub const STASH_KEPT: &str =
     "Changes stashed. Branch switch stopped. Check the worktree and stash list.";
+/// Bruno's NETWORK_TIMEOUT_MS for a fetch, pull or push.
+const NETWORK_TIMEOUT: Duration = Duration::from_secs(300);
 pub(crate) const MISSING: &str = "Install Git and make sure it is on PATH.";
 pub(crate) const NO_REPO: &str = "Open a collection inside a Git working tree.";
 const MAX_DIFF: u64 = 512 * 1024;
@@ -51,6 +54,13 @@ enum OwnSsh {
     Config(String),
     /// Nothing of the user's: Bruno's [SSH].
     None,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Git's environment for the commands a test runs on its own thread
+    /// (an isolated HOME and Git config).
+    pub(crate) static TEST_ENV: std::cell::RefCell<credentials::Env> = Default::default();
 }
 
 // Coordinate writes from different open collections. Git's own locks still
@@ -166,7 +176,7 @@ impl Repo {
         Ok(Self { root, index: None })
     }
 
-    fn command(&self, args: &[&str]) -> Command {
+    pub(crate) fn command(&self, args: &[&str]) -> Command {
         let mut cmd = Command::new("git");
         #[cfg(windows)]
         {
@@ -185,6 +195,8 @@ impl Repo {
         if let Some(index) = &self.index {
             cmd.env("GIT_INDEX_FILE", index);
         }
+        #[cfg(test)]
+        TEST_ENV.with(|env| env.borrow().apply(&mut cmd));
         cmd.current_dir(&self.root)
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_ASKPASS", "")
@@ -518,22 +530,46 @@ impl Repo {
             })
     }
 
-    fn network(&self, args: &[&str]) -> Result<()> {
-        let mut cmd = self.command(args);
+    /// A fetch, pull or push: stopped with its helpers after
+    /// [NETWORK_TIMEOUT].
+    pub(crate) fn network(&self, args: &[&str]) -> Result<()> {
+        // Every network command here names its remote right after `--`.
+        if let Some(remote) = args.iter().skip_while(|a| **a != "--").nth(1) {
+            credentials::guard(self, remote)?;
+        }
+        // Only the user's own credential helpers, never one the
+        // repository's config names (D43).
+        let helpers = credentials::helpers_for(self)?;
+        // Never let a helper ask (Git 2.46 and later).
+        let mut full = vec!["-c", "credential.interactive=false"];
+        full.extend(helpers.args.iter().map(String::as_str));
+        full.extend_from_slice(args);
+        let mut cmd = self.command(&full);
         self.ssh(&mut cmd);
+        cmd.envs(helpers.env);
+        // Its own process group, so a timeout stops Git's transport and
+        // credential helpers too.
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
         let mut child = cmd.spawn().map_err(|_| MISSING)?;
         let start = Instant::now();
         loop {
-            if let Some(exit) = child.try_wait().map_err(|_| FAILED)? {
+            let exit = match child.try_wait() {
+                Ok(exit) => exit,
+                Err(_) => {
+                    clone::kill_tree(&mut child);
+                    return Err(FAILED);
+                }
+            };
+            if let Some(exit) = exit {
                 return if exit.success() {
                     Ok(())
                 } else {
                     Err("Sync failed. Check upstream, connectivity and Git authentication.")
                 };
             }
-            if start.elapsed() > Duration::from_secs(300) {
-                let _ = child.kill();
-                let _ = child.wait();
+            if start.elapsed() > NETWORK_TIMEOUT {
+                clone::kill_tree(&mut child);
                 return Err("Sync timed out. Refresh and verify upstream before retrying.");
             }
             thread::sleep(Duration::from_millis(100));

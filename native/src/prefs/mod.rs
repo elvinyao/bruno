@@ -50,6 +50,11 @@ pub struct AppPrefs {
     /// these in local storage (`bruno.leftSidebarWidth`,
     /// `bruno.sidebarCollapsed`).
     pub sidebar: SidebarPrefs,
+    /// The hosts an access token was saved for in the Git panel (D43):
+    /// host names only. The tokens are kept by the user's Git credential
+    /// helper, never here.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub git_token_hosts: Vec<String>,
 }
 
 /// Bruno's sidebar width limits and collapse threshold (Sidebar/index.js).
@@ -142,6 +147,7 @@ impl Default for AppPrefs {
             onboarding: Onboarding::default(),
             open_collection: OpenCollectionPrefs::default(),
             sidebar: SidebarPrefs::default(),
+            git_token_hosts: Vec::new(),
         }
     }
 }

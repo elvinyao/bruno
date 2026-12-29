@@ -34,7 +34,7 @@ Rust 现状：已有 = 行为与文案基本一致；部分 = 有对应功能但
 | GT-027 | 工具栏 / 刷新图标按钮（tooltip "Refresh"） | GitPanel/Toolbar | 重读 status 和 stash | 已有 | ui.rs 文字按钮 "Refresh" |
 | GT-028 | 工具栏 / 更多菜单 ⋯（tooltip "More Git actions"） | GitPanel/Toolbar | 打开菜单 | 已有 | ui.rs menu_button "•••" |
 | GT-029 | 更多菜单项 "Remotes…" | GitPanel/Toolbar | 打开 Remotes 弹窗 | 已有 | ui.rs → `Manager::remotes` |
-| GT-030 | 更多菜单项 "Access tokens…" | GitPanel/Toolbar | 打开 Access tokens 弹窗 | 缺失 | B21 跳过：需要按 host 加密保存 token（JS 用 safeStorage），Rust 不存密值（D10 用户选定不用 keyring） |
+| GT-030 | 更多菜单项 "Access tokens…" | GitPanel/Toolbar | 打开 Access tokens 弹窗 | 已有 | 2026-12-29：ui.rs ••• 菜单在 "Remotes…" 之后加 "Access tokens…"，打开弹窗（D43） |
 | GT-031 | 工具栏 / 子目录提示 "Repository {root}. Branch, pull and push affect the whole repository." | GitPanel/Toolbar | 集合是仓库子目录时显示 | 部分 | B21：按 D5 保留 Rust 做法：子目录集合禁用分支、pull、push，提示 "Open the repository root…"，不显示 JS 的 "Repository {root}…" 提示 |
 | GT-032 | 操作横幅 / 范围外冲突提示 "Resolve {n} conflicted file(s) outside this folder before committing." | GitPanel/OperationBanner | 无进行中操作但范围外有冲突时显示 | 部分 | ui.rs 提交框下红字 `commit_guard`："Resolve repository conflicts before committing." |
 | GT-033 | 操作横幅 / "Merge in progress" / "Rebase in progress" + 状态文字（"All conflicts are resolved." / "{n} conflicted file(s) in this folder." / "Resolve {n} more outside this folder before continuing."） | GitPanel/OperationBanner | merge/rebase 停下时显示 | 部分 | controls.rs `actions`：只显示粗体 "Merge"/"Rebase"；子目录时 "Finish at the repository root." |
@@ -115,13 +115,13 @@ Rust 现状：已有 = 行为与文案基本一致；部分 = 有对应功能但
 | GT-108 | URL 输入框（label "URL"，placeholder "https://github.com/team/collection.git or git@github.com:team/collection.git"） | GitPanel/RemotesModal | 新 remote URL | 部分 | B10：placeholder 与 JS 一致；仍拦截含 @、?、#、% 的值（凭据保护） |
 | GT-109 | "Add" 按钮 | GitPanel/RemotesModal | 名称和 URL 非空时可用；成功后清空 | 已有 | manager.rs，额外校验名称合法、不重名，经确认框（额外校验与确认框，按 D5） |
 | GT-110 | Remotes 底注 "HTTPS remotes use the access token saved for their host, or your Git credential helper. SSH remotes use your SSH agent." | GitPanel/RemotesModal | 说明认证方式 | 部分 | manager.rs 文案 "Use a clean HTTPS, Git SSH or absolute local URL. Authentication uses your Git helper or SSH agent." |
-| GT-111 | Access tokens 弹窗：标题 "Access tokens" + 说明 "A token is used for HTTPS remotes on its host…" | GitPanel/CredentialsModal | 管理按 host 加密保存的 token | 缺失 | B21 跳过：同 GT-030（需要加密存 token，D10） |
-| GT-112 | token 列表行（host、username、删除图标 "Remove the token for {host}"） | GitPanel/CredentialsModal | 删除某 host 的 token | 缺失 | B21 跳过：同 GT-030 |
-| GT-113 | "Host" 输入框（placeholder "github.com"） | GitPanel/CredentialsModal | — | 缺失 | B21 跳过：同 GT-030 |
-| GT-114 | "Username" 输入框（placeholder "your username"） | GitPanel/CredentialsModal | — | 缺失 | B21 跳过：同 GT-030 |
-| GT-115 | "Token" 密码输入框 | GitPanel/CredentialsModal | 不回显 | 缺失 | B21 跳过：同 GT-030 |
-| GT-116 | "Save token" 按钮 + toast "Saved the token for {host}" | GitPanel/CredentialsModal | 三项非空时可用；保存后清空 | 缺失 | B21 跳过：同 GT-030 |
-| GT-117 | Access tokens 错误显示 | GitPanel/CredentialsModal | 读取/保存失败提示 | 缺失 | B21 跳过：同 GT-030 |
+| GT-111 | Access tokens 弹窗：标题 "Access tokens" + 说明 "A token is used for HTTPS remotes on its host…" | GitPanel/CredentialsModal | 管理按 host 加密保存的 token | 部分 | ui/tokens.rs：标题、关闭按钮同 JS；说明改为 "…It is kept by your Git credential helper ({helper}) and is never written to the collection or to Git config."（JS 为本机加密保存，D43）；`{helper}` 只显示命令第一个词的文件名，不显示整条命令；按输入框里的 host 计算 Git 实际会用的 helper 列表（含 `credential.<url>.helper` 与空值重置）：没有 helper 时显示提示且不改 Git 配置，其中有 store（`store …`、git-credential-store 完整路径、`!git credential-store …`）时提示明文保存，该 host 开了 credential.useHttpPath 或用户配置在本仓库里（includeIf）给出别的 credential 设置时提示 fetch 可能找不到在此保存的令牌（D43） |
+| GT-112 | token 列表行（host、username、删除图标 "Remove the token for {host}"） | GitPanel/CredentialsModal | 删除某 host 的 token | 部分 | 行内容、排序（按 host，同 JS localeCompare）与删除图标提示同 JS；某个 host 的应答读不了时只跳过它并红字注明 "Could not read the token for {host} from your Git credential helper."；删除为 `git credential reject`（host + 该用户名）。列表来源不同（D43）：Git 无列出命令，只对已知 host（在此保存过的 host 列表存偏好，仅 host；加当前仓库 HTTPS remote 的 host）逐个 `git credential fill`，有令牌才显示，所以在 Bruno 外保存的其他 host 不列出；remote 的 host 按 Git 交给 helper 的原样（大小写、`:443` 都保留）去问；所有 host 共用一个 20 秒期限；查询中也可关闭弹窗（停止查询，进行中的保存/删除仍会完成并更新 host 列表与 toast） |
+| GT-113 | "Host" 输入框（placeholder "github.com"） | GitPanel/CredentialsModal | — | 已有 | ui/tokens.rs：标签 "Host"、placeholder "github.com"，三列中第一列 |
+| GT-114 | "Username" 输入框（placeholder "your username"） | GitPanel/CredentialsModal | — | 已有 | ui/tokens.rs：标签 "Username"、placeholder "your username" |
+| GT-115 | "Token" 密码输入框 | GitPanel/CredentialsModal | 不回显 | 已有 | ui/tokens.rs：标签 "Token"，password 模式（掩码、不能复制）；保存成功、关闭弹窗或面板被丢弃时清掉输入框的 egui 撤销记录并覆写内存中的值；输入框预留容量，打字不重新分配 |
+| GT-116 | "Save token" 按钮 + toast "Saved the token for {host}" | GitPanel/CredentialsModal | 三项非空时可用；保存后清空 | 部分 | 三项按 JS trim（含 U+FEFF）后非空时可用、用户名与令牌合计超过 256 KiB 时保存前拒绝（JS 无上限）、成功 toast "Saved the token for {host}"（小写、trim）、清空三项、host/username/token 校验文案同 JS；保存走 `git credential approve`（令牌只经 stdin，后台线程，GIT_TERMINAL_PROMPT=0、20 秒超时）并用 fill 读回核对；无 helper 时报错不保存；进行中按钮禁用（D43） |
+| GT-117 | Access tokens 错误显示 | GitPanel/CredentialsModal | 读取/保存失败提示 | 部分 | 红字显示 "Could not read access tokens" / "Could not update access tokens" 与 JS 的校验文案；另有 helper 相关错误（未配置、没保存住、返回别的令牌、超时、删除后仍在、读不到 Git 配置）（D43） |
 | GT-118 | 通用确认框（标题、正文、"Cancel"、确认按钮，danger 色） | components/MockServer/MockConfirmModal（被 GitPanel 各处复用） | 所有危险操作二次确认 | 部分 | B10：JS 有的确认框（discard、删分支、强制删、abort、drop）带标题和红色 JS 按钮文案；Rust 独有确认仍为无标题 "Confirm"（D5） |
 | GT-119 | Clone 弹窗标题 "Clone Git Repository" | Sidebar/CloneGitRespository | 从开始页、侧栏 ghost 行打开 | 已有 | B10：crates/git/src/ui/clone.rs `CloneDialog`，标题 "Clone Git Repository"；入口为开始页/主菜单（无 ghost 行，见 GT-141） |
 | GT-120 | "Repository URL" 输入框（placeholder "https://github.com/org/repo"）+ 提示 "Any git host: GitHub, GitLab, Bitbucket or self-hosted." | Sidebar/CloneGitRespository | 输入/粘贴仓库地址，改动时重置分支 | 部分 | B10：label、placeholder、提示文案一致，改动时重置分支；Rust 接受干净的 HTTPS、git@/ssh:// 和本机绝对路径（file://），拒绝 http://、git:// 以及带用户名密码/token、?、#、% 的 URL（凭据不进参数或界面） |
@@ -161,7 +161,7 @@ Rust 现状：已有 = 行为与文案基本一致；部分 = 有对应功能但
 
 - 设计分歧需用户拍板：Rust 版在集合是仓库子目录时禁用 push/pull/切分支，并要求干净仓库才能切分支、禁止范围外已暂存时提交；JS 版允许，只给提示（GT-026、GT-031、GT-039、GT-100）。要 1:1 复刻需改 status.rs 的 guard 和 git/*.rs 的校验。
 - Rust 版几乎每个写操作都多一个确认框，有未保存草稿时直接拒绝而不是确认后继续（GT-055）。要 1:1 复刻需删掉多余确认，并改为 "Unsaved requests" / "Continue" 流程。
-- Access tokens（GT-111~117）需要加密存储（对应 electron-store + encryption.js）和 token 走环境变量的安全要求（spec 安全表），Rust 端要选 keyring 或自带加密方案，属于架构决策。
+- Access tokens（GT-030、GT-111~117）：用户 2026-12-29 选定用系统的 Git 凭据管理器（`git credential approve/fill/reject`，应用自己不存 token），见 D43。
 - 可视化 diff（GT-066~075）依赖 .bru/.yml 解析成请求结构；native/crates/files 已有解析器，但两栏对齐、可折叠表格、逐词高亮在 egui 里要自己画，工作量大。
 - 冲突内联代码编辑器（GT-083）：egui TextEdit 没有 CodeMirror 的语法高亮和冲突标记高亮，需要 egui_extras syntect 或自己写 layouter。
 - 窗口焦点刷新（GT-016）可用 `ctx.input(|i| i.focused)` 的变化检测实现。

@@ -111,7 +111,7 @@ impl App {
 
     /// Where the preferences are saved: the configuration folder (a
     /// folder of the test process in tests), or a test's own file.
-    fn prefs_file(&self) -> Option<PathBuf> {
+    pub(super) fn prefs_file(&self) -> Option<PathBuf> {
         #[cfg(test)]
         if let Some(path) = &self.prefs_file_for_test {
             return Some(path.clone());

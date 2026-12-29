@@ -174,6 +174,14 @@ impl GitPanel {
     }
 
     pub(crate) fn dialogs(&mut self, ui: &mut Ui, action: Option<Action>) -> Option<Action> {
+        if self.poll_token_jobs() {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        if self.tokens.is_some() {
+            self.tokens_dialog(ui);
+            return None;
+        }
         let id = ui.make_persistent_id(("git-dialog", &self.root));
         if let Some((snapshot, text)) = &mut self.editing {
             let mut save = None;

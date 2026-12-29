@@ -64,6 +64,10 @@ mod fix1_tests;
 #[cfg(test)]
 mod fix2_tests;
 mod folder;
+#[cfg(test)]
+mod git_tokens_qa_tests;
+#[cfg(test)]
+mod git_tokens_tests;
 mod install_packages;
 mod items;
 mod mocks;
@@ -1989,7 +1993,26 @@ impl App {
             let dirty = self.has_drafts();
             if let Some(git) = &mut self.c.git {
                 git.has_drafts = dirty;
-                if git.show(ui) {
+                git.set_token_hosts(&self.prefs.app.git_token_hosts);
+                let switched = git.show(ui);
+                for text in git.take_toasts() {
+                    self.toasts.success(text);
+                }
+                if let Some(hosts) = git.take_token_hosts() {
+                    // Host names only: the tokens stay with Git's helper.
+                    self.prefs.app.git_token_hosts = hosts;
+                    let saved = match self.prefs_file() {
+                        Some(path) => self.prefs.save_in(path),
+                        None => Err(anyhow::anyhow!("No configuration folder")),
+                    };
+                    if let Err(error) = saved {
+                        self.toasts.push(
+                            crate::toast::Kind::Error,
+                            format!("Failed to update preferences: {error}"),
+                        );
+                    }
+                }
+                if switched {
                     self.remember_tabs();
                     self.c.selection.modules = false;
                     self.c.monitor = Default::default();
