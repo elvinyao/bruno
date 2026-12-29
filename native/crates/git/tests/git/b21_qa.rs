@@ -380,6 +380,11 @@ fn switch_anyway_to_a_remote_branch_tracks_it_and_keeps_changes() {
         &[
             "clone",
             "-q",
+            // Git for Windows checks out with CRLF (core.autocrlf=true in
+            // its system config): the copy's files would then differ from
+            // what was committed, and the switch would refuse them.
+            "-c",
+            "core.autocrlf=false",
             root.to_str().unwrap(),
             copy.to_str().unwrap(),
         ],

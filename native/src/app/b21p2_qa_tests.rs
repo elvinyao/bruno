@@ -5,7 +5,6 @@ use super::smoke_tests::{find_in, in_sidebar, opened, primary, Harness};
 use super::*;
 use egui::PointerButton;
 use std::fs;
-use std::time::Duration;
 
 fn open_ping(h: &mut Harness, path: &Path) {
     h.click("Ping");
@@ -36,22 +35,18 @@ fn qa_smoke_omit_default_header_on_a_file_without_settings() -> Result<()> {
         ["User-Agent"]
     );
     h.key(egui::Key::S, primary());
-    let deadline = std::time::Instant::now() + crate::test_time::scaled(Duration::from_secs(5));
-    let mut saved = String::new();
-    while std::time::Instant::now() < deadline {
-        h.frames(1);
-        saved = fs::read_to_string(&path)?;
-        if saved.contains("omitHeaders") {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    // The save is written off the UI thread and the tab is marked clean
+    // only once its answer comes back, a frame or more after the file.
+    h.until("the save", |h| {
+        !h.app.c.tabs[h.app.c.active].dirty
+            && fs::read_to_string(&path).is_ok_and(|t| t.contains("omitHeaders"))
+    });
+    let saved = fs::read_to_string(&path)?;
     assert!(
         saved.contains("  omitHeaders: [\n    User-Agent\n  ]\n"),
         "{saved}\n{:?}",
         h.painted_texts()
     );
-    assert!(!h.app.c.tabs[h.app.c.active].dirty);
     Ok(())
 }
 

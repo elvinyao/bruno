@@ -13,8 +13,9 @@
 //! app-owned file's link is replaced in place, its target left alone), and
 //! takes this process's save turn: a lock on the folder
 //! on Unix, a process-wide lock on Windows, where the file's own handle
-//! has to be closed before the rename. Paths go through [`paths::long`],
-//! so files past MAX_PATH work on Windows.
+//! has to be closed before the rename. On Windows a rename over a file
+//! that another reader holds open is tried again for a moment. Paths go
+//! through [`paths::long`], so files past MAX_PATH work on Windows.
 use crate::{paths, Error, Result};
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -112,8 +113,55 @@ fn swap(staged: NamedTempFile, path: &Path, meta: Option<&fs::Metadata>) -> Resu
         }
         staged.as_file().set_permissions(meta.permissions())?;
     }
-    staged.persist(paths::long(path)).map_err(|e| e.error)?;
-    Ok(())
+    let target = paths::long(path);
+    while_in_use(
+        staged,
+        |staged| {
+            staged
+                .persist(&target)
+                .map(drop)
+                .map_err(|e| (e.error, e.file))
+        },
+        in_use,
+        IN_USE_WAIT,
+    )
+}
+
+/// How long a replace waits for a file another reader holds open.
+const IN_USE_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Whether a rename failed only because another handle has the target
+/// open. Windows refuses to rename over an open file (access denied,
+/// os error 5, also when the reader shares delete; a sharing or lock
+/// violation otherwise), and the app's own readers (a rescan, the
+/// sensitive-field scan, the variable panel) or another program (an
+/// editor, a virus scanner, the indexer) may hold it for a moment.
+fn in_use(error: &io::Error) -> bool {
+    cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32 | 33))
+}
+
+/// Run `rename` with `staged` until it works, fails for another reason
+/// than [`in_use`], or `wait` has passed; each failure hands `staged`
+/// back for the next try.
+fn while_in_use<S>(
+    mut staged: S,
+    mut rename: impl FnMut(S) -> std::result::Result<(), (io::Error, S)>,
+    in_use: impl Fn(&io::Error) -> bool,
+    wait: std::time::Duration,
+) -> Result<()> {
+    let deadline = std::time::Instant::now() + wait;
+    let mut pause = std::time::Duration::from_millis(1);
+    loop {
+        match rename(staged) {
+            Ok(()) => return Ok(()),
+            Err((error, back)) if in_use(&error) && std::time::Instant::now() < deadline => {
+                staged = back;
+                std::thread::sleep(pause);
+                pause = (pause * 2).min(std::time::Duration::from_millis(50));
+            }
+            Err((error, _)) => return Err(error.into()),
+        }
+    }
 }
 
 /// Create `path` holding `bytes`. Nothing there is ever replaced: a
@@ -298,6 +346,58 @@ mod tests {
         assert!(replace(&sub, b"x", Access::Shared).is_err());
         assert!(sub.is_dir());
         Ok(())
+    }
+
+    /// A rename refused while a reader holds the file is tried again
+    /// with the same staged file; any other error ends it at once.
+    #[test]
+    fn a_held_file_is_renamed_once_it_is_free() {
+        let busy = || io::Error::from_raw_os_error(5);
+        let held = |e: &io::Error| e.raw_os_error() == Some(5);
+        let mut tries = 0;
+        let done = while_in_use(
+            "staged",
+            |s| {
+                tries += 1;
+                if tries < 4 {
+                    Err((busy(), s))
+                } else {
+                    Ok(())
+                }
+            },
+            held,
+            std::time::Duration::from_secs(5),
+        );
+        assert!(done.is_ok());
+        assert_eq!(tries, 4);
+        // Still held when the wait is over: the error comes back.
+        let mut tries = 0;
+        let late = while_in_use(
+            (),
+            |s| {
+                tries += 1;
+                Err((busy(), s))
+            },
+            held,
+            std::time::Duration::ZERO,
+        );
+        assert!(matches!(late, Err(Error::Io(ref e)) if e.raw_os_error() == Some(5)));
+        assert_eq!(tries, 1);
+        // Another error is not waited on.
+        let mut tries = 0;
+        let other = while_in_use(
+            (),
+            |s| {
+                tries += 1;
+                Err((io::Error::from(io::ErrorKind::NotFound), s))
+            },
+            held,
+            std::time::Duration::from_secs(5),
+        );
+        assert!(other.is_err());
+        assert_eq!(tries, 1);
+        // Only Windows counts these codes as a reader holding the file.
+        assert_eq!(in_use(&busy()), cfg!(windows));
     }
 
     #[test]

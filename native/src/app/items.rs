@@ -1133,17 +1133,24 @@ impl App {
     }
 
     /// Delete sidebar items one after the other off the UI thread (one
-    /// at a time, so that renumbering a shared folder never races).
+    /// at a time, so that renumbering a shared folder never races). The
+    /// job counts as a sidebar job until its last item's answer, so quit
+    /// waits for the renumbering to finish.
     pub(super) fn delete_all_in_background(
         &mut self,
         ctx: &egui::Context,
         items: Vec<(PathBuf, PathBuf, String)>,
     ) {
+        if items.is_empty() {
+            return;
+        }
+        self.side_state.jobs += 1;
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
         self.runtime.spawn_blocking(move || {
             // Each collection's ignore list is read once for the job.
             let mut ignores: HashMap<PathBuf, Vec<String>> = HashMap::new();
-            for (root, path, name) in items {
+            let count = items.len();
+            for (n, (root, path, name)) in items.into_iter().enumerate() {
                 let ignore = ignores
                     .entry(root.clone())
                     .or_insert_with(|| crate::collconfig::ignore_list(&root));
@@ -1157,6 +1164,7 @@ impl App {
                     name,
                     gone,
                     result,
+                    last: n + 1 == count,
                 })));
                 ctx.request_repaint();
             }
@@ -1164,6 +1172,9 @@ impl App {
     }
 
     pub(super) fn item_deleted(&mut self, ctx: &egui::Context, deleted: ItemDeleted) {
+        if deleted.last {
+            self.side_state.jobs = self.side_state.jobs.saturating_sub(1);
+        }
         // Routed to its collection's state, parked or active.
         if deleted.gone && self.c.root.as_deref() == Some(deleted.root.as_path()) {
             self.forget(&deleted.path);
@@ -1190,4 +1201,6 @@ pub(super) struct ItemDeleted {
     /// The item is no longer on disk (also when renumbering failed).
     gone: bool,
     result: std::result::Result<(), String>,
+    /// The job's last item: the job is done.
+    last: bool,
 }
