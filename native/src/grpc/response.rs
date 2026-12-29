@@ -421,7 +421,7 @@ impl Response {
     }
 
     fn messages_view(&mut self, ui: &mut Ui) {
-        self.alerts.show(ui);
+        self.alerts.show(ui, false);
         if self.alerts.full_pane(true) {
             return;
         }

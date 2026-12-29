@@ -38,6 +38,31 @@ const STACK_BYTES: usize = 512 * 1024;
 const SCRIPT_BYTES: usize = 256 * 1024;
 const STATE_BYTES: usize = 8 * 1024 * 1024;
 
+/// The file name QuickJS gives the user's script in stack frames.
+const SCRIPT_FILE: &str = "eval_script:";
+/// The engine's own scripts as stack frames name them (`at f (runtime.js:…)`),
+/// so their frames are not taken for the user's.
+const INTERNAL_FILES: &[&str] = &[
+    "(runtime.js:",
+    "(expect.js:",
+    "(builtin-modules.js:",
+    "(crypto.js:",
+    "(url.js:",
+    "(lodash.js:",
+    "(modules.js:",
+];
+
+/// Evaluate one of the engine's own scripts under its file name.
+pub(crate) fn eval_named<'js, V: rquickjs::FromJs<'js>>(
+    ctx: &Ctx<'js>,
+    source: &str,
+    name: &str,
+) -> rquickjs::Result<V> {
+    let mut options = rquickjs::context::EvalOptions::default();
+    options.filename = Some(name.into());
+    ctx.eval_with_options(source, options)
+}
+
 /// Data explicitly shared with one script. Supply the response after HTTP I/O.
 /// Strings stay strings across runs. Other variable values become JSON text.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -53,6 +78,10 @@ pub struct State {
     pub elapsed_ms: u64,
     pub response: String,
     pub response_headers: Vec<(String, String)>,
+    /// Header names this request's scripts removed (`req.deleteHeader`,
+    /// `req.headerList.remove`, …), kept across its scripts, as Bruno's
+    /// `req.__headersToDelete`: a default header of that name is not sent.
+    pub deleted_headers: Vec<String>,
 }
 
 /// Optional metadata and separate variable scopes supplied by the caller.
@@ -94,6 +123,14 @@ pub struct Report {
     /// order of first use, as Bruno's unresolved-variables notice lists them.
     #[serde(default)]
     pub unresolved: Vec<String>,
+    /// The script called `bru.runner.skipRequest()`: a collection run does
+    /// not send this request.
+    #[serde(default)]
+    pub skip_request: bool,
+    /// The script called `bru.runner.stopExecution()`: a collection run
+    /// ends once this request is done.
+    #[serde(default)]
+    pub stop_execution: bool,
 }
 
 impl Report {
@@ -123,6 +160,8 @@ pub enum Error {
     Thrown {
         message: String,
         report: String,
+        /// The error's `name` (`TypeError`, …), as Bruno's error type.
+        name: String,
     },
     Engine(String),
 }
@@ -135,6 +174,39 @@ impl Error {
             Self::Thrown { message, .. } => message.clone(),
             other => other.to_string(),
         }
+    }
+}
+
+impl Error {
+    /// Where a thrown error happened in the script: its 1-based line and
+    /// column, from the first stack frame in the user's script (as Bruno's
+    /// parseStackTrace takes the first frame in the script's file), so an
+    /// error a `bru` helper throws points at the user's call.
+    pub fn location(&self) -> Option<(u32, u32)> {
+        self.frames()?.iter().find_map(|frame| {
+            let at = frame.find(SCRIPT_FILE)? + SCRIPT_FILE.len();
+            let mut parts = frame[at..].split(|c: char| !c.is_ascii_digit());
+            let line = parts.next()?.parse().ok()?;
+            let column = parts.next().and_then(|c| c.parse().ok()).unwrap_or(0);
+            Some((line, column))
+        })
+    }
+
+    /// The thrown error's stack frames (`at f (eval_script:4:3)`), one per
+    /// line, without the engine's own (runtime.js and other built-in
+    /// files), or None when there are none.
+    pub fn frames(&self) -> Option<Vec<String>> {
+        let Self::Thrown { report, .. } = self else {
+            return None;
+        };
+        let frames: Vec<String> = report
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with("at "))
+            .filter(|line| !INTERNAL_FILES.iter().any(|file| line.contains(file)))
+            .map(str::to_owned)
+            .collect();
+        (!frames.is_empty()).then_some(frames)
     }
 }
 
@@ -155,17 +227,23 @@ impl std::error::Error for Error {}
 /// before it did (each with its level and time, as in [`Report`]).
 #[derive(Debug, PartialEq, Eq)]
 pub struct Failure {
-    pub error: Error,
+    /// Boxed: a failed run is rare, and the report stays small.
+    pub error: Box<Error>,
     pub logs: Vec<String>,
     pub levels: Vec<(String, u64)>,
+    /// What the script asked of the collection runner before it failed.
+    pub skip_request: bool,
+    pub stop_execution: bool,
 }
 
 impl From<Error> for Failure {
     fn from(error: Error) -> Self {
         Self {
-            error,
+            error: Box::new(error),
             logs: Vec::new(),
             levels: Vec::new(),
+            skip_request: false,
+            stop_execution: false,
         }
     }
 }
@@ -183,6 +261,10 @@ impl std::error::Error for Failure {}
 struct Console {
     logs: Vec<String>,
     levels: Vec<(String, u64)>,
+    #[serde(default)]
+    skip_request: bool,
+    #[serde(default)]
+    stop_execution: bool,
 }
 
 impl From<rquickjs::Error> for Error {
@@ -199,6 +281,8 @@ struct Output {
     url: String,
     body: String,
     headers: Vec<(String, String)>,
+    #[serde(default)]
+    deleted_headers: Vec<String>,
     vars: BTreeMap<String, String>,
     env: BTreeMap<String, String>,
     global_env: BTreeMap<String, String>,
@@ -242,7 +326,7 @@ pub fn run_with_modules(
     script: &str,
     root: Option<&std::path::Path>,
 ) -> Result<Report, Error> {
-    run_logged(state, script, root).map_err(|failure| failure.error)
+    run_logged(state, script, root).map_err(|failure| *failure.error)
 }
 
 /// As [`run_with_modules`], keeping on failure the console lines written
@@ -306,6 +390,11 @@ pub fn run_logged(
                 CaughtError::Exception(exception) => Error::Thrown {
                     message: exception.message().unwrap_or_default(),
                     report: exception.to_string(),
+                    name: exception
+                        .get::<_, String>("name")
+                        .ok()
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or_else(|| "Error".into()),
                 },
                 _ => Error::Script(err.to_string()),
             });
@@ -323,9 +412,11 @@ pub fn run_logged(
     });
     let (result, timed_out) = result;
     let fail = move |error: Error| Failure {
-        error,
+        error: Box::new(error),
         logs: console.logs,
         levels: console.levels,
+        skip_request: console.skip_request,
+        stop_execution: console.stop_execution,
     };
     if timed_out {
         return Err(fail(Error::Timeout));
@@ -346,6 +437,7 @@ pub fn run_logged(
     state.url = output.url;
     state.body = output.body;
     state.headers = output.headers;
+    state.deleted_headers = output.deleted_headers;
     state.vars = output.vars;
     state.env = output.env;
     state.scopes.global_env = output.global_env;
@@ -363,8 +455,8 @@ fn execute<'js>(
     read_console: &mut Option<Function<'js>>,
 ) -> rquickjs::Result<String> {
     builtins::install(ctx)?;
-    let install: Function = ctx.eval(include_str!("runtime.js"))?;
-    let expect: Function = ctx.eval(include_str!("expect.js"))?;
+    let install: Function = eval_named(ctx, include_str!("runtime.js"), "runtime.js")?;
+    let expect: Function = eval_named(ctx, include_str!("expect.js"), "expect.js")?;
     // State is data, never interpolated into executable source. Only the host
     // retains the closures which serialize the updated state and test report,
     // or the console lines alone when the script fails.

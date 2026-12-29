@@ -430,29 +430,40 @@ fn request_value(root: &Value) -> Result<Request> {
     };
     let [pre_script, post_script, tests] = scripts(runtime)?;
     let (auth_type, auth) = auth(&http["auth"], "none")?;
+    let mut settings = Settings::read(root["settings"].is_mapping(), |key| {
+        // OpenCollection defaults encoding on inside a settings map.
+        // Like filestore: flags are `toBool(value, default)`, and only a
+        // YAML number or `inherit` is kept as the timeout (else 0).
+        let settings = &root["settings"];
+        let fallback = if key == "encodeUrl" && settings.is_mapping() {
+            "true"
+        } else {
+            ""
+        };
+        Ok(match (&settings[key], key) {
+            (Value::Bool(b), "encodeUrl" | "followRedirects" | "forwardAuthorizationHeader") => {
+                b.to_string()
+            }
+            (Value::Number(n), "timeout" | "maxRedirects") => n.to_string(),
+            (Value::String(s), "timeout") if s == "inherit" => s.clone(),
+            _ => fallback.into(),
+        })
+    })?;
+    // filestore's normalizeOmitHeaders: strings only, trimmed.
+    if let Some(list) = root["settings"]["omitHeaders"].as_sequence() {
+        settings.omit_headers =
+            crate::normalize_omit_headers(list.iter().map(|v| v.as_str().unwrap_or_default()));
+    }
+    let oauth2_params = if auth_type == "oauth2" {
+        oauth2::read_params(&http["auth"])
+    } else {
+        Vec::new()
+    };
     Ok(Request {
+        oauth2_params,
         docs: docs(root),
         tags: tags(info),
-        settings: Settings::read(root["settings"].is_mapping(), |key| {
-            // OpenCollection defaults encoding on inside a settings map.
-            // Like filestore: flags are `toBool(value, default)`, and only a
-            // YAML number or `inherit` is kept as the timeout (else 0).
-            let settings = &root["settings"];
-            let fallback = if key == "encodeUrl" && settings.is_mapping() {
-                "true"
-            } else {
-                ""
-            };
-            Ok(match (&settings[key], key) {
-                (
-                    Value::Bool(b),
-                    "encodeUrl" | "followRedirects" | "forwardAuthorizationHeader",
-                ) => b.to_string(),
-                (Value::Number(n), "timeout" | "maxRedirects") => n.to_string(),
-                (Value::String(s), "timeout") if s == "inherit" => s.clone(),
-                _ => fallback.into(),
-            })
-        })?,
+        settings,
         name: scalar(&info["name"], "")?,
         method,
         url: scalar(&http["url"], "")?,
@@ -666,6 +677,14 @@ fn set_assertions(node: &mut Value, old: &[Field], new: &[Field]) -> Result<()> 
 }
 
 fn set_auth(http: &mut Value, old: &Request, new: &Request) -> Result<()> {
+    set_auth_fields(http, old, new)?;
+    if new.auth_type == "oauth2" && old.oauth2_params != new.oauth2_params {
+        oauth2::write_params(&mut http["auth"], &new.oauth2_params)?;
+    }
+    Ok(())
+}
+
+fn set_auth_fields(http: &mut Value, old: &Request, new: &Request) -> Result<()> {
     if old.auth_type == new.auth_type && old.auth == new.auth {
         return Ok(());
     }
@@ -764,6 +783,17 @@ fn update(root: &mut Value, old: &Request, new: &Request) -> Result<()> {
     }
     if before.forward_authorization != after.forward_authorization {
         root["settings"]["forwardAuthorizationHeader"] = after.forward_authorization.into();
+    }
+    if before.omit_headers != after.omit_headers {
+        let names = crate::normalize_omit_headers(after.omit_headers.iter().map(String::as_str));
+        if names.is_empty() {
+            if let Some(settings) = root["settings"].as_mapping_mut() {
+                settings.remove("omitHeaders");
+            }
+        } else {
+            root["settings"]["omitHeaders"] =
+                Value::Sequence(names.into_iter().map(Value::from).collect());
+        }
     }
     if old.name != new.name {
         root["info"]["name"] = new.name.clone().into();

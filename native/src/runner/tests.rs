@@ -7,11 +7,11 @@ use std::{
 };
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-type Seen = Arc<Mutex<Vec<(String, Instant)>>>;
+pub(super) type Seen = Arc<Mutex<Vec<(String, Instant)>>>;
 
 /// A server answering `GET /{status}` with that status; `/hang` never
 /// answers. Every request line is recorded with its arrival time.
-fn serve(runtime: &Runtime) -> Result<(String, Seen)> {
+pub(super) fn serve(runtime: &Runtime) -> Result<(String, Seen)> {
     let listener = runtime.block_on(tokio::net::TcpListener::bind(("127.0.0.1", 0)))?;
     let base = format!("http://{}", listener.local_addr()?);
     let seen: Seen = Default::default();
@@ -53,7 +53,7 @@ fn serve(runtime: &Runtime) -> Result<(String, Seen)> {
     Ok((base, seen))
 }
 
-fn runtime() -> Result<Runtime> {
+pub(super) fn runtime() -> Result<Runtime> {
     Ok(tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -80,7 +80,7 @@ fn request(root: &Path, file: &str, url: String, tests: &str, tags: &[&str]) -> 
 }
 
 /// Poll until the run ends.
-fn finish(runner: &mut Runner) -> Result<()> {
+pub(super) fn finish(runner: &mut Runner) -> Result<()> {
     let deadline = Instant::now() + crate::test_time::scaled(Duration::from_secs(10));
     while runner.running() {
         anyhow::ensure!(Instant::now() < deadline, "run did not end");
@@ -90,7 +90,7 @@ fn finish(runner: &mut Runner) -> Result<()> {
     Ok(())
 }
 
-fn statuses(runner: &Runner) -> Vec<(String, Status)> {
+pub(super) fn statuses(runner: &Runner) -> Vec<(String, Status)> {
     runner.run.as_ref().map_or(vec![], |run| {
         run.entries
             .iter()
@@ -99,7 +99,7 @@ fn statuses(runner: &Runner) -> Vec<(String, Status)> {
     })
 }
 
-fn configured(delay: u64) -> Plan {
+pub(super) fn configured(delay: u64) -> Plan {
     Plan {
         scope: Scope {
             folder: None,
@@ -564,6 +564,7 @@ fn messages_after_a_cancel_change_nothing() -> Result<()> {
         ended: false,
         plan: configured(0),
         vars: Some(vars),
+        status_text: None,
     });
     tx.send(Msg::Queued(0))?;
     tx.send(Msg::Running(0))?;

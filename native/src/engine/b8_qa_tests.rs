@@ -208,7 +208,16 @@ async fn inherited_auth_with_process_env_secrets() -> Result<()> {
             region: "ap-northeast-1".into(),
             ..bruno_http::AwsV4::default()
         }),
-        vec![date],
+        {
+            // Bruno signs the Axios defaults on the request when its
+            // interceptor runs (Accept; User-Agent and Connection are not
+            // signed); Accept-Encoding is added after signing, by the HTTP
+            // adapter, so it is not signed either.
+            let mut sent = vec![date];
+            crate::default_headers::apply(&mut sent, &[], &[], false);
+            sent.retain(|(n, _)| n != "Accept-Encoding");
+            sent
+        },
     )
     .await?;
     assert_eq!(Some(through_engine), last_auth(&seen));

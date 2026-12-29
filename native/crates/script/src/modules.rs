@@ -111,6 +111,6 @@ pub fn install(ctx: &Ctx<'_>, root: Option<&Path>) -> rquickjs::Result<()> {
         let (name, source) = modules.as_ref()?.resolve(&id, &parent)?;
         Some(vec![name, source])
     })?;
-    let install: Function = ctx.eval(include_str!("modules.js"))?;
+    let install: Function = crate::eval_named(ctx, include_str!("modules.js"), "modules.js")?;
     install.call((load, enabled))
 }

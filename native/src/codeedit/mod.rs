@@ -21,6 +21,8 @@ mod b15d_tests;
 #[cfg(test)]
 mod b21_qa_tests;
 #[cfg(test)]
+mod b21p2_qa_tests;
+#[cfg(test)]
 mod b7a_qa_tests;
 #[cfg(test)]
 mod b7b_qa_tests;
@@ -49,6 +51,20 @@ pub use service::{Hint, HintList, Info, LintError, Service};
 #[cfg(test)]
 pub use set_var::take_answer as take_set_as_variable_answer;
 pub use set_var::{answer as answer_set_as_variable, Saved as SetAsVariableSaved};
+
+/// "Set as variable" for text selected in a read-only view (the response
+/// body), as Bruno's openFromCodeMirror on its read-only editor: the
+/// variable is written, nothing in the view changes.
+pub fn read_only_set_var_hooks() -> crate::response::SetVarHooks {
+    crate::response::SetVarHooks {
+        open: |ui, id, text, range| {
+            set_var::on_secondary_click(ui, id, text, Some(range), Mode::Plain)
+        },
+        show: |ui, id| {
+            set_var::show(ui, id, None);
+        },
+    }
+}
 
 use crate::theme::*;
 use eframe::egui::text::{CCursor, CCursorRange};
@@ -707,7 +723,7 @@ impl Widget for VarText<'_> {
         // Bruno's SingleLineEditor / MultiLineEditor offer "Set as
         // variable" on a right-click over a selection too.
         if output.response.secondary_clicked() {
-            set_var::on_secondary_click(ui, id, self.text, selected);
+            set_var::on_secondary_click(ui, id, self.text, selected, mode);
         }
         if set_var::show(ui, id, Some(self.text)) {
             output.response.mark_changed();
@@ -1421,7 +1437,7 @@ fn code_editor(
                 .show(ui);
             keep_selection_on_right_press(ui, id, before, &mut output);
             if output.response.secondary_clicked() {
-                set_var::on_secondary_click(ui, id, text, selected);
+                set_var::on_secondary_click(ui, id, text, selected, mode);
             }
             if output.response.changed() {
                 // The blocks and folds found before the text edit belong

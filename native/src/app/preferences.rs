@@ -239,7 +239,8 @@ impl App {
         let active = self.c.active;
         let mut due = Vec::new();
         for (index, tab) in self.c.tabs.iter_mut().enumerate() {
-            if !tab.dirty || tab.file.is_none() {
+            // File Mode text is saved with Save only (D42).
+            if !tab.dirty || tab.file.is_none() || tab.raw.is_some() {
                 tab.edited_at = None;
                 continue;
             }

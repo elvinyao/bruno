@@ -23,6 +23,7 @@ fn sample() -> State {
         response: r#"{"items":[{"id":7,"name":"東京"}],"ok":true}"#.into(),
         response_headers: vec![("Content-Type".into(), "application/json".into())],
         scopes: Default::default(),
+        deleted_headers: Vec::new(),
     }
 }
 
@@ -382,7 +383,7 @@ fn console_lines_before_a_failure_are_kept() {
     let failure =
         bruno_script::run_logged(&mut state, "console.error('before'); for (;;) {}", None)
             .unwrap_err();
-    assert_eq!(failure.error, bruno_script::Error::Timeout);
+    assert_eq!(*failure.error, bruno_script::Error::Timeout);
     assert_eq!(failure.logs, ["before"]);
 
     // And one that hooks toJSON cannot hold the read-back open.
@@ -393,7 +394,7 @@ fn console_lines_before_a_failure_are_kept() {
     )
     .unwrap_err();
     assert!(failure.logs.is_empty());
-    assert!(matches!(failure.error, bruno_script::Error::Script(_)));
+    assert!(matches!(*failure.error, bruno_script::Error::Script(_)));
 
     // The plain entry point still gives the bare error.
     let error =
@@ -416,4 +417,94 @@ fn time_scale() -> f64 {
 /// `bound` multiplied by [`time_scale`].
 fn scaled(bound: std::time::Duration) -> std::time::Duration {
     bound.mul_f64(time_scale())
+}
+
+#[test]
+fn runner_flags_reach_the_report_and_a_failure() {
+    let mut state = State::default();
+    let report = run(&mut state, "bru.runner.skipRequest();").unwrap();
+    assert!(report.skip_request && !report.stop_execution);
+    let report = run(&mut state, "bru.runner.stopExecution();").unwrap();
+    assert!(!report.skip_request && report.stop_execution);
+    let report = run(&mut state, "bru.setVar('a', 1);").unwrap();
+    assert!(!report.skip_request && !report.stop_execution);
+    // The object is Bruno's: its methods cannot be replaced.
+    let report = run(
+        &mut state,
+        "test('frozen', () => { expect(Object.isFrozen(bru.runner)).to.equal(true); });",
+    )
+    .unwrap();
+    assert_eq!(report.passed(), 1);
+    let failure = bruno_script::run_logged(
+        &mut state,
+        "bru.runner.stopExecution(); throw new Error('later');",
+        None,
+    )
+    .unwrap_err();
+    assert!(failure.stop_execution && !failure.skip_request);
+    assert_eq!(failure.error.message(), "later");
+}
+
+#[test]
+fn thrown_errors_tell_their_name_line_and_frames() {
+    let mut state = State::default();
+    let err = run(
+        &mut state,
+        "const a = 1;\n\nfunction f() {\n  null.x;\n}\nf();\n",
+    )
+    .unwrap_err();
+    assert_eq!(err.location(), Some((4, 3)));
+    assert!(
+        matches!(&err, Error::Thrown { name, .. } if name == "TypeError"),
+        "{err:?}"
+    );
+    assert_eq!(
+        err.frames().unwrap(),
+        ["at f (eval_script:4:3)", "at <eval> (eval_script:6:1)"]
+    );
+    let err = run(&mut state, "const a = 1;\nthrow new Error('boom');\n").unwrap_err();
+    assert_eq!(err.location(), Some((2, 11)));
+    assert_eq!(err.message(), "boom");
+    assert!(Error::Timeout.location().is_none() && Error::Timeout.frames().is_none());
+}
+
+/// Bruno's `req.__headersToDelete`: names scripts removed are reported for
+/// the engine, across scripts; writing one again through the header list
+/// forgets it, `req.setHeader` does not (as in bruno-js).
+#[test]
+fn removed_header_names_are_reported() {
+    let mut state = sample();
+    run(
+        &mut state,
+        r#"
+        req.deleteHeader("User-Agent");
+        req.deleteHeaders(["accept"]);
+        req.headerList.remove("x-old");
+        req.deleteHeader("Accept-Encoding");
+        req.headerList.upsert({key: "accept-encoding", value: "identity"});
+        req.setHeader("User-Agent", "mine");
+    "#,
+    )
+    .unwrap();
+    assert_eq!(state.deleted_headers, ["User-Agent", "accept", "X-Old"]);
+    run(&mut state, "req.headerList.clear();").unwrap();
+    assert_eq!(
+        state.deleted_headers,
+        ["User-Agent", "accept", "X-Old", "X-Tag", "accept-encoding"]
+    );
+}
+
+/// An error a `bru` helper throws reports the user's line, not one inside
+/// the engine's runtime, and its frames leave the runtime's own out.
+#[test]
+fn helper_errors_point_at_the_users_line() {
+    let mut state = sample();
+    let error = run(&mut state, "const a = 1;\n\nbru.setVar('bad name', a);\n").unwrap_err();
+    assert_eq!(error.location().map(|(line, _)| line), Some(3), "{error}");
+    let frames = error.frames().expect("frames");
+    assert!(frames[0].contains("eval_script:3"), "{frames:?}");
+    assert!(
+        !frames.iter().any(|f| f.contains("runtime.js")),
+        "{frames:?}"
+    );
 }

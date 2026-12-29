@@ -114,6 +114,9 @@ pub struct Settings {
     pub follow_redirects: bool,
     pub max_redirects: usize,
     pub forward_authorization: bool,
+    /// Bruno's `settings.omitHeaders`: runtime default headers (User-Agent,
+    /// Accept, …) not to send, trimmed, in file order.
+    pub omit_headers: Vec<String>,
 }
 
 impl Default for Settings {
@@ -124,8 +127,19 @@ impl Default for Settings {
             follow_redirects: true,
             max_redirects: 5,
             forward_authorization: true,
+            omit_headers: Vec::new(),
         }
     }
+}
+
+/// Bruno's `normalizeOmitHeaders`: trimmed names, empty ones dropped.
+pub fn normalize_omit_headers<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    names
+        .into_iter()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 impl Settings {
@@ -254,6 +268,88 @@ pub struct Request {
     pub docs: String,
     /// Request tags (`meta.tags` / OpenCollection `info.tags`).
     pub tags: Vec<String>,
+    /// OAuth 2.0 Additional Parameters of the request's own oauth2 auth
+    /// (`auth:oauth2:additional_params:*` / OpenCollection
+    /// `additionalParameters`), in Bruno's order per request kind.
+    pub oauth2_params: Vec<OAuth2Param>,
+}
+
+/// One OAuth 2.0 additional parameter, as Bruno's AdditionalParams table
+/// holds it.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct OAuth2Param {
+    /// `authorization`, `token` or `refresh`: which OAuth request gets it.
+    pub kind: String,
+    /// `headers`, `queryparams` or `body`.
+    pub send_in: String,
+    pub name: String,
+    pub value: String,
+    pub enabled: bool,
+}
+
+/// The `.bru` blocks of the additional parameters, in jsonToBru's order:
+/// block name, request kind and where it is sent.
+pub const OAUTH2_PARAM_BLOCKS: [(&str, &str, &str); 8] = [
+    (
+        "auth:oauth2:additional_params:auth_req:headers",
+        "authorization",
+        "headers",
+    ),
+    (
+        "auth:oauth2:additional_params:auth_req:queryparams",
+        "authorization",
+        "queryparams",
+    ),
+    (
+        "auth:oauth2:additional_params:access_token_req:headers",
+        "token",
+        "headers",
+    ),
+    (
+        "auth:oauth2:additional_params:access_token_req:queryparams",
+        "token",
+        "queryparams",
+    ),
+    (
+        "auth:oauth2:additional_params:access_token_req:body",
+        "token",
+        "body",
+    ),
+    (
+        "auth:oauth2:additional_params:refresh_token_req:headers",
+        "refresh",
+        "headers",
+    ),
+    (
+        "auth:oauth2:additional_params:refresh_token_req:queryparams",
+        "refresh",
+        "queryparams",
+    ),
+    (
+        "auth:oauth2:additional_params:refresh_token_req:body",
+        "refresh",
+        "body",
+    ),
+];
+
+/// The parameters in the order Bruno reads them back (by kind, then by
+/// block), with nameless rows left out as jsonToBru leaves them out.
+pub fn normalize_oauth2_params(params: &[OAuth2Param]) -> Vec<OAuth2Param> {
+    let mut out = Vec::new();
+    for kind in ["authorization", "token", "refresh"] {
+        for (_, k, send_in) in OAUTH2_PARAM_BLOCKS {
+            if k != kind {
+                continue;
+            }
+            out.extend(
+                params
+                    .iter()
+                    .filter(|p| p.kind == kind && p.send_in == send_in && !p.name.is_empty())
+                    .cloned(),
+            );
+        }
+    }
+    out
 }
 
 /// The timeout text Bruno stores for a request setting.
@@ -288,6 +384,7 @@ impl Default for Request {
             tests: String::new(),
             docs: String::new(),
             tags: vec![],
+            oauth2_params: vec![],
         }
     }
 }
@@ -463,6 +560,14 @@ impl Document {
                 .sort_by_key(|field| self.request.auth.iter().position(|f| f.name == field.name));
         }
         let mut expected = self.request.clone();
+        // Bruno stores additional parameters by kind and placement and
+        // leaves nameless rows out; OpenCollection keeps no enabled flag.
+        expected.oauth2_params = normalize_oauth2_params(&expected.oauth2_params);
+        if matches!(format(&self.path)?, Format::Yaml) {
+            for param in &mut expected.oauth2_params {
+                param.enabled = true;
+            }
+        }
         if matches!(format(&self.path)?, Format::Yaml) {
             // OpenCollection keeps only the active body.
             expected
@@ -491,6 +596,20 @@ impl Document {
     /// A non-cooperating writer can still race the check and rename.
     pub fn save(&mut self) -> Result<()> {
         self.save_rendered(self.render()?)
+    }
+
+    /// The file's text as last read or written.
+    pub fn source_text(&self) -> &str {
+        &self.source
+    }
+
+    /// Bruno's File Mode save: write `text` as it is, when it reads as a
+    /// request of this file's format; the request becomes what it reads as.
+    /// Refused when the file changed on disk since it was read.
+    pub fn save_text(&mut self, text: &str) -> Result<()> {
+        let request = parse(&self.path, text)?;
+        self.request = request;
+        self.save_rendered(text.to_owned())
     }
 
     fn save_rendered(&mut self, output: String) -> Result<()> {
@@ -839,3 +958,6 @@ fn align<'a>(old: &[Field], new: &'a [Field]) -> (Vec<Option<&'a Field>>, &'a [F
     }
     (keep, &new[next..])
 }
+
+#[cfg(test)]
+mod b21p2_qa_tests;

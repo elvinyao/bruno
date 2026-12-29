@@ -20,6 +20,7 @@ mod collnew;
 mod collnew_tests;
 mod cookies;
 mod curl;
+mod default_headers;
 mod devtools;
 mod dotenv;
 mod dotenvrows;

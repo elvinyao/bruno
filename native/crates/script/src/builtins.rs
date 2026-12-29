@@ -269,9 +269,13 @@ pub(super) fn install(ctx: &Ctx<'_>) -> Result<()> {
     )?;
     host.set("aes", Function::new(ctx.clone(), aes_passphrase)?)?;
     host.set("url", Function::new(ctx.clone(), url_parts)?)?;
-    let install: Function = ctx.eval(include_str!("builtin-modules.js"))?;
-    let crypto: Function = ctx.eval(include_str!("crypto.js"))?;
-    let urls: Function = ctx.eval(include_str!("url.js"))?;
-    let lodash: Object = ctx.eval(include_str!("lodash.js"))?;
+    let install: Function = crate::eval_named(
+        ctx,
+        include_str!("builtin-modules.js"),
+        "builtin-modules.js",
+    )?;
+    let crypto: Function = crate::eval_named(ctx, include_str!("crypto.js"), "crypto.js")?;
+    let urls: Function = crate::eval_named(ctx, include_str!("url.js"), "url.js")?;
+    let lodash: Object = crate::eval_named(ctx, include_str!("lodash.js"), "lodash.js")?;
     install.call((host, crypto, urls, lodash))
 }

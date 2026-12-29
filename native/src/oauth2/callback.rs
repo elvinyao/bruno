@@ -119,6 +119,13 @@ pub(super) async fn authorize(
                 .append_pair("code_challenge_method", "S256")
                 .append_pair("code_challenge", &challenge);
         }
+        // Bruno's Additional Parameters of the authorization request that
+        // go in its query (headers cannot reach a system browser).
+        for (kind, send_in, name, value) in &settings.params {
+            if kind == "authorization" && send_in == "queryparams" {
+                query.append_pair(name, value);
+            }
+        }
     }
     open(&url)?;
     let params = timeout(

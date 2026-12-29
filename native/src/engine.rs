@@ -21,7 +21,41 @@ pub struct Engine {
     pub trace: Option<crate::response::timeline::Recorder>,
     /// Whether this send asks for `{{?prompt}}` values first, or has them.
     pub prompts: crate::prompts::Prompts,
+    /// Set for a collection run: what `bru.runner` asked of it.
+    pub run: Option<RunControl>,
 }
+
+/// What scripts asked of the collection run sending a request, through
+/// `bru.runner`. Outside a run these calls change nothing, as in Bruno.
+#[derive(Clone, Default)]
+pub struct RunControl {
+    stop: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl RunControl {
+    /// `bru.runner.stopExecution()` ran since [`RunControl::take_stop`].
+    pub fn take_stop(&self) -> bool {
+        self.stop.swap(false, std::sync::atomic::Ordering::SeqCst)
+    }
+    fn stop(&self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// A pre-request script called `bru.runner.skipRequest()` in a run: the
+/// request was not sent. Its pre-request test rows stay for the results.
+#[derive(Debug)]
+pub struct RequestSkipped {
+    pub pre_tests: Vec<TestRow>,
+}
+
+impl std::fmt::Display for RequestSkipped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Request has been skipped from pre-request script")
+    }
+}
+
+impl std::error::Error for RequestSkipped {}
 
 #[derive(Clone, Default)]
 struct Variables {
@@ -145,6 +179,70 @@ struct Log {
     script_errors: Vec<(ScriptKind, String)>,
     /// Names scripts read or interpolated but could not find.
     unresolved: Vec<String>,
+    /// `bru.runner.skipRequest()` and `stopExecution()` were called.
+    skip: bool,
+    stop: bool,
+    /// The request file, relative to the collection (`/`-separated), for
+    /// the errors card's source.
+    file: Option<String>,
+    /// Where the request's own scripts threw, by script kind.
+    contexts: Arc<Mutex<Vec<(&'static str, crate::response::timeline::ErrorContext)>>>,
+}
+
+/// Bruno's `formatErrorWithContextV2` for a script of this app's engine:
+/// the script's own lines (as its editor numbers them), three either side
+/// of the one that threw, and its stack frames named after `file`.
+pub(crate) fn error_context(
+    error: &bruno_script::Error,
+    script: &str,
+    file: &str,
+) -> Option<crate::response::timeline::ErrorContext> {
+    let bruno_script::Error::Thrown { name, .. } = error else {
+        return None;
+    };
+    let (line, _) = error.location()?;
+    let lines: Vec<&str> = script
+        .split('\n')
+        .map(|l| l.trim_end_matches('\r'))
+        .collect();
+    if line == 0 || line as usize > lines.len() {
+        return None;
+    }
+    let first = line.saturating_sub(3).max(1);
+    let last = (line + 3).min(lines.len() as u32);
+    let stack = error.frames().map(|frames| {
+        frames
+            .iter()
+            .map(|frame| format!("    {}", frame.replace("eval_script:", &format!("{file}:"))))
+            .collect::<Vec<_>>()
+            .join("\n")
+    });
+    Some(crate::response::timeline::ErrorContext {
+        file: file.to_owned(),
+        line,
+        lines: (first..=last)
+            .map(|n| (n, lines[n as usize - 1].to_owned(), n == line))
+            .collect(),
+        error_type: name.clone(),
+        stack,
+    })
+}
+
+/// The request file as the errors card names it: relative to the
+/// collection (`/`-separated); a file outside it by its name alone, so no
+/// absolute path reaches the card or the clipboard.
+fn script_file_label(root: Option<&Path>, path: &Path) -> String {
+    match root.and_then(|root| path.strip_prefix(root).ok()) {
+        Some(relative) => relative
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/"),
+        None => path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+    }
 }
 
 /// The phase of a script that failed; the context of its error.
@@ -175,8 +273,29 @@ impl Log {
             Err(failure) => {
                 // Bruno's console is live, so lines before the throw show.
                 crate::devtools::script_logs(&failure.logs, &failure.levels);
+                let kind = match phase {
+                    "Pre-request" => Some("pre-request"),
+                    "Post-response" => Some("post-response"),
+                    "Tests" => Some("test"),
+                    _ => None,
+                };
+                if let (Some(kind), Some(file)) = (kind, &self.file) {
+                    if let Some(context) = error_context(&failure.error, script, file) {
+                        let mut contexts = self
+                            .contexts
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        if !contexts.iter().any(|(k, _)| *k == kind) {
+                            contexts.push((kind, context));
+                        }
+                    }
+                }
+                // Bruno keeps a failed script's partial results, so a stop
+                // asked before the throw still ends the run (a pre-request
+                // error ends the request before the runner looks).
+                self.stop |= failure.stop_execution;
                 return Err(
-                    anyhow::Error::new(failure.error).context(ScriptFailed(phase.to_owned()))
+                    anyhow::Error::new(*failure.error).context(ScriptFailed(phase.to_owned()))
                 );
             }
         };
@@ -186,6 +305,8 @@ impl Log {
             }
         }
         self.failed |= report.failed() > 0;
+        self.skip |= report.skip_request;
+        self.stop |= report.stop_execution;
         writeln!(
             self.text,
             "{phase}    {} passed    {} failed",
@@ -305,6 +426,7 @@ impl Engine {
             tokens: Default::default(),
             trace: None,
             prompts: Default::default(),
+            run: None,
         })
     }
 
@@ -326,6 +448,7 @@ impl Engine {
             tokens: self.tokens.clone(),
             trace: None,
             prompts: Default::default(),
+            run: Some(RunControl::default()),
         };
         let vars = RunVars {
             app: self.session.clone(),
@@ -449,10 +572,23 @@ impl Engine {
             )?;
             wire.url = request_url(&req, &state.url, &wire.vars);
             wire.headers = state.headers;
+            // Bruno's introspection request sets Accept itself and goes
+            // through the same Axios instance: the runtime defaults are
+            // added, with no request settings (so nothing is omitted).
+            wire.headers
+                .retain(|(name, _)| !name.eq_ignore_ascii_case("Accept"));
+            wire.headers
+                .push(("Accept".into(), "application/json".into()));
+            let version = collection_http_version(root.as_deref(), true);
+            crate::default_headers::apply(
+                &mut wire.headers,
+                &[],
+                &[],
+                version == bruno_http::HttpVersion::Http2,
+            );
             wire.method = "POST".into();
             wire.body_kind = BodyKind::Json;
             wire.body = serde_json::json!({"query": graphql::INTROSPECTION}).to_string();
-            let version = collection_http_version(root.as_deref(), true);
             let (client, _) =
                 crate::network::client(&cache, root.as_deref(), &dotenv, Some(version))?;
             Ok::<_, anyhow::Error>((client, wire, oauth))
@@ -495,9 +631,11 @@ impl Engine {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .apply(&mut state);
         let (client, _) = crate::network::client(&self.client, root, &dotenv, None)?;
-        let account = self
-            .tokens
-            .account(fields, &variables(&state), root, &selection)?;
+        let vars = variables(&state);
+        let mut account = self.tokens.account(fields, &vars, root, &selection)?;
+        if req.auth_type == "oauth2" {
+            account = account.with_params(&req.oauth2_params, &vars);
+        }
         Ok(account.with_network(client.network().clone()))
     }
 
@@ -513,7 +651,23 @@ impl Engine {
         let tokens = self.tokens.clone();
         let cache = self.client.clone();
         let prompts = self.prompts.clone();
-        let (outgoing, mut state, mut log, scripts) = tokio::task::spawn_blocking(move || {
+        let run = self.run.clone();
+        let contexts: Arc<Mutex<Vec<_>>> = Default::default();
+        let hand_contexts = |trace: &Option<crate::response::timeline::Recorder>| {
+            if let Some(trace) = trace {
+                let found = std::mem::take(
+                    &mut *contexts
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner),
+                );
+                for (kind, context) in found {
+                    trace.error_context(kind, context);
+                }
+            }
+        };
+        let contexts_in = contexts.clone();
+        let prepared = tokio::task::spawn_blocking(move || {
+            let contexts = contexts_in;
             let mut state = State {
                 url: req.url.clone(),
                 method: req.method.clone(),
@@ -531,6 +685,10 @@ impl Engine {
             };
             let mut log = Log {
                 modules: root.clone().filter(|_| selection.modules),
+                file: path
+                    .as_deref()
+                    .map(|path| script_file_label(root.as_deref(), path)),
+                contexts: contexts.clone(),
                 ..Log::default()
             };
             let mut wire = transport(&req);
@@ -575,12 +733,63 @@ impl Engine {
                 log.run(&mut state, &scope.pre_script, "Inherited pre-request")?;
             }
             log.run(&mut state, &req.pre_script, "Pre-request")?;
+            if let Some(run) = &run {
+                // Bruno's runner skips before it looks at a stop, and the
+                // next request starts with no stop asked.
+                if log.skip {
+                    session
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .commit(&log, &state);
+                    return Err(RequestSkipped {
+                        pre_tests: std::mem::take(&mut log.results.pre),
+                    }
+                    .into());
+                }
+                if log.stop {
+                    run.stop();
+                }
+            }
             wire.method = state.method.clone();
             wire.body = state.body.clone();
             wire.headers = state.headers.clone();
             wire.vars = variables(&state);
             wire.vars.extend(prompt_vars);
             wire.url = request_url(&req, &state.url, &wire.vars);
+            // Bruno's runtime defaults (User-Agent, Accept, …) unless the
+            // request set them or omits them; a GraphQL subscription's
+            // WebSocket handshake keeps its own.
+            let ws = wire
+                .url
+                .trim_start()
+                .get(..3)
+                .is_some_and(|s| s.eq_ignore_ascii_case("ws:"))
+                || wire
+                    .url
+                    .trim_start()
+                    .get(..4)
+                    .is_some_and(|s| s.eq_ignore_ascii_case("wss:"));
+            if !ws {
+                let http2 = collection_http_version(root.as_deref(), req.body_type == "graphql")
+                    == bruno_http::HttpVersion::Http2;
+                let own_encoding = wire
+                    .headers
+                    .iter()
+                    .any(|(n, _)| n.eq_ignore_ascii_case("Accept-Encoding"));
+                crate::default_headers::apply(
+                    &mut wire.headers,
+                    &req.settings.omit_headers,
+                    &state.deleted_headers,
+                    http2,
+                );
+                // Bruno signs AWS SigV4 in an Axios interceptor, before the
+                // HTTP adapter adds Accept-Encoding: leave the default to
+                // the HTTP client, which adds it after signing.
+                if !own_encoding && effective_auth(&req, &scopes).0 == "awsv4" {
+                    wire.headers
+                        .retain(|(n, _)| !n.eq_ignore_ascii_case("Accept-Encoding"));
+                }
+            }
             let oauth = resolve_auth(
                 &tokens,
                 &req,
@@ -641,7 +850,9 @@ impl Engine {
             }
             Ok::<_, anyhow::Error>(((client, wire, oauth, unresolved), state, log, scripts))
         })
-        .await??;
+        .await?;
+        hand_contexts(&self.trace);
+        let (outgoing, mut state, mut log, scripts) = prepared?;
         let (client, mut wire, mut oauth, unresolved) = outgoing;
         wire.on_sse.clone_from(&self.on_sse);
         if let Some(trace) = &self.trace {
@@ -687,6 +898,10 @@ impl Engine {
         if let Some(trace) = &self.trace {
             // Post-response and test scripts report what they read, too.
             trace.add_unresolved(&log.unresolved);
+        }
+        hand_contexts(&self.trace);
+        if let (true, Some(run)) = (log.stop, &self.run) {
+            run.stop();
         }
         self.session
             .lock()
@@ -789,7 +1004,14 @@ fn resolve_auth(
 ) -> Result<Option<crate::oauth2::Account>> {
     let (kind, fields) = effective_auth(req, scopes);
     if kind == "oauth2" {
-        return Ok(Some(tokens.account(fields, &wire.vars, root, selection)?));
+        let account = tokens.account(fields, &wire.vars, root, selection)?;
+        // Only the request's own OAuth 2.0 carries its Additional Parameters.
+        let account = if req.auth_type == "oauth2" {
+            account.with_params(&req.oauth2_params, &wire.vars)
+        } else {
+            account
+        };
+        return Ok(Some(account));
     }
     wire.auth = if kind == "oauth1" {
         bruno_http::Auth::OAuth1(bruno_http::OAuth1::new(pairs(fields), root))
@@ -1791,3 +2013,11 @@ mod b8_qa_tests;
 #[cfg(test)]
 #[path = "engine/b9_qa_tests.rs"]
 mod b9_qa_tests;
+
+#[cfg(test)]
+#[path = "engine/b21b_tests.rs"]
+mod b21b_tests;
+
+#[cfg(test)]
+#[path = "engine/b21p2_qa_tests.rs"]
+mod b21p2_qa_tests;

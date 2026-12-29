@@ -307,6 +307,13 @@ fn pair(line: &str) -> Result<(&str, &str, String, bool)> {
     Ok((key_source, value.trim_start(), name, enabled))
 }
 
+/// bru-lang's `list`: `[` and then a newline. `[a]` or `[]` on one line is
+/// a plain string, not a list.
+fn is_list(raw: &str) -> bool {
+    raw.strip_prefix('[')
+        .is_some_and(|rest| rest.starts_with('\n') || rest.starts_with("\r\n"))
+}
+
 impl<'a> Bru<'a> {
     fn parse(text: &'a str) -> Result<Self> {
         let mut blocks = vec![];
@@ -593,6 +600,19 @@ impl<'a> Bru<'a> {
         Ok(rows)
     }
 
+    /// The settings block's `omitHeaders: [ … ]` list; a plain value is no
+    /// list and reads as none, as in bru-lang.
+    fn omit_headers(&self) -> Result<Vec<String>> {
+        let rows = self.rows("settings")?;
+        let Some(row) = rows.iter().find(|r| r.field.name == "omitHeaders") else {
+            return Ok(Vec::new());
+        };
+        if !is_list(&self.text[row.value.clone()]) {
+            return Ok(Vec::new());
+        }
+        Ok(crate::normalize_omit_headers(row.field.value.lines()))
+    }
+
     fn tags(&self) -> Result<Vec<String>> {
         let Some(row) = self
             .rows("meta")?
@@ -603,11 +623,7 @@ impl<'a> Bru<'a> {
         };
         // bru-lang `list` needs `[` and a newline; `tags: [a]` on one line is a
         // plain string, which Bruno shows as no tags.
-        let raw = &self.text[row.value.clone()];
-        if !raw
-            .strip_prefix('[')
-            .is_some_and(|rest| rest.starts_with('\n') || rest.starts_with("\r\n"))
-        {
+        if !is_list(&self.text[row.value.clone()]) {
             return Ok(vec![]);
         }
         Ok(row
@@ -981,10 +997,25 @@ pub(super) fn request(text: &str) -> Result<Request> {
         }
     }
     let auth_type = file.scalar(http, "auth", "none")?;
+    let mut settings = Settings::read(file.block("settings")?.is_some(), |key| {
+        file.scalar("settings", key, "")
+    })?;
+    settings.omit_headers = file.omit_headers()?;
+    let mut oauth2_params = Vec::new();
+    for (block, kind, send_in) in crate::OAUTH2_PARAM_BLOCKS {
+        for field in file.fields(block)? {
+            oauth2_params.push(crate::OAuth2Param {
+                kind: kind.into(),
+                send_in: send_in.into(),
+                name: field.name,
+                value: field.value,
+                enabled: field.enabled,
+            });
+        }
+    }
     Ok(Request {
-        settings: Settings::read(file.block("settings")?.is_some(), |key| {
-            file.scalar("settings", key, "")
-        })?,
+        oauth2_params,
+        settings,
         docs: file.docs()?,
         tags: file.tags()?,
         name: file.scalar("meta", "name", "")?,
@@ -1199,23 +1230,166 @@ pub(super) fn edit_collection_settings(text: &str, old: &Scope, new: &Scope) -> 
 }
 
 pub(super) fn edit(text: &str, old: &Request, new: &Request) -> Result<String> {
+    let mut out = edit_without_omit_headers(text, old, new)?;
+    if old.oauth2_params != new.oauth2_params {
+        out = set_oauth2_params(&out, &new.oauth2_params)?;
+    }
+    if old.settings.omit_headers == new.settings.omit_headers {
+        return Ok(out);
+    }
+    set_omit_headers(&out, &new.settings.omit_headers)
+}
+
+/// Write the OAuth 2.0 additional parameters as jsonToBru does: one block
+/// per request kind and placement, nameless rows left out, no block when
+/// it has no rows; blocks already in the file are edited in place and new
+/// ones go after the `auth:oauth2` block.
+fn set_oauth2_params(text: &str, params: &[crate::OAuth2Param]) -> Result<String> {
+    let file = Bru::parse(text)?;
+    let nl = file.nl;
+    let mut edits = vec![];
+    let mut added = String::new();
+    for (block, kind, send_in) in crate::OAUTH2_PARAM_BLOCKS {
+        let rows: Vec<Field> = params
+            .iter()
+            .filter(|p| p.kind == kind && p.send_in == send_in && !p.name.is_empty())
+            .map(|p| Field {
+                name: p.name.clone(),
+                value: p.value.clone(),
+                enabled: p.enabled,
+                ..Field::default()
+            })
+            .collect();
+        if file.block(block)?.is_some() {
+            if file.fields(block)? == rows {
+                continue;
+            }
+            if rows.is_empty() {
+                if file
+                    .rows(block)?
+                    .iter()
+                    .any(|r| r.unknown != 0 || r.annotations != 0)
+                {
+                    return Err(Unsupported("removing annotated OAuth parameters"));
+                }
+                file.remove_block(&mut edits, block)?;
+            } else {
+                file.set_fields(&mut edits, block, &rows)?;
+            }
+        } else if !rows.is_empty() {
+            added += &format!("{nl}{block} {{{nl}");
+            for row in &rows {
+                added += &format!(
+                    "  {}: {}{nl}",
+                    encode_key(row)?,
+                    encode_value(&row.value, nl)?
+                );
+            }
+            added += &format!("}}{nl}");
+        }
+    }
+    if !added.is_empty() {
+        match file.block("auth:oauth2")? {
+            Some(b) => {
+                // After the block's closing line.
+                let end = text[b.inner.end..]
+                    .find('\n')
+                    .map_or(text.len(), |i| b.inner.end + i + 1);
+                if end == text.len() && !text.ends_with('\n') {
+                    added.insert_str(0, nl);
+                }
+                edits.push((end..end, added));
+            }
+            None => {
+                let prefix = if text.is_empty() || text.ends_with('\n') {
+                    ""
+                } else {
+                    nl
+                };
+                let at = text.len();
+                edits.push((at..at, format!("{prefix}{added}")));
+            }
+        }
+    }
+    apply(text, edits)
+}
+
+/// Write Bruno's `omitHeaders` list as jsonToBru does: `omitHeaders: [`,
+/// one name per line, `]`, last in the settings block; no list when empty.
+fn set_omit_headers(text: &str, names: &[String]) -> Result<String> {
+    let file = Bru::parse(text)?;
+    let nl = file.nl;
+    let names = crate::normalize_omit_headers(names.iter().map(String::as_str));
+    if names.iter().any(|n| {
+        !n.chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+    }) {
+        // bru-lang's list items take letters, digits, `_` and `-` only.
+        return Err(Unsupported("a header name bru-lang cannot list"));
+    }
+    let mut list = String::new();
+    if !names.is_empty() {
+        list = format!("  omitHeaders: [{nl}");
+        for name in &names {
+            list += &format!("    {name}{nl}");
+        }
+        list += &format!("  ]{nl}");
+    }
+    let rows = file.rows("settings")?;
+    let mut edits = vec![];
+    if let Some(row) = rows.iter().find(|r| r.field.name == "omitHeaders") {
+        if row.unknown != 0 || row.annotations != 0 {
+            return Err(Unsupported("an annotated omitHeaders list"));
+        }
+        // The row's lines end after its `]` line (or its value).
+        let end = text[row.line.end..]
+            .find('\n')
+            .filter(|_| !text[row.line.start..row.line.end].ends_with('\n'))
+            .map_or(row.line.end, |i| row.line.end + i + 1);
+        edits.push((row.line.start..end, list));
+    } else if names.is_empty() {
+        return Ok(text.to_owned());
+    } else if let Some(block) = file.block("settings")? {
+        let at = block.inner.end;
+        edits.push((at..at, list));
+    } else {
+        file.append(&mut edits, "settings", list);
+    }
+    apply(text, edits)
+}
+
+fn edit_without_omit_headers(text: &str, old: &Request, new: &Request) -> Result<String> {
     let file = Bru::parse(text)?;
     let http = file.http()?;
     let mut edits = vec![];
-    if old.settings != new.settings {
+    let same_settings = Settings {
+        omit_headers: Vec::new(),
+        ..old.settings.clone()
+    } == Settings {
+        omit_headers: Vec::new(),
+        ..new.settings.clone()
+    };
+    let no_block = file.block("settings")?.is_none();
+    // A file with no settings block that gains an omitHeaders list gets the
+    // whole block jsonToBru writes (encodeUrl, timeout), so the block reads
+    // back as the same settings (a block without a timeout reads as 0).
+    let gains_list = no_block
+        && old.settings.omit_headers != new.settings.omit_headers
+        && !crate::normalize_omit_headers(new.settings.omit_headers.iter().map(String::as_str))
+            .is_empty();
+    if !same_settings || gains_list {
         let mut fields = file.fields("settings")?;
         let before = &old.settings;
         let after = &new.settings;
         for (key, changed, value) in [
             (
                 "encodeUrl",
-                before.encode_url != after.encode_url,
+                before.encode_url != after.encode_url || gains_list,
                 after.encode_url.to_string(),
             ),
             (
                 "timeout",
-                before.timeout_ms != after.timeout_ms
-                    || (after.timeout_ms.is_none() && file.block("settings")?.is_none()),
+                before.timeout_ms != after.timeout_ms || (after.timeout_ms.is_none() && no_block),
                 timeout_text(after.timeout_ms),
             ),
             (

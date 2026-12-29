@@ -2,6 +2,12 @@
 //! tag filters and results, and the folder "Collection Runner" dialog.
 
 #[cfg(test)]
+#[path = "runner/b21_tests.rs"]
+mod b21_tests;
+#[cfg(test)]
+#[path = "runner/b21p2_qa_tests.rs"]
+mod b21p2_qa_tests;
+#[cfg(test)]
 #[path = "runner/b6a_qa_tests.rs"]
 mod b6a_qa_tests;
 #[cfg(test)]
@@ -40,13 +46,20 @@ pub struct Entry {
     pub reply: Option<Box<Reply>>,
     /// The send's timeline, script errors and unresolved variables.
     pub trace: Option<Box<crate::response::Outcome>>,
+    /// A request skipped by its pre-request script keeps that script's
+    /// test rows, as Bruno lists them under the skipped item.
+    pub skipped_tests: Vec<TestRow>,
 }
 
 /// What a run reports to the UI, by position in its queue.
 enum Msg {
     Queued(usize),
     Running(usize),
-    Skipped(usize, String),
+    /// Not sent, with Bruno's status text and any pre-request test rows.
+    Skipped(usize, String, Vec<TestRow>),
+    /// A script called `bru.runner.stopExecution()`: the run ended after
+    /// this request.
+    Stopped,
     /// What the send left for the result's timeline and alerts; comes
     /// before its `Done`.
     Traced(usize, Box<crate::response::Outcome>),
@@ -71,6 +84,8 @@ struct Run {
     plan: Plan,
     /// The run's variables, handed back to the session once it ends.
     vars: Option<RunVars>,
+    /// Bruno's `runnerInfo.statusText`, shown in red over the results.
+    status_text: Option<String>,
 }
 
 impl Run {
@@ -96,6 +111,9 @@ impl Drop for Run {
 /// Request errors read like Bruno's, which come from its HTTP client.
 const CANCELLED_REQUEST: &str = "canceled";
 const CANCELLED_RUN: &str = "Runner execution cancelled";
+/// Bruno's texts for `bru.runner.skipRequest()` and `stopExecution()`.
+pub(crate) const SKIPPED_BY_SCRIPT: &str = "request skipped via pre-request script";
+pub(crate) const RUN_TERMINATED: &str = "collection run was terminated!";
 
 /// The runner of one collection. Bruno keeps the tags, the configuration
 /// and the last run per collection for the session; so does this.
@@ -264,6 +282,7 @@ impl Runner {
             ended: false,
             plan,
             vars: Some(vars),
+            status_text: None,
         });
     }
 
@@ -370,6 +389,7 @@ impl Runner {
                             },
                             reply: None,
                             trace: None,
+                            skipped_tests: Vec::new(),
                         });
                     }
                 }
@@ -378,11 +398,13 @@ impl Runner {
                         entry.verdict.status = Status::Running;
                     }
                 }
-                Ok(Msg::Skipped(i, text)) => {
+                Ok(Msg::Skipped(i, text, tests)) => {
                     if let Some(entry) = run.entries.get_mut(i) {
                         entry.verdict.status = Status::Skipped(text);
+                        entry.skipped_tests = tests;
                     }
                 }
+                Ok(Msg::Stopped) => run.status_text = Some(RUN_TERMINATED.into()),
                 Ok(Msg::Traced(i, outcome)) => {
                     if detail == Some(i) {
                         viewer.show_result(Some(&outcome));
@@ -444,7 +466,7 @@ async fn run_queue(
             Kind::Http | Kind::Graphql => None,
         };
         if let Some(text) = skipped {
-            if !report(Msg::Skipped(index, text.into())) {
+            if !report(Msg::Skipped(index, text.into(), Vec::new())) {
                 return;
             }
             continue;
@@ -461,6 +483,22 @@ async fn run_queue(
         let mut traced = engine.clone();
         traced.trace = Some(recorder.clone());
         let result = execute(&traced, root, item.path, selection).await;
+        // Bruno's runner: a pre-request `bru.runner.skipRequest()` marks the
+        // request skipped and goes on; a stop it asked for is dropped.
+        let skipped = result
+            .as_ref()
+            .err()
+            .and_then(|error| error.downcast_ref::<crate::engine::RequestSkipped>());
+        if let Some(skip) = skipped {
+            let tests = skip.pre_tests.clone();
+            if let Some(run) = &engine.run {
+                run.take_stop();
+            }
+            if !report(Msg::Skipped(index, SKIPPED_BY_SCRIPT.into(), tests)) {
+                return;
+            }
+            continue;
+        }
         let outcome = match &result {
             Ok(reply) => recorder.finish(Ok(reply), None),
             Err(error) => recorder.finish(
@@ -472,6 +510,17 @@ async fn run_queue(
             return;
         }
         if !report(Msg::Done(index, Box::new(result))) {
+            return;
+        }
+        // `bru.runner.stopExecution()` in any script of this request ends
+        // the run once it is done, as Bruno's "collection run was
+        // terminated!".
+        if engine
+            .run
+            .as_ref()
+            .is_some_and(crate::engine::RunControl::take_stop)
+        {
+            report(Msg::Stopped);
             return;
         }
     }

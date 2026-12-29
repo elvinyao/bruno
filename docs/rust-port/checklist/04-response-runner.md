@@ -19,7 +19,7 @@ Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `comp
 | RS-012 | 发送中遮罩 Overlay · 计时 + 旋转图标 | Overlay/index.js | 显示 StopWatch 计时和旋转刷新图标 | 已有 | B3：发送中显示 StopWatch 计时 + spinner |
 | RS-013 | 发送中遮罩 · "Cancel Request" 按钮 | Overlay/index.js | 取消进行中的请求 | 已有 | B3：发送中面板 "Cancel Request" 按钮（请求栏 Cancel 保留）；请求已结束时按下不再重新发送 |
 | RS-014 | StopWatch 组件 | StopWatch/index.js | 前 250ms 显示 "Loading..."，之后每 100ms 显示 "{s.s}s" | 已有 | B3：`stopwatch`：<250ms "Loading..."，之后每 100ms "{s.s}s" |
-| RS-015 | 跳过请求视图 SkippedRequest | SkippedRequest/index.js | 被跳过的请求显示禁用图标和 "Request skipped" | 缺失 | 下一批做：需先在脚本引擎加 bru.runner.skipRequest 和 Runner 的“已跳过”状态 |
+| RS-015 | 跳过请求视图 SkippedRequest | SkippedRequest/index.js | 被跳过的请求显示禁用图标和 "Request skipped" | 部分 | B21 第 2 部分：pre-request 脚本调用 bru.runner.skipRequest() 时 Runner 不发送该请求，标为 Skipped，状态 "skipped - request skipped via pre-request script"，点击后显示 SkippedRequest（禁用图标 + "Request skipped"），pre-request 测试行照常列出；同一脚本也调用 stopExecution 时以跳过为准（同 JS）；单独发送时无效果；未做：bru.runner.setNextRequest（调用会报脚本错误），被跳过的项没有时间线（JS 有）；见 D40① |
 | RS-016 | 请求错误显示 | QueryResult/index.js | 红色显示错误，去掉 "Error invoking remote method 'send-http-request':" 前缀；有脚本错误时隐藏 | 已有 | B3：`request_error` 去掉 IPC 前缀，红字可选中 |
 | RS-017 | 自签名证书提示 | QueryResult/index.js | 错误含 self signed certificate 时提示 "You can disable SSL verification in the Preferences…" | 部分 | B15：错误含 "self signed certificate" 时显示 "You can disable SSL verification in the Preferences. / To open the Preferences, click on the gear icon in the bottom left corner."（B9 已有该偏好，左下角齿轮）；rustls 把自签名证书报为 UnknownIssuer，也显示此提示（JS 对 unable to get local issuer 不显示）R3 复核：rustls 的 UnknownIssuer（含 unable to get local issuer）也显示此提示，JS 不显示 |
 | RS-018 | 格式下拉按钮 QueryResultTypeSelector | QueryResultTypeSelector/index.jsx | 右上角显示格式图标 + 名称 + 下拉箭头；不在编辑/预览 tab 时第一次点击只切回编辑器 | 部分 | B3：格式按钮（图标 + 名称 + ▾）弹出菜单；只在 Response tab 显示，故无"先切回编辑器"逻辑。R3 复核：只在 Response tab 显示（JS 在其他 tab 也显示，选择后切回 Response） |
@@ -66,7 +66,7 @@ Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `comp
 | RS-059 | 布局切换按钮 | ResponseLayoutToggle/index.js | 提示 "Switch to vertical layout" / "Switch to horizontal layout"，切换响应面板方向并存入偏好 | 已有 | B3：响应面板上布局按钮，提示 "Switch to vertical/horizontal layout"；标题栏按钮保留 |
 | RS-060 | 快捷键 Cmd/Ctrl+J 切换布局 | providers/Hotkeys/keyMappings.js `changeLayout` | 切换响应面板方向 | 已有 | B3：Cmd/Ctrl+J 切换布局 |
 | RS-061 | "Clear Timeline" 链接 | ClearTimeline/index.js | 在 Timeline tab 时替代操作按钮，清空本请求时间线和已存条目 | 已有 | B6：timeline.rs，仅主面板 Timeline tab 上替代操作按钮，清空本标签页条目；Rust 不持久化条目，无"已存条目"可清 |
-| RS-062 | 响应文本右键 "设为变量" | ResponsePane/index.js `setAsVariable.openFromDomSelection` | 选中文本后右键，把选中内容设为变量 | 缺失 | 下一轮做：响应正文的选中文字右键 "Set as variable"；编辑器与输入框中的见 RQ-153 |
+| RS-062 | 响应文本右键 "设为变量" | ResponsePane/index.js `setAsVariable.openFromDomSelection` | 选中文本后右键，把选中内容设为变量 | 部分 | B21 第 2 部分：响应编辑器视图（文本格式）可拖选、双击选词、三击选行、Ctrl/Cmd+C 复制，选区上右键出现 "Set as variable"，浮层与编辑器中的相同（RQ-154），只写变量、不改响应；大响应只绘制可见行；差异：预览树、Headers、Timeline、Tests 中的文字不提供，Runner 结果不提供（D40②） |
 | RS-063 | Headers 表格 "Name"/"Value" 表头 | ResponseHeaders/index.js | 两列表格，带表头 | 已有 | B3："Name"/"Value" 表头 |
 | RS-064 | Headers 滚动位置记忆 | ResponseHeaders/index.js | 每个请求记住滚动位置 | 已有 | B3：每个请求 tab 独立滚动状态 |
 | RS-065 | Tests · 空状态 | TestResults/index.js | "No tests found" | 已有 | B3："No tests found"；console 输出放在可折叠 "Console (n)" 组 |
@@ -82,9 +82,9 @@ Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `comp
 | RS-075 | 错误卡片 · "Expand to full pane" / "Restore height" | ResponseErrorsCard/index.js | 卡片占满响应面板 / 恢复高度 | 已有 | B6：Expand to full pane / Restore height，满屏时隐藏响应内容 |
 | RS-076 | 错误卡片 · "Close" | ResponseErrorsCard/index.js | 关闭卡片，之后出现错误图标 | 已有 | B6：Close；关闭状态按每次发送重置，之后显示错误图标 |
 | RS-077 | 错误卡片 · 可折叠错误行 | CollapsibleError/index.js | 箭头 + 标签 + 折叠时的单行预览 | 已有 | B6：箭头 + 标签 + 折叠时首行预览 + 复制 |
-| RS-078 | 错误详情 · 来源文件跳转 | ErrorDetails/index.js | 显示来源标签与 "文件:行"，提示 "Open {location}"，点击跳到对应脚本 tab | 缺失 | B6：bruno_script 不提供文件/行号，ErrorDetails 只显示消息（与 JS 无 errorContext 时相同） |
-| RS-079 | 错误详情 · 代码片段 | ErrorDetails/index.js + CodeSnippet | 高亮出错行附近代码 | 缺失 | B6：同 RS-078，无出错位置，无法显示代码片段 |
-| RS-080 | 错误详情 · "Show/Hide {stack trace}" | ErrorDetails/index.js | 展开或收起堆栈/详情 | 缺失 | B6：同 RS-078，脚本引擎不提供堆栈 |
+| RS-078 | 错误详情 · 来源文件跳转 | ErrorDetails/index.js | 显示来源标签与 "文件:行"，提示 "Open {location}"，点击跳到对应脚本 tab | 部分 | B21 第 2 部分：请求自身脚本抛错时错误卡片显示来源 "Request" 与 "文件:行"（相对集合、/ 分隔），点击跳到对应脚本标签（提示 "Open {location}"）；集合、文件夹脚本没有位置，gRPC 与 Runner 中不可点击（D40③） |
+| RS-079 | 错误详情 · 代码片段 | ErrorDetails/index.js + CodeSnippet | 高亮出错行附近代码 | 部分 | B21 第 2 部分：出错行前后各 3 行代码片段，行号按脚本编辑器计，出错行以 "> " 标出并红色；只限请求自身脚本（D40③） |
+| RS-080 | 错误详情 · "Show/Hide {stack trace}" | ErrorDetails/index.js | 展开或收起堆栈/详情 | 部分 | B21 第 2 部分："Show stack trace" / "Hide stack trace" 展开 QuickJS 堆栈；帧里的位置为 "文件:脚本内行:列"（JS 换算为文件行号）；"Copy error" 复制 File / 类型: 消息 / Stack trace 三段（同 clipboardText）（D40③） |
 | RS-081 | 错误图标 ResponseErrorsIcon | ResponseErrorsIcon/index.js | 卡片关闭后在右上角显示警告图标 + 数量，提示 "Show error(s)"，点击重新打开卡片 | 已有 | B6：警告图标 + 红色数量，提示 "Show error(s)"，标签 "Show {n} errors"；不在 Response tab 时卡片视为关闭，点击切回 Response 并重开 |
 | RS-082 | 未解析变量提示条 | UnresolvedVariablesInfo/index.js | "This request uses variables that could not be resolved: a, b." | 部分 | B6/B6b：按 Bruno 插值顺序收集 URL（路径参数在编码前）/参数/头/GraphQL 查询与变量/正文/认证（含 OAuth1 字段）中无法解析的变量名，以及脚本 bru.getVar/getEnvVar/getProcessEnv 等读取不到的名字，去重；按 /{{([^}]+)}}/ 识别，{{}} 不算；名字合计 ≤40 字符时内联显示；Clear response 清除提示；不含 OAuth2 配置字段；{{$random…}} 动态变量未实现（会列出）；B7：已知动态变量 {{$…}} 不再列为未解析，未知 $名称仍列出。R3 复核：不检查 OAuth2 配置字段中的变量 |
 | RS-083 | 未解析变量 · "{n} variables" 弹层 | UnresolvedVariablesInfo/index.js | 名字过长时折叠为计数按钮，悬停弹出 "Unresolved variables" 列表 | 已有 | B6：超长时显示 "{n} variables"，悬停弹出 "Unresolved variables" 列表 |
@@ -131,7 +131,7 @@ Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `comp
 | RS-124 | 结果 · "Run Again" | RunnerResults/index.jsx | 结束后按保存的配置重跑 | 已有 | B6："Run Again" 按上次运行的范围、延迟和（Runner tab 运行时）当前配置重跑，标签用当前值；JS 总是递归运行并用 Runner 页的延迟（D11） |
 | RS-125 | 结果 · 运行后 "Reset" | RunnerResults/index.jsx | 清空结果，回到配置页 | 已有 | B6：运行结束后 "Reset"，回到配置页并重置标签/配置/延迟；结果过滤保持不变（同 JS activeFilter） |
 | RS-126 | 结果 · 标签摘要 "Tags:" | RunnerResults/index.jsx | 显示本次 include（绿）/ exclude（灰）标签 | 已有 | B6："Tags:" + include（绿）/ exclude（灰） |
-| RS-127 | 结果 · 运行状态错误文本 | RunnerResults/index.jsx `runnerInfo.statusText` | 运行级错误红字显示 | 缺失 | 下一批做：需先在脚本引擎加 bru.runner.stopExecution，让运行能以错误结束并显示 statusText |
+| RS-127 | 结果 · 运行状态错误文本 | RunnerResults/index.jsx `runnerInfo.statusText` | 运行级错误红字显示 | 已有 | B21 第 2 部分：任一脚本（pre-request、post-response、tests，post-response 抛错前调用的也算）调用 bru.runner.stopExecution() 后，本请求结束即停止运行，结果上方红字 "collection run was terminated!"；pre-request 抛错时不停止（同 JS）；见 D40① |
 | RS-128 | 结果 · 条目行图标与名称 | RunnerResults/index.jsx | 通过/失败/跳过图标，名称着色，运行中显示旋转图标 | 已有 | B6：自绘圆形勾/叉/斜线图标，失败红字、跳过灰字，等待/运行中名称后显示 spinner |
 | RS-129 | 结果 · 状态链接 "{status} - {statusText}" | RunnerResults/index.jsx | 点击在右侧打开该请求的响应详情 | 已有 | B6："{status} - {statusText}" 蓝色链接，点击右侧打开详情；statusText 用服务器的原因短语，服务器没有给时用标准短语，都没有时只显示状态码；跳过项显示 "skipped - {原因}"（同 JS） |
 | RS-130 | 结果 · "(request failed)" 链接 | RunnerResults/index.jsx | 请求失败时显示，点击打开详情 | 已有 | B6：红色 "(request failed)"，点击打开详情（显示请求错误） |

@@ -229,6 +229,15 @@ impl App {
             if !self.openapi_configured() && ui.button("OpenAPI").clicked() {
                 self.open_openapi_sync();
             }
+            // Bruno's "Switch to File Mode" / "Switch to Code Mode".
+            let label = if self.c.file_mode {
+                "Switch to Code Mode"
+            } else {
+                "Switch to File Mode"
+            };
+            if ui.button(label).clicked() {
+                self.toggle_file_mode();
+            }
             if ui.button("Refresh collection").clicked() {
                 self.scan(ui.ctx(), self.c.root.clone().unwrap());
             }

@@ -96,6 +96,7 @@ impl Editor {
             .max_height((ui.available_height() - 64.).max(160.))
             .show(ui, |ui| {
                 let mut controls = crate::oauth2::Controls {
+                    with_params: false,
                     panel: &mut self.oauth,
                     runtime,
                     engine,

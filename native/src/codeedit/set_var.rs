@@ -2,6 +2,7 @@
 //! right-click on selected text in an editor or the response, name a
 //! variable, pick where it goes, and the selection becomes `{{name}}`.
 use super::card_edit::{card_context, push, CardAction};
+use super::layout::Mode;
 use super::Known;
 use crate::theme::*;
 use crate::varpanel::{AddScope, AddTarget};
@@ -32,6 +33,8 @@ pub(super) struct SetVar {
     /// The pass it was last drawn in: an editor that went out of view (its
     /// tab left) closes it, as Bruno closes it when the active tab changes.
     pub seen: u64,
+    /// The editor's language: a script takes a `bru.get…Var` accessor.
+    pub mode: Mode,
 }
 
 /// How the app's write of a "Set as variable" went.
@@ -113,13 +116,335 @@ fn overwrites(known: Option<&Known>, name: &str, scope: AddScope) -> bool {
     )
 }
 
+/// Bruno's SCOPE_ACCESSOR: how a script reads a variable of `scope`.
+pub fn accessor(scope: AddScope) -> &'static str {
+    match scope {
+        AddScope::Request => "getRequestVar",
+        AddScope::Folder => "getFolderVar",
+        AddScope::Collection => "getCollectionVar",
+        AddScope::Environment => "getEnvVar",
+        AddScope::Global => "getGlobalEnvVar",
+    }
+}
+
+/// Bruno's `expandOverWrappingBraces`: a selection just inside `{{` and
+/// `}}` stands for the whole reference.
+fn over_braces(text: &str, range: Range<usize>) -> Range<usize> {
+    let opens = range.start >= 2 && text.get(range.start - 2..range.start) == Some("{{");
+    let closes = text.get(range.end..range.end + 2) == Some("}}");
+    if opens && closes {
+        range.start - 2..range.end + 2
+    } else {
+        range
+    }
+}
+
+/// Bruno's `resolveSelectionValue`: the value saved for the selection.
+pub fn resolve_value(text: &str, range: Range<usize>, mode: Mode) -> String {
+    let range = if mode == Mode::JavaScript {
+        range
+    } else {
+        over_braces(text, range)
+    };
+    text.get(range).unwrap_or_default().to_owned()
+}
+
+/// A string token of CodeMirror's javascript mode: a quoted string
+/// (`string`) or a piece of a template literal (`string-2`), cut at line
+/// ends as CodeMirror's tokens are.
+#[derive(Debug, PartialEq)]
+struct StringToken {
+    range: Range<usize>,
+    template: bool,
+}
+
+/// Where the tokenizer is between tokens; it carries over line ends as
+/// CodeMirror's mode state does.
+#[derive(Clone, Copy, PartialEq)]
+enum TokenState {
+    Base,
+    Block,
+    Quoted(char),
+    Quasi,
+}
+
+/// Words after which a `/` starts a regex literal, not a division.
+const BEFORE_EXPRESSION: &[&str] = &[
+    "return",
+    "typeof",
+    "case",
+    "in",
+    "of",
+    "new",
+    "delete",
+    "void",
+    "throw",
+    "instanceof",
+    "await",
+    "yield",
+    "else",
+    "do",
+];
+
+/// CodeMirror's `getTokenAt(to)` when that token is a string: the string
+/// token with `start < to <= end`. Comments (also over several lines),
+/// regex literals and code are no strings; a `${…}` substitution inside a
+/// template is code again, so a literal inside it is its own token.
+fn string_token_at(text: &str, to: usize) -> Option<StringToken> {
+    let mut state = TokenState::Base;
+    // Open `${` substitutions, each with its depth of `{` inside.
+    let mut substitutions: Vec<usize> = Vec::new();
+    // Whether a `/` here starts a regex literal.
+    let mut expression = true;
+    let mut line_start = 0;
+    for raw in text.split_inclusive('\n') {
+        if line_start >= to {
+            break;
+        }
+        let line = raw.trim_end_matches(['\r', '\n']);
+        let hit = |start: usize, end: usize, template: bool| {
+            let range = line_start + start..line_start + end;
+            (range.start < to && to <= range.end).then_some(StringToken { range, template })
+        };
+        let mut i = 0;
+        // Where the token being read began on this line (its opening quote).
+        let mut opened: Option<usize> = None;
+        while i < line.len() {
+            match state {
+                TokenState::Block => match line[i..].find("*/") {
+                    Some(e) => {
+                        i += e + 2;
+                        state = TokenState::Base;
+                    }
+                    None => i = line.len(),
+                },
+                TokenState::Quoted(quote) => {
+                    let start = opened.take().unwrap_or(i);
+                    let mut escaped = false;
+                    let mut closed = false;
+                    let mut end = line.len();
+                    for (j, ch) in line[i..].char_indices() {
+                        if escaped {
+                            escaped = false;
+                        } else if ch == '\\' {
+                            escaped = true;
+                        } else if ch == quote {
+                            end = i + j + 1;
+                            closed = true;
+                            break;
+                        }
+                    }
+                    if let Some(token) = hit(start, end, false) {
+                        return Some(token);
+                    }
+                    i = end;
+                    // An unclosed string ends with its line, unless the line
+                    // ends in a backslash.
+                    if closed || !escaped {
+                        state = TokenState::Base;
+                    }
+                    expression = false;
+                }
+                TokenState::Quasi => {
+                    let start = opened.take().unwrap_or(i);
+                    let mut escaped = false;
+                    let mut end = line.len();
+                    let mut next = TokenState::Quasi;
+                    let mut chars = line[i..].char_indices().peekable();
+                    while let Some((j, ch)) = chars.next() {
+                        if escaped {
+                            escaped = false;
+                        } else if ch == '\\' {
+                            escaped = true;
+                        } else if ch == '`' {
+                            end = i + j + 1;
+                            next = TokenState::Base;
+                            expression = false;
+                            break;
+                        } else if ch == '$' && chars.peek().is_some_and(|(_, c)| *c == '{') {
+                            end = i + j + 2;
+                            substitutions.push(0);
+                            next = TokenState::Base;
+                            expression = true;
+                            break;
+                        }
+                    }
+                    if let Some(token) = hit(start, end, true) {
+                        return Some(token);
+                    }
+                    i = end;
+                    state = next;
+                }
+                TokenState::Base => {
+                    let rest = &line[i..];
+                    let c = rest.chars().next()?;
+                    if c.is_whitespace() {
+                        i += c.len_utf8();
+                    } else if rest.starts_with("//") {
+                        i = line.len();
+                    } else if rest.starts_with("/*") {
+                        i += 2;
+                        state = TokenState::Block;
+                    } else if c == '"' || c == '\'' {
+                        opened = Some(i);
+                        i += 1;
+                        state = TokenState::Quoted(c);
+                    } else if c == '`' {
+                        opened = Some(i);
+                        i += 1;
+                        state = TokenState::Quasi;
+                    } else if c == '/' && expression {
+                        // A regex literal up to its closing `/` outside a
+                        // class, then its flags; Bruno skips regex tokens.
+                        i += regex_len(rest).unwrap_or(1);
+                        expression = false;
+                    } else if c == '{' {
+                        if let Some(depth) = substitutions.last_mut() {
+                            *depth += 1;
+                        }
+                        i += 1;
+                        expression = true;
+                    } else if c == '}' {
+                        i += 1;
+                        expression = false;
+                        match substitutions.last_mut() {
+                            Some(0) => {
+                                // CodeMirror marks the substitution's `}` as
+                                // template text and goes on in the template.
+                                substitutions.pop();
+                                if let Some(token) = hit(i - 1, i, true) {
+                                    return Some(token);
+                                }
+                                state = TokenState::Quasi;
+                            }
+                            Some(depth) => *depth -= 1,
+                            None => {}
+                        }
+                    } else if c.is_alphanumeric() || c == '_' || c == '$' {
+                        let len = rest
+                            .find(|ch: char| !(ch.is_alphanumeric() || ch == '_' || ch == '$'))
+                            .unwrap_or(rest.len());
+                        expression = BEFORE_EXPRESSION.contains(&&rest[..len]);
+                        i += len;
+                    } else {
+                        i += c.len_utf8();
+                        expression = !matches!(c, ')' | ']');
+                    }
+                }
+            }
+        }
+        // A token opened at the line's very end (a lone quote) is one char.
+        if let Some(start) = opened {
+            if let Some(token) = hit(start, line.len(), state == TokenState::Quasi) {
+                return Some(token);
+            }
+            if matches!(state, TokenState::Quoted(_)) {
+                state = TokenState::Base;
+            }
+        }
+        line_start += raw.len();
+    }
+    None
+}
+
+/// The length of the regex literal `rest` starts with (`/…/flags`), or
+/// None when it does not close on this line.
+fn regex_len(rest: &str) -> Option<usize> {
+    let mut escaped = false;
+    let mut class = false;
+    for (j, ch) in rest.char_indices().skip(1) {
+        match ch {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            '[' => class = true,
+            ']' => class = false,
+            '/' if !class => {
+                let flags = rest[j + 1..]
+                    .find(|c: char| !c.is_ascii_alphabetic())
+                    .unwrap_or(rest.len() - j - 1);
+                return Some(j + 1 + flags);
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Bruno's `replaceSelectionWithVariable`: what replaces the selection
+/// (and where), or None where Bruno leaves the text alone. Outside
+/// scripts the selection becomes `{{name}}` (over any braces around it);
+/// in a script it becomes `bru.getRequestVar('name')` and its kin,
+/// spliced into a string literal the way Bruno does.
+pub fn replacement(
+    text: &str,
+    range: Range<usize>,
+    name: &str,
+    scope: AddScope,
+    mode: Mode,
+) -> Option<(Range<usize>, String)> {
+    if mode != Mode::JavaScript {
+        return Some((over_braces(text, range), format!("{{{{{name}}}}}")));
+    }
+    let reference = format!("bru.{}('{name}')", accessor(scope));
+    let line_end = text[range.start..]
+        .find('\n')
+        .map_or(text.len(), |i| range.start + i);
+    if range.end > line_end {
+        return Some((range, reference));
+    }
+    let Some(token) = string_token_at(text, range.end).filter(|t| range.start >= t.range.start)
+    else {
+        return Some((range, reference));
+    };
+    let interpolation = format!("${{{reference}}}");
+    let literal = &text[token.range.clone()];
+    // Bruno: the token's first character is its quote, and the token is
+    // the whole literal when it is two characters or more and ends with it.
+    let quote = literal.chars().next()?;
+    let spans_whole = literal.chars().count() >= 2 && literal.ends_with(quote);
+    if spans_whole {
+        let inner = token.range.start + quote.len_utf8()..token.range.end - quote.len_utf8();
+        let before = text
+            .get(inner.start..range.start.max(inner.start))
+            .unwrap_or_default();
+        let after = text
+            .get(range.end.min(inner.end)..inner.end)
+            .unwrap_or_default();
+        if before.is_empty() && after.is_empty() {
+            return Some((token.range, reference));
+        }
+        if token.template {
+            return Some((range, interpolation));
+        }
+        if before.contains('\\') || after.contains('\\') {
+            return None;
+        }
+        let escape = |s: &str| s.replace('`', "\\`").replace("${", "\\${");
+        return Some((
+            token.range,
+            format!("`{}{interpolation}{}`", escape(before), escape(after)),
+        ));
+    }
+    if token.template {
+        return Some((range, interpolation));
+    }
+    // An unclosed quoted string: Bruno's splice fails on it.
+    None
+}
+
 fn state_id(id: Id) -> Id {
     id.with("set-as-variable")
 }
 
 /// Open the menu at the pointer for the selected `range` of `text` after a
 /// right-click, when something is selected and variables can be added.
-pub(super) fn on_secondary_click(ui: &Ui, id: Id, text: &str, range: Option<Range<usize>>) {
+pub(crate) fn on_secondary_click(
+    ui: &Ui,
+    id: Id,
+    text: &str,
+    range: Option<Range<usize>>,
+    mode: Mode,
+) {
     let Some(range) = range.filter(|r| !r.is_empty() && r.end <= text.len()) else {
         return;
     };
@@ -136,6 +461,7 @@ pub(super) fn on_secondary_click(ui: &Ui, id: Id, text: &str, range: Option<Rang
         range,
         at,
         seen: ui.ctx().cumulative_pass_nr(),
+        mode,
         ..Default::default()
     };
     ui.data_mut(|d| d.insert_temp(state_id(id), state));
@@ -143,7 +469,7 @@ pub(super) fn on_secondary_click(ui: &Ui, id: Id, text: &str, range: Option<Rang
 
 /// Draw the menu or popover for `id`. With `text`, the selection is
 /// replaced by `{{name}}` once saved; returns whether `text` changed.
-pub(super) fn show(ui: &Ui, id: Id, text: Option<&mut String>) -> bool {
+pub(crate) fn show(ui: &Ui, id: Id, text: Option<&mut String>) -> bool {
     let Some(mut state) = ui.data(|d| d.get_temp::<SetVar>(state_id(id))) else {
         return false;
     };
@@ -163,8 +489,15 @@ pub(super) fn show(ui: &Ui, id: Id, text: Option<&mut String>) -> bool {
         state.saving = false;
         if let Saved::Done { save_request } = outcome {
             if let Some(text) = text {
-                if text.get(state.range.clone()) == Some(state.value.as_str()) {
-                    text.replace_range(state.range.clone(), &format!("{{{{{}}}}}", state.name));
+                let reference = state.scope.and_then(|scope| {
+                    (text.get(state.range.clone()) == Some(state.value.as_str()))
+                        .then(|| {
+                            replacement(text, state.range.clone(), &state.name, scope, state.mode)
+                        })
+                        .flatten()
+                });
+                if let Some((range, with)) = reference {
+                    text.replace_range(range, &with);
                     changed = true;
                     if save_request {
                         push(&ctx, CardAction::SaveRequest);
@@ -334,13 +667,21 @@ pub(super) fn show(ui: &Ui, id: Id, text: Option<&mut String>) -> bool {
     if saved.is_some() {
         if let Some(scope) = state.scope {
             // The popover waits for the app's answer (see [answer]).
+            // Bruno's resolveSelectionValue: a selection inside `{{…}}`
+            // takes the braces too, outside scripts.
+            let value = match text.as_deref() {
+                Some(text) if text.get(state.range.clone()) == Some(state.value.as_str()) => {
+                    resolve_value(text, state.range.clone(), state.mode)
+                }
+                _ => state.value.clone(),
+            };
             push(
                 &ctx,
                 CardAction::SetFromSelection {
                     id,
                     name: state.name.clone(),
                     scope,
-                    value: state.value.clone(),
+                    value,
                 },
             );
             state.saving = true;
@@ -359,6 +700,96 @@ pub(super) fn show(ui: &Ui, id: Id, text: Option<&mut String>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Bruno's `replaceSelectionWithVariable` on `text`, with the selection
+    /// given as the substring `selected` (its first occurrence).
+    fn replaced(text: &str, selected: &str, scope: AddScope, mode: Mode) -> Option<String> {
+        let start = text.find(selected).unwrap();
+        let (range, with) = replacement(text, start..start + selected.len(), "tok", scope, mode)?;
+        let mut out = text.to_owned();
+        out.replace_range(range, &with);
+        Some(out)
+    }
+
+    #[test]
+    fn b21_scripts_take_bruno_accessors_and_strings_are_spliced() {
+        use AddScope::*;
+        let js = Mode::JavaScript;
+        // Bare code: the accessor of the chosen scope.
+        for (scope, accessor) in [
+            (Request, "getRequestVar"),
+            (Folder, "getFolderVar"),
+            (Collection, "getCollectionVar"),
+            (Environment, "getEnvVar"),
+            (Global, "getGlobalEnvVar"),
+        ] {
+            assert_eq!(
+                replaced("const t = abc;", "abc", scope, js).unwrap(),
+                format!("const t = bru.{accessor}('tok');")
+            );
+        }
+        // The whole string literal, with or without its quotes selected.
+        assert_eq!(
+            replaced("const t = 'abc';", "abc", Request, js).unwrap(),
+            "const t = bru.getRequestVar('tok');"
+        );
+        assert_eq!(
+            replaced("const t = \"abc\";", "\"abc\"", Request, js).unwrap(),
+            "const t = bru.getRequestVar('tok');"
+        );
+        // Part of a quoted string: rebuilt as a template literal.
+        assert_eq!(
+            replaced("u = 'Bearer abc!';", "abc", Request, js).unwrap(),
+            "u = `Bearer ${bru.getRequestVar('tok')}!`;"
+        );
+        // Backticks and `${` in the kept parts are escaped.
+        assert_eq!(
+            replaced("u = 'a`${b abc';", "abc", Request, js).unwrap(),
+            "u = `a\\`\\${b ${bru.getRequestVar('tok')}`;"
+        );
+        // A template literal is changed in place.
+        assert_eq!(
+            replaced("u = `x abc y`;", "abc", Request, js).unwrap(),
+            "u = `x ${bru.getRequestVar('tok')} y`;"
+        );
+        // An escape in the kept parts: Bruno leaves the text alone.
+        assert_eq!(replaced("u = 'a\\n abc';", "abc", Request, js), None);
+        // Inside a comment there is no string: the accessor goes in as is.
+        assert_eq!(
+            replaced("// 'abc'", "abc", Request, js).unwrap(),
+            "// 'bru.getRequestVar('tok')'"
+        );
+        // Over several lines: the accessor, no string splice.
+        assert_eq!(
+            replaced("a('x\ny')", "x\ny", Request, js).unwrap(),
+            "a('bru.getRequestVar('tok')')"
+        );
+        // Scripts keep the braces around a selection; values too.
+        assert_eq!(
+            replaced("x = {{abc}};", "abc", Request, js).unwrap(),
+            "x = {{bru.getRequestVar('tok')}};"
+        );
+    }
+
+    #[test]
+    fn b21_outside_scripts_braces_around_the_selection_are_taken_in() {
+        let text = "url/{{abc}}/x";
+        let start = text.find("abc").unwrap();
+        assert_eq!(
+            replaced(text, "abc", AddScope::Request, Mode::Url).unwrap(),
+            "url/{{tok}}/x"
+        );
+        assert_eq!(resolve_value(text, start..start + 3, Mode::Url), "{{abc}}");
+        assert_eq!(
+            resolve_value(text, start..start + 3, Mode::JavaScript),
+            "abc"
+        );
+        assert_eq!(
+            replaced("a abc b", "abc", AddScope::Global, Mode::Json).unwrap(),
+            "a {{tok}} b"
+        );
+        assert_eq!(resolve_value("a abc b", 2..5, Mode::Plain), "abc");
+    }
 
     #[test]
     fn helpers_follow_bruno() {
@@ -426,7 +857,7 @@ mod tests {
                 );
                 CentralPanel::default().show(ctx, |ui| {
                     if let Some(range) = open.clone() {
-                        on_secondary_click(ui, Id::new("ed"), text, Some(range));
+                        on_secondary_click(ui, Id::new("ed"), text, Some(range), Mode::Plain);
                     }
                     changed = show(ui, Id::new("ed"), Some(text));
                 });

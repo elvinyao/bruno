@@ -484,6 +484,11 @@ impl Runner {
                         );
                     });
                 }
+                if let Some(text) = &run.status_text {
+                    // Bruno's runnerInfo.statusText, in red over the items.
+                    ui.add(Label::new(RichText::new(text).strong().color(red())).wrap());
+                    ui.add_space(4.);
+                }
                 ScrollArea::vertical()
                     .id_salt("runner-results")
                     .auto_shrink([false, false])
@@ -665,13 +670,22 @@ fn result_row(ui: &mut Ui, entry: &Entry, tags: &plan::Tags, filter: Filter) -> 
             );
         });
     }
-    if let Some(reply) = &entry.reply {
-        let r = &reply.results;
-        indent(ui, 26., &mut |ui| {
-            ui.spacing_mut().item_spacing.y = 2.;
-            for row in [&r.pre, &r.post, &r.tests, &r.assertions]
+    let rows: Vec<&crate::response::TestRow> = match &entry.reply {
+        Some(reply) => {
+            let r = &reply.results;
+            [&r.pre, &r.post, &r.tests, &r.assertions]
                 .into_iter()
                 .flatten()
+                .collect()
+        }
+        None => entry.skipped_tests.iter().collect(),
+    };
+    if !rows.is_empty() {
+        indent(ui, 26., &mut |ui| {
+            ui.spacing_mut().item_spacing.y = 2.;
+            for row in rows
+                .iter()
+                .copied()
                 .filter(|row| filter.shows_test(row.passed))
             {
                 ui.horizontal(|ui| {

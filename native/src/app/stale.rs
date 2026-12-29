@@ -12,6 +12,38 @@ pub(super) enum Refreshed {
     Rebased(Box<Document>),
     /// The tab had no edits and its file's request changed: read again.
     Reloaded(Box<Document>),
+    /// The file is no longer there (Bruno's RequestNotFound).
+    Missing,
+}
+
+/// Bruno's RequestNotFound page: its error banner and "Close Tab".
+/// Returns whether Close Tab was pressed.
+pub(super) fn request_not_found(ui: &mut Ui) -> bool {
+    ui.add_space(24.);
+    let mut close = false;
+    ui.horizontal(|ui| {
+        ui.add_space(24.);
+        ui.vertical(|ui| {
+            egui::Frame::new()
+                .fill(crate::theme::red().gamma_multiply(0.12))
+                .stroke(egui::Stroke::new(1.0_f32, crate::theme::red().gamma_multiply(0.5)))
+                .corner_radius(6)
+                .inner_margin(12)
+                .show(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new("Request no longer exists")
+                            .strong()
+                            .color(crate::theme::red()),
+                    );
+                    ui.label(
+                        "This can happen when the file associated with this request was deleted on your filesystem.",
+                    );
+                });
+            ui.add_space(16.);
+            close = ui.button("Close Tab").clicked();
+        });
+    });
+    close
 }
 
 /// One tab's refresh: its id, its file, the request it saw last, and what
@@ -41,6 +73,9 @@ impl App {
                 let mut rebased = doc.clone();
                 match rebased.rebase() {
                     Ok(()) => out.push((id, path, seen, Refreshed::Rebased(Box::new(rebased)))),
+                    Err(bruno_files::Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                        out.push((id, path, seen, Refreshed::Missing));
+                    }
                     Err(bruno_files::Error::Stale) if !dirty => {
                         if let Ok(fresh) = Document::open(&path) {
                             out.push((id, path, seen, Refreshed::Reloaded(Box::new(fresh))));
@@ -71,13 +106,18 @@ impl App {
                 continue;
             }
             match refreshed {
-                Refreshed::Rebased(doc) => tab.file = Some((path, *doc)),
+                Refreshed::Rebased(doc) => {
+                    tab.missing = false;
+                    tab.file = Some((path, *doc));
+                }
                 Refreshed::Reloaded(doc) if !tab.dirty => {
+                    tab.missing = false;
                     tab.request = doc.request.clone();
                     crate::query::on_open(&mut tab.request);
                     tab.file = Some((path, *doc));
                 }
-                Refreshed::Reloaded(_) => {}
+                Refreshed::Reloaded(_) => tab.missing = false,
+                Refreshed::Missing => tab.missing = true,
             }
         }
     }

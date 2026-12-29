@@ -116,6 +116,15 @@ async fn inherited_client_credentials_refresh_and_placement() -> Result<()> {
     issued?;
     let received = received?;
     assert_eq!(received.first_line.trim(), "POST /token HTTP/1.1");
+    // Bruno's Axios instance: its runtime defaults go with the token
+    // request's explicit Accept.
+    assert_eq!(
+        received.headers["user-agent"],
+        crate::default_headers::user_agent()
+    );
+    assert_eq!(received.headers["accept"], "application/json");
+    assert_eq!(received.headers["accept-encoding"], "gzip, deflate, br");
+    assert_eq!(received.headers["connection"], "keep-alive");
     assert_eq!(received.form["scope"], "read write");
     assert_eq!(received.form["grant_type"], "client_credentials");
     assert_eq!(received.form["client_id"], "synthetic");
@@ -538,5 +547,76 @@ async fn implicit_grant_reads_the_token_from_the_redirect_fragment() -> Result<(
         }
         _ => panic!("expected a header token"),
     }
+    Ok(())
+}
+
+/// RQ-113: the request's Additional Parameters go with Bruno's token
+/// request (headers, query and body) and with its refresh request; a
+/// disabled one is not sent.
+#[tokio::test]
+async fn additional_params_reach_the_token_and_refresh_requests() -> Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}", listener.local_addr()?);
+    let field = |name: &str, value: &str| Field {
+        data_type: String::new(),
+        description: String::new(),
+        name: name.into(),
+        value: value.into(),
+        enabled: true,
+    };
+    let fields = vec![
+        field("grant_type", "client_credentials"),
+        field("access_token_url", &format!("{base}/token")),
+        field("client_id", "desktop"),
+        field("auto_refresh_token", "true"),
+    ];
+    let param = |kind: &str, send_in: &str, name: &str, value: &str, enabled: bool| {
+        bruno_files::OAuth2Param {
+            kind: kind.into(),
+            send_in: send_in.into(),
+            name: name.into(),
+            value: value.into(),
+            enabled,
+        }
+    };
+    let params = vec![
+        param("token", "headers", "X-Tenant", "{{tenant}}", true),
+        param("token", "queryparams", "realm", "main", true),
+        param("token", "body", "audience", "api", true),
+        param("token", "body", "skipped", "x", false),
+        param("refresh", "body", "again", "yes", true),
+    ];
+    let vars = BTreeMap::from([("tenant".to_owned(), "acme".to_owned())]);
+    let account = Tokens::default()
+        .account(&fields, &vars, None, &Selection::default())?
+        .with_params(&params, &vars);
+    let (issued, received) = tokio::join!(
+        account.fetch(|_| panic!("no browser")),
+        respond(
+            &listener,
+            200,
+            r#"{"access_token":"a","refresh_token":"r1","expires_in":"0"}"#
+        )
+    );
+    issued?;
+    let received = received?;
+    assert_eq!(
+        received.first_line.trim(),
+        "POST /token?realm=main HTTP/1.1"
+    );
+    assert_eq!(received.headers["x-tenant"], "acme");
+    assert_eq!(received.form["audience"], "api");
+    assert!(!received.form.contains_key("skipped"));
+    assert!(!received.form.contains_key("again"));
+    let (refreshed, received) = tokio::join!(
+        account.refresh(),
+        respond(&listener, 200, r#"{"access_token":"b"}"#)
+    );
+    refreshed?;
+    let received = received?;
+    assert_eq!(received.form["grant_type"], "refresh_token");
+    assert_eq!(received.form["again"], "yes");
+    assert!(!received.form.contains_key("audience"));
+    assert!(!received.headers.contains_key("x-tenant"));
     Ok(())
 }

@@ -93,6 +93,9 @@ struct Settings {
     placement: Placement,
     /// Token calls made for a traced send join its timeline.
     trace: Option<crate::response::timeline::Recorder>,
+    /// Bruno's Additional Parameters, enabled and named, values
+    /// interpolated: (request kind, send in, name, value).
+    params: Vec<(String, String, String, String)>,
 }
 
 enum Placement {
@@ -285,6 +288,7 @@ impl Tokens {
         let settings = Settings {
             network: Default::default(),
             trace: None,
+            params: Vec::new(),
             auto_fetch: authorization.is_none() && flag("auto_fetch_token", true)?,
             auto_refresh: flag("auto_refresh_token", false)?,
             authorization,
@@ -348,6 +352,28 @@ impl Tokens {
 impl Account {
     pub fn with_network(mut self, network: bruno_http::Network) -> Self {
         self.settings.network = network;
+        self
+    }
+
+    /// The request's own Additional Parameters (RQ-113): enabled rows with
+    /// a name, their values interpolated as the other OAuth settings are.
+    pub fn with_params(
+        mut self,
+        params: &[bruno_files::OAuth2Param],
+        vars: &BTreeMap<String, String>,
+    ) -> Self {
+        self.settings.params = params
+            .iter()
+            .filter(|p| p.enabled && !p.name.trim().is_empty())
+            .map(|p| {
+                (
+                    p.kind.clone(),
+                    p.send_in.clone(),
+                    interpolate(&p.name, vars),
+                    interpolate(&p.value, vars),
+                )
+            })
+            .collect();
         self
     }
 
@@ -502,10 +528,36 @@ impl Settings {
     ) -> Result<Token> {
         // Token exchanges use the selected route with an isolated cookie jar.
         let client = bruno_http::Client::with_network(self.network.clone())?;
-        let mut request = client
-            .inner()
-            .post(endpoint.clone())
-            .header("Accept", "application/json");
+        // Bruno's Additional Parameters of the token (or refresh) request.
+        let kind = if previous.is_some() {
+            "refresh"
+        } else {
+            "token"
+        };
+        let params: Vec<_> = self.params.iter().filter(|p| p.0 == kind).collect();
+        let mut endpoint = endpoint.clone();
+        for (_, _, name, value) in params.iter().filter(|p| p.1 == "queryparams") {
+            endpoint.query_pairs_mut().append_pair(name, value);
+        }
+        let mut request = client.inner().post(endpoint.clone());
+        // Bruno sends token requests through the same Axios instance as
+        // requests: its runtime defaults go with the explicit Accept.
+        let mut headers = vec![("Accept".to_owned(), "application/json".to_owned())];
+        crate::default_headers::apply(
+            &mut headers,
+            &[],
+            &[],
+            self.network.http_version == bruno_http::HttpVersion::Http2,
+        );
+        for (name, value) in headers {
+            request = request.header(name, value);
+        }
+        for (_, _, name, value) in params.iter().filter(|p| p.1 == "headers") {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        for (_, _, name, value) in params.iter().filter(|p| p.1 == "body") {
+            form.push((name.as_str(), value.clone()));
+        }
         if self.basic {
             // OAuth 2.0 section 2.3.1 encodes each component before Basic.
             let encode =

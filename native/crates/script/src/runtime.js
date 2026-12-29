@@ -108,6 +108,14 @@
     getCollectionName: () => state.scopes.collection_name ?? undefined
   };
 
+  // Bruno's `bru.runner`: flags the collection runner reads after the
+  // script. Outside a run they change nothing.
+  const runner = { skip: false, stop: false };
+  bru.runner = Object.freeze({
+    skipRequest: () => { runner.skip = true; },
+    stopExecution: () => { runner.stop = true; }
+  });
+
   function writableScope(label, scope) {
     const changes = new Set();
     bru["has" + label] = name => scope.has(name);
@@ -131,6 +139,26 @@
   const changedEnv = writableScope("EnvVar", env);
   const changedGlobal = writableScope("GlobalEnvVar", globalEnv);
   const changedCollection = writableScope("CollectionVar", collection);
+
+  // Header names scripts removed, across this request's scripts.
+  const deletedHeaders = Array.isArray(state.deleted_headers) ? state.deleted_headers : [];
+  state.deleted_headers = deletedHeaders;
+  function trackDeleted(name) {
+    if (!deletedHeaders.includes(name)) deletedHeaders.push(name);
+  }
+  function untrackDeleted(key) {
+    const lower = key.toLowerCase();
+    const i = deletedHeaders.findIndex(name => name.toLowerCase() === lower);
+    if (i !== -1) deletedHeaders.splice(i, 1);
+  }
+  // req.setHeader / req.deleteHeader: Bruno's plain object writes, which
+  // neither forget nor (for setHeader) record a removal.
+  function removeHeader(name) {
+    const lower = String(name).toLowerCase();
+    for (let i = state.headers.length - 1; i >= 0; i--) {
+      if (state.headers[i][0].toLowerCase() === lower) state.headers.splice(i, 1);
+    }
+  }
 
   // Keep the original pairs until a mutation. Object views alone lose duplicates.
   function headerList(pairs, writable) {
@@ -161,22 +189,29 @@
       [Symbol.iterator]: () => all()[Symbol.iterator]()
     };
     if (writable) {
+      // Removed names are kept for the engine, which then leaves Bruno's
+      // default header of that name off (Bruno's __headersToDelete); a
+      // header written again through the list is no longer removed.
       list.remove = name => {
         const match = matches(name);
         for (let i = pairs.length - 1; i >= 0; i--) {
-          if (match(pairs[i], i)) pairs.splice(i, 1);
+          if (match(pairs[i], i)) trackDeleted(pairs.splice(i, 1)[0][0]);
         }
       };
       list.add = (key, value) => {
         if (typeof key === "object") ({ key, value } = key);
         pairs.push([String(key), String(value)]);
+        untrackDeleted(String(key));
       };
       list.upsert = (key, value) => {
         if (typeof key === "object") ({ key, value } = key);
         list.remove(key);
         list.add(key, value);
       };
-      list.clear = () => { pairs.length = 0; };
+      list.clear = () => {
+        pairs.forEach(([key]) => trackDeleted(key));
+        pairs.length = 0;
+      };
       list.populate = items => {
         for (const item of items) if (!list.has(item.key)) list.add(item);
       };
@@ -220,12 +255,19 @@
     headerList: requestHeaders,
     getHeader: requestHeaders.get,
     getHeaders: () => requestHeaders.toObject(),
-    setHeader: requestHeaders.upsert,
-    deleteHeader: requestHeaders.remove,
-    deleteHeaders: names => names.forEach(requestHeaders.remove),
+    setHeader(key, value) {
+      if (typeof key === "object") ({ key, value } = key);
+      removeHeader(key);
+      state.headers.push([String(key), String(value)]);
+    },
+    deleteHeader(name) {
+      removeHeader(name);
+      trackDeleted(String(name));
+    },
+    deleteHeaders: names => names.forEach(name => req.deleteHeader(name)),
     setHeaders(headers) {
       state.headers.length = 0;
-      for (const [key, value] of Object.entries(headers)) requestHeaders.add(key, value);
+      for (const [key, value] of Object.entries(headers)) state.headers.push([String(key), String(value)]);
     }
   };
 
@@ -300,16 +342,20 @@
     if (tests.some(result => result.passed === null)) throw new Error("test promise did not settle");
     return stringify({
       method: state.method, url: state.url, headers: state.headers, body: state.body,
+      deleted_headers: deletedHeaders,
       vars: exportScope(vars), env: exportScope(env), response: state.response,
       global_env: exportScope(globalEnv), collection: exportScope(collection),
       report: {
         logs, levels, tests, changed_vars: [...changedVars], changed_env: [...changedEnv],
         changed_global_env: [...changedGlobal], changed_collection: [...changedCollection],
-        unresolved: [...unresolved]
+        unresolved: [...unresolved],
+        skip_request: runner.skip, stop_execution: runner.stop
       }
     });
   };
   // What the console held when a script failed, for the Devtools console.
-  const readConsole = () => stringify({ logs, levels });
+  const readConsole = () => stringify({
+    logs, levels, skip_request: runner.skip, stop_execution: runner.stop
+  });
   return [finish, readConsole];
 })

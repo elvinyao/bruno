@@ -179,6 +179,60 @@ pub struct PaneError {
     pub title: String,
     pub label: &'static str,
     pub message: String,
+    /// Where the script threw, when known (Bruno's `errorContext`).
+    pub context: Option<Arc<ErrorContext>>,
+}
+
+/// Bruno's `formatErrorWithContextV2` result for a script error: the file
+/// (relative to the collection, `/`-separated), the line in the script
+/// (as its editor counts them), the lines around it, the error's type and
+/// its stack frames.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ErrorContext {
+    pub file: String,
+    pub line: u32,
+    /// `(line number, text, is the error line)`, three lines either side.
+    pub lines: Vec<(u32, String, bool)>,
+    pub error_type: String,
+    pub stack: Option<String>,
+}
+
+impl ErrorContext {
+    /// Bruno's `getErrorSourceInfo` label: Collection, Folder or Request.
+    pub fn source_label(&self) -> &'static str {
+        let name = self.file.rsplit('/').next().unwrap_or_default();
+        if matches!(self.file.as_str(), "collection.bru" | "opencollection.yml") {
+            "Collection"
+        } else if matches!(name, "folder.bru" | "folder.yml") {
+            "Folder"
+        } else {
+            "Request"
+        }
+    }
+
+    /// `{file}:{line}`.
+    pub fn location(&self) -> String {
+        format!("{}:{}", self.file, self.line)
+    }
+}
+
+impl PaneError {
+    /// What "Copy error" copies: Bruno's `clipboardText`.
+    pub fn clipboard(&self) -> String {
+        match &self.context {
+            None => self.message.clone(),
+            Some(context) => {
+                let mut parts = vec![
+                    format!("File: {}", context.location()),
+                    format!("{}: {}", context.error_type, self.message),
+                ];
+                if let Some(stack) = &context.stack {
+                    parts.push(format!("Stack trace:\n{stack}"));
+                }
+                parts.join("\n\n")
+            }
+        }
+    }
 }
 
 impl PaneError {
@@ -206,6 +260,7 @@ impl PaneError {
             title: format!("{label} Script Error"),
             label,
             message: message.to_owned(),
+            context: None,
         }
     }
 
@@ -237,6 +292,8 @@ pub struct Outcome {
 struct Side {
     oauth: Vec<Exchange>,
     unresolved: Vec<String>,
+    /// Where each kind of script threw, by its kind (`pre-request`, …).
+    contexts: Vec<(&'static str, Arc<ErrorContext>)>,
 }
 
 /// Collects a send's trace; clones write to the same record.
@@ -276,6 +333,14 @@ impl Recorder {
 
     pub fn oauth(&self, exchange: Exchange) {
         self.side().oauth.push(exchange);
+    }
+
+    /// Where the `kind` script of the send threw (the first one counts).
+    pub fn error_context(&self, kind: &'static str, context: ErrorContext) {
+        let mut side = self.side();
+        if !side.contexts.iter().any(|(k, _)| *k == kind) {
+            side.contexts.push((kind, Arc::new(context)));
+        }
     }
 
     /// The send ended: its timeline entries, unresolved variables and
@@ -334,6 +399,13 @@ impl Recorder {
                     errors.push(PaneError::script(id, message));
                 }
             }
+        }
+        for error in &mut errors {
+            error.context = side
+                .contexts
+                .iter()
+                .find(|(kind, _)| *kind == error.id)
+                .map(|(_, context)| context.clone());
         }
         Outcome {
             exchanges,

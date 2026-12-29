@@ -9,6 +9,9 @@ use super::*;
 /// Everything that belongs to one open collection. The active one is the
 /// app's `c`; every other open collection's is parked in its `Open`.
 pub(super) struct CollectionState {
+    /// Bruno's File Mode (`collection.fileMode`): request tabs edit their
+    /// file as plain text. Not kept between runs, as in Bruno.
+    pub(super) file_mode: bool,
     pub(super) collection_section: collection::Section,
     /// The Settings tab's section, remembered per collection.
     pub(super) settings_section: crate::collconfig::SettingsSection,
@@ -70,6 +73,7 @@ impl CollectionState {
     /// session of its own.
     pub(super) fn new(tab: u64) -> Result<Self> {
         Ok(Self {
+            file_mode: false,
             collection_section: Default::default(),
             settings_section: Default::default(),
             settings: Default::default(),

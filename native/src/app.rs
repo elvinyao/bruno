@@ -40,6 +40,10 @@ mod b21_qa_tests;
 #[cfg(test)]
 mod b21_tests;
 #[cfg(test)]
+mod b21b_tests;
+#[cfg(test)]
+mod b21p2_qa_tests;
+#[cfg(test)]
 mod b6b_qa_tests;
 #[cfg(test)]
 mod b9_qa_tests;
@@ -54,6 +58,7 @@ mod env_space;
 mod env_table;
 mod environment;
 mod examples;
+mod file_mode;
 #[cfg(test)]
 mod fix1_tests;
 #[cfg(test)]
@@ -137,6 +142,65 @@ struct Tab {
     prompt_answer: Option<std::collections::BTreeMap<String, String>>,
     /// When auto save last saw this tab edited.
     edited_at: Option<std::time::Instant>,
+    /// Bruno's RequestNotFound: the tab's file was deleted on disk; with
+    /// no unsaved edits the tab shows that page in place of the editor.
+    missing: bool,
+    /// File Mode's text of the file while it differs from the file.
+    raw: Option<String>,
+}
+
+/// Which pane of a request tab is collapsed (RQ-038).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Collapsed {
+    Request,
+    Response,
+}
+
+/// Bruno's CollapsedPanelIndicator: a strip with a chevron and the pane's
+/// name; a click, Enter/Space, or a drag expands the pane again.
+fn collapsed_indicator(ui: &mut Ui, label: &str, vertical: bool) -> bool {
+    let rect = ui.max_rect();
+    let response = ui
+        .interact(
+            rect,
+            ui.id().with(("collapsed-indicator", label)),
+            Sense::click_and_drag(),
+        )
+        .on_hover_text(format!("Click to expand {label} pane, or drag to resize"));
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(if vertical {
+            egui::CursorIcon::ResizeVertical
+        } else {
+            egui::CursorIcon::ResizeHorizontal
+        });
+    }
+    let painter = ui.painter();
+    let color = muted();
+    if vertical {
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            format!("{} {label}", if label == "Request" { "⌄" } else { "⌃" }),
+            egui::FontId::proportional(12.),
+            color,
+        );
+    } else {
+        // The label runs down the strip, one letter a line.
+        let mut y = rect.top() + 12.;
+        for ch in label.chars() {
+            painter.text(
+                egui::pos2(rect.center().x, y),
+                Align2::CENTER_CENTER,
+                ch,
+                egui::FontId::proportional(11.),
+                color,
+            );
+            y += 13.;
+        }
+    }
+    let keyed = response.has_focus()
+        && ui.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Space));
+    response.clicked() || response.drag_started() || keyed
 }
 
 /// What a send clears and puts back when it stops for prompts.
@@ -180,6 +244,8 @@ impl Tab {
             prompt: None,
             prompt_answer: None,
             edited_at: None,
+            missing: false,
+            raw: None,
         }
     }
     /// Put back the response a send cleared before it stopped to ask for
@@ -384,6 +450,11 @@ struct Surroundings {
     variables: std::sync::Arc<crate::vartype::Resolvable>,
     /// Variables with their scopes, for the editors.
     known: std::sync::Arc<crate::codeedit::Known>,
+    /// The collection's and folders' headers, outermost first (folder
+    /// names are filled in from the sidebar).
+    headers: std::sync::Arc<[editor::HeaderSource]>,
+    /// The HTTP version an HTTP request goes out with.
+    http_version: crate::default_headers::Version,
 }
 
 enum Confirm {
@@ -537,6 +608,7 @@ impl App {
         crate::theme::set_sensitive_hint(crate::sensitive::icon);
         crate::devtools::mark_start();
         crate::response::timeline::set_sink(crate::devtools::requests);
+        crate::response::set_var_hooks(crate::codeedit::read_only_set_var_hooks());
         let (tx, rx) = mpsc::channel();
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -766,6 +838,12 @@ impl App {
             }
         }
         self.sync_workspace_file();
+        // Tests share one preferences file; like save_preferences, they
+        // write none (one test's settings would leak into the next),
+        // unless a test runs in a child process with a home of its own.
+        if cfg!(test) && std::env::var_os("BRUNO_TEST_SAVE_PREFS").is_none() {
+            return;
+        }
         if let Err(e) = self.prefs.save() {
             self.error = Some(format!("Could not save preferences: {e}"));
         }
@@ -965,6 +1043,11 @@ impl App {
                 Event::Saved(id, result) => {
                     let saved = result.map(|doc| {
                         if let Some(tab) = self.c.tabs.iter_mut().find(|tab| tab.id == id) {
+                            // A File Mode save: the request is what the text reads as.
+                            if tab.raw.take().is_some() {
+                                tab.request = doc.request.clone();
+                                crate::query::on_open(&mut tab.request);
+                            }
                             tab.request.name.clone_from(&doc.request.name);
                             tab.file = Some((doc.path().to_owned(), *doc));
                             tab.dirty = false;
@@ -1297,6 +1380,19 @@ impl App {
     fn save(&mut self, ctx: &egui::Context) -> Result<()> {
         let tab = &self.c.tabs[self.c.active];
         let id = tab.id;
+        // File Mode writes the file's text as typed (Bruno's saveFile).
+        if let (Some(raw), Some((_, doc))) = (&tab.raw, &tab.file) {
+            let (raw, mut doc) = (raw.clone(), doc.clone());
+            self.file_pending = true;
+            let tx = self.tx.clone();
+            let ctx = ctx.clone();
+            self.runtime.spawn_blocking(move || {
+                let result = doc.save_text(&raw).map(|()| doc).map_err(Into::into);
+                let _ = tx.send(Event::Saved(id, result.map(Box::new)));
+                ctx.request_repaint();
+            });
+            return Ok(());
+        }
         let request = Self::prepared(tab);
         let Some((path, doc)) = &tab.file else {
             // Where to save it is asked off the UI thread.
@@ -1915,12 +2011,29 @@ impl App {
             self.start_page(ui);
             return;
         }
+        // Bruno's RequestNotFound: the file is gone and nothing is unsaved.
+        if self.c.tabs[self.c.active].missing && !self.c.tabs[self.c.active].dirty {
+            if stale::request_not_found(ui) {
+                let id = self.c.tabs[self.c.active].id;
+                self.close_now(&[id], false);
+            }
+            return;
+        }
+        if self.c.file_mode && self.c.tabs[self.c.active].file.is_some() {
+            if self.file_editor(ui) {
+                if let Err(err) = self.save(ui.ctx()) {
+                    self.error = Some(format!("{err:#}"));
+                }
+            }
+            return;
+        }
         let context = self.editor_context(ui.ctx());
         let tab = &mut self.c.tabs[self.c.active];
         let mut save = false;
         let mut generate = false;
         let mut reply_action = None;
         let mut open_auth = None;
+        let mut open_headers = None;
         let stacked = self.stacked;
         let send = ui
             .push_id(tab.id, |ui| {
@@ -1937,7 +2050,47 @@ impl App {
                 ui.add_space(10.);
                 let height = ui.available_height();
                 let width = ui.available_width();
-                if stacked || width < 730. {
+                let area = ui.available_rect_before_wrap();
+                let vertical = stacked || width < 730.;
+                // RQ-038: a pane dragged to the edge collapses to an
+                // indicator; clicking (or dragging) the indicator expands it.
+                let collapsed_id = egui::Id::new(("pane-collapsed", tab.id));
+                let collapsed: Option<Collapsed> = ui.data(|d| d.get_temp(collapsed_id));
+                if let Some(pane) = collapsed {
+                    let (label, salt) = match pane {
+                        Collapsed::Request => ("Request", "request-collapsed"),
+                        Collapsed::Response => ("Response", "response-collapsed"),
+                    };
+                    let mut expand = false;
+                    let frame = Frame::new().fill(bg());
+                    match (pane, vertical) {
+                        (Collapsed::Response, true) => TopBottomPanel::bottom(salt)
+                            .exact_height(28.)
+                            .frame(frame)
+                            .show_inside(ui, |ui| expand = collapsed_indicator(ui, label, true)),
+                        (Collapsed::Response, false) => SidePanel::right(salt)
+                            .exact_width(28.)
+                            .frame(frame)
+                            .show_inside(ui, |ui| expand = collapsed_indicator(ui, label, false)),
+                        (Collapsed::Request, true) => TopBottomPanel::top(salt)
+                            .exact_height(28.)
+                            .frame(frame)
+                            .show_inside(ui, |ui| expand = collapsed_indicator(ui, label, true)),
+                        (Collapsed::Request, false) => SidePanel::left(salt)
+                            .exact_width(28.)
+                            .frame(frame)
+                            .show_inside(ui, |ui| expand = collapsed_indicator(ui, label, false)),
+                    };
+                    if expand {
+                        ui.data_mut(|d| d.remove::<Collapsed>(collapsed_id));
+                    }
+                    if pane == Collapsed::Request {
+                        CentralPanel::default()
+                            .frame(Frame::new().fill(bg()).inner_margin(6))
+                            .show_inside(ui, |ui| reply_action = tab.render_reply(ui, stacked));
+                        return send;
+                    }
+                } else if vertical {
                     TopBottomPanel::bottom("response-panel")
                         .resizable(true)
                         .default_height(height * 0.46)
@@ -1955,6 +2108,32 @@ impl App {
                         }))
                         .show_inside(ui, |ui| reply_action = tab.render_reply(ui, stacked));
                 }
+                if collapsed.is_none() {
+                    // Bruno's COLLAPSE_EDGE_THRESHOLD: the divider dragged
+                    // within 80 px of an edge collapses that side's pane.
+                    let panel = if vertical {
+                        "response-panel"
+                    } else {
+                        "response-side"
+                    };
+                    let resize = egui::Id::new(panel).with("__resize");
+                    let dragging = ui.ctx().read_response(resize).is_some_and(|r| r.dragged());
+                    if let (true, Some(p)) = (dragging, ui.ctx().pointer_interact_pos()) {
+                        const EDGE: f32 = 80.;
+                        let pane = if vertical {
+                            (p.y > area.bottom() - EDGE)
+                                .then_some(Collapsed::Response)
+                                .or((p.y < area.top() + EDGE).then_some(Collapsed::Request))
+                        } else {
+                            (p.x > area.right() - EDGE)
+                                .then_some(Collapsed::Response)
+                                .or((p.x < area.left() + EDGE).then_some(Collapsed::Request))
+                        };
+                        if let Some(pane) = pane {
+                            ui.data_mut(|d| d.insert_temp(collapsed_id, pane));
+                        }
+                    }
+                }
                 CentralPanel::default()
                     .frame(Frame::new().inner_margin(Margin {
                         right: 22,
@@ -1962,6 +2141,7 @@ impl App {
                     }))
                     .show_inside(ui, |ui| {
                         let mut oauth = crate::oauth2::Controls {
+                            with_params: true,
                             panel: &mut tab.oauth,
                             runtime: &self.runtime,
                             engine: &self.c.engine,
@@ -1984,6 +2164,7 @@ impl App {
                             tab.oauth = Default::default();
                         }
                         open_auth = tab.pane.open_auth.take();
+                        open_headers = tab.pane.open_headers.take();
                         tab.dirty |= changed;
                     });
                 send
@@ -2010,6 +2191,17 @@ impl App {
         }
         if generate {
             self.generate_code_active(ui.ctx());
+        }
+        // "Open headers in …": the source's Headers settings.
+        match open_headers {
+            Some(Some(dir)) => {
+                self.open_folder_settings(dir, Some(crate::folderconfig::FolderTab::Headers))
+            }
+            Some(None) => {
+                self.c.page = Page::Overview;
+                self.c.collection_section = collection::Section::Headers;
+            }
+            None => {}
         }
         // "Auth inherited from …": the source's Auth settings.
         match open_auth {
@@ -2041,6 +2233,8 @@ impl App {
             inherited_auth: false,
             inherited: None,
             variables: Default::default(),
+            inherited_headers: std::sync::Arc::new([]),
+            http_version: crate::default_headers::Version::Http1,
         };
         let inherits = tab.request.auth_type == "inherit";
         let request_vars: Vec<bruno_files::Field> = tab.request.vars.clone();
@@ -2056,6 +2250,18 @@ impl App {
                 (name, source)
             });
             context.variables = known.variables;
+            context.http_version = known.http_version;
+            context.inherited_headers = known
+                .headers
+                .iter()
+                .map(|source| editor::HeaderSource {
+                    name: match &source.folder {
+                        Some(dir) => self.folder_title(dir),
+                        None => source.name.clone(),
+                    },
+                    ..source.clone()
+                })
+                .collect();
             self.hand_known(ctx, known.known, &request_vars);
         } else {
             self.hand_known(ctx, Default::default(), &request_vars);
@@ -2104,11 +2310,43 @@ impl App {
                             &root, &dirs, &scopes,
                         ))
                     });
+                    let collection_name = workspace_ui::collection_name(&root);
+                    let headers = dirs
+                        .iter()
+                        .zip(&scopes)
+                        .map(|(dir, scope)| {
+                            let collection = *dir == root;
+                            editor::HeaderSource {
+                                folder: (!collection).then(|| dir.clone()),
+                                name: if collection {
+                                    collection_name.clone()
+                                } else {
+                                    String::new()
+                                },
+                                headers: scope.headers.clone(),
+                            }
+                        })
+                        .collect();
+                    let http_version = crate::collconfig::read(&root)
+                        .ok()
+                        .map_or_else(crate::network::inherited_http_version, |config| {
+                            config.version_for(false)
+                        });
                     let value = Surroundings {
                         auth: editor::inherited_auth(&scopes),
                         inherited,
                         variables: variables.into(),
                         known: known.into(),
+                        headers,
+                        http_version: match http_version {
+                            bruno_http::HttpVersion::Auto => crate::default_headers::Version::Auto,
+                            bruno_http::HttpVersion::Http1 => {
+                                crate::default_headers::Version::Http1
+                            }
+                            bruno_http::HttpVersion::Http2 => {
+                                crate::default_headers::Version::Http2
+                            }
+                        },
                     };
                     let _ = tx.send(Event::Surroundings(key, value));
                     ctx.request_repaint();
@@ -2202,6 +2440,15 @@ impl App {
             Action::Toast(kind, text) => self.toasts.push(kind, text),
             Action::OpenPreferences => self.open_preferences(crate::prefs::Tab::General),
             Action::SaveExample => self.save_response_dialog(ctx),
+            // Bruno's useJumpToErrorSource: the request's script tab.
+            Action::JumpToScript(kind) => {
+                let tab = &mut self.c.tabs[self.c.active];
+                tab.section = match kind {
+                    "pre-request" => Section::Pre,
+                    "post-response" => Section::Post,
+                    _ => Section::Tests,
+                };
+            }
         }
     }
     /// The app's keybindings, read from Preferences > Keybindings.

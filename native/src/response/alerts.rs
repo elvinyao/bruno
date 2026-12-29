@@ -25,6 +25,12 @@ pub struct Alerts {
     names_copied: Option<Instant>,
     /// The unresolved variables notice was dismissed.
     dismissed: bool,
+    /// Errors whose stack trace is shown.
+    stacks: HashSet<&'static str>,
+    /// The source location clicked: the kind of script to open.
+    jump: Option<&'static str>,
+    /// Source locations open their script (not in the runner).
+    navigable: bool,
 }
 
 impl Alerts {
@@ -109,7 +115,8 @@ impl Alerts {
 
     /// The section above the Response tab's content: the card unless it
     /// is closed and the notice unless the card fills the pane.
-    pub fn show(&mut self, ui: &mut Ui) {
+    pub fn show(&mut self, ui: &mut Ui, navigable: bool) {
+        self.navigable = navigable;
         let card = self.has_errors() && !self.closed;
         let notice = !self.full_pane(true) && !self.unresolved.is_empty() && !self.dismissed;
         if card {
@@ -136,7 +143,7 @@ impl Alerts {
             glyph_button(ui, Glyph::Copy, "Copy error", true)
         };
         if response.clicked() {
-            ui.ctx().copy_text(error.message.clone());
+            ui.ctx().copy_text(error.clipboard());
             self.copied.insert(error.id, Instant::now());
         }
     }
@@ -207,7 +214,8 @@ impl Alerts {
                 }
                 scroll.show(ui, |ui| {
                     if single {
-                        details(ui, &self.errors[0]);
+                        let error = self.errors[0].clone();
+                        self.details(ui, &error);
                         return;
                     }
                     for error in self.errors.clone() {
@@ -281,8 +289,126 @@ impl Alerts {
             self.copy_button(ui, error);
         });
         if open {
-            details(ui, error);
+            self.details(ui, error);
         }
+    }
+
+    /// The source location clicked since the last call, as the kind of
+    /// script to open (Bruno's `useJumpToErrorSource`).
+    pub fn take_jump(&mut self) -> Option<&'static str> {
+        self.jump.take()
+    }
+
+    /// Bruno's ErrorDetails: the source label and `file:line` (a link to
+    /// the script), the code around the line, `{type}: {message}` and the
+    /// "Show/Hide stack trace" toggle; without a location, the message.
+    fn details(&mut self, ui: &mut Ui, error: &PaneError) {
+        let Some(context) = error.context.clone() else {
+            details(ui, error);
+            return;
+        };
+        Frame::new()
+            .inner_margin(Margin {
+                left: 12,
+                right: 12,
+                top: 2,
+                bottom: 12,
+            })
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(context.source_label())
+                            .size(12.)
+                            .color(muted()),
+                    );
+                    let location = context.location();
+                    // A request's own scripts open in its tab.
+                    if self.navigable && context.source_label() == "Request" {
+                        let link = ui
+                            .link(RichText::new(&location).monospace().size(12.).color(blue()))
+                            .on_hover_text(format!("Open {location}"));
+                        if link.clicked() {
+                            self.jump = Some(error.id);
+                        }
+                    } else {
+                        ui.label(RichText::new(&location).monospace().size(12.));
+                    }
+                });
+                ui.add_space(4.);
+                Frame::new()
+                    .fill(lift())
+                    .corner_radius(4)
+                    .inner_margin(6)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        for (number, text, is_error) in &context.lines {
+                            let marker = if *is_error { "> " } else { "  " };
+                            let color = if *is_error { red() } else { ink() };
+                            ui.horizontal(|ui| {
+                                ui.add_sized(
+                                    vec2(28., 16.),
+                                    Label::new(
+                                        RichText::new(number.to_string())
+                                            .monospace()
+                                            .size(11.)
+                                            .color(muted()),
+                                    ),
+                                );
+                                ui.label(
+                                    RichText::new(format!("{marker}{text}"))
+                                        .monospace()
+                                        .size(12.)
+                                        .color(color),
+                                );
+                            });
+                        }
+                    });
+                ui.add_space(4.);
+                ui.add(
+                    Label::new(
+                        RichText::new(format!("{}: {}", context.error_type, error.message))
+                            .monospace()
+                            .size(12.)
+                            .color(red()),
+                    )
+                    .wrap()
+                    .selectable(true),
+                );
+                if let Some(stack) = &context.stack {
+                    let open = self.stacks.contains(error.id);
+                    let label = if open {
+                        "Hide stack trace"
+                    } else {
+                        "Show stack trace"
+                    };
+                    let toggle = ui.horizontal(|ui| {
+                        let (rect, icon) = ui.allocate_exact_size(vec2(14., 16.), Sense::click());
+                        let chevron = if open {
+                            Icon::ChevronDown
+                        } else {
+                            Icon::ChevronRight
+                        };
+                        chevron.paint(ui, rect.center(), 12., muted());
+                        let button = ui.add(
+                            Button::new(RichText::new(label).size(12.).color(muted())).frame(false),
+                        );
+                        icon.clicked() || button.clicked()
+                    });
+                    if toggle.inner {
+                        if open {
+                            self.stacks.remove(error.id);
+                        } else {
+                            self.stacks.insert(error.id);
+                        }
+                    }
+                    if open {
+                        ui.add(
+                            Label::new(RichText::new(stack).monospace().size(11.).color(muted()))
+                                .selectable(true),
+                        );
+                    }
+                }
+            });
     }
 
     /// Bruno's UnresolvedVariablesInfo.
@@ -478,7 +604,7 @@ mod tests {
                 alerts.full_pane = full;
                 let _ = ctx.run(RawInput::default(), |ctx| {
                     CentralPanel::default().show(ctx, |ui| {
-                        alerts.show(ui);
+                        alerts.show(ui, true);
                         let _ = alerts.icon(ui);
                     });
                 });

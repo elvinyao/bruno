@@ -467,11 +467,15 @@ pub fn request_of(item: &Value, format: FileFormat) -> (Request, Vec<String>) {
         Value::String(s) if s == "inherit" => r.settings.timeout_ms = None,
         _ => {}
     }
-    if at(settings, "omitHeaders")
-        .as_array()
-        .is_some_and(|a| !a.is_empty())
-    {
-        notes.push("omitted default headers were not imported".into());
+    // Bruno's normalizeOmitHeaders: strings only, trimmed.
+    if let Some(list) = at(settings, "omitHeaders").as_array() {
+        r.settings.omit_headers = bruno_files::normalize_omit_headers(
+            list.iter().map(|v| v.as_str().unwrap_or_default()),
+        );
+        if !bru_names_fit(&r.settings.omit_headers) && format != FileFormat::Yml {
+            notes.push("omitted default headers were not imported".into());
+            r.settings.omit_headers.clear();
+        }
     }
     if at(item, "examples")
         .as_array()
@@ -485,6 +489,14 @@ pub fn request_of(item: &Value, format: FileFormat) -> (Request, Vec<String>) {
         r.tags.retain(|t| bruno_files::valid_list_item(t));
     }
     (r, notes)
+}
+
+/// Whether bru-lang can list these header names (letters, digits, `_`, `-`).
+fn bru_names_fit(names: &[String]) -> bool {
+    names.iter().all(|n| {
+        n.chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+    })
 }
 
 fn scope_of(request: &Value, docs: &Value, notes: &mut Vec<String>) -> Scope {
@@ -1360,5 +1372,57 @@ pub fn import(
             written.packages = collection.get("packageReport").cloned();
             Ok(written)
         }
+    }
+}
+
+#[cfg(test)]
+mod b21_tests {
+    use super::*;
+
+    #[test]
+    fn imported_omit_headers_are_kept() {
+        let item = serde_json::json!({
+            "type": "http-request",
+            "name": "r",
+            "request": {"method": "GET", "url": "https://x.test"},
+            "settings": {"omitHeaders": [" User-Agent ", "", 7, "Accept"]}
+        });
+        let (request, notes) = request_of(&item, FileFormat::Bru);
+        assert_eq!(request.settings.omit_headers, ["User-Agent", "Accept"]);
+        assert!(!notes.iter().any(|n| n.contains("omitted default headers")));
+        // A name bru-lang cannot list is left out of a .bru file, with a note.
+        let item = serde_json::json!({
+            "type": "http-request",
+            "name": "r",
+            "request": {"method": "GET", "url": "https://x.test"},
+            "settings": {"omitHeaders": ["X Odd"]}
+        });
+        let (request, notes) = request_of(&item, FileFormat::Bru);
+        assert!(request.settings.omit_headers.is_empty());
+        assert!(notes.iter().any(|n| n.contains("omitted default headers")));
+        let (request, _) = request_of(&item, FileFormat::Yml);
+        assert_eq!(request.settings.omit_headers, ["X Odd"]);
+    }
+
+    /// An imported request with omitted headers and no other settings is
+    /// written with the whole settings block, and reads back the same.
+    #[test]
+    fn imported_omit_headers_reach_the_bru_file() {
+        let item = serde_json::json!({
+            "type": "http-request",
+            "name": "r",
+            "request": {"method": "GET", "url": "https://x.test"},
+            "settings": {"omitHeaders": ["User-Agent"]}
+        });
+        let (request, _) = request_of(&item, FileFormat::Bru);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("r.bru");
+        Document::create_in_sequence(&path, request.clone(), 1).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("settings {\n  encodeUrl: false\n  timeout: inherit\n  omitHeaders: [\n    User-Agent\n  ]\n}"),
+            "{text}"
+        );
+        assert_eq!(Document::open(&path).unwrap().request, request);
     }
 }

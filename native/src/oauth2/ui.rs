@@ -11,6 +11,9 @@ use std::{
 use tokio::{runtime::Runtime, task::JoinHandle};
 
 pub struct Controls<'a> {
+    /// Whether Additional Parameters show: an HTTP request's own OAuth 2.0
+    /// (collection, folder, gRPC and WebSocket settings hold none here).
+    pub with_params: bool,
     pub panel: &'a mut Panel,
     pub engine: &'a Engine,
     pub runtime: &'a Runtime,
@@ -97,7 +100,11 @@ impl Controls<'_> {
         }
         ui.weak("Tokens stay in memory. Browser sign-in is always manual.");
         ui.separator();
-        edit(ui, &mut req.auth)
+        let mut changed = edit(ui, &mut req.auth);
+        if self.with_params {
+            changed |= additional_params(ui, req);
+        }
+        changed
     }
 
     fn actions(&mut self, ui: &mut Ui, account: Arc<Account>) {
@@ -246,6 +253,7 @@ pub fn protocol_settings(
         ..Default::default()
     };
     let changed = Controls {
+        with_params: false,
         panel,
         engine,
         runtime,
@@ -255,6 +263,130 @@ pub fn protocol_settings(
     }
     .show(ui, &mut req);
     *fields = req.auth;
+    changed
+}
+
+/// Bruno's tabs of the Additional Parameters by grant type
+/// (`getAvailableTabs`) and the places each tab's rows can go
+/// (`sendInOptionsMap`).
+pub fn param_tabs(grant: &str) -> &'static [(&'static str, &'static str)] {
+    match grant {
+        "authorization_code" => &[
+            ("authorization", "Authorization"),
+            ("token", "Token"),
+            ("refresh", "Refresh"),
+        ],
+        "implicit" => &[("authorization", "Authorization")],
+        _ => &[("token", "Token"), ("refresh", "Refresh")],
+    }
+}
+
+pub fn send_in_options(kind: &str) -> &'static [&'static str] {
+    if kind == "authorization" {
+        &["headers", "queryparams"]
+    } else {
+        &["headers", "queryparams", "body"]
+    }
+}
+
+/// Bruno's `updateAdditionalParameters`: rows with neither a name nor a
+/// value are dropped whenever a row changes.
+pub fn drop_empty_params(params: &mut Vec<bruno_files::OAuth2Param>) {
+    params.retain(|p| !(p.name.trim().is_empty() && p.value.trim().is_empty()));
+}
+
+/// Bruno's AdditionalParams: a tab per OAuth request, a Key / Value /
+/// Send In table with an enable box and delete per row, and
+/// "Add Parameter" (off while the tab has an empty row).
+fn additional_params(ui: &mut Ui, req: &mut Request) -> bool {
+    let grant = value(&req.auth, "grant_type", "client_credentials").to_owned();
+    let tabs = param_tabs(&grant);
+    let id = ui.id().with("oauth2-additional-params-tab");
+    let first = if matches!(grant.as_str(), "authorization_code" | "implicit") {
+        "authorization"
+    } else {
+        "token"
+    };
+    let mut active: &str = ui
+        .data(|d| d.get_temp::<&'static str>(id))
+        .filter(|tab| tabs.iter().any(|(k, _)| k == tab))
+        .unwrap_or(first);
+    let mut changed = false;
+    ui.add_space(8.);
+    ui.label(egui::RichText::new("Additional Parameters").strong());
+    ui.horizontal(|ui| {
+        for (key, label) in tabs {
+            if ui.selectable_label(active == *key, *label).clicked() {
+                active = key;
+                ui.data_mut(|d| d.insert_temp(id, *key));
+            }
+        }
+    });
+    let rows: Vec<usize> = (0..req.oauth2_params.len())
+        .filter(|&i| req.oauth2_params[i].kind == active)
+        .collect();
+    let mut delete = None;
+    let mut edited = false;
+    Grid::new(("oauth2-additional-params", active))
+        .num_columns(4)
+        .spacing([8., 4.])
+        .show(ui, |ui| {
+            ui.strong("Key");
+            ui.strong("Value");
+            ui.strong("Send In");
+            ui.label("");
+            ui.end_row();
+            for &i in &rows {
+                let param = &mut req.oauth2_params[i];
+                edited |= ui
+                    .add(TextEdit::singleline(&mut param.name).desired_width(140.))
+                    .changed();
+                edited |= ui
+                    .add(TextEdit::singleline(&mut param.value).desired_width(160.))
+                    .changed();
+                ComboBox::from_id_salt(("oauth2-param-send-in", i))
+                    .selected_text(param.send_in.clone())
+                    .show_ui(ui, |ui| {
+                        for option in send_in_options(active) {
+                            edited |= ui
+                                .selectable_value(&mut param.send_in, (*option).to_owned(), *option)
+                                .changed();
+                        }
+                    });
+                ui.horizontal(|ui| {
+                    edited |= ui.checkbox(&mut param.enabled, "").changed();
+                    if ui.small_button("🗑").on_hover_text("Delete").clicked() {
+                        delete = Some(i);
+                    }
+                });
+                ui.end_row();
+            }
+        });
+    if let Some(i) = delete {
+        req.oauth2_params.remove(i);
+        drop_empty_params(&mut req.oauth2_params);
+        changed = true;
+    } else if edited {
+        drop_empty_params(&mut req.oauth2_params);
+        changed = true;
+    }
+    let has_empty = req
+        .oauth2_params
+        .iter()
+        .any(|p| p.kind == active && p.name.trim().is_empty() && p.value.trim().is_empty());
+    if ui
+        .add_enabled(!has_empty, egui::Button::new("+ Add Parameter"))
+        .clicked()
+    {
+        req.oauth2_params.push(bruno_files::OAuth2Param {
+            kind: active.to_owned(),
+            send_in: "headers".into(),
+            name: String::new(),
+            value: String::new(),
+            enabled: true,
+        });
+        changed = true;
+    }
     changed
 }
 
@@ -495,4 +627,100 @@ fn edit(ui: &mut Ui, fields: &mut Vec<Field>) -> bool {
             changed
         })
         .inner
+}
+
+#[cfg(test)]
+mod params_tests {
+    use super::*;
+
+    fn draw(req: &mut Request, events: Vec<egui::Event>) -> (bool, Vec<(String, egui::Rect)>) {
+        let ctx = egui::Context::default();
+        let mut changed = false;
+        let mut buttons = vec![];
+        for events in [vec![], events] {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(900., 600.),
+                )),
+                events,
+                ..Default::default()
+            };
+            let output = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    changed |= additional_params(ui, req);
+                });
+            });
+            buttons = output
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::epaint::Shape::Text(t) => {
+                        Some((t.galley.text().to_owned(), t.visual_bounding_rect()))
+                    }
+                    _ => None,
+                })
+                .collect();
+        }
+        (changed, buttons)
+    }
+
+    fn click(at: egui::Pos2) -> Vec<egui::Event> {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        vec![egui::Event::PointerMoved(at), button(true), button(false)]
+    }
+
+    /// Bruno's tabs follow the grant type; client credentials start on
+    /// Token, and "Add Parameter" adds one empty row to the tab, then is off
+    /// until that row has a name or value.
+    #[test]
+    fn tabs_and_add_parameter_as_bruno() {
+        assert_eq!(
+            param_tabs("authorization_code")
+                .iter()
+                .map(|t| t.1)
+                .collect::<Vec<_>>(),
+            ["Authorization", "Token", "Refresh"]
+        );
+        assert_eq!(param_tabs("implicit").len(), 1);
+        assert_eq!(send_in_options("authorization"), ["headers", "queryparams"]);
+        let mut req = Request {
+            auth_type: "oauth2".into(),
+            auth: defaults(),
+            ..Default::default()
+        };
+        let (_, texts) = draw(&mut req, vec![]);
+        let names: Vec<_> = texts.iter().map(|t| t.0.as_str()).collect();
+        assert!(
+            names.contains(&"Token") && names.contains(&"Refresh"),
+            "{names:?}"
+        );
+        assert!(!names.contains(&"Authorization"), "{names:?}");
+        let add = texts.iter().find(|t| t.0 == "+ Add Parameter").unwrap().1;
+        let (changed, _) = draw(&mut req, click(add.center()));
+        assert!(changed);
+        assert_eq!(req.oauth2_params.len(), 1);
+        assert_eq!(req.oauth2_params[0].kind, "token");
+        assert_eq!(req.oauth2_params[0].send_in, "headers");
+        // A second click adds nothing while the empty row is there.
+        let (_, texts) = draw(&mut req, vec![]);
+        let add = texts.iter().find(|t| t.0 == "+ Add Parameter").unwrap().1;
+        draw(&mut req, click(add.center()));
+        assert_eq!(req.oauth2_params.len(), 1);
+        // Editing drops rows with neither name nor value.
+        let mut params = req.oauth2_params.clone();
+        params.push(bruno_files::OAuth2Param {
+            kind: "token".into(),
+            name: "a".into(),
+            ..Default::default()
+        });
+        drop_empty_params(&mut params);
+        assert_eq!(params.len(), 1);
+        assert_eq!(params[0].name, "a");
+    }
 }

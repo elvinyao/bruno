@@ -91,6 +91,8 @@ fn run_child(name: &str, scenario: &str, home: &Path, extra: &[(&str, &str)]) {
             "--nocapture",
         ])
         .env(CHILD, scenario)
+        // The child has a home of its own, so it saves preferences.
+        .env("BRUNO_TEST_SAVE_PREFS", "1")
         .env("HOME", home)
         .env_remove("XDG_CONFIG_HOME")
         .env_remove("XDG_DATA_HOME")

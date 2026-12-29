@@ -556,6 +556,7 @@ impl App {
                         };
                         let path = doc.path().to_owned();
                         let mut controls = crate::oauth2::Controls {
+                            with_params: false,
                             panel: &mut page.oauth,
                             runtime: &self.runtime,
                             engine: &self.c.engine,

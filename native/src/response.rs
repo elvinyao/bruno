@@ -128,6 +128,9 @@ pub enum Action {
     Toast(ToastKind, String),
     /// The Large Response Warning's "Preferences" link: General.
     OpenPreferences,
+    /// An error's source location: open this kind of script
+    /// (`pre-request`, `post-response` or `test`) of the request.
+    JumpToScript(&'static str),
 }
 
 /// Bruno's default `maxPreviewSizeMB`.
@@ -149,6 +152,70 @@ pub(crate) fn max_preview_bytes() -> usize {
 /// Formatting larger bodies runs off the UI thread.
 const BACKGROUND_BYTES: usize = 512 * 1024;
 const ROW: f32 = 19.;
+
+/// The app's "Set as variable" (Bruno's SetAsVariableMenu and popover)
+/// for text selected in the response body: `open` on a right-click over
+/// the selection with the body text and the selected bytes, `show` every
+/// frame the body is drawn. Given by the app, so the viewer stays free of
+/// the editors.
+#[derive(Clone, Copy)]
+pub struct SetVarHooks {
+    pub open: fn(&Ui, Id, &str, Range<usize>),
+    pub show: fn(&Ui, Id),
+}
+
+static SET_VAR: OnceLock<SetVarHooks> = OnceLock::new();
+
+/// Offer "Set as variable" in response bodies (once, at start).
+pub fn set_var_hooks(hooks: SetVarHooks) {
+    let _ = SET_VAR.set(hooks);
+}
+
+/// Text selected in the editor body, in bytes of the body's text, kept by
+/// the viewer and drawn over the rows in view only, so long bodies cost
+/// nothing more to scroll.
+#[derive(Clone, Debug, Default)]
+struct BodySelection {
+    /// The body it belongs to (its [`Body::generation`]; an address could
+    /// be reused by the next body after a clear or a resend).
+    body: u64,
+    anchor: usize,
+    head: usize,
+    dragging: bool,
+}
+
+impl BodySelection {
+    fn range(&self) -> Range<usize> {
+        self.anchor.min(self.head)..self.anchor.max(self.head)
+    }
+
+    /// Keep both ends inside `text` and on character boundaries, so a
+    /// selection can never slice a multibyte character.
+    fn clamp(&mut self, text: &str) {
+        let floor = |mut at: usize| {
+            at = at.min(text.len());
+            while !text.is_char_boundary(at) {
+                at -= 1;
+            }
+            at
+        };
+        self.anchor = floor(self.anchor);
+        self.head = floor(self.head);
+    }
+}
+
+/// Each body gets its own number, for [`BodySelection::body`].
+static BODY_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// One drawn row: its screen rect for the text, its galley and where its
+/// text starts in the body.
+struct DrawnRow {
+    rect: Rect,
+    origin: Pos2,
+    galley: Arc<Galley>,
+    start: usize,
+    len: usize,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 enum Pane {
@@ -304,6 +371,7 @@ pub struct Viewer {
     runner: bool,
     timeline: timeline::Timeline,
     alerts: alerts::Alerts,
+    selection: BodySelection,
 }
 
 impl Drop for Viewer {
@@ -316,6 +384,8 @@ pub struct Body {
     text: String,
     offsets: Vec<usize>,
     lang: Lang,
+    /// Unique per body made, never reused.
+    generation: u64,
 }
 
 // Insert whitespace only. Parsing to a JSON map would lose duplicate keys,
@@ -621,6 +691,7 @@ impl Body {
             text,
             offsets,
             lang,
+            generation: BODY_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         }
     }
     fn line(&self, i: usize) -> &str {
@@ -639,6 +710,20 @@ impl Body {
         job
     }
     fn draw(&self, ui: &mut Ui, range: Range<usize>, matches: &[usize], cursor: usize) {
+        let _ = self.draw_rows(ui, range, matches, cursor, None);
+    }
+
+    /// Draw the rows in `range`, painting `selected` (bytes of the text)
+    /// over them, and return where each row's text went.
+    fn draw_rows(
+        &self,
+        ui: &mut Ui,
+        range: Range<usize>,
+        matches: &[usize],
+        cursor: usize,
+        selected: Option<Range<usize>>,
+    ) -> Vec<DrawnRow> {
+        let mut drawn = Vec::with_capacity(range.len());
         for i in range {
             let line = self.line(i);
             let galley = ui.fonts(|f| f.layout_job(self.job(line)));
@@ -663,14 +748,83 @@ impl Body {
                 muted(),
             );
             let text_rect = Rect::from_min_max(rect.min + vec2(74., 0.), rect.max);
-            let mut row = ui.new_child(
-                UiBuilder::new()
-                    .id_salt(i)
-                    .max_rect(text_rect)
-                    .layout(Layout::left_to_right(Align::Center)),
-            );
-            row.add(Label::new(galley).selectable(true).extend());
+            let start = self.offsets[i];
+            let origin = pos2(text_rect.left(), rect.center().y - galley.size().y / 2.);
+            if let Some(sel) = selected.as_ref() {
+                let (from, to) = (sel.start.max(start), sel.end.min(start + line.len()));
+                // A selection that runs past this row's end covers its end too.
+                let past = sel.end > start + line.len() && sel.start <= start + line.len();
+                if from < to || (past && from <= to) {
+                    let x = |byte: usize| {
+                        let chars = line[..byte - start].chars().count();
+                        galley.pos_from_cursor(text::CCursor::new(chars)).min.x
+                    };
+                    let left = origin.x + x(from);
+                    let right = origin.x + x(to) + if past { 6. } else { 0. };
+                    ui.painter().rect_filled(
+                        Rect::from_x_y_ranges(left..=right, rect.y_range()),
+                        0,
+                        ui.visuals().selection.bg_fill,
+                    );
+                }
+            }
+            ui.painter().galley(origin, galley.clone(), ink());
+            drawn.push(DrawnRow {
+                rect,
+                origin,
+                galley,
+                start,
+                len: line.len(),
+            });
         }
+        drawn
+    }
+
+    /// The byte of the text under `pos`, from the rows in view: above
+    /// them the first row's start, below them the last row's end.
+    fn byte_at(rows: &[DrawnRow], pos: Pos2) -> Option<usize> {
+        let first = rows.first()?;
+        if pos.y < first.rect.top() {
+            return Some(first.start);
+        }
+        let Some(row) = rows.iter().find(|row| pos.y < row.rect.bottom()) else {
+            let last = rows.last()?;
+            return Some(last.start + last.len);
+        };
+        let local = pos - row.origin;
+        let chars = row
+            .galley
+            .cursor_from_pos(vec2(local.x, row.galley.size().y / 2.))
+            .index;
+        let text = row.galley.text();
+        let byte = text
+            .char_indices()
+            .nth(chars)
+            .map_or(text.len(), |(b, _)| b)
+            .min(row.len);
+        Some(row.start + byte)
+    }
+
+    /// The word around `byte` (a double-click), as CodeMirror selects it.
+    fn word_at(&self, byte: usize) -> Range<usize> {
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        let text = &self.text;
+        let start = text[..byte]
+            .char_indices()
+            .rev()
+            .take_while(|(_, c)| word(*c))
+            .last()
+            .map_or(byte, |(i, _)| i);
+        let end = text[byte..]
+            .char_indices()
+            .find(|(_, c)| !word(*c))
+            .map_or(text.len(), |(i, _)| byte + i);
+        start..end
+    }
+
+    /// The selected text, for copying and "Set as variable".
+    fn selected(&self, range: Range<usize>) -> &str {
+        self.text.get(range).unwrap_or_default()
     }
 }
 
@@ -1304,7 +1458,10 @@ impl Viewer {
         ui.add_space(4.);
         let response_tab = self.pane == Pane::Response;
         if response_tab {
-            self.alerts.show(ui);
+            self.alerts.show(ui, !self.runner);
+            if let Some(kind) = self.alerts.take_jump() {
+                action = Some(Action::JumpToScript(kind));
+            }
             if self.alerts.full_pane(true) {
                 return action;
             }
@@ -1679,9 +1836,111 @@ impl Viewer {
                     * ROW,
             );
         }
-        scroll.show_rows(ui, ROW, body.offsets.len(), |ui, range| {
-            body.draw(ui, range, &self.find.matches, self.find.current)
+        if self.selection.body != body.generation {
+            self.selection = BodySelection {
+                body: body.generation,
+                ..Default::default()
+            };
+        }
+        self.selection.clamp(&body.text);
+        let selection = &mut self.selection;
+        let set_var_id = ui.id().with("response-set-as-variable");
+        let hooks = SET_VAR.get().copied().filter(|_| !self.runner);
+        let (matches, current) = (&self.find.matches, self.find.current);
+        let shown = scroll.show_rows(ui, ROW, body.offsets.len(), |ui, range| {
+            let selected = Some(selection.range()).filter(|r| !r.is_empty());
+            let rows = body.draw_rows(ui, range, matches, current, selected);
+            let area = ui.clip_rect();
+            let id = ui.id().with("response-body-select");
+            let response = ui.interact(area, id, Sense::click_and_drag());
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(CursorIcon::Text);
+            }
+            let pointer = ui.ctx().pointer_interact_pos();
+            let at = pointer.and_then(|pos| Body::byte_at(&rows, pos));
+            if response.drag_started_by(PointerButton::Primary) {
+                let origin = ui.input(|i| i.pointer.press_origin()).or(pointer);
+                if let Some(byte) = origin.and_then(|pos| Body::byte_at(&rows, pos)) {
+                    let extend =
+                        ui.input(|i| i.modifiers.shift) && selection.anchor != selection.head;
+                    if !extend {
+                        selection.anchor = byte;
+                    }
+                    selection.head = byte;
+                    selection.dragging = true;
+                }
+                response.request_focus();
+            }
+            if selection.dragging {
+                if let Some(byte) = at {
+                    selection.head = byte;
+                }
+                // Keep selecting past the edge of the view.
+                if let Some(pos) = pointer {
+                    let dy = if pos.y < area.top() {
+                        (area.top() - pos.y).min(ROW * 3.)
+                    } else if pos.y > area.bottom() {
+                        -(pos.y - area.bottom()).min(ROW * 3.)
+                    } else {
+                        0.
+                    };
+                    if dy != 0. {
+                        ui.scroll_with_delta(vec2(0., dy));
+                    }
+                }
+                if !ui.input(|i| i.pointer.primary_down()) {
+                    selection.dragging = false;
+                }
+            }
+            if response.triple_clicked() {
+                // CodeMirror: a triple click takes the whole line.
+                if let Some(byte) = at {
+                    let text = &body.text;
+                    selection.anchor = text[..byte].rfind('\n').map_or(0, |i| i + 1);
+                    let mut head = text[byte..].find('\n').map_or(text.len(), |i| byte + i);
+                    // A CRLF line's `\r` belongs to its break, not the line.
+                    if head > selection.anchor && text[..head].ends_with('\r') {
+                        head -= 1;
+                    }
+                    selection.head = head;
+                }
+            } else if response.double_clicked() {
+                if let Some(byte) = at {
+                    let word = body.word_at(byte);
+                    selection.anchor = word.start;
+                    selection.head = word.end;
+                }
+            } else if response.clicked() {
+                if let Some(byte) = at {
+                    if ui.input(|i| i.modifiers.shift) {
+                        selection.head = byte;
+                    } else {
+                        selection.anchor = byte;
+                        selection.head = byte;
+                    }
+                }
+                response.request_focus();
+            }
+            let range = selection.range();
+            if !range.is_empty() && response.has_focus() {
+                let copy = ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Copy)));
+                if copy {
+                    ui.ctx().copy_text(body.selected(range.clone()).to_owned());
+                }
+            }
+            // Bruno's openFromCodeMirror on the read-only response: a
+            // right-click over the selection offers "Set as variable".
+            if let (Some(hooks), true) = (hooks, response.secondary_clicked()) {
+                let inside = at.is_some_and(|b| range.start <= b && b <= range.end);
+                if inside && !body.selected(range.clone()).trim().is_empty() {
+                    (hooks.open)(ui, set_var_id, &body.text, range);
+                }
+            }
         });
+        let _ = shown;
+        if let Some(hooks) = hooks {
+            (hooks.show)(ui, set_var_id);
+        }
     }
 
     fn preview(&mut self, ui: &mut Ui, reply: &Reply) -> Option<Action> {
@@ -2853,3 +3112,11 @@ mod tests {
 #[cfg(test)]
 #[path = "response_qa_tests.rs"]
 mod qa_tests;
+
+#[cfg(test)]
+#[path = "response/b21_tests.rs"]
+mod b21_tests;
+
+#[cfg(test)]
+#[path = "response/b21p2_qa_tests.rs"]
+mod b21p2_qa_tests;

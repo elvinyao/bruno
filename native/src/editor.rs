@@ -19,10 +19,15 @@ mod b15_tests;
 #[path = "editor/b15d_tests.rs"]
 mod b15d_tests;
 #[cfg(test)]
+#[path = "editor/b21p2_qa_tests.rs"]
+mod b21p2_qa_tests;
+#[cfg(test)]
 #[path = "editor/b8_tests.rs"]
 mod b8_tests;
 mod body;
 pub(crate) mod bulk;
+mod headers;
+pub use headers::HeaderSource;
 mod logic;
 mod method;
 mod settings;
@@ -69,6 +74,11 @@ pub struct Context {
     /// Collection, environment, folder and process variables, for whole
     /// `{{reference}}` values in the Vars tab.
     pub variables: std::sync::Arc<crate::vartype::Resolvable>,
+    /// The collection's and folders' headers, outermost first, for
+    /// "Show Additional Headers".
+    pub inherited_headers: std::sync::Arc<[HeaderSource]>,
+    /// The HTTP version the request goes out with, for the default headers.
+    pub http_version: crate::default_headers::Version,
 }
 
 impl Default for Context {
@@ -80,6 +90,8 @@ impl Default for Context {
             inherited_auth: false,
             inherited: None,
             variables: Default::default(),
+            inherited_headers: std::sync::Arc::new([]),
+            http_version: crate::default_headers::Version::Http1,
         }
     }
 }
@@ -97,6 +109,13 @@ pub struct Pane {
     /// The inherited auth's source to open, from "Auth inherited from …"
     /// (`None` inside: the collection).
     pub open_auth: Option<Option<std::path::PathBuf>>,
+    /// "Show Additional Headers" is on, and which of its groups are folded.
+    pub show_additional: bool,
+    pub inherited_closed: bool,
+    pub request_closed: bool,
+    /// The headers' source to open, from "Open headers in …" (`None`
+    /// inside: the collection).
+    pub open_headers: Option<Option<std::path::PathBuf>>,
 }
 
 #[derive(Default)]
@@ -234,6 +253,33 @@ pub(crate) fn type_selector(
     changed
 }
 
+/// Bruno's EditableTable column resize: dragging the divider after column
+/// `handle` by `dx` moves width between that column and the next, each
+/// kept at least 80 px wide (MIN_COLUMN_WIDTH). `widths` are the name and
+/// description columns' shares of `inner`; the value column takes the rest.
+fn resize_columns(
+    widths: [f32; 2],
+    handle: usize,
+    dx: f32,
+    inner: f32,
+    descriptions: bool,
+) -> [f32; 2] {
+    const MIN: f32 = 80.;
+    let inner = inner.max(1.);
+    let key = inner * widths[0];
+    let description = if descriptions { inner * widths[1] } else { 0. };
+    let value = inner - key - description;
+    let mut out = widths;
+    if handle == 0 {
+        let dx = dx.clamp(-(key - MIN).max(0.), (value - MIN).max(0.));
+        out[0] = (key + dx) / inner;
+    } else {
+        let dx = dx.clamp(-(value - MIN).max(0.), (description - MIN).max(0.));
+        out[1] = (description - dx) / inner;
+    }
+    out
+}
+
 fn table_with(ui: &mut Ui, rows: &mut Vec<Field>, mut columns: Columns<'_>) -> TableEdit {
     let descriptions = columns.descriptions;
     let mut edit_result = TableEdit::default();
@@ -264,7 +310,7 @@ fn table_with(ui: &mut Ui, rows: &mut Vec<Field>, mut columns: Columns<'_>) -> T
     let widths_id = ui.id().with("column-widths");
     let default_widths = [if descriptions { 0.23 } else { 0.4 }, 0.32];
     let mut widths: [f32; 2] = ui
-        .data_mut(|d| d.get_persisted(widths_id))
+        .data_mut(|d| d.get_temp(widths_id))
         .unwrap_or(default_widths);
     let inner = width - left - right;
     let key_width = inner * widths[0];
@@ -307,17 +353,8 @@ fn table_with(ui: &mut Ui, rows: &mut Vec<Field>, mut columns: Columns<'_>) -> T
                 painter.vline(x, header.y_range(), Stroke::new(2_f32, edge()));
             }
             if drag.dragged() {
-                let delta = drag.drag_delta().x / inner.max(1.);
-                if handle == 0 {
-                    widths[0] = (widths[0] + delta).clamp(0.1, 0.6);
-                } else {
-                    widths[1] = (widths[1] - delta).clamp(0.1, 0.6);
-                }
-                ui.data_mut(|d| d.insert_persisted(widths_id, widths));
-            }
-            if drag.double_clicked() {
-                widths = default_widths;
-                ui.data_mut(|d| d.insert_persisted(widths_id, widths));
+                widths = resize_columns(widths, handle, drag.drag_delta().x, inner, descriptions);
+                ui.data_mut(|d| d.insert_temp(widths_id, widths));
             }
         }
         let headings = [
@@ -1335,6 +1372,11 @@ pub fn editor(
                                 })
                                 .inner;
                         query.changed() || path_changed
+                    }
+                    // Bruno's RequestHeaders shows the additional headers for
+                    // HTTP requests only.
+                    Headers if req.body_type != "graphql" => {
+                        headers::http_headers(ui, req, pane, context)
                     }
                     Headers => headers_inline(ui, &mut req.headers, &mut pane.bulk_headers),
                     Auth => {

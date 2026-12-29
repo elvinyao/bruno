@@ -44,6 +44,8 @@ impl Harness {
         // First-run and "what's new" screens are not what these flows
         // test; the welcome modal is closed as a user would skip it.
         h.app.workspace_ui.welcome = None;
+        // Auto-save another test turned on must not save these flows' edits.
+        h.app.prefs.app.auto_save = Default::default();
         h.frames(3);
         Ok(h)
     }

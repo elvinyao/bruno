@@ -48,6 +48,7 @@ fn edit_http_settings_preserves_other_keys_and_roundtrips() {
             follow_redirects: false,
             max_redirects: 2,
             forward_authorization: false,
+            omit_headers: Vec::new(),
         };
         let updated = save(&mut d);
         if input.contains("encodeUrl: true") {
@@ -656,4 +657,59 @@ fn bru_multiline_variable_and_legacy_query() {
     d.request.params[0].enabled = false;
     let out = save(&mut d);
     assert_eq!(out, text.replace("a: one", "~a: one").replace(": 1", ": 2"));
+}
+
+/// B21: Bruno's `settings.omitHeaders` reads and writes as bru-lang and
+/// filestore do, touching only that list.
+#[test]
+fn omit_headers_round_trip_in_both_formats() {
+    const JS_BRU: &str = "meta {\n  name: r\n  type: http\n  seq: 1\n}\n\nget {\n  url: https://x.test\n  body: none\n  auth: none\n}\n\nsettings {\n  encodeUrl: true\n  timeout: 0\n  omitHeaders: [\n    User-Agent\n    Accept\n  ]\n}\n";
+    let (_dir, mut d) = doc("r.bru", JS_BRU);
+    assert_eq!(d.request.settings.omit_headers, ["User-Agent", "Accept"]);
+    d.request.settings.omit_headers =
+        vec!["User-Agent".into(), "Accept".into(), "Connection".into()];
+    let out = save(&mut d);
+    assert_eq!(
+        out,
+        JS_BRU.replace("    Accept\n  ]", "    Accept\n    Connection\n  ]")
+    );
+    d.request.settings.omit_headers.clear();
+    let out = save(&mut d);
+    assert_eq!(
+        out,
+        "meta {\n  name: r\n  type: http\n  seq: 1\n}\n\nget {\n  url: https://x.test\n  body: none\n  auth: none\n}\n\nsettings {\n  encodeUrl: true\n  timeout: 0\n}\n"
+    );
+    // A new list goes last in the block, as jsonToBru writes it.
+    d.request.settings.omit_headers = vec!["Accept-Encoding".into()];
+    let out = save(&mut d);
+    assert!(
+        out.ends_with("  timeout: 0\n  omitHeaders: [\n    Accept-Encoding\n  ]\n}\n"),
+        "{out}"
+    );
+    // Another setting edit leaves the list alone.
+    d.request.settings.timeout_ms = Some(5);
+    let out = save(&mut d);
+    assert!(
+        out.contains("  timeout: 5\n  omitHeaders: [\n    Accept-Encoding\n  ]\n}\n"),
+        "{out}"
+    );
+    // A plain value is not a list in bru-lang.
+    let (_dir, d) = doc(
+        "p.bru",
+        &JS_BRU.replace(
+            "omitHeaders: [\n    User-Agent\n    Accept\n  ]",
+            "omitHeaders: User-Agent",
+        ),
+    );
+    assert!(d.request.settings.omit_headers.is_empty());
+
+    let yml = "info:\n  name: r\n  type: http\n  seq: 1\nhttp:\n  method: GET\n  url: https://x.test\nsettings:\n  encodeUrl: true\n  timeout: 0\n  omitHeaders:\n    - ' User-Agent '\n    - ''\n";
+    let (_dir, mut d) = doc("r.yml", yml);
+    assert_eq!(d.request.settings.omit_headers, ["User-Agent"]);
+    d.request.settings.omit_headers = vec!["Accept".into()];
+    let out = save(&mut d);
+    assert!(out.contains("  omitHeaders:\n    - \"Accept\"\n"), "{out}");
+    d.request.settings.omit_headers.clear();
+    let out = save(&mut d);
+    assert!(!out.contains("omitHeaders"), "{out}");
 }
