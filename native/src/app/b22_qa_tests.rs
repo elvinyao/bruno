@@ -1,6 +1,6 @@
 //! B22 QA through the real frame: Migrate to YML with other collections
 //! open, failures, a worker that dies, and the drafts step's labels.
-use super::smoke_tests::{opened, type_into_url, Harness};
+use super::smoke_tests::{opened, type_into_url, Harness, LinkedDir};
 use super::*;
 use std::fs;
 
@@ -250,9 +250,37 @@ fn bare_collection(dir: &Path, name: &str) -> PathBuf {
     bruno_files::paths::canonical(&root).unwrap()
 }
 
+/// The real path of each of `paths` (the modal's rows keep the folder as
+/// the search spelled it; the tests' collections are real paths).
+fn real(paths: &[PathBuf]) -> Vec<PathBuf> {
+    paths
+        .iter()
+        .map(|p| crate::workspaces::canonical(p))
+        .collect()
+}
+
+/// The My computer row of the collection at real path `root`, once the
+/// scan has listed it: the path as the row spells it.
+fn computer_row(h: &mut Harness, root: &Path) -> PathBuf {
+    let mut found = None;
+    h.until("the collection", |h| {
+        found = h
+            .app
+            .workspace_ui
+            .pages
+            .computer_rows
+            .iter()
+            .find(|r| crate::workspaces::canonical(&r.path) == root)
+            .map(|r| r.path.clone());
+        h.app.workspace_ui.pages.scan_state == super::open_pages::ScanState::Done && found.is_some()
+    });
+    found.unwrap()
+}
+
 #[test]
 fn qa_open_collection_modal_search_select_all_and_a_vanished_folder() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    // Searched through a link, as macOS's /var and Windows' 8.3 names.
+    let dir = LinkedDir::new()?;
     let found = dir.path().join("found");
     let alpha = bare_collection(&found, "alphacol");
     let _beta = bare_collection(&found, "betacol");
@@ -291,7 +319,7 @@ fn qa_open_collection_modal_search_select_all_and_a_vanished_folder() -> Result<
             .selected
             .clone()
     };
-    assert_eq!(selected(&h), vec![gamma.clone()]);
+    assert_eq!(real(&selected(&h)), vec![gamma.clone()]);
     h.wait_for("Open 1 collection");
     // A query with no match says so.
     // The ✕ "Clear search" icon; its name is only a tooltip.
@@ -337,7 +365,7 @@ fn qa_open_collection_modal_search_select_all_and_a_vanished_folder() -> Result<
 
 #[test]
 fn qa_open_with_only_vanished_folders_keeps_the_modal_and_clears_their_ticks() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = LinkedDir::new()?;
     let found = dir.path().join("found");
     let alpha = bare_collection(&found, "alphacol");
     let mut h = Harness::new()?;
@@ -345,15 +373,7 @@ fn qa_open_with_only_vanished_folders_keeps_the_modal_and_clears_their_ticks() -
         .open_collection_modal(Some(super::workspace_ui::OpenPage::MyComputer));
     h.app.add_search_folders(std::slice::from_ref(&found));
     h.app.scan_my_computer();
-    h.until("the collection", |h| {
-        h.app.workspace_ui.pages.scan_state == super::open_pages::ScanState::Done
-            && h.app
-                .workspace_ui
-                .pages
-                .computer_rows
-                .iter()
-                .any(|r| r.path == alpha)
-    });
+    let row_path = computer_row(&mut h, &alpha);
     let row = h.wait_for("alphacol");
     h.click_at(row.right_center() + vec2(160., 0.));
     h.frames(1);
@@ -367,7 +387,12 @@ fn qa_open_with_only_vanished_folders_keeps_the_modal_and_clears_their_ticks() -
     );
     // Its tick should go with the row, so Open is not offered for nothing.
     assert!(
-        !h.app.workspace_ui.pages.computer.selected.contains(&alpha),
+        !h.app
+            .workspace_ui
+            .pages
+            .computer
+            .selected
+            .contains(&row_path),
         "the vanished row stays ticked"
     );
     Ok(())
@@ -375,7 +400,7 @@ fn qa_open_with_only_vanished_folders_keeps_the_modal_and_clears_their_ticks() -
 
 #[test]
 fn qa_clicking_a_rows_name_ticks_it() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = LinkedDir::new()?;
     let found = dir.path().join("found");
     let alpha = bare_collection(&found, "alphacol");
     let mut h = Harness::new()?;
@@ -383,17 +408,10 @@ fn qa_clicking_a_rows_name_ticks_it() -> Result<()> {
         .open_collection_modal(Some(super::workspace_ui::OpenPage::MyComputer));
     h.app.add_search_folders(std::slice::from_ref(&found));
     h.app.scan_my_computer();
-    h.until("the collection", |h| {
-        h.app
-            .workspace_ui
-            .pages
-            .computer_rows
-            .iter()
-            .any(|r| r.path == alpha)
-    });
+    let row_path = computer_row(&mut h, &alpha);
     let row = h.wait_for("alphacol");
     h.click_at(row.center());
     h.frames(1);
-    assert_eq!(h.app.workspace_ui.pages.computer.selected, vec![alpha]);
+    assert_eq!(h.app.workspace_ui.pages.computer.selected, vec![row_path]);
     Ok(())
 }

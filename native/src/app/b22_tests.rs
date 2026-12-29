@@ -1,5 +1,7 @@
 //! B22 through the real frame: Migrate to YML, API Specs.
-use super::smoke_tests::{find_in, open_request, opened, type_into_url, Harness};
+use super::smoke_tests::{
+    find_in, long_folder, open_request, opened, type_into_url, Harness, LinkedDir,
+};
 use super::*;
 use std::fs;
 
@@ -86,7 +88,9 @@ fn smoke_migrate_discard_all_drops_the_draft() -> Result<()> {
 #[test]
 fn smoke_a_cancelled_migration_leaves_the_bru_files() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let (mut h, path, _) = opened(dir.path(), "/ping")?;
+    // A location as long as macOS's and Windows' temporary paths wraps,
+    // and the Overview's last section is below the fold.
+    let (mut h, path, _) = opened(&long_folder(dir.path())?, "/ping")?;
     let root = path.parent().unwrap().to_owned();
     let before = fs::read(&path)?;
     super::migrate_ui::set_test_control(crate::migrate::Control {
@@ -95,7 +99,9 @@ fn smoke_a_cancelled_migration_leaves_the_bru_files() -> Result<()> {
     });
     // The Overview's Convert to YML opens the same modal.
     h.app.c.page = Page::Overview;
-    h.click("Convert to YML");
+    h.wait_for("Migrate to YML file format");
+    let convert = h.scroll_to("Convert to YML", pos2(500., 500.));
+    h.click_at(convert.center());
     h.click("Migrate");
     until_migrated(&mut h);
     h.wait_for("Migration cancelled");
@@ -226,18 +232,16 @@ fn smoke_create_an_api_spec_edit_save_and_generate_a_collection() -> Result<()> 
     h.until("the import location step", |h| {
         h.app.transfer.dialog_kind() == Some("location")
     });
-    let target = tempfile::tempdir()?;
+    // A location typed through a link: the collection opens at its real
+    // path (macOS's /var, Windows' 8.3 names).
+    let target = LinkedDir::new()?;
     let location = h.app.transfer.location_for_test().unwrap();
     assert_eq!(location.name, "Pets");
     location.location = target.path().display().to_string();
     h.click("Import");
+    let real = crate::workspaces::canonical(target.path());
     h.until("the generated collection", |h| {
-        h.app
-            .c
-            .root
-            .as_ref()
-            .is_some_and(|r| r.starts_with(target.path()))
-            && h.app.c.scan.is_none()
+        h.app.c.root.as_ref().is_some_and(|r| r.starts_with(&real)) && h.app.c.scan.is_none()
     });
     let root = h.app.c.root.clone().unwrap();
     assert!(root.join("opencollection.yml").is_file() || root.join("bruno.json").is_file());
@@ -401,7 +405,7 @@ fn found_collection(dir: &Path, name: &str) -> PathBuf {
 
 #[test]
 fn smoke_the_collection_list_moves_with_the_arrow_keys() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = LinkedDir::new()?;
     let found = dir.path().join("found");
     found_collection(&found, "alphacol");
     found_collection(&found, "betacol");
@@ -440,12 +444,14 @@ fn smoke_the_collection_list_moves_with_the_arrow_keys() -> Result<()> {
     h.key(Key::Space, Modifiers::NONE);
     h.frames(1);
     assert_eq!(selected(&h).len(), 2);
-    // Enter on a row's checkbox opens that collection.
+    // Enter on a row's checkbox opens that collection, at its real path
+    // (the rows keep the folder as the search spelled it).
     h.key(Key::Enter, Modifiers::NONE);
+    let real = |row: &PathBuf| crate::workspaces::canonical(row);
     h.until("the first row to open", |h| {
-        h.app.collection_index(&rows[0]).is_some()
+        h.app.collection_index(&real(&rows[0])).is_some()
     });
-    assert!(h.app.collection_index(&rows[1]).is_none());
+    assert!(h.app.collection_index(&real(&rows[1])).is_none());
     Ok(())
 }
 

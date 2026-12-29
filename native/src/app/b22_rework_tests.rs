@@ -2,7 +2,7 @@
 //! open, rolls an interrupted run back on the next open, waits for other
 //! file work, carries tabs over, covers copies open in other workspaces
 //! and checks environment drafts as Bruno's Save All does.
-use super::smoke_tests::{open_request, opened, type_into_url, Harness};
+use super::smoke_tests::{long_folder, open_request, opened, type_into_url, Harness};
 use super::*;
 use crate::migrate::{Control, Phase};
 use std::fs;
@@ -103,7 +103,9 @@ fn rework_closing_the_window_waits_for_the_migration_then_closes() -> Result<()>
 #[test]
 fn rework_an_interrupted_migration_is_rolled_back_when_the_collection_opens() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let (mut h, ping, _) = opened(dir.path(), "/ping")?;
+    // A path as long as macOS's and Windows' temporary paths: the toast
+    // that names it is wide and tall enough to cover the header's pill.
+    let (mut h, ping, _) = opened(&long_folder(dir.path())?, "/ping")?;
     let root = ping.parent().unwrap().to_owned();
     many_requests(&root, 3);
     let before = snapshot(&root);
@@ -130,6 +132,8 @@ fn rework_an_interrupted_migration_is_rolled_back_when_the_collection_opens() ->
     assert!(h.app.collection_is_bru());
     // Nothing is left to recover, and it migrates.
     assert!(crate::migrate::recover(&root, &backups).is_empty());
+    // The toast goes by itself after two seconds, uncovering the pill.
+    h.until("the toast to go", |h| h.app.toasts.texts().is_empty());
     start(&mut h);
     until_migrated(&mut h);
     h.wait_for("Collection migrated to YML format successfully");

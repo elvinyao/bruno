@@ -161,6 +161,28 @@ impl Harness {
         self.step(vec![Event::PointerMoved(pos)]);
     }
 
+    /// Scroll the area under `at` down, as a mouse wheel does, until
+    /// `text` is painted whole on the screen (a widget below the fold is
+    /// not painted at all), and return where it is.
+    pub(super) fn scroll_to(&mut self, text: &str, at: Pos2) -> Rect {
+        self.hover(at);
+        let mut found = None;
+        self.until(&format!("{text:?} scrolled into view"), |h| {
+            found = h.find(text).filter(|r| r.bottom() < 800.);
+            if found.is_none() {
+                h.step(vec![Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(0., -60.),
+                    modifiers: Modifiers::NONE,
+                }]);
+            }
+            found.is_some()
+        });
+        // Let a smooth scroll come to rest before the click.
+        self.frames(20);
+        self.find(text).unwrap_or_else(|| found.unwrap())
+    }
+
     pub(super) fn click_with(&mut self, pos: Pos2, button: PointerButton) {
         self.hover(pos);
         let press = |pressed| Event::PointerButton {
@@ -320,6 +342,49 @@ pub(super) fn collection(dir: &Path, url: &str) -> Result<(PathBuf, PathBuf)> {
     let root = bruno_files::paths::canonical(&root)?;
     let request = root.join("ping.bru");
     Ok((root, request))
+}
+
+/// A temporary folder spelled as macOS and Windows runners spell theirs:
+/// reached through a link on Unix (macOS's `/var` is a link to
+/// `/private/var`; Windows' `%TEMP%` has 8.3 names such as `RUNNER~1`),
+/// so a test that mixes the spelling it made with the real path the app
+/// keeps fails on Linux too. Dropped with both folders.
+pub(super) struct LinkedDir {
+    path: PathBuf,
+    _real: tempfile::TempDir,
+    _link: tempfile::TempDir,
+}
+
+impl LinkedDir {
+    pub(super) fn new() -> Result<Self> {
+        let real = tempfile::tempdir()?;
+        let link = tempfile::tempdir()?;
+        #[cfg(unix)]
+        let path = {
+            let path = link.path().join("linked");
+            std::os::unix::fs::symlink(real.path(), &path)?;
+            path
+        };
+        #[cfg(not(unix))]
+        let path = real.path().to_owned();
+        Ok(Self {
+            path,
+            _real: real,
+            _link: link,
+        })
+    }
+
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// A folder in `dir` with a name as long as a macOS runner's temporary
+/// path, so labels showing it wrap as they do there.
+pub(super) fn long_folder(dir: &Path) -> Result<PathBuf> {
+    let long = dir.join("a-folder-name-as-long-as-the-temporary-paths-of-macos-runners");
+    fs::create_dir_all(&long)?;
+    Ok(long)
 }
 
 /// A harness with a 127.0.0.1 server and a collection whose request
