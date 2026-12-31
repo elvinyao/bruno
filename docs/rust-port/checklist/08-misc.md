@@ -118,24 +118,24 @@
 | MS-112 | [文档] 模式切换 "Rich Text" / "Markdown" | components/ModeSwitch | 富文本与源码切换 | 部分 | 只有 Markdown 源码编辑（editor::code "Markdown"） |
 | MS-113 | [文档] Markdown 源码编辑器（gfm 模式 CodeMirror） | DocsEditor CodeEditor | 编辑 Markdown 源码 | 部分 | egui 多行 TextEdit，无语法高亮 |
 | MS-114 | [文档] 保存 Ctrl/Cmd+S | DocsEditor editorProps | 编辑器内保存 | 已有 | settings.rs consume_key(COMMAND,S) |
-| MS-115 | [文档] 工具栏 标题下拉 Normal / Heading 1–6 | ui/RichTextEditor/utils/editorToolbarConfig.js | 设置段落级别 | 缺失 |  |
-| MS-116 | [文档] 工具栏 "Bold" | editorToolbarConfig | 加粗 | 缺失 |  |
-| MS-117 | [文档] 工具栏 "Italic" | editorToolbarConfig | 斜体 | 缺失 |  |
-| MS-118 | [文档] 工具栏 "Strikethrough" | editorToolbarConfig | 删除线 | 缺失 |  |
-| MS-119 | [文档] 工具栏 "Link" | editorToolbarConfig | 插入/编辑链接 | 缺失 |  |
-| MS-120 | [文档] 工具栏 "Bullet list" | editorToolbarConfig | 无序列表 | 缺失 |  |
-| MS-121 | [文档] 工具栏 "Numbered list" | editorToolbarConfig | 有序列表 | 缺失 |  |
-| MS-122 | [文档] 工具栏 "Task list" | editorToolbarConfig | 任务列表（预览中复选框可点） | 缺失 |  |
-| MS-123 | [文档] 工具栏 "Table" | editorToolbarConfig | 插入 3x3 表格 | 缺失 |  |
-| MS-124 | [文档] 工具栏 "Inline code" | editorToolbarConfig | 行内代码 | 缺失 |  |
-| MS-125 | [文档] 工具栏 "Code block" | editorToolbarConfig | 代码块 | 缺失 |  |
-| MS-126 | [文档] 工具栏 "Quote" | editorToolbarConfig | 引用 | 缺失 |  |
-| MS-127 | [文档] 工具栏 "Undo" / "Redo" | editorToolbarConfig | 撤销/重做 | 缺失 | egui TextEdit 自带撤销，但无按钮 |
-| MS-128 | [文档] 工具栏溢出 "More formatting options" | EditorToolbar, useToolbarOverflow | 窄宽度时收纳按钮 | 缺失 |  |
-| MS-129 | [文档] 表格菜单 "Table options"：Delete table / Add row above / Add row below / Delete row / Add column left / Add column right / Delete column | ui/RichTextEditor/components/EditorTableMenu | 表格增删行列 | 缺失 |  |
-| MS-130 | [文档] 链接悬浮卡（打开 URL、编辑、取消链接、复制） | EditorLinkPopover | 悬停链接时的操作 | 缺失 |  |
-| MS-131 | [文档] 链接编辑弹窗 "Text"（"Text to display"）/ "URL"（"https://example.com"） | EditorLinkEditPopover | 编辑链接文本与地址 | 缺失 |  |
-| MS-132 | [文档] 代码块 "Copy code" 按钮 + 语言标签 | extensions/EditorCodeBlock | 复制代码块 | 缺失 |  |
+| MS-115 | [文档] 工具栏 标题下拉 Normal / Heading 1–6 | ui/RichTextEditor/utils/editorToolbarConfig.js | 设置段落级别 | 部分 | B23：段落下拉，改写 Markdown 源码，见 RQ-131（D50） |
+| MS-116 | [文档] 工具栏 "Bold" | editorToolbarConfig | 加粗 | 部分 | B23：Bold（**），改写 Markdown 源码，见 RQ-131（D50） |
+| MS-117 | [文档] 工具栏 "Italic" | editorToolbarConfig | 斜体 | 部分 | B23：Italic（*），改写 Markdown 源码，见 RQ-131（D50） |
+| MS-118 | [文档] 工具栏 "Strikethrough" | editorToolbarConfig | 删除线 | 部分 | B23：Strikethrough（~~），改写 Markdown 源码，见 RQ-131（D50） |
+| MS-119 | [文档] 工具栏 "Link" | editorToolbarConfig | 插入/编辑链接 | 部分 | B23：Link 浮层，改写 Markdown 源码，见 RQ-131（D50） |
+| MS-120 | [文档] 工具栏 "Bullet list" | editorToolbarConfig | 无序列表 | 部分 | B23：Bullet list（- ），改写 Markdown 源码，见 RQ-131（D50） |
+| MS-121 | [文档] 工具栏 "Numbered list" | editorToolbarConfig | 有序列表 | 部分 | B23：Numbered list（1. 2. …），改写 Markdown 源码，见 RQ-131（D50） |
+| MS-122 | [文档] 工具栏 "Task list" | editorToolbarConfig | 任务列表（预览中复选框可点） | 部分 | B23：Task list（- [ ] ；预览中复选框不可点），改写 Markdown 源码，见 RQ-131（D50） |
+| MS-123 | [文档] 工具栏 "Table" | editorToolbarConfig | 插入 3x3 表格 | 部分 | B23：Table 插入 3×3，改写 Markdown 源码，见 RQ-131（D50） |
+| MS-124 | [文档] 工具栏 "Inline code" | editorToolbarConfig | 行内代码 | 部分 | B23：Inline code（`），改写 Markdown 源码，见 RQ-131（D50） |
+| MS-125 | [文档] 工具栏 "Code block" | editorToolbarConfig | 代码块 | 部分 | B23：Code block（```），改写 Markdown 源码，见 RQ-131（D50） |
+| MS-126 | [文档] 工具栏 "Quote" | editorToolbarConfig | 引用 | 部分 | B23：Quote（> ），改写 Markdown 源码，见 RQ-131（D50） |
+| MS-127 | [文档] 工具栏 "Undo" / "Redo" | editorToolbarConfig | 撤销/重做 | 部分 | B23：Undo / Redo 按钮（编辑器自身的撤销记录），改写 Markdown 源码，见 RQ-131（D50） |
+| MS-128 | [文档] 工具栏溢出 "More formatting options" | EditorToolbar, useToolbarOverflow | 窄宽度时收纳按钮 | 部分 | B23："…" "More formatting options" 溢出菜单（按可用宽度估算），改写 Markdown 源码，见 RQ-131（D50） |
+| MS-129 | [文档] 表格菜单 "Table options"：Delete table / Add row above / Add row below / Delete row / Add column left / Add column right / Delete column | ui/RichTextEditor/components/EditorTableMenu | 表格增删行列 | 部分 | B23："Table" 菜单（同 RQ-132），改写 Markdown 源码，见 RQ-131（D50） |
+| MS-130 | [文档] 链接悬浮卡（打开 URL、编辑、取消链接、复制） | EditorLinkPopover | 悬停链接时的操作 | 缺失 | B23 跳过：Markdown 源码编辑没有链接悬浮卡；预览中链接可直接点击打开 |
+| MS-131 | [文档] 链接编辑弹窗 "Text"（"Text to display"）/ "URL"（"https://example.com"） | EditorLinkEditPopover | 编辑链接文本与地址 | 部分 | B23：链接浮层 Text / URL，改写 Markdown 源码，见 RQ-131（D50） |
+| MS-132 | [文档] 代码块 "Copy code" 按钮 + 语言标签 | extensions/EditorCodeBlock | 复制代码块 | 缺失 | B23 跳过：Markdown 预览的代码块无 "Copy code" 按钮与语言标签（D50） |
 | MS-133 | [文档] 空文档占位 | Documentation | 无文档时的空状态 | 部分 | native "No collection documentation yet." |
 | MS-134 | [Changelog / Deprecation] Changelog 特殊标签页（升级后自动打开） | ChangelogTab, providers/App/useChangelogOnUpdate | 渲染内置 CHANGELOG.md，链接可跳到 Preferences | 缺失 | B22：跳过：native 没有内置 CHANGELOG 内容与升级检测（网络部分不做） |
 | MS-135 | [Changelog / Deprecation] DeprecationWarning 横幅（"… will be removed in v3.0.0" + "this post" + support 邮箱） | DeprecationWarning | 弃用功能提示 | 缺失 | JS 当前无引用，可低优先；B22：跳过：JS 当前无引用，没有可显示的弃用功能 |
@@ -305,21 +305,21 @@
 | MS-299 | [响应示例] 示例请求面板：Body 模式 + 正文（raw/form-urlencoded/multipart/file） | ResponseExampleBodyMode/Body/FormUrlEncodedParams/MultipartFormParams/FileBody | 正文编辑 | 已有 | B16：见 RS-207 |
 | MS-300 | [响应示例] 示例请求面板：描述 "Enter example description..." | ResponseExampleDescription | 示例说明 | 已有 | B16：见 RS-208 |
 | MS-301 | [响应示例] 示例响应面板：状态下拉 "Select status" + 标签（预期响应 / Headers / Try Result） | ResponseExampleResponsePane, StatusInput | 响应状态/头/内容 | 部分 | B16：见 RQ-161（binary 预览缺；Try Result 属 Mock Server，B17 已在 Mock 响应页实现） |
-| MS-302 | [全局搜索 / 通知 / 支持 / 欢迎] "Global Search" 模态框输入 "Search collections, requests, or documentation..." + 清除 | GlobalSearchModal | 跨集合搜索集合/文件夹/请求/URL/文档 | 部分 | sidebar.rs 只有当前集合请求过滤 "Search requests" |
-| MS-303 | [全局搜索 / 通知 / 支持 / 欢迎] 全局搜索结果列表（类型、方法徽标）+ "Bruno Documentation" 条目 | GlobalSearchModal | 回车打开/挂载集合 | 缺失 |  |
-| MS-304 | [全局搜索 / 通知 / 支持 / 欢迎] 全局搜索空态与键盘提示（to navigate / to select / esc to close） | GlobalSearchModal | 提示 | 缺失 |  |
-| MS-305 | [全局搜索 / 通知 / 支持 / 欢迎] 通知铃铛 "Check all Notifications"（状态栏） | Notifications | 打开通知 | 缺失 | cloud（远端通知） |
-| MS-306 | [全局搜索 / 通知 / 支持 / 欢迎] "Notifications" 模态框：All / Unread 标签 | Notifications/NotificationsModal/NotificationTabs | 筛选 | 缺失 | cloud |
-| MS-307 | [全局搜索 / 通知 / 支持 / 欢迎] 通知菜单 "Mark all as read" / "Clear all" | NotificationTabs | 批量处理 | 缺失 | cloud |
-| MS-308 | [全局搜索 / 通知 / 支持 / 欢迎] 通知列表 + 详情（"Select a notification to read more."、"You are all caught up!"）+ 拖拽宽度 + "Close" | NotificationsModal | 阅读通知 | 缺失 | cloud |
-| MS-309 | [全局搜索 / 通知 / 支持 / 欢迎] "Support" 模态框：Documentation / Report Issues / Discord / GitHub / Twitter | BrunoSupport | 外链 | 缺失 |  |
+| MS-302 | [全局搜索 / 通知 / 支持 / 欢迎] "Global Search" 模态框输入 "Search collections, requests, or documentation..." + 清除 | GlobalSearchModal | 跨集合搜索集合/文件夹/请求/URL/文档 | 已有 | B23：同 SH-193（✕ 后焦点同 JS 离开输入框） |
+| MS-303 | [全局搜索 / 通知 / 支持 / 欢迎] 全局搜索结果列表（类型、方法徽标）+ "Bruno Documentation" 条目 | GlobalSearchModal | 回车打开/挂载集合 | 部分 | B23：同 SH-194（D48） |
+| MS-304 | [全局搜索 / 通知 / 支持 / 欢迎] 全局搜索空态与键盘提示（to navigate / to select / esc to close） | GlobalSearchModal | 提示 | 已有 | B23：同 SH-194：无结果与无集合空态文案、底部键盘提示（↑ ↓ / ↵ / esc，↵ 自绘） |
+| MS-305 | [全局搜索 / 通知 / 支持 / 欢迎] 通知铃铛 "Check all Notifications"（状态栏） | Notifications | 打开通知 | 缺失 | B23 跳过：同 SH-034 |
+| MS-306 | [全局搜索 / 通知 / 支持 / 欢迎] "Notifications" 模态框：All / Unread 标签 | Notifications/NotificationsModal/NotificationTabs | 筛选 | 缺失 | B23 跳过：同 SH-034 |
+| MS-307 | [全局搜索 / 通知 / 支持 / 欢迎] 通知菜单 "Mark all as read" / "Clear all" | NotificationTabs | 批量处理 | 缺失 | B23 跳过：同 SH-034 |
+| MS-308 | [全局搜索 / 通知 / 支持 / 欢迎] 通知列表 + 详情（"Select a notification to read more."、"You are all caught up!"）+ 拖拽宽度 + "Close" | NotificationsModal | 阅读通知 | 缺失 | B23 跳过：同 SH-034 |
+| MS-309 | [全局搜索 / 通知 / 支持 / 欢迎] "Support" 模态框：Documentation / Report Issues / Discord / GitHub / Twitter | BrunoSupport | 外链 | 已有 | B23 复查：同 SH-200（JS 死代码；链接在 Preferences › Support） |
 | MS-310 | [全局搜索 / 通知 / 支持 / 欢迎] WelcomeModal 步骤 1 欢迎（Filesystem only / Git-friendly / Privacy-focused / Fast and lightweight） | WelcomeModal/WelcomeStep | 首次启动介绍 | 已有 | B15：同 SH-170 |
 | MS-311 | [全局搜索 / 通知 / 支持 / 欢迎] WelcomeModal 主题步骤 Light / Dark / System + 浅/深色变体 | WelcomeModal/ThemeStep | 选择主题 | 已有 | B15：同 SH-171（浅/深色主题卡片） |
 | MS-312 | [全局搜索 / 通知 / 支持 / 欢迎] WelcomeModal 存储步骤 "Click to choose a folder..." + "Browse" | WelcomeModal/StorageStep | 默认集合目录 | 已有 | B15：同 SH-172 |
 | MS-313 | [全局搜索 / 通知 / 支持 / 欢迎] WelcomeModal 开始步骤 "Create Collection" / "Open existing collection" / "Get started with a request" | WelcomeModal/GetStartedStep | 首个动作 | 已有 | native 空工作区有 "Open collection…" 与 "New request"；B15c：同 SH-173，Create Collection 卡片可用，打开 Create Collection 弹窗 |
 | MS-314 | [全局搜索 / 通知 / 支持 / 欢迎] WelcomeModal 导航 "Skip" / "Back" / "Get Started" / "Next" / "I'll explore on my own" + 步骤圆点 | WelcomeModal | 翻页与跳过 | 已有 | B15：同 SH-174，圆点可点击跳到任一步 |
-| MS-315 | [临时请求 / 新建请求] 图标 "New Transient Request" + 下拉 HTTP / GraphQL / gRPC / WebSocket | CreateTransientRequest | 新建不落盘请求 | 部分 | chrome.rs "+"/"New request" 新建 HTTP 标签；WebSocket/gRPC 为独立页面；GraphQL 通过 Body 类型切换 |
-| MS-316 | [临时请求 / 新建请求] CreateUntitledRequest 菜单 HTTP / GraphQL / WebSocket / gRPC | CreateUntitledRequest | 在集合中新建未命名请求 | 部分 | 同上，未写入集合目录直到保存 |
+| MS-315 | [临时请求 / 新建请求] 图标 "New Transient Request" + 下拉 HTTP / GraphQL / gRPC / WebSocket | CreateTransientRequest | 新建不落盘请求 | 部分 | B23：同 SH-187 |
+| MS-316 | [临时请求 / 新建请求] CreateUntitledRequest 菜单 HTTP / GraphQL / WebSocket / gRPC | CreateUntitledRequest | 在集合中新建未命名请求 | 已有 | B23 复查：同 SH-188（JS 死代码） |
 | MS-317 | [临时请求 / 新建请求] "Save Request" 模态框："Request name" | SaveTransientRequest | 保存临时请求 | 部分 | app.rs 用 rfd 保存对话框选路径 |
 | MS-318 | [临时请求 / 新建请求] Save Request：集合列表 / 面包屑 "Collections" / 搜索 "Search for folder" | SaveTransientRequest, CollectionListItem, FolderBreadcrumbs | 选择目标集合与文件夹 | 部分 | rfd 目录选择代替 |
 | MS-319 | [临时请求 / 新建请求] Save Request："New Folder"（"Untitled new folder"、"Show/Hide filesystem name"、"Create folder"/"Cancel"） | SaveTransientRequest | 保存时新建文件夹 | 缺失 |  |

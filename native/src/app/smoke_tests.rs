@@ -111,6 +111,29 @@ impl Harness {
             .unwrap_or_default()
     }
 
+    /// One frame with `events`, returning the commands it sent to the
+    /// window.
+    pub(super) fn step_events_commands(
+        &mut self,
+        events: Vec<Event>,
+    ) -> Vec<egui::ViewportCommand> {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1300., 820.))),
+            events,
+            ..Default::default()
+        };
+        let Self {
+            ctx, frame, app, ..
+        } = self;
+        let output = ctx.run(input, |ctx| eframe::App::update(app, ctx, frame));
+        self.painted = texts(&output);
+        output
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .map(|v| v.commands.clone())
+            .unwrap_or_default()
+    }
+
     pub(super) fn frames(&mut self, n: usize) {
         for _ in 0..n {
             self.step(vec![]);

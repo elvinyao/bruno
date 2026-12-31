@@ -1,4 +1,6 @@
 mod api_specs;
+mod app_menu;
+pub use app_menu::install_panic_hook;
 mod auth_editor;
 #[cfg(test)]
 mod b14_qa_tests;
@@ -51,6 +53,12 @@ mod b22_rework_tests;
 #[cfg(test)]
 mod b22_tests;
 #[cfg(test)]
+mod b23_qa_tests;
+#[cfg(test)]
+mod b23_rework_tests;
+#[cfg(test)]
+mod b23_tests;
+#[cfg(test)]
 mod b6b_qa_tests;
 #[cfg(test)]
 mod b9_qa_tests;
@@ -75,6 +83,7 @@ mod folder;
 mod git_tokens_qa_tests;
 #[cfg(test)]
 mod git_tokens_tests;
+mod global_search;
 mod install_packages;
 mod items;
 mod migrate_ui;
@@ -409,6 +418,8 @@ impl Opened {
 enum Event {
     Files(u64, std::io::Result<environment::Files>),
     Scan(u64, PathBuf, Result<Tree>, Option<Box<snapshot::Loaded>>),
+    /// A validity check's answer, `None` when it was cancelled.
+    Validity(u64, PathBuf, Option<crate::workspace::Validity>),
     Opened(PathBuf, Result<Opened>),
     SocketSaved(Result<Box<crate::ws::Document>>),
     GrpcSaved(Result<Box<crate::grpc::Document>>),
@@ -491,6 +502,9 @@ pub struct App {
     create_collection: Option<create_collection::CollectionForm>,
     /// Bruno's Install packages dialog after a Postman import (B15c).
     package_report: Option<install_packages::PackageDialog>,
+    /// About, global search, the transient list, the Rosetta banner and
+    /// the error page (B23).
+    overlay: app_menu::Overlays,
     stacked: bool,
     /// The active collection's state; the other open collections' are
     /// parked in `collections` and swapped in whole (B14).
@@ -524,6 +538,12 @@ pub struct App {
     /// Tab refreshes applied (tests wait on it).
     tab_refreshes: u64,
     quitting: bool,
+    /// A quit answered while work held the window open: it closes once
+    /// that work is done.
+    quit_when_idle: bool,
+    /// Tests: validity checks wait while this is set.
+    #[cfg(test)]
+    validity_hold: std::sync::Arc<std::sync::atomic::AtomicBool>,
     toasts: crate::toast::Toasts,
     dialog: Option<items::Dialog>,
     /// The Create, Rename and Delete Example dialogs (B16).
@@ -643,6 +663,7 @@ impl App {
             side_state: Default::default(),
             create_collection: None,
             package_report: None,
+            overlay: app_menu::Overlays::new(),
             stacked: false,
             c: Box::new(slots::CollectionState::new(1)?),
             env_space: Default::default(),
@@ -665,6 +686,9 @@ impl App {
             tab_refreshes: 0,
             curl: Default::default(),
             quitting: false,
+            quit_when_idle: false,
+            #[cfg(test)]
+            validity_hold: Default::default(),
             toasts: Default::default(),
             dialog: None,
             example_dialog: None,
@@ -832,6 +856,34 @@ impl App {
             ctx.request_repaint();
         });
     }
+    /// Start the request validity check of the tree just scanned, off the
+    /// UI thread; a check still running for an earlier scan is cancelled.
+    fn check_validity(&mut self, ctx: &egui::Context, root: &Path) {
+        if let Some((_, cancel)) = self.c.validity.take() {
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        let id = self.next();
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.c.validity = Some((id, cancel.clone()));
+        let paths = self.c.sidebar.tree.request_paths(root);
+        let cache = self.c.validity_cache.clone();
+        let root = root.to_owned();
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        #[cfg(test)]
+        let hold = self.validity_hold.clone();
+        self.runtime.spawn_blocking(move || {
+            #[cfg(test)]
+            while hold.load(std::sync::atomic::Ordering::Relaxed)
+                && !cancel.load(std::sync::atomic::Ordering::Relaxed)
+            {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let found = crate::workspace::check_requests(&paths, &cache, &cancel);
+            let _ = tx.send(Event::Validity(id, root, found));
+            ctx.request_repaint();
+        });
+    }
     fn store(&mut self) {
         if let Some(root) = &self.c.root {
             self.prefs
@@ -956,7 +1008,7 @@ impl App {
                                     },
                                 };
                                 self.switch_runner(&path);
-                                self.c.root = Some(path);
+                                self.c.root = Some(path.clone());
                                 self.c.git = None;
                                 self.c.other_git = None;
                                 self.c.openapi = None;
@@ -979,7 +1031,10 @@ impl App {
                                 self.store();
                             }
                             self.c.monitor.last = None;
+                            let mut tree = tree;
+                            tree.keep_invalid(&path, &self.c.sidebar.tree);
                             self.c.sidebar.replace(tree);
+                            self.check_validity(ctx, &path);
                             if first {
                                 // Bruno's createCollection collapses the new
                                 // collection and its folders; the one that
@@ -1001,6 +1056,15 @@ impl App {
                             self.refresh_protocol_docs(ctx);
                         }
                         Err(e) => self.error = Some(format!("{e:#}")),
+                    }
+                }
+                Event::Validity(id, path, found) if self.c.validating(id) => {
+                    self.c.validity = None;
+                    if let Some(found) = found {
+                        self.c.validity_parsed = found.parsed;
+                        if self.c.root.as_ref() == Some(&path) {
+                            self.c.sidebar.tree.set_invalid(&path, found.invalid);
+                        }
                     }
                 }
                 Event::Opened(path, result) => {
@@ -1833,7 +1897,13 @@ impl App {
         }
         if matches!(
             action,
-            Some(Action::Open(..) | Action::Root(..) | Action::Item(..) | Action::Example(..))
+            Some(
+                Action::Open(..)
+                    | Action::Root(..)
+                    | Action::Item(..)
+                    | Action::Example(..)
+                    | Action::InvalidFiles(..)
+            )
         ) {
             self.workspace_ui.home = None;
             self.workspace_ui.manage = false;
@@ -1929,6 +1999,12 @@ impl App {
                 self.drop_items(&ctx, items, target, target_is_dir, drop);
             }
             Some(Action::RemoveCollections(roots)) => self.request_remove(roots),
+            Some(Action::InvalidFiles(i)) => {
+                self.activate(i);
+                self.root_command(&ctx, crate::sidebar::Command::Settings);
+                self.c.collection_section = collection::Section::Overview;
+                self.overlay.scroll_to_not_loaded = true;
+            }
             Some(Action::DeleteItems(entries)) => {
                 let entries = entries
                     .into_iter()
@@ -2536,6 +2612,17 @@ impl App {
                 let ids = self.c.tabs.iter().map(|tab| tab.id).collect();
                 self.close_tabs(ctx, ids);
             }
+        } else if !crate::codeedit::plain_text_focused(ctx) && fired("globalSearch") {
+            // Mousetrap: not while typing in a plain text field.
+            self.open_global_search();
+        } else if !ctx.wants_keyboard_input() && fired("sidebarSearch") {
+            // Bruno lets an editor's own Find take the keys; here every
+            // text field keeps them.
+            self.hide_sidebar = false;
+            if self.c.page == Page::Git {
+                self.c.page = Page::Overview;
+            }
+            self.shell.toggle_search();
         } else if fired("openCollection") {
             self.open_collection_modal(Some(workspace_ui::OpenPage::ChooseFolder));
         } else if fired("openTerminal") {
@@ -2704,6 +2791,57 @@ fn is_yaml_collection(path: &Path) -> bool {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Bruno's ErrorBoundary (B23): a frame that panics shows the error
+        // page until "Return to App".
+        if self.overlay.crash.is_some() {
+            // Events still arrive (writes finishing) and a close still
+            // waits for them and asks about unsaved changes, as in the
+            // app's own frame.
+            let kept = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                self.receive(ctx);
+                self.close_requests(ctx);
+            }));
+            if let Err(payload) = kept {
+                if ctx.input(|i| i.viewport().close_requested()) {
+                    ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                }
+                self.overlay.crash = Some(app_menu::Crash::new(payload.as_ref()));
+            }
+            self.error_page(ctx);
+            let asked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if matches!(self.confirm, Some(Confirm::Quit)) {
+                    self.discard_dialog(ctx);
+                }
+            }));
+            if let Err(payload) = asked {
+                self.confirm = None;
+                self.overlay.crash = Some(app_menu::Crash::new(payload.as_ref()));
+            }
+            return;
+        }
+        let frame = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.frame(ctx)));
+        if let Err(payload) = frame {
+            self.overlay.crash = Some(app_menu::Crash::new(payload.as_ref()));
+            ctx.request_repaint();
+        }
+    }
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.exit();
+    }
+}
+
+impl App {
+    fn frame(&mut self, ctx: &egui::Context) {
+        #[cfg(test)]
+        if std::mem::take(&mut self.overlay.panic_next_frame) {
+            panic!("a test panic");
+        }
+        #[cfg(test)]
+        if std::mem::take(&mut self.overlay.panic_in_parked) {
+            if let Some(&i) = self.parked_indices().first() {
+                self.with_parked(i, |_| panic!("a test panic in a parked collection"));
+            }
+        }
         self.apply_preferences(ctx);
         self.receive(ctx);
         self.follow_run();
@@ -2726,29 +2864,9 @@ impl eframe::App for App {
         self.sync_global(ctx);
         self.toasts.show(ctx);
         let switching = self.c.git.as_ref().is_some_and(GitPanel::switching);
-        // A save dialog of an untitled request still up holds the window
-        // open too: its answer is written when it comes.
-        // A sidebar drop or clone still writing holds the window open too.
-        // A running migration holds it open until it ends, then closes
-        // it (B22).
-        let busy = self.file_pending
-            || switching
-            || self.untitled.is_some()
-            || self.side_state.jobs > 0
-            || self.migration_running();
-        if busy && ctx.input(|i| i.viewport().close_requested()) {
-            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            self.close_after_migration();
-        }
-        if ctx.input(|i| i.viewport().close_requested())
-            && !self.quitting
-            && !busy
-            && self.any_drafts()
-        {
-            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            self.confirm = Some(Confirm::Quit);
-        }
+        self.close_requests(ctx);
         self.global_shortcuts(ctx);
+        self.window_shortcuts(ctx);
         self.hand_card_context(ctx);
         self.hand_secret_targets(ctx);
         self.open_requested_preferences(ctx);
@@ -2775,6 +2893,7 @@ impl eframe::App for App {
             .show(ctx, |ui| {
                 ui.add_enabled_ui(!switching, |ui| self.footer(ui));
             });
+        self.rosetta_banner(ctx);
         self.devtools.show(ctx);
         TopBottomPanel::top("toolbar")
             .frame(Frame::new().fill(rail()))
@@ -2913,29 +3032,16 @@ impl eframe::App for App {
             self.tool_dialogs(ctx);
             self.stale_dialog(ctx);
             self.sidebar_dialogs(ctx);
+            self.global_search_dialog(ctx);
+            self.about_dialog(ctx);
         }
         if matches!(self.confirm, Some(Confirm::CloseTabs(_))) {
             self.unsaved_dialog(ctx);
-        } else if self.confirm.is_some() {
-            let dialog = Modal::new(Id::new("discard")).show(ctx, |ui| {
-                ui.heading("Discard unsaved changes?");
-                ui.label("Your edits will be lost.");
-                ui.horizontal(|ui| {
-                    if ui.button("Keep editing").clicked() {
-                        self.confirm = None;
-                    }
-                    if ui.button("Discard").clicked() {
-                        if let Some(action) = self.confirm.take() {
-                            self.perform(ctx, action);
-                        }
-                    }
-                });
-            });
-            if dialog.should_close() {
-                self.confirm = None;
-            }
+        } else {
+            self.discard_dialog(ctx);
         }
         self.untitled_modal(ctx);
+        self.transient_summary_dialog(ctx);
         self.card_actions(ctx);
         self.secret_actions(ctx);
         if self.c.scan.is_none() && !self.file_pending {
@@ -2950,7 +3056,71 @@ impl eframe::App for App {
         }
         self.follow_view();
     }
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+    /// Work that holds the window open when it is asked to close: a save
+    /// dialog of an untitled request still up (its answer is written when
+    /// it comes), files on their way, a branch switch, a sidebar drop or
+    /// clone still writing, a running migration (closes once it ends,
+    /// B22).
+    fn close_busy(&self) -> bool {
+        self.file_pending
+            || self.c.git.as_ref().is_some_and(GitPanel::switching)
+            || self.untitled.is_some()
+            || self.side_state.jobs > 0
+            || self.migration_running()
+    }
+
+    /// A request to close the window: held while work is on its way,
+    /// asked about while anything is unsaved. Run by every frame, the
+    /// error page's too.
+    fn close_requests(&mut self, ctx: &egui::Context) {
+        let busy = self.close_busy();
+        let requested = ctx.input(|i| i.viewport().close_requested());
+        if busy && requested {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.close_after_migration();
+            // A quit already answered (Discard, Force Quit) waits for the
+            // work and then closes; it does not stay set for a later
+            // close, which must ask again.
+            if std::mem::take(&mut self.quitting) {
+                self.quit_when_idle = true;
+            }
+        }
+        if !busy && std::mem::take(&mut self.quit_when_idle) {
+            self.quitting = true;
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
+        if requested && !self.quitting && !busy && self.any_drafts() {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.confirm = Some(Confirm::Quit);
+        }
+    }
+
+    /// The "Discard unsaved changes?" question of [`Confirm::Quit`] and
+    /// [`Confirm::Switch`].
+    fn discard_dialog(&mut self, ctx: &egui::Context) {
+        if self.confirm.is_none() || matches!(self.confirm, Some(Confirm::CloseTabs(_))) {
+            return;
+        }
+        let dialog = Modal::new(Id::new("discard")).show(ctx, |ui| {
+            ui.heading("Discard unsaved changes?");
+            ui.label("Your edits will be lost.");
+            ui.horizontal(|ui| {
+                if ui.button("Keep editing").clicked() {
+                    self.confirm = None;
+                }
+                if ui.button("Discard").clicked() {
+                    if let Some(action) = self.confirm.take() {
+                        self.perform(ctx, action);
+                    }
+                }
+            });
+        });
+        if dialog.should_close() {
+            self.confirm = None;
+        }
+    }
+
+    fn exit(&mut self) {
         // Bruno's quit flow stops every mock server.
         self.mocks.servers.stop_all();
         // Files written for "Open in browser" / "Open in default app".

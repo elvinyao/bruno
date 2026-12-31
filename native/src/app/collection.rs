@@ -177,6 +177,7 @@ impl App {
         let mut open_version = false;
         let mut open_share = false;
         let mut open_docs = false;
+        let mut open_invalid = None;
         let version = self
             .c
             .config_page
@@ -188,116 +189,143 @@ impl App {
         if let Some(message) = &self.c.sidebar.tree.scope_error {
             ui.colored_label(red(), message);
         }
-        ScrollArea::vertical()
-            .id_salt(("collection", self.c.collection_section))
-            .show(ui, |ui| {
-                let left = (ui.available_width() * 0.37).max(240.);
-                ui.horizontal_top(|ui| {
-                    ui.vertical(|ui| {
-                        ui.set_width(left);
-                        let tree = &self.c.sidebar.tree;
-                        heading(ui, Icon::Box, &tree.title);
-                        info(ui, Icon::Folder, blue(), "Location", |ui| {
-                            ui.weak(root.display().to_string());
-                        });
-                        let row = info(ui, Icon::Key, palette().warning, "Version", |ui| {
-                            ui.horizontal_wrapped(|ui| {
-                                match version.as_deref() {
-                                    Some(version) if !version.is_empty() => {
-                                        ui.add(
-                                            Label::new(RichText::new(version).color(muted()))
-                                                .truncate(),
-                                        )
-                                        .on_hover_text(version);
-                                    }
-                                    _ => {
-                                        ui.label(RichText::new("Not Set").italics().color(muted()));
-                                    }
+        let mut area = ScrollArea::vertical().id_salt(("collection", self.c.collection_section));
+        // "See here" (B23): the offset found in the frame before.
+        if let Some(offset) = self.overlay.not_loaded_offset.take() {
+            area = area.vertical_scroll_offset(offset);
+        }
+        area.show(ui, |ui| {
+            let origin = ui.min_rect().top();
+            let left = (ui.available_width() * 0.37).max(240.);
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(left);
+                    let tree = &self.c.sidebar.tree;
+                    heading(ui, Icon::Box, &tree.title);
+                    info(ui, Icon::Folder, blue(), "Location", |ui| {
+                        ui.weak(root.display().to_string());
+                    });
+                    let row = info(ui, Icon::Key, palette().warning, "Version", |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            match version.as_deref() {
+                                Some(version) if !version.is_empty() => {
+                                    ui.add(
+                                        Label::new(RichText::new(version).color(muted()))
+                                            .truncate(),
+                                    )
+                                    .on_hover_text(version);
                                 }
-                                if ui.link("change").clicked() {
-                                    open_version = true;
+                                _ => {
+                                    ui.label(RichText::new("Not Set").italics().color(muted()));
                                 }
-                            });
+                            }
+                            if ui.link("change").clicked() {
+                                open_version = true;
+                            }
                         });
-                        if ui
-                            .interact(row, ui.id().with("version-row"), Sense::click())
-                            .on_hover_cursor(CursorIcon::PointingHand)
-                            .clicked()
-                        {
-                            open_version = true;
+                    });
+                    if ui
+                        .interact(row, ui.id().with("version-row"), Sense::click())
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        open_version = true;
+                    }
+                    info(ui, Icon::World, green(), "Environments", |ui| {
+                        let count = tree.environments.len();
+                        if ui.link(plural(count, "collection environment")).clicked() {
+                            self.c.collection_section = Environments;
                         }
-                        info(ui, Icon::World, green(), "Environments", |ui| {
-                            let count = tree.environments.len();
-                            if ui.link(plural(count, "collection environment")).clicked() {
-                                self.c.collection_section = Environments;
-                            }
-                            if ui
-                                .link(plural(global_count, "global environment"))
-                                .clicked()
-                            {
-                                self.c.collection_section = GlobalEnvironments;
-                            }
-                            if ui.link("Manage .env files").clicked() {
-                                manage = true;
-                            }
-                        });
-                        info(ui, Icon::Send, palette().purple, "Requests", |ui| {
-                            let count = tree.rows.iter().filter(|r| !r.directory).count();
-                            ui.weak(format!("{} in collection", plural(count, "request")));
-                        });
-                        // Bruno's Share and Documentation rows (B20).
-                        let share = info(ui, Icon::World, blue(), "Share", |ui| {
-                            if ui.link("Share Collection").clicked() {
-                                open_share = true;
-                            }
-                        });
                         if ui
-                            .interact(share, ui.id().with("share-row"), Sense::click())
-                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .link(plural(global_count, "global environment"))
                             .clicked()
                         {
+                            self.c.collection_section = GlobalEnvironments;
+                        }
+                        if ui.link("Manage .env files").clicked() {
+                            manage = true;
+                        }
+                    });
+                    info(ui, Icon::Send, palette().purple, "Requests", |ui| {
+                        let count = tree.rows.iter().filter(|r| !r.directory).count();
+                        // Bruno's " · N invalid" (B23); the scan is
+                        // done before the page shows, so there is no
+                        // "X out of Y … loaded" state here.
+                        let invalid = tree.invalid.len();
+                        let text = if invalid > 0 {
+                            format!(
+                                "{} in collection · {invalid} invalid",
+                                plural(count, "request")
+                            )
+                        } else {
+                            format!("{} in collection", plural(count, "request"))
+                        };
+                        ui.weak(text);
+                    });
+                    // Bruno's Share and Documentation rows (B20).
+                    let share = info(ui, Icon::World, blue(), "Share", |ui| {
+                        if ui.link("Share Collection").clicked() {
                             open_share = true;
                         }
-                        let docs = info(ui, Icon::Terminal, green(), "Documentation", |ui| {
-                            if ui.link("Generate Docs").clicked() {
-                                open_docs = true;
-                            }
-                        });
-                        if ui
-                            .interact(docs, ui.id().with("docs-row"), Sense::click())
-                            .on_hover_cursor(CursorIcon::PointingHand)
-                            .clicked()
-                        {
+                    });
+                    if ui
+                        .interact(share, ui.id().with("share-row"), Sense::click())
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        open_share = true;
+                    }
+                    let docs = info(ui, Icon::Terminal, green(), "Documentation", |ui| {
+                        if ui.link("Generate Docs").clicked() {
                             open_docs = true;
                         }
-                        // Bruno's Overview/Migration (B22).
-                        self.migration_section(ui);
                     });
-                    ui.add_space(20.);
-                    ui.vertical(|ui| {
-                        if editing {
-                            saved = self.c.settings.docs(ui, &root);
-                            return;
+                    if ui
+                        .interact(docs, ui.id().with("docs-row"), Sense::click())
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        open_docs = true;
+                    }
+                    // Bruno's Overview/Migration (B22).
+                    self.migration_section(ui);
+                    let (open, card) = not_loaded(ui, &self.c.sidebar.tree, &root);
+                    open_invalid = open;
+                    // Scrolled to the top once, in the next frame (an
+                    // inner scroll area, the docs', would take a
+                    // scroll_to_me).
+                    if std::mem::take(&mut self.overlay.scroll_to_not_loaded) {
+                        if let Some(card) = card {
+                            self.overlay.not_loaded_offset = Some(card.top() - origin);
+                            ui.ctx().request_repaint();
                         }
-                        heading(ui, Icon::Terminal, "Documentation");
-                        let docs = &self.c.sidebar.tree.scope.docs;
-                        let area = ui.available_rect_before_wrap();
-                        if docs.trim().is_empty() {
-                            documentation(ui, DOCS_PLACEHOLDER);
-                        } else {
-                            documentation(ui, docs);
-                        }
-                        // A double click on the preview starts editing, as in Bruno.
-                        let double = ui.input(|i| {
-                            i.pointer.button_double_clicked(PointerButton::Primary)
-                                && i.pointer.interact_pos().is_some_and(|p| area.contains(p))
-                        });
-                        if double {
-                            edit_docs = true;
-                        }
+                    }
+                });
+                ui.add_space(20.);
+                ui.vertical(|ui| {
+                    if editing {
+                        saved = self.c.settings.docs(ui, &root);
+                        return;
+                    }
+                    heading(ui, Icon::Terminal, "Documentation");
+                    let docs = &self.c.sidebar.tree.scope.docs;
+                    let area = ui.available_rect_before_wrap();
+                    if docs.trim().is_empty() {
+                        documentation(ui, DOCS_PLACEHOLDER);
+                    } else {
+                        documentation(ui, docs);
+                    }
+                    // A double click on the preview starts editing, as in Bruno.
+                    let double = ui.input(|i| {
+                        i.pointer.button_double_clicked(PointerButton::Primary)
+                            && i.pointer.interact_pos().is_some_and(|p| area.contains(p))
                     });
+                    if double {
+                        edit_docs = true;
+                    }
                 });
             });
+        });
         if edit_docs {
             self.c.settings.edit_docs(&root);
         }
@@ -312,6 +340,9 @@ impl App {
         }
         if open_docs {
             self.open_docs();
+        }
+        if let Some(path) = open_invalid {
+            self.open(ui.ctx(), &path);
         }
         let title = self.c.sidebar.tree.title.clone();
         self.version_dialog(ui.ctx(), &root, &title);
@@ -442,6 +473,80 @@ fn info(
         .rect;
     ui.add_space(16.);
     rect
+}
+
+/// Bruno's RequestsNotLoaded card (B23): the request files that failed
+/// to load, by path relative to the collection and size; a click on a
+/// row asks to open that file. Shown only when there are any; with the
+/// card's rect.
+fn not_loaded(ui: &mut Ui, tree: &Tree, root: &Path) -> (Option<PathBuf>, Option<Rect>) {
+    if tree.invalid.is_empty() {
+        return (None, None);
+    }
+    let mut open = None;
+    ui.add_space(12.);
+    let card = Frame::new()
+        .stroke(Stroke::new(1_f32, edge()))
+        .corner_radius(6)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 0.;
+            Frame::new()
+                .inner_margin(Margin::symmetric(12, 8))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let rect = ui.allocate_space(vec2(16., 16.)).1;
+                        Icon::AlertTriangle.paint(ui, rect.center(), 15., palette().warning);
+                        ui.label(RichText::new("Following requests were not loaded").strong());
+                    });
+                });
+            ui.separator();
+            let width = ui.available_width();
+            let row = |ui: &mut Ui, path: RichText, size: RichText| {
+                let (rect, response) = ui.allocate_exact_size(vec2(width, 26.), Sense::click());
+                let mut child = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(rect.shrink2(vec2(12., 0.)))
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                );
+                child.add_sized(
+                    vec2((rect.width() - 24.) * 0.75, 20.),
+                    Label::new(path).truncate().selectable(false),
+                );
+                child.add(Label::new(size).selectable(false));
+                response
+            };
+            row(
+                ui,
+                RichText::new("Pathname").strong(),
+                RichText::new("Size").strong(),
+            );
+            for file in &tree.invalid {
+                let relative = file
+                    .path
+                    .strip_prefix(root)
+                    .map(|p| {
+                        p.components()
+                            .map(|c| c.as_os_str().to_string_lossy())
+                            .collect::<Vec<_>>()
+                            .join("/")
+                    })
+                    .unwrap_or_else(|_| file.path.display().to_string());
+                let response = row(
+                    ui,
+                    RichText::new(relative),
+                    RichText::new(crate::workspace::size_label(file.size)),
+                );
+                if response.hovered() {
+                    ui.painter()
+                        .rect_filled(response.rect, 0, lift().gamma_multiply(0.6));
+                }
+                if response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                    open = Some(file.path.clone());
+                }
+            }
+        });
+    (open, Some(card.response.rect))
 }
 
 fn documentation(ui: &mut Ui, docs: &str) {

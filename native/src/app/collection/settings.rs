@@ -158,12 +158,7 @@ impl Editor {
         };
         ui.push_id(("collection-docs", root), |ui| {
             ScrollArea::vertical().show(ui, |ui| {
-                editor::code(
-                    ui,
-                    &mut doc.scope_mut().docs,
-                    "Markdown",
-                    crate::codeedit::Mode::Plain,
-                );
+                editor::markdown(ui, &mut doc.scope_mut().docs, "Markdown");
             });
         });
         if cancel {

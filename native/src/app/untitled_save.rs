@@ -33,6 +33,28 @@ pub(super) struct Flow {
     pub(super) saved: bool,
 }
 
+/// Bruno's "Unsaved Transient Requests" (SaveTransientRequest/Container,
+/// B23): two or more untitled requests the close question's Save could
+/// not save on its own. Each row's Save asks where that one goes; with
+/// one left, its own dialog. As D35, no tab of the close closes until
+/// every one of them is saved or "Discard All" discards the rest; the
+/// list's ✕ (or the last dialog's Cancel) closes none.
+pub(super) struct Summary {
+    pub(super) root: Option<PathBuf>,
+    pub(super) ids: Vec<u64>,
+    /// Every tab the close was for.
+    pub(super) close: Vec<u64>,
+}
+
+/// Bruno's pluralizeWord.
+fn plural_word(word: &str, count: usize) -> String {
+    if count == 1 {
+        word.to_owned()
+    } else {
+        format!("{word}s")
+    }
+}
+
 /// What a dialog's thread answers.
 enum Outcome {
     Cancelled,
@@ -111,6 +133,21 @@ impl App {
     ) -> bool {
         if self.untitled.is_some() {
             return false;
+        }
+        // Bruno lists two or more transient requests first (B23).
+        if let (Then::Close(close), true) = (&then, ids.len() >= 2) {
+            // Every tab stays open until the list is done (D35).
+            if saved {
+                if let Some(root) = self.c.root.clone() {
+                    self.scan(ctx, root);
+                }
+            }
+            self.overlay.transient_summary = Some(Summary {
+                root: self.c.root.clone(),
+                ids,
+                close: close.clone(),
+            });
+            return true;
         }
         self.untitled = Some(Flow {
             root: self.c.root.clone(),
@@ -219,6 +256,133 @@ impl App {
                 }
             }
         });
+    }
+
+    /// The "Unsaved Transient Requests" list, while no save dialog is up.
+    pub(super) fn transient_summary_dialog(&mut self, ctx: &egui::Context) {
+        if self.untitled.is_some() {
+            return;
+        }
+        let Some(summary) = self.overlay.transient_summary.take() else {
+            return;
+        };
+        let root = summary.root.clone();
+        // The requests still unsaved, with their names and collection.
+        let rows: Vec<(u64, String, String)> = self
+            .in_flow_collection(root.as_deref(), |app| {
+                let collection = if app.c.root.is_some() {
+                    app.c.title().to_owned()
+                } else {
+                    String::new()
+                };
+                summary
+                    .ids
+                    .iter()
+                    .filter_map(|id| {
+                        let tab = app.c.tabs.iter().find(|tab| tab.id == *id)?;
+                        (tab.dirty && tab.file.is_none())
+                            .then(|| (*id, tab.request.name.clone(), collection.clone()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        match rows.len() {
+            // All saved: the close goes ahead.
+            0 => {
+                self.in_flow_collection(root.as_deref(), |app| app.close_now(&summary.close, true));
+                return;
+            }
+            // Bruno shows the last one's own save dialog; once it is saved
+            // the close goes ahead, and Cancel closes none (D35).
+            1 => {
+                let close = summary.close.clone();
+                self.in_flow_collection(root.as_deref(), |app| {
+                    app.save_untitled(ctx, vec![rows[0].0], Then::Close(close), false)
+                });
+                return;
+            }
+            _ => {}
+        }
+        let count = rows.len();
+        let mut save = None;
+        let mut discard = false;
+        let mut cancel = false;
+        Modal::new(Id::new("unsaved-transient-requests")).show(ctx, |ui| {
+            ui.set_width(460.);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Unsaved Transient Requests").font(bold(15.)));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    cancel = Icon::X.button(ui, "Close").clicked();
+                });
+            });
+            ui.add_space(8.);
+            ui.horizontal(|ui| {
+                let rect = ui.allocate_space(vec2(32., 32.)).1;
+                Icon::AlertTriangle.paint(ui, rect.center(), 28., palette().warning);
+                ui.label(RichText::new("You have unsaved transient requests").font(bold(16.)));
+            });
+            ui.add_space(8.);
+            ui.label(format!(
+                "You have {count} {} that need to be saved.",
+                plural_word("request", count)
+            ));
+            ui.add_space(8.);
+            ui.label(
+                RichText::new(format!(
+                    "Transient {} ({count})",
+                    plural_word("Request", count)
+                ))
+                .strong()
+                .size(12.),
+            );
+            ui.label(
+                RichText::new("These requests need to be saved before you can proceed.")
+                    .size(11.)
+                    .color(palette().warning),
+            );
+            ScrollArea::vertical()
+                .id_salt("unsaved-transient-list")
+                .max_height(380.)
+                .show(ui, |ui| {
+                    for (id, name, collection) in &rows {
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.set_width(ui.available_width() - 80.);
+                                ui.add(Label::new(RichText::new(name).size(13.)).truncate());
+                                ui.add(
+                                    Label::new(RichText::new(collection).size(11.).color(muted()))
+                                        .truncate(),
+                                );
+                            });
+                            if ui.button("Save").clicked() {
+                                save = Some(*id);
+                            }
+                        });
+                    }
+                });
+            ui.add_space(12.);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                discard = ui.add(danger_fill("Discard All")).clicked();
+            });
+        });
+        if cancel {
+            return;
+        }
+        if discard {
+            // The rest are dropped and the close goes ahead.
+            self.in_flow_collection(root.as_deref(), |app| app.close_now(&summary.close, true));
+            self.toasts.success(format!(
+                "Discarded {count} {}",
+                plural_word("request", count)
+            ));
+            return;
+        }
+        if let Some(id) = save {
+            self.in_flow_collection(root.as_deref(), |app| {
+                app.save_untitled(ctx, vec![id], Then::Save, false)
+            });
+        }
+        self.overlay.transient_summary = Some(summary);
     }
 
     /// While a save dialog is up: the request it is for, over the page.

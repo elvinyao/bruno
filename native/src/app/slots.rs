@@ -65,6 +65,14 @@ pub(super) struct CollectionState {
     /// Whether the Runner tab is open.
     pub(super) runner_tab: bool,
     pub(super) scan: Option<u64>,
+    /// The request validity check after the last scan, while it runs: its
+    /// id and the flag that cancels it (B23). Unlike `scan` it holds
+    /// nothing back.
+    pub(super) validity: Option<(u64, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
+    /// The check's answers for unchanged files.
+    pub(super) validity_cache: std::sync::Arc<crate::workspace::ValidityCache>,
+    /// How many files the last finished check parsed.
+    pub(super) validity_parsed: usize,
     /// Whether the first scan expands the collection's row: Bruno expands
     /// a collection the user opens, while restored ones start collapsed.
     pub(super) expand: bool,
@@ -116,6 +124,9 @@ impl CollectionState {
             runner: None,
             runner_tab: false,
             scan: None,
+            validity: None,
+            validity_cache: Default::default(),
+            validity_parsed: 0,
             expand: false,
         })
     }
@@ -152,6 +163,9 @@ impl CollectionState {
     }
     pub(super) fn scanning(&self, id: u64) -> bool {
         self.scan == Some(id)
+    }
+    pub(super) fn validating(&self, id: u64) -> bool {
+        self.validity.as_ref().is_some_and(|(v, _)| *v == id)
     }
     pub(super) fn checking(&self, id: u64) -> bool {
         self.monitor.pending_is(id)
@@ -416,11 +430,14 @@ impl App {
             .expect("with_parked on the active collection");
         self.swap_slot(&mut slot);
         let background = std::mem::replace(&mut self.background, true);
-        let result = f(self);
+        // A panic inside `f` (the frame's catch_unwind shows the error
+        // page) still puts the active collection back first, so Return to
+        // App finds its tabs and drafts where they were.
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self)));
         self.background = background;
         self.swap_slot(&mut slot);
         self.collections[i].parked = Some(slot);
-        result
+        result.unwrap_or_else(|payload| std::panic::resume_unwind(payload))
     }
 
     /// Indices of the parked collections.

@@ -842,6 +842,14 @@ pub(crate) fn code(ui: &mut Ui, text: &mut String, hint: &str, mode: Mode) -> bo
     crate::codeedit::code(ui, text, hint, mode)
 }
 
+/// A Docs editor (B23): the Markdown toolbar over the code editor.
+pub(crate) fn markdown(ui: &mut Ui, text: &mut String, hint: &str) -> bool {
+    // The code editor's text field is `ui.id().with("code")`.
+    let id = ui.id().with("code");
+    let toolbar = crate::mdtoolbar::toolbar(ui, id, text);
+    code(ui, text, hint, Mode::Plain) | toolbar
+}
+
 /// A menu row with Bruno's check mark beside the selected item.
 pub(crate) fn checked_item(ui: &mut Ui, label: &str, selected: bool) -> Response {
     let response = ui.add(
@@ -1205,7 +1213,7 @@ fn docs(ui: &mut Ui, req: &mut Request, pane: &mut Pane) -> bool {
 /// where a double click starts editing. Returns whether the text changed.
 pub(crate) fn docs_editor(ui: &mut Ui, docs: &mut String, editing: &mut bool) -> bool {
     if *editing {
-        return code(ui, docs, "", Mode::Plain);
+        return markdown(ui, docs, "");
     }
     let area = ui.available_rect_before_wrap();
     crate::markdown::view(ui, docs);

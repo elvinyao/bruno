@@ -299,6 +299,7 @@ pub(super) fn owns(slot: &CollectionState, event: &Event) -> bool {
     match event {
         Event::Files(id, _) => slot.checking(*id),
         Event::Scan(id, ..) => slot.scanning(*id),
+        Event::Validity(id, ..) => slot.validating(*id),
         Event::Saved(id, _)
         | Event::StaleResolved(id, ..)
         | Event::Response(id, ..)
@@ -539,11 +540,12 @@ impl App {
         let (mut root, mut set) = self.parked_workspaces.remove(i);
         self.swap_workspace(&mut root, &mut set);
         let background = std::mem::replace(&mut self.workspace_background, true);
-        let result = f(self);
+        // As with_parked: a panic inside `f` puts the workspaces back first.
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self)));
         self.workspace_background = background;
         self.swap_workspace(&mut root, &mut set);
         self.parked_workspaces.insert(i, (root, set));
-        result
+        result.unwrap_or_else(|payload| std::panic::resume_unwind(payload))
     }
 
     /// The parked workspace an event belongs to.

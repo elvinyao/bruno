@@ -12,6 +12,9 @@ mod b15c_qa_tests;
 mod b15d_qa_tests;
 #[cfg(test)]
 mod b15d_tests;
+#[cfg(test)]
+mod b23_qa_tests;
+mod brucheck;
 mod cachefs;
 mod codeedit;
 mod codegen;
@@ -38,9 +41,12 @@ mod foldersearch;
 mod foldersearch_tests;
 mod fsops;
 mod globalenv;
+mod globalsearch;
 mod graphql;
 mod grpc;
+mod links;
 mod markdown;
+mod mdtoolbar;
 mod migrate;
 mod mock;
 mod mounts;
@@ -82,6 +88,7 @@ mod wsops;
 use eframe::egui;
 
 fn main() -> eframe::Result {
+    app::install_panic_hook();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_icon(egui::IconData {

@@ -609,7 +609,7 @@ impl App {
                     ScrollArea::vertical()
                         .max_height((ui.available_height() - footer).max(160.))
                         .show(ui, |ui| {
-                            editor::code(ui, &mut doc.scope_mut().docs, "Markdown", crate::codeedit::Mode::Plain);
+                            editor::markdown(ui, &mut doc.scope_mut().docs, "Markdown");
                         });
                 } else {
                     show_footer = false;

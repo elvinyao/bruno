@@ -670,6 +670,8 @@ pub enum Glyph {
     ArrowsDiagonal,
     /// An arrow pointing left: back.
     ChevronLeft,
+    /// A round head with two ears: GitHub.
+    Github,
 }
 
 pub fn paint_glyph(ui: &Ui, glyph: Glyph, center: Pos2, size: f32, color: Color32) {
@@ -1114,6 +1116,25 @@ pub fn paint_glyph(ui: &Ui, glyph: Glyph, center: Pos2, size: f32, color: Color3
             painter.line_segment([b, b + vec2(0., h)], stroke);
             painter.line_segment([a, a + vec2(h, 0.)], stroke);
             painter.line_segment([a, a + vec2(0., -h)], stroke);
+        }
+        Glyph::Github => {
+            let r = s * 0.62;
+            let head = center + vec2(0., s * 0.08);
+            painter.circle_stroke(head, r, stroke);
+            for side in [-1., 1.] {
+                painter.line(
+                    vec![
+                        head + vec2(side * r * 0.75, -r * 0.6),
+                        head + vec2(side * r * 0.8, -r * 1.25),
+                        head + vec2(side * r * 0.25, -r * 0.95),
+                    ],
+                    stroke,
+                );
+            }
+            painter.line_segment(
+                [head + vec2(-r * 0.2, r), head + vec2(-r * 0.2, r * 1.35)],
+                stroke,
+            );
         }
         Glyph::ChevronLeft => {
             painter.line(

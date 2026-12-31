@@ -257,6 +257,9 @@ pub enum Action {
         target_is_dir: bool,
         drop: crate::fsops::Drop,
     },
+    /// An InvalidFilesBadge's "See here" in collection `usize`: its
+    /// Overview, scrolled to "Following requests were not loaded" (B23).
+    InvalidFiles(usize),
     /// The bulk menu's "Remove Selected": close these collections.
     RemoveCollections(Vec<PathBuf>),
     /// The bulk menu's "Delete": these items (collection root, path, is a
@@ -520,6 +523,11 @@ impl Sidebar {
             self.refilter();
         }
     }
+    /// Whether a folder is collapsed.
+    #[cfg(test)]
+    pub fn is_closed(&self, path: &Path) -> bool {
+        self.closed.contains(path)
+    }
     /// Expand a folder.
     pub fn expand(&mut self, path: &Path) {
         self.reveal(path);
@@ -647,6 +655,19 @@ impl Shell {
     pub fn search(&mut self) {
         self.searching = true;
         self.focus = true;
+    }
+    /// Bruno's toggleSidebarSearch (Search Sidebar, Cmd/Ctrl+F): show
+    /// and focus the search box, or close it.
+    pub fn toggle_search(&mut self) {
+        if self.searching {
+            self.clear_search();
+        } else {
+            self.search();
+        }
+    }
+    #[cfg(test)]
+    pub fn is_searching(&self) -> bool {
+        self.searching
     }
     /// Search for `text`, as typed in the search box.
     #[cfg(test)]
@@ -1248,7 +1269,11 @@ impl Shell {
         } else {
             FontId::proportional(13.)
         };
-        paint_title(ui, rect, p + vec2(28., 0.), title, &self.filter, font);
+        let end = paint_title(ui, rect, p + vec2(28., 0.), title, &self.filter, font);
+        let invalid = view.tree.invalid_count(entry.root);
+        if invalid_badge(ui, rect, end, invalid, root_id) {
+            action = Some(Action::InvalidFiles(index));
+        }
         let multi = root_selected && self.selected.len() > 1;
         let more = if multi {
             None
@@ -1347,6 +1372,15 @@ impl Shell {
                 selected,
                 &self.filter,
             );
+            let (r, end) = r;
+            let invalid = if row.directory {
+                view.tree.invalid_count(&row.path)
+            } else {
+                0
+            };
+            if invalid_badge(ui, r.rect, end, invalid, r.id) {
+                action = Some(Action::InvalidFiles(index));
+            }
             let multi = selected && self.selected.len() > 1;
             let mut command = None;
             if !multi && dragging.is_none() {
@@ -1732,11 +1766,46 @@ fn simple_fold(c: char) -> char {
 }
 
 /// A row's name, left-centred at `pos`, with search matches marked.
-fn paint_title(ui: &Ui, rect: Rect, pos: Pos2, title: &str, filter: &str, font: FontId) {
+/// Paint a row's title; returns where it ends.
+fn paint_title(ui: &Ui, rect: Rect, pos: Pos2, title: &str, filter: &str, font: FontId) -> f32 {
     let job = highlight_job(title, filter, font, ink());
     let galley = ui.fonts(|f| f.layout_job(job));
+    let end = pos.x + galley.size().x;
     ui.painter_at(rect)
         .galley(pos - vec2(0., galley.size().y / 2.), galley, ink());
+    end
+}
+
+/// Bruno's InvalidFilesBadge (B23): a red count after the name of a
+/// collection or folder with request files that failed to load. Its
+/// tooltip reads "You have N invalid file(s). See here"; "See here" (and,
+/// here, a click on the badge itself) asks for the Overview's list.
+fn invalid_badge(ui: &mut Ui, row: Rect, x: f32, count: usize, id: Id) -> bool {
+    if count == 0 {
+        return false;
+    }
+    let color = red();
+    let galley = ui
+        .painter()
+        .layout_no_wrap(count.to_string(), FontId::proportional(10.), color);
+    let size = vec2((galley.size().x + 8.).max(16.), 16.);
+    let left = (x + 6.).min(row.right() - size.x - 28.).max(row.left());
+    let rect = Rect::from_center_size(pos2(left + size.x / 2., row.center().y), size);
+    let painter = ui.painter_at(row);
+    painter.rect_filled(rect, 8, crate::theme::palette().danger_bg);
+    painter.galley(rect.center() - galley.size() / 2., galley, color);
+    let badge = ui.interact(rect, id.with("invalid-files"), Sense::click());
+    let mut see = badge.clicked();
+    let noun = if count == 1 { "file" } else { "files" };
+    badge.on_hover_ui(|ui| {
+        ui.horizontal(|ui| {
+            ui.label(format!("You have {count} invalid {noun}."));
+            if ui.link("See here").clicked() {
+                see = true;
+            }
+        });
+    });
+    see
 }
 
 /// Collections of the last session whose folder is gone, as Bruno's
@@ -1834,7 +1903,7 @@ fn tree_row(
     filtered: bool,
     selected: bool,
     filter: &str,
-) -> Response {
+) -> (Response, f32) {
     // Stable ids keep focus and open menus while rows scroll in and out.
     let r = ui.interact(
         rect,
@@ -1918,7 +1987,7 @@ fn tree_row(
             35. + shift
         }
     };
-    paint_title(
+    let end = paint_title(
         ui,
         rect,
         p + vec2(offset, 0.),
@@ -1926,7 +1995,7 @@ fn tree_row(
         filter,
         FontId::proportional(13.),
     );
-    r.on_hover_text(row.path.to_string_lossy())
+    (r.on_hover_text(row.path.to_string_lossy()), end)
 }
 
 /// Where a request row draws its examples chevron.

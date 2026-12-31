@@ -24,14 +24,14 @@ Rust 侧对应：集合设置页 = `app/collection.rs` + `app/collection/setting
 | ST-017 | Overview / "N collection environment(s)" 链接 | Overview/Info | 打开 environment-settings 标签页；单复数 | 已有 | B5：单复数 + 打开环境设置 |
 | ST-018 | Overview / "N global environment(s)" 链接 | Overview/Info | 打开全局环境设置标签页 | 已有 | B5：打开全局环境设置 |
 | ST-019 | Overview / "Requests" 行 "N request(s) in collection" | Overview/Info | 统计请求数 | 已有 | collection.rs（含单复数） |
-| ST-020 | Overview / 加载中 "X out of Y requests in the collection loaded" | Overview/Info | 异步加载进度 | 缺失 | B20 复查：Rust 同步扫描整个集合，无异步加载进度，不做 |
-| ST-021 | Overview / "· N invalid" 无效文件数 | Overview/Info | 显示解析失败文件数 | 缺失 | B20 复查：未跟踪解析失败文件数，不做 |
+| ST-020 | Overview / 加载中 "X out of Y requests in the collection loaded" | Overview/Info | 异步加载进度 | 缺失 | B23 复查：扫描仍一次完成（扫描时整窗 spinner），没有逐个加载的进度，"X out of Y requests in the collection loaded" 不适用，不做 |
+| ST-021 | Overview / "· N invalid" 无效文件数 | Overview/Info | 显示解析失败文件数 | 部分 | B23：Requests 行 "N requests in collection · M invalid"（M 为解析失败的请求文件数，0 时不显示）；差异同 D47③ |
 | ST-022 | Overview / "Share" 行 "Share Collection" | Overview/Info → ShareCollection | 打开分享弹窗 | 已有 | B20：Overview "Share" 行 "Share Collection" 打开分享弹窗 |
 | ST-023 | Overview / "Documentation" 行 "Generate Docs" | Overview/Info → GenerateDocumentation | 打开生成 HTML 文档弹窗 | 已有 | B20：Overview "Documentation" 行 "Generate Docs" 打开文档弹窗 |
-| ST-024 | Overview / "Migration" 区块（仅 bru 格式）文案 + "Learn More ↗" | Overview/Migration | 说明可迁移到 YML，外链博客 | 缺失 | B20 复查：files crate 仍无 bru→yml 转换，不做 |
-| ST-025 | Overview / "Convert to YML" 按钮 | Overview/Migration | 打开 Migrate to YML 弹窗 | 缺失 | B20 复查：同 ST-024 |
-| ST-026 | Overview / "Following requests were not loaded" 卡片（Pathname / Size 表） | Overview/RequestsNotLoaded | 列出过大/失败未加载的请求 | 缺失 | B20 复查：不跟踪未加载请求，不做 |
-| ST-027 | Overview / 未加载请求行点击 | Overview/RequestsNotLoaded | 打开或聚焦对应请求标签 | 缺失 | B20 复查：依赖 ST-026 |
+| ST-024 | Overview / "Migration" 区块（仅 bru 格式）文案 + "Learn More ↗" | Overview/Migration | 说明可迁移到 YML，外链博客 | 已有 | B23 复查：B22 已做（app/migrate_ui.rs migration_section）：仅 bru 集合显示 "Migration"、"Migrate to YML file format"、说明与 "Learn More ↗"（同一博客链接） |
+| ST-025 | Overview / "Convert to YML" 按钮 | Overview/Migration | 打开 Migrate to YML 弹窗 | 已有 | B23 复查：B22 已做："Convert to YML" 打开 Migrate to YML 弹窗（MS-099–106） |
+| ST-026 | Overview / "Following requests were not loaded" 卡片（Pathname / Size 表） | Overview/RequestsNotLoaded | 列出过大/失败未加载的请求 | 部分 | B23："Following requests were not loaded" 卡片（警告图标、Pathname（相对集合、/ 分隔）/ Size（KB/MB/GB 两位小数，同 getSizeAndUnit）表），只在有无效文件时显示；差异：只列解析失败的文件，2.5 MB 以上的大文件 Rust 打开时整份读取，不列为未加载（D47①） |
+| ST-027 | Overview / 未加载请求行点击 | Overview/RequestsNotLoaded | 打开或聚焦对应请求标签 | 部分 | B23：点击行打开该文件（已打开则切过去）；差异：解析失败的文件打不开，错误条显示原因（JS 打开显示 File Info 的标签，D47④） |
 | ST-028 | Docs / "Documentation" 标题 | CollectionSettings/Docs | 右栏标题 | 已有 | heading(Icon::Terminal,"Documentation") |
 | ST-029 | Docs / 预览渲染 Markdown | Documentation/DocsEditor (tiptap) | 富文本渲染（表格、代码、链接…） | 部分 | B5：沿用 markdown.rs 渲染（标题/列表/代码/链接），表格等有限 |
 | ST-030 | Docs / 空文档占位欢迎内容 | CollectionSettings/Docs documentationPlaceholder | 空时显示示例文档 | 已有 | B5：空文档显示 JS 示例欢迎内容 |
@@ -39,10 +39,10 @@ Rust 侧对应：集合设置页 = `app/collection.rs` + `app/collection/setting
 | ST-032 | Docs / 编辑态 "Cancel" | CollectionSettings/Docs | 丢弃回到已保存内容并退出编辑 | 已有 | B5：Cancel 恢复已保存内容并退出 |
 | ST-033 | Docs / 编辑态 "Save" | CollectionSettings/Docs | 保存并退出编辑 | 已有 | settings.rs primary "Save" |
 | ST-034 | Docs / 模式切换 "Rich Text" / "Markdown" | components/ModeSwitch | 富文本与 Markdown 源码切换 | 部分 | B5：egui 无富文本编辑，仅保留 Markdown 模式 |
-| ST-035 | Docs / 富文本工具栏 标题下拉（Normal, Heading 1–6） | ui/RichTextEditor/EditorToolbar | 设置段落级别 | 缺失 | B5：egui 无富文本编辑，跳过（保留 Markdown） |
-| ST-036 | Docs / 工具栏按钮 Bold, Italic, Strikethrough, Inline code, Link, Bullet list, Numbered list, Task list, Quote, Code block, Table, Undo, Redo, "More formatting options" | EditorToolbar | 格式化操作，窄屏收进溢出菜单 | 缺失 | B5：同 ST-035，跳过 |
-| ST-037 | Docs / 链接编辑浮层（Text / URL） | EditorLinkEditPopover | 编辑链接文字与地址 | 缺失 | B5：同 ST-035，跳过 |
-| ST-038 | Docs / 表格菜单 "Table options"：Delete table, Add row above/below, Delete row, Add column left/right, Delete column | EditorTableMenu | 表格结构编辑 | 缺失 | B5：同 ST-035，跳过 |
+| ST-035 | Docs / 富文本工具栏 标题下拉（Normal, Heading 1–6） | ui/RichTextEditor/EditorToolbar | 设置段落级别 | 部分 | B23：同 RQ-131 段落下拉（集合与文件夹 Docs 编辑器也有，D50） |
+| ST-036 | Docs / 工具栏按钮 Bold, Italic, Strikethrough, Inline code, Link, Bullet list, Numbered list, Task list, Quote, Code block, Table, Undo, Redo, "More formatting options" | EditorToolbar | 格式化操作，窄屏收进溢出菜单 | 部分 | B23：同 RQ-131（D50） |
+| ST-037 | Docs / 链接编辑浮层（Text / URL） | EditorLinkEditPopover | 编辑链接文字与地址 | 部分 | B23：同 RQ-131 链接浮层（Text "Text to display" / URL "https://example.com"；光标在已有链接内时预填并显示 Save，D50） |
+| ST-038 | Docs / 表格菜单 "Table options"：Delete table, Add row above/below, Delete row, Add column left/right, Delete column | EditorTableMenu | 表格结构编辑 | 部分 | B23：同 RQ-132（D50） |
 | ST-039 | Docs / Markdown 模式 CodeEditor（高亮、滚动恢复） | DocsEditor | 源码编辑 | 部分 | B5：代码编辑器特性留 B7 |
 | ST-040 | Docs / Cmd/Ctrl+S 保存 | CodeEditor onSave | 快捷保存 | 已有 | settings.rs consume_key(COMMAND,S) |
 | ST-041 | Headers / 说明 "Add request headers that will be sent with every request in this collection." | CollectionSettings/Headers | 说明文字 | 已有 | B5：JS 说明文字 |
@@ -229,7 +229,7 @@ Rust 侧对应：集合设置页 = `app/collection.rs` + `app/collection/setting
 | ST-222 | 快捷键/Requests：Send Request ⌘↵, Change Orientation ⌘J, Prettify ⌥⇧F | keyMappings.js |  | 已有 | B15：Prettify 快捷键已生效（见 RQ-077）；Send Request、Change Orientation 同 B9 |
 | ST-223 | 快捷键/Editor：Trigger Autocomplete ⌥Space | keyMappings.js |  | 部分 | B9：补全仍为 B7 的固定 Ctrl/Alt+Space，不读键位表 |
 | ST-224 | 快捷键/Collections & Environment：Import Collection ⌘O, Open Collection Folder ⌘⇧O, Edit Environment ⌘E, New Request ⌘N | keyMappings.js |  | 部分 | B9：Edit Environment、New Request、Open Collection Folder 生效；Import Collection 暂同打开目录（B12） |
-| ST-225 | 快捷键/Search：Global Search ⌘K | keyMappings.js | | 缺失 | |
+| ST-225 | 快捷键/Search：Global Search ⌘K | keyMappings.js |  | 已有 | B23：Global Search ⌘K / Ctrl+K 已接到全局搜索（SH-222），可在 Keybindings 页修改 |
 | ST-226 | 快捷键/View：Zoom In ⌘=, Zoom Out ⌘-, Reset Zoom ⌘0 | keyMappings.js |  | 已有 | B9：键位表驱动并持久化 |
 | ST-227 | 快捷键/Developer Tool：Open in Terminal ⌘T | keyMappings.js | | 已有 | B14：键位表 openTerminal（⌘T / Ctrl+T）打开系统终端，规则见 SH-224（D19） |
 | ST-228 | 快捷键/Others：Open Preferences ⌘, / Close Bruno ⌘Q | keyMappings.js |  | 已有 | B9：Open Preferences、Close Bruno |

@@ -146,48 +146,20 @@ fn cancel_in_the_dialog_keeps_the_tab_open_with_its_changes() {
 }
 
 #[test]
-fn two_untitled_tabs_are_asked_one_after_the_other_then_both_close() {
+fn two_untitled_tabs_are_listed_first_and_none_is_asked_yet() {
+    // B23: Bruno's "Unsaved Transient Requests" list comes first; its
+    // rows are saved one by one (b23_tests drives it through the frame).
     let mut f = fixture();
     let first = f.untitled("https://first.test");
     let second = f.untitled("https://second.test");
-    let (a, b) = (f.root.join("a.bru"), f.root.join("b.bru"));
-    let asked = answers(
-        &f.ctx,
-        vec![Some(a.clone()), Some(b.clone())],
-        vec![a.clone(), b.clone()],
-    );
+    let asked = answers(&f.ctx, vec![], vec![]);
     f.app.save_and_close(&f.ctx, vec![first, second]);
     f.settle();
-    // The second dialog came only once the first request was written.
-    assert_eq!(
-        *asked.lock().unwrap(),
-        [vec![false, false], vec![true, false]]
-    );
-    assert!(fs::read_to_string(&a)
-        .unwrap()
-        .contains("https://first.test"));
-    assert!(fs::read_to_string(&b)
-        .unwrap()
-        .contains("https://second.test"));
-    assert!(f.tab(first).is_none() && f.tab(second).is_none());
-}
-
-#[test]
-fn cancel_on_the_second_dialog_closes_no_tab() {
-    let mut f = fixture();
-    let first = f.untitled("https://first.test");
-    let second = f.untitled("https://second.test");
-    let a = f.root.join("a.bru");
-    answers(&f.ctx, vec![Some(a.clone()), None], vec![]);
-    f.app.save_and_close(&f.ctx, vec![first, second]);
-    f.settle();
-    // The first is saved and stays open, clean; the second keeps its changes.
-    assert!(a.is_file());
-    let saved = f.tab(first).expect("first stays open");
-    assert!(!saved.dirty);
-    assert_eq!(saved.path(), Some(a.as_path()));
-    let kept = f.tab(second).expect("second stays open");
-    assert!(kept.dirty && kept.file.is_none());
+    assert!(asked.lock().unwrap().is_empty());
+    let summary = f.app.overlay.transient_summary.as_ref().expect("the list");
+    assert_eq!(summary.ids, [first, second]);
+    assert!(f.app.modal_open());
+    assert!(f.tab(first).is_some() && f.tab(second).is_some());
 }
 
 #[test]

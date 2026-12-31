@@ -255,7 +255,10 @@ impl App {
             ui.set_height(36.);
             ui.add_space(3.);
             let menu = Icon::Menu.button(ui, "Menu");
-            Popup::menu(&menu).width(180.).show(|ui| self.menu(ui));
+            Popup::menu(&menu).width(180.).show(|ui| {
+                self.menu(ui);
+                self.app_menu(ui);
+            });
             if Icon::Home.button(ui, "Home").clicked() {
                 self.workspace_ui.manage = false;
                 self.workspace_ui.home = Some(super::workspace_ui::Home::Overview);
@@ -322,6 +325,7 @@ impl App {
                 self.open_preferences(crate::prefs::Tab::General);
             }
             self.theme_dropdown(ui);
+            self.github_button(ui);
             if self.c.root.is_some() {
                 if Icon::GitBranch.button(ui, "Git").clicked() {
                     self.show_git();
@@ -351,12 +355,9 @@ impl App {
                     let pos = ui.allocate_space(vec2(12., 14.)).1.center();
                     Icon::GitBranch.paint(ui, pos, 15., muted());
                 }
-                if flat(ui, "Search").clicked() {
-                    self.hide_sidebar = false;
-                    if self.c.page == Page::Git {
-                        self.c.page = Page::Overview;
-                    }
-                    self.shell.search();
+                // Bruno's status bar "Search": the Global Search modal (B23).
+                if flat(ui, "Search").on_hover_text("Global Search").clicked() {
+                    self.open_global_search();
                 }
                 let pos = ui.allocate_space(vec2(12., 14.)).1.center();
                 Icon::Search.paint(ui, pos, 15., muted());
@@ -633,9 +634,28 @@ impl App {
         }
     }
 
+    /// A new unsaved request of `kind` (the "+" menu's labels): HTTP and
+    /// GraphQL open a tab; gRPC and WebSocket, which are pages of their
+    /// own here, show that page.
+    pub(super) fn new_transient(&mut self, kind: &str) {
+        match kind {
+            "GraphQL" => {
+                self.new_tab();
+                let tab = self.c.tabs.last_mut().expect("the new tab");
+                tab.request.method = "POST".into();
+                tab.request.body_type = "graphql".into();
+                tab.section = Section::Body;
+            }
+            "gRPC" => self.c.page = Page::Grpc,
+            "WebSocket" => self.c.page = Page::WebSocket,
+            _ => self.new_tab(),
+        }
+    }
+
     /// The close question's Save: save the tabs' changes, then close them.
     /// Untitled requests are asked where to go off the UI thread, one
-    /// after the other; the tabs close once all are saved.
+    /// after the other (two or more first on the "Unsaved Transient
+    /// Requests" list); the tabs close once all are saved (D35).
     pub(super) fn save_and_close(&mut self, ctx: &egui::Context, ids: Vec<u64>) {
         let mut close = ids;
         let mut saved = false;
@@ -826,9 +846,26 @@ impl App {
                         }
                     }
                     ui.add_space(8.);
-                    if Icon::Plus.button(ui, "New request").clicked() {
-                        self.new_tab();
+                    // Bruno's CreateTransientRequest (B23): a click makes the
+                    // collection's preset type, a right click offers all.
+                    let plus = Icon::Plus.button(ui, "New Transient Request");
+                    if plus.clicked() {
+                        let graphql = self.c.root.clone().is_some_and(|root| {
+                            self.c
+                                .config_page
+                                .config(&root)
+                                .is_some_and(|c| c.presets.request_type == "graphql")
+                        });
+                        self.new_transient(if graphql { "GraphQL" } else { "HTTP" });
                     }
+                    plus.context_menu(|ui| {
+                        for kind in ["HTTP", "GraphQL", "gRPC", "WebSocket"] {
+                            if ui.button(kind).clicked() {
+                                self.new_transient(kind);
+                                ui.close();
+                            }
+                        }
+                    });
                 });
             });
         rule(ui, strip.inner_rect);

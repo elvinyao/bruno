@@ -128,6 +128,8 @@ fn only_http_requests_take_examples() {
         search: String::new(),
         tags: vec![],
         examples: vec![],
+        url: String::new(),
+        search_method: String::new(),
     };
     assert!(crate::sidebar::takes_examples(&row("GET", false)));
     for (method, directory) in [("WS", false), ("GRPC", false), ("GQL", false), ("", true)] {

@@ -29,6 +29,7 @@ impl App {
             || self.c.tabs.iter().any(|t| t.prompt.is_some())
             || self.confirm.is_some()
             || self.untitled.is_some()
+            || self.overlay.transient_summary.is_some()
             || self.removal.is_some()
             || self.migration.is_some()
             || self.api_specs.modal_open()
@@ -45,6 +46,8 @@ impl App {
             || self.workspace_ui.open_modal
             || self.workspace_ui.welcome.is_some()
             || self.tool_open()
+            || self.overlay.global_search.is_some()
+            || self.overlay.about
     }
 
     /// Whether the global shortcuts hold back this frame: a dialog is up,

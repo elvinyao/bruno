@@ -411,6 +411,8 @@ fn sh108_item_menus_follow_bruno_order() {
         search: String::new(),
         tags: vec![],
         examples: vec![],
+        url: String::new(),
+        search_method: String::new(),
     };
     let reveal = fsops::reveal_label();
     let folder = menu_labels(|ui| {

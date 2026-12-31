@@ -1,7 +1,7 @@
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     io::Read,
     path::{Path, PathBuf},
@@ -629,6 +629,222 @@ pub struct Tree {
     tags: Arc<[String]>,
     /// The tags last looked up for one request, kept between frames.
     inherited: Mutex<Option<(PathBuf, InheritedTags)>>,
+    /// Request files that could not be read as a request (Bruno's
+    /// `item.error`), in sidebar order (B23).
+    pub invalid: Vec<InvalidFile>,
+    /// How many of [`Tree::invalid`] are under each folder, the root
+    /// included.
+    invalid_counts: HashMap<PathBuf, usize>,
+}
+
+/// A request file that failed to load: Bruno's item with `error`, listed
+/// on the Overview under "Following requests were not loaded" and
+/// counted by the sidebar's InvalidFilesBadge.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InvalidFile {
+    pub path: PathBuf,
+    /// Its size in bytes.
+    pub size: u64,
+    /// Why it could not be read.
+    pub message: String,
+}
+
+/// Bruno's watcher leaves files from this size on as unparsed
+/// placeholders (MAX_FILE_SIZE, 2.5 MB). The scan does not parse them
+/// either; this app opens them in full when asked.
+pub const MAX_CHECKED_SIZE: u64 = 2_621_440;
+
+/// Whether Bruno loads `path` as a request, or why not ([`crate::brucheck`]:
+/// bruno-lang's grammar for .bru, parseItem's checks for .yml). Files from
+/// [`MAX_CHECKED_SIZE`] on, links and folders are not checked.
+pub fn check_request(path: &Path) -> Option<InvalidFile> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if !meta.is_file() || meta.len() >= MAX_CHECKED_SIZE {
+        return None;
+    }
+    let bytes = fs::read(path).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    let bru = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("bru"));
+    let message = crate::brucheck::rejects(&text, !bru)?;
+    Some(InvalidFile {
+        path: path.to_owned(),
+        size: meta.len(),
+        message,
+    })
+}
+
+/// What the validity check last found for one file, kept while its size
+/// and modification time stay the same.
+#[derive(Clone)]
+struct Checked {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+    invalid: Option<InvalidFile>,
+}
+
+/// The validity check's answers by file, so a scan after one save parses
+/// only that file again (B23).
+#[derive(Default)]
+pub struct ValidityCache(Mutex<HashMap<PathBuf, Checked>>);
+
+/// The outcome of one validity check: the invalid files in order and how
+/// many files were parsed (not answered from the cache).
+#[derive(Debug, Default)]
+pub struct Validity {
+    pub invalid: Vec<InvalidFile>,
+    pub parsed: usize,
+}
+
+/// Tests: the check of this file panics.
+#[cfg(test)]
+static PANIC_ON: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+#[cfg(test)]
+pub fn panic_on_check(path: Option<PathBuf>) {
+    *PANIC_ON.lock().unwrap_or_else(|e| e.into_inner()) = path;
+}
+
+/// [`check_request`], with a file whose check panicked counted invalid.
+fn check_request_caught(path: &Path) -> Option<InvalidFile> {
+    std::panic::catch_unwind(|| {
+        #[cfg(test)]
+        if PANIC_ON
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_deref()
+            == Some(path)
+        {
+            panic!("a test panic in the check");
+        }
+        check_request(path)
+    })
+    .unwrap_or_else(|payload| {
+        let message = payload
+            .downcast_ref::<&str>()
+            .map(|s| (*s).to_owned())
+            .or_else(|| payload.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "The file could not be read".into());
+        Some(InvalidFile {
+            path: path.to_owned(),
+            size: fs::metadata(path).map_or(0, |m| m.len()),
+            message,
+        })
+    })
+}
+
+/// One path through the cache: its answer, and whether it was parsed.
+fn check_cached(path: &Path, cache: &ValidityCache) -> (Option<InvalidFile>, bool) {
+    let meta = fs::symlink_metadata(path).ok();
+    let key = meta.as_ref().map(|m| (m.len(), m.modified().ok()));
+    if let Some((len, modified)) = key {
+        let known = cache.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(hit) = known
+            .get(path)
+            .filter(|c| c.len == len && c.modified == modified)
+        {
+            return (hit.invalid.clone(), false);
+        }
+    }
+    let invalid = check_request_caught(path);
+    if let Some((len, modified)) = key {
+        cache.0.lock().unwrap_or_else(|e| e.into_inner()).insert(
+            path.to_owned(),
+            Checked {
+                len,
+                modified,
+                invalid: invalid.clone(),
+            },
+        );
+    }
+    (invalid, true)
+}
+
+/// [`check_request`] for every path, on a few threads at once, in order,
+/// answering unchanged files from `cache`. `None` once `cancel` is set
+/// (a newer scan superseded this one).
+pub fn check_requests(
+    paths: &[PathBuf],
+    cache: &ValidityCache,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Option<Validity> {
+    use std::sync::atomic::Ordering;
+    let workers = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .clamp(1, 8)
+        .min(paths.len().div_ceil(32).max(1));
+    let chunk = paths.len().div_ceil(workers).max(1);
+    let run = |part: &[PathBuf]| -> Option<Vec<(Option<InvalidFile>, bool)>> {
+        let mut out = Vec::with_capacity(part.len());
+        for path in part {
+            if cancel.load(Ordering::Relaxed) {
+                return None;
+            }
+            out.push(check_cached(path, cache));
+        }
+        Some(out)
+    };
+    let parts: Vec<Option<Vec<_>>> = if workers == 1 {
+        vec![run(paths)]
+    } else {
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = paths
+                .chunks(chunk)
+                .map(|part| scope.spawn(move || run(part)))
+                .collect();
+            // check_cached catches each file's panic; a worker that still
+            // fails only loses this check, not the app.
+            handles
+                .into_iter()
+                .map(|h| h.join().ok().flatten())
+                .collect()
+        })
+    };
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
+    let mut validity = Validity::default();
+    for part in parts {
+        for (invalid, parsed) in part? {
+            validity.parsed += usize::from(parsed);
+            validity.invalid.extend(invalid);
+        }
+    }
+    // Files gone from the collection leave the cache.
+    let keep: HashSet<&PathBuf> = paths.iter().collect();
+    cache
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|path, _| keep.contains(path));
+    Some(validity)
+}
+
+/// Bruno's RequestsNotLoaded size: KB under 1 MB, MB under 1 GB, else
+/// GB, rounded to two places (`{size} {unit}`).
+pub fn size_label(bytes: u64) -> String {
+    let megabytes = bytes as f64 / (1024. * 1024.);
+    let (value, unit) = if megabytes < 1. {
+        (megabytes * 1024., "KB")
+    } else if megabytes < 1024. {
+        (megabytes, "MB")
+    } else {
+        (megabytes / 1024., "GB")
+    };
+    let rounded = (value * 100.).round() / 100.;
+    format!("{} {unit}", js_number(rounded))
+}
+
+/// A number as JavaScript prints it (no trailing `.0`).
+fn js_number(value: f64) -> String {
+    if value.fract() == 0. {
+        format!("{value:.0}")
+    } else {
+        let text = format!("{value:.2}");
+        text.trim_end_matches('0').to_owned()
+    }
 }
 
 /// Tags with the title of the folder that sets each.
@@ -646,6 +862,10 @@ pub struct Row {
     pub tags: Vec<String>,
     /// The names of an HTTP request's response examples (B16).
     pub examples: Vec<String>,
+    /// A request's URL, for global search (B23).
+    pub url: String,
+    /// A request's method badge in global search (B23).
+    pub search_method: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -694,6 +914,35 @@ impl<'de> Deserialize<'de> for Tags {
 struct Http {
     method: String,
     body: Option<Body>,
+    url: Text,
+}
+
+/// A text field read leniently: anything but a string reads as empty.
+#[derive(Default)]
+struct Text(String);
+
+impl<'de> Deserialize<'de> for Text {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Value {
+            Text(String),
+            Other(serde::de::IgnoredAny),
+        }
+        Ok(Self(match Value::deserialize(deserializer)? {
+            Value::Text(text) => text,
+            Value::Other(_) => String::new(),
+        }))
+    }
+}
+
+/// The `graphql:` / `grpc:` / `websocket:` block of a .yml request,
+/// for its URL and method (global search, B23).
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Transport {
+    url: Text,
+    method: Text,
 }
 
 #[derive(Deserialize)]
@@ -707,10 +956,30 @@ struct Body {
 struct Label {
     info: Info,
     http: Http,
-    graphql: Option<serde::de::IgnoredAny>,
-    grpc: Option<serde::de::IgnoredAny>,
+    graphql: Option<Lenient<Transport>>,
+    grpc: Option<Lenient<Transport>>,
     #[serde(alias = "ws")]
-    websocket: Option<serde::de::IgnoredAny>,
+    websocket: Option<Lenient<Transport>>,
+}
+
+/// A block read leniently: anything that does not read as `T` reads as
+/// its default.
+#[derive(Default)]
+struct Lenient<T>(T);
+
+impl<'de, T: Deserialize<'de> + Default> Deserialize<'de> for Lenient<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Value<T> {
+            Known(T),
+            Other(serde::de::IgnoredAny),
+        }
+        Ok(Self(match Value::<T>::deserialize(deserializer)? {
+            Value::Known(value) => value,
+            Value::Other(_) => T::default(),
+        }))
+    }
 }
 
 impl Label {
@@ -733,11 +1002,53 @@ impl Label {
         }
     }
 
+    /// The request's URL (Bruno's `item.request.url`).
+    fn url(&self) -> String {
+        [&self.websocket, &self.grpc, &self.graphql]
+            .into_iter()
+            .flatten()
+            .map(|t| t.0.url.0.as_str())
+            .find(|url| !url.is_empty())
+            .unwrap_or(&self.http.url.0)
+            .trim()
+            .to_owned()
+    }
+
+    /// The method badge of a global search result: the request's method,
+    /// as Bruno's search reads `item.request.method` (its `request.type`
+    /// check for gRPC never holds, so a gRPC request shows its method
+    /// path); none for WebSocket. Upper-cased, `-` as a space, when shown.
+    fn search_method(&self, method: &str) -> String {
+        match method {
+            "WS" => String::new(),
+            "GRPC" => self
+                .grpc
+                .as_ref()
+                .map(|t| t.0.method.0.trim().to_uppercase())
+                .unwrap_or_default(),
+            "GQL" => {
+                let method = self
+                    .graphql
+                    .as_ref()
+                    .map(|t| t.0.method.0.trim())
+                    .filter(|m| !m.is_empty())
+                    .unwrap_or(self.http.method.trim());
+                if method.is_empty() {
+                    "POST".into()
+                } else {
+                    method.to_ascii_uppercase()
+                }
+            }
+            other => other.to_owned(),
+        }
+    }
+
     // Only block headers and fields in meta and the transport block matter.
     // Nested examples, scripts and JSON may contain their own method or name.
     fn bru(text: &str) -> Self {
         let mut label = Self::default();
         let mut block = "";
+        let mut transport = false;
         // Tags of a `tags: [` list, kept only once its `]` closes it.
         let mut tags: Option<Vec<String>> = None;
         for line in text.lines() {
@@ -775,13 +1086,10 @@ impl Label {
                     _ => block = "skip",
                 }
             } else if line.trim_end() == "}" {
-                if !label.info.name.is_empty()
-                    && (!label.http.method.is_empty()
-                        || matches!(
-                            label.info.kind.as_str(),
-                            "ws" | "websocket" | "grpc" | "graphql"
-                        ))
-                {
+                // The transport block (method, URL) is
+                // read whole before the scan stops (B23 global search).
+                transport |= !matches!(block, "meta" | "skip");
+                if !label.info.name.is_empty() && transport {
                     break;
                 }
                 block = "";
@@ -793,6 +1101,12 @@ impl Label {
                     ("meta", "tags") if value == "[" => tags = Some(vec![]),
                     ("meta", "type") => label.info.kind = value.into(),
                     ("http", "method") => label.http.method = value.into(),
+                    ("meta" | "skip", _) => {}
+                    (_, "url") => label.http.url = Text(value.into()),
+                    ("grpc", "method") => {
+                        label.grpc.get_or_insert_with(Default::default).0.method =
+                            Text(value.into())
+                    }
                     (_, "body") if block != "skip" && value == "graphql" => {
                         label.info.kind = "graphql".into()
                     }
@@ -915,6 +1229,11 @@ impl Row {
         } else {
             bruno_files::example_names(&path)
         };
+        let (url, search_method) = if directory {
+            Default::default()
+        } else {
+            (label.url(), label.search_method(&method))
+        };
         let row = Self {
             path,
             directory,
@@ -925,6 +1244,8 @@ impl Row {
             search,
             tags: label.info.tags.0,
             examples,
+            url,
+            search_method,
         };
         Ok((seq, row))
     }
@@ -974,6 +1295,79 @@ impl Tree {
             }
         }
         sources
+    }
+
+    /// How many invalid request files are under `dir` (a folder or the
+    /// collection root).
+    pub fn invalid_count(&self, dir: &Path) -> usize {
+        self.invalid_counts.get(dir).copied().unwrap_or(0)
+    }
+
+    /// The request files of the tree, in sidebar order: what the validity
+    /// check reads.
+    /// Only files with the collection format's extension count, as
+    /// Bruno's hasRequestExtension (a docker-compose.yml in a .bru
+    /// collection is not a request there).
+    pub fn request_paths(&self, root: &Path) -> Vec<PathBuf> {
+        let extension = crate::fsops::Format::of(root).extension();
+        self.rows
+            .iter()
+            .filter(|row| !row.directory)
+            .filter(|row| {
+                row.path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case(extension))
+            })
+            .map(|row| row.path.clone())
+            .collect()
+    }
+
+    /// Tests: run the validity check here and now, with no cache (the app
+    /// runs it as a background job after each scan).
+    #[cfg(test)]
+    pub fn check_invalid(&mut self, root: &Path) {
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let found = check_requests(
+            &self.request_paths(root),
+            &ValidityCache::default(),
+            &cancel,
+        )
+        .map(|v| v.invalid)
+        .unwrap_or_default();
+        self.set_invalid(root, found);
+    }
+
+    /// Invalid files of an earlier tree that this one still lists: kept
+    /// until this tree's own check answers, so badges do not blink.
+    pub fn keep_invalid(&mut self, root: &Path, earlier: &Self) {
+        let present: HashSet<&Path> = self
+            .rows
+            .iter()
+            .filter(|row| !row.directory)
+            .map(|row| row.path.as_path())
+            .collect();
+        let kept = earlier
+            .invalid
+            .iter()
+            .filter(|f| present.contains(f.path.as_path()))
+            .cloned()
+            .collect();
+        self.set_invalid(root, kept);
+    }
+
+    pub fn set_invalid(&mut self, root: &Path, invalid: Vec<InvalidFile>) {
+        let mut counts = HashMap::new();
+        for file in &invalid {
+            for dir in file.path.ancestors().skip(1) {
+                *counts.entry(dir.to_owned()).or_insert(0) += 1;
+                if dir == root {
+                    break;
+                }
+            }
+        }
+        self.invalid_counts = counts;
+        self.invalid = invalid;
     }
 
     pub fn scan(root: &Path) -> Result<Self> {

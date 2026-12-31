@@ -197,6 +197,27 @@ fn scope_badge(ui: &mut Ui, label: &str) {
         });
 }
 
+/// Where the last focused code editor is kept for [`code_editor_focused`].
+fn focus_key() -> Id {
+    Id::new("codeedit-focused")
+}
+
+fn mark_focus(ctx: &eframe::egui::Context, id: Id) {
+    ctx.data_mut(|d| d.insert_temp(focus_key(), id));
+}
+
+/// Whether the keyboard is in a plain text field: one that is not a code
+/// editor (Bruno's CodeMirror, whose input carries Mousetrap's
+/// `mousetrap` class, so the app's shortcuts work there). Mousetrap
+/// ignores shortcuts typed in a plain field.
+pub fn plain_text_focused(ctx: &eframe::egui::Context) -> bool {
+    let Some(focused) = ctx.memory(|m| m.focused()) else {
+        return false;
+    };
+    let code = ctx.data(|d| d.get_temp::<Id>(focus_key())) == Some(focused);
+    !code && TextEdit::load_state(ctx, focused).is_some()
+}
+
 /// The `{{` completion list: what it offers, keys and clicks, inserting.
 #[allow(clippy::too_many_arguments)]
 fn complete(
@@ -598,6 +619,9 @@ fn assist(
     single_line: bool,
     words: Option<&[&str]>,
 ) {
+    if output.response.has_focus() {
+        mark_focus(ui.ctx(), id);
+    }
     let state = id.with("assist");
     if let Some(known) = known {
         complete(
