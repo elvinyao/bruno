@@ -59,6 +59,10 @@ mod b23_rework_tests;
 #[cfg(test)]
 mod b23_tests;
 #[cfg(test)]
+mod b24_qa_tests;
+#[cfg(test)]
+mod b24_tests;
+#[cfg(test)]
 mod b6b_qa_tests;
 #[cfg(test)]
 mod b9_qa_tests;
@@ -92,6 +96,7 @@ mod modal;
 mod open_pages;
 mod openapi;
 mod preferences;
+mod save_request;
 mod secrets;
 mod side_layout;
 mod sidebar_ops;
@@ -531,6 +536,9 @@ pub struct App {
     /// Untitled requests being saved, each asked where in the system's
     /// save dialog off the UI thread.
     untitled: Option<untitled_save::Flow>,
+    /// A collection Save Request made for the untitled requests of no
+    /// collection: its first scan keeps them (B24).
+    adopt_drafts: Option<PathBuf>,
     /// A tab whose save found its file changed on disk.
     stale_save: Option<u64>,
     /// The WebSocket or gRPC page whose save found its file changed.
@@ -681,6 +689,7 @@ impl App {
             error: None,
             confirm: None,
             untitled: None,
+            adopt_drafts: None,
             stale_save: None,
             stale_protocol: None,
             tab_refreshes: 0,
@@ -867,6 +876,10 @@ impl App {
         self.c.validity = Some((id, cancel.clone()));
         let paths = self.c.sidebar.tree.request_paths(root);
         let cache = self.c.validity_cache.clone();
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        // Until the first check is done the Overview counts it (Bruno's
+        // collection loading).
+        self.c.loading = (!self.c.loaded).then(|| (done.clone(), paths.len()));
         let root = root.to_owned();
         let tx = self.tx.clone();
         let ctx = ctx.clone();
@@ -879,7 +892,7 @@ impl App {
             {
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
-            let found = crate::workspace::check_requests(&paths, &cache, &cancel);
+            let found = crate::workspace::check_requests_counted(&paths, &cache, &cancel, &done);
             let _ = tx.send(Event::Validity(id, root, found));
             ctx.request_repaint();
         });
@@ -992,10 +1005,14 @@ impl App {
                                 }
                                 // A global draft is not this collection's: a
                                 // new collection's first scan keeps its state.
-                                if self.c.root.is_some() || self.has_collection_drafts() {
+                                let adopt = self.adopt_drafts.take_if(|root| *root == path);
+                                if self.c.root.is_some()
+                                    || (self.has_collection_drafts() && adopt.is_none())
+                                {
                                     self.clear_tabs();
                                 }
                                 self.c.sidebar = Sidebar::default();
+                                self.c.loaded = false;
                                 self.c.selection = match self.prefs.selections.get(&path) {
                                     Some(selection) => selection.clone(),
                                     // First open: the presets' Default Environment.
@@ -1055,11 +1072,20 @@ impl App {
                             self.refresh_open_tabs(ctx);
                             self.refresh_protocol_docs(ctx);
                         }
-                        Err(e) => self.error = Some(format!("{e:#}")),
+                        Err(e) => {
+                            // A collection that failed to open adopts nothing
+                            // later.
+                            self.adopt_drafts.take_if(|root| *root == path);
+                            self.error = Some(format!("{e:#}"));
+                        }
                     }
                 }
                 Event::Validity(id, path, found) if self.c.validating(id) => {
                     self.c.validity = None;
+                    if found.is_some() {
+                        self.c.loading = None;
+                        self.c.loaded = true;
+                    }
                     if let Some(found) = found {
                         self.c.validity_parsed = found.parsed;
                         if self.c.root.as_ref() == Some(&path) {
@@ -3077,6 +3103,13 @@ impl App {
         let requested = ctx.input(|i| i.viewport().close_requested());
         if busy && requested {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            // The Save Request modal waits for its answer: say so, and put
+            // the focus back in it.
+            if let Some(form) = self.untitled.as_mut().and_then(|flow| flow.form.as_mut()) {
+                form.refocus();
+                self.toasts
+                    .warning("Save or cancel the request in the Save Request dialog first");
+            }
             self.close_after_migration();
             // A quit already answered (Discard, Force Quit) waits for the
             // work and then closes; it does not stay set for a later

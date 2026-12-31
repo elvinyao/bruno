@@ -1,8 +1,8 @@
-//! Saving untitled requests. Where each one goes is asked in the system's
-//! save dialog off the UI thread ([`crate::picker`]), one request after
-//! the other, and its file is written on the dialog's thread. While a
-//! dialog is up the app shows that it waits, and the global shortcuts
-//! hold back ([`App::modal_open`]).
+//! Saving untitled requests. Where each one goes is asked in Bruno's Save
+//! Request modal ([`super::save_request`], B24), one request after the
+//! other, and its file is written off the UI thread ([`crate::picker`]).
+//! While the modal is up the global shortcuts hold back
+//! ([`App::modal_open`]).
 use super::*;
 use std::collections::VecDeque;
 
@@ -31,6 +31,10 @@ pub(super) struct Flow {
     pub(super) then: Then,
     /// Whether a file was written (the collection is scanned at the end).
     pub(super) saved: bool,
+    /// The Save Request modal for the tab in `asking` (B24).
+    pub(super) form: Option<super::save_request::SaveForm>,
+    /// The modal's Cancel was pressed.
+    pub(super) cancelled: bool,
 }
 
 /// Bruno's "Unsaved Transient Requests" (SaveTransientRequest/Container,
@@ -55,68 +59,36 @@ fn plural_word(word: &str, count: usize) -> String {
     }
 }
 
-/// What a dialog's thread answers.
-enum Outcome {
-    Cancelled,
+/// What a save's thread answers.
+pub(super) enum Outcome {
     Saved(Result<Box<Document>, String>),
 }
 
-/// The save dialog for an untitled request of the collection at `root`
-/// and the extension its file gets.
-fn untitled_dialog(root: Option<&Path>) -> (rfd::FileDialog, &'static str) {
-    let extension = if root.is_some_and(is_yaml_collection) {
-        "yml"
-    } else {
-        "bru"
-    };
-    let mut dialog = rfd::FileDialog::new()
-        .set_file_name(format!("request.{extension}"))
-        .add_filter("Bruno", &[extension]);
-    if let Some(root) = root {
-        dialog = dialog.set_directory(root);
-    }
-    (dialog, extension)
+/// Where the tests' stand-in for the user answers the Save Request
+/// modal: the file they would have picked, filled into the real modal.
+#[cfg(test)]
+fn fake_modal_id() -> Id {
+    Id::new("untitled-save-fake-modal")
 }
 
-/// The file an untitled request goes to, for `path` chosen in its
-/// dialog: inside the collection at `root`.
-pub(super) fn untitled_target(
-    root: Option<&Path>,
-    mut path: PathBuf,
-    extension: &str,
-) -> Result<PathBuf> {
-    path.set_extension(extension);
-    let parent = bruno_files::paths::canonical(path.parent().context("No parent folder")?)?;
-    if root.is_some_and(|root| !bruno_files::paths::within(&parent, root)) {
-        anyhow::bail!("Choose a path inside the active collection")
+/// The folders from `root` down to `dir` (inside it), as the modal's
+/// breadcrumbs.
+#[cfg(test)]
+fn crumbs_to(root: &Path, dir: &Path) -> Vec<(PathBuf, String)> {
+    let mut crumbs = Vec::new();
+    let mut at = root.to_owned();
+    if let Ok(rest) = dir.strip_prefix(root) {
+        for part in rest.components() {
+            at.push(part);
+            crumbs.push((at.clone(), part.as_os_str().to_string_lossy().into_owned()));
+        }
     }
-    Ok(parent.join(path.file_name().context("Missing file name")?))
-}
-
-/// Write `request` where the dialog answered (runs on the dialog's thread).
-fn write(
-    chosen: Option<PathBuf>,
-    root: Option<&Path>,
-    extension: &str,
-    mut request: Request,
-) -> Outcome {
-    let Some(chosen) = chosen else {
-        return Outcome::Cancelled;
-    };
-    let written = untitled_target(root, chosen, extension).and_then(|path| {
-        request.name = path
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
-        engine::create(&path, &request)
-    });
-    Outcome::Saved(written.map(Box::new).map_err(|e| format!("{e:#}")))
+    crumbs
 }
 
 impl App {
-    /// Where the untitled requests' save dialog answers.
-    fn untitled_id() -> Id {
+    /// Where the untitled requests' saves answer.
+    pub(super) fn untitled_id() -> Id {
         Id::new("untitled-save")
     }
 
@@ -155,6 +127,8 @@ impl App {
             asking: None,
             then,
             saved,
+            form: None,
+            cancelled: false,
         });
         self.untitled_step(ctx);
         true
@@ -172,7 +146,19 @@ impl App {
         }
     }
 
-    /// Take the dialog's answer when it came, and ask about the next
+    /// The tab `id` of the flow's collection, through `f`.
+    pub(super) fn in_flow_tab<R>(
+        &mut self,
+        root: Option<&Path>,
+        id: u64,
+        f: impl FnOnce(&Tab) -> R,
+    ) -> Option<Option<R>> {
+        self.in_flow_collection(root, |app| {
+            app.c.tabs.iter().find(|tab| tab.id == id).map(f)
+        })
+    }
+
+    /// Take the save's answer when it came, and ask about the next
     /// request; called every frame.
     pub(super) fn untitled_step(&mut self, ctx: &egui::Context) {
         loop {
@@ -180,16 +166,52 @@ impl App {
                 return;
             };
             let root = flow.root.clone();
+            if flow.cancelled {
+                return self.untitled_done(ctx, false);
+            }
             if let Some((id, name)) = flow.asking.clone() {
+                #[cfg(test)]
+                if self.fake_modal_answer(ctx) {
+                    continue;
+                }
+                let Some(flow) = &mut self.untitled else {
+                    return;
+                };
                 let Some(outcome) = crate::picker::answer::<Outcome>(ctx, Self::untitled_id())
                 else {
                     return;
                 };
+                // A failed save keeps the modal up, as Bruno's toast does.
+                if let (Outcome::Saved(Err(error)), Some(form)) = (&outcome, &mut flow.form) {
+                    form.busy = None;
+                    self.toasts.error(error.clone());
+                    #[cfg(test)]
+                    self.fake_modal_ask(ctx);
+                    return;
+                }
                 flow.asking = None;
+                let target = flow.form.as_ref().and_then(|form| form.target.clone());
+                if flow.form.take().is_some() && matches!(outcome, Outcome::Saved(Ok(_))) {
+                    self.toasts.success("Request saved successfully");
+                }
+                let Some(flow) = &mut self.untitled else {
+                    return;
+                };
                 match outcome {
-                    // Cancel in the dialog stops it all: the tab stays open
-                    // with its changes, and so do the others.
-                    Outcome::Cancelled => return self.untitled_done(ctx, false),
+                    // No collection was open (Bruno's scratch collection)
+                    // and the request went into another open collection:
+                    // as Bruno, the transient tab closes and the saved
+                    // request opens there. (A collection made in the modal
+                    // took over the tab's state, so the tab stays.)
+                    Outcome::Saved(Ok(doc))
+                        if root.is_none()
+                            && target.is_some()
+                            && self.c.root.as_deref() != target.as_deref() =>
+                    {
+                        if let Some(target) = target {
+                            self.saved_into_collection(ctx, id, &target, *doc);
+                        }
+                    }
                     Outcome::Saved(Ok(doc)) => {
                         flow.saved = true;
                         self.in_flow_collection(root.as_deref(), |app| {
@@ -225,16 +247,130 @@ impl App {
             let Some((name, request)) = job else {
                 continue;
             };
-            let (dialog, extension) = untitled_dialog(root.as_deref());
-            let choose = crate::picker::save_file(ctx, dialog);
-            crate::picker::open(ctx, Self::untitled_id(), move || {
-                Some(write(choose(), root.as_deref(), extension, request))
-            });
+            drop(request);
             if let Some(flow) = &mut self.untitled {
+                flow.form = Some(super::save_request::SaveForm::new(&name, root.as_deref()));
                 flow.asking = Some((id, name));
             }
+            #[cfg(test)]
+            self.fake_modal_ask(ctx);
             return;
         }
+    }
+
+    /// The untitled tab `id`, with no collection open, was saved as `doc`
+    /// into the open collection at `target`: the tab closes, `target` is
+    /// read again and the request opens there. The screen goes to
+    /// `target` once no unsaved work is left without a collection (Bruno's
+    /// scratch tabs stay; here the state that holds them would be
+    /// dropped), else the request opens there in the background.
+    fn saved_into_collection(
+        &mut self,
+        ctx: &egui::Context,
+        id: u64,
+        target: &Path,
+        doc: Document,
+    ) {
+        self.close_now(&[id], false);
+        let path = crate::workspaces::canonical(doc.path());
+        let opened = self.in_collection(target, |app| {
+            app.open_document_as(path.clone(), doc, false);
+            if let Some(root) = app.c.root.clone() {
+                app.scan(ctx, root);
+            }
+            if let Some(git) = &mut app.c.git {
+                git.refresh();
+            }
+        });
+        if opened.is_none() {
+            // The collection was closed meanwhile: open it with the file.
+            self.open_collection(ctx, target.to_owned(), Some(path));
+            return;
+        }
+        let queued = self
+            .untitled
+            .as_ref()
+            .is_some_and(|flow| !flow.queue.is_empty());
+        if self.current.is_none() && !queued && !self.has_collection_drafts() {
+            if let Some(i) = self.collection_index(target) {
+                self.activate(i);
+                if let Some(t) = self.c.tabs.iter().position(|t| t.path() == Some(&path)) {
+                    self.c.active = t;
+                    self.c.page = Page::Requests;
+                }
+            }
+        }
+    }
+
+    /// The tests' stand-in for the user starts answering the modal: the
+    /// file they would pick, from [`crate::picker::fake_save_files`].
+    #[cfg(test)]
+    fn fake_modal_ask(&mut self, ctx: &egui::Context) {
+        if !crate::picker::has_fake_save(ctx) {
+            return;
+        }
+        let choose = crate::picker::save_file(ctx, rfd::FileDialog::new());
+        crate::picker::open(ctx, fake_modal_id(), move || Some(choose()));
+    }
+
+    /// The stand-in's answer, when it came: no file is the modal's Cancel;
+    /// a file fills the real modal (its collection, folder and name) and
+    /// presses its Save. True when it answered.
+    #[cfg(test)]
+    fn fake_modal_answer(&mut self, ctx: &egui::Context) -> bool {
+        let Some(chosen) = crate::picker::answer::<Option<PathBuf>>(ctx, fake_modal_id()) else {
+            return false;
+        };
+        let Some(mut form) = self.untitled.as_mut().and_then(|flow| flow.form.take()) else {
+            return false;
+        };
+        let Some(chosen) = chosen else {
+            self.save_request_cancel();
+            return true;
+        };
+        let dir = chosen
+            .parent()
+            .and_then(|parent| bruno_files::paths::canonical(parent).ok());
+        // The modal offers the collection's own folders; with no
+        // collection open (Bruno's scratch list), any open collection's.
+        let root = dir.as_ref().and_then(|dir| {
+            if form.scratch {
+                self.collections
+                    .iter()
+                    .map(|open| open.root.clone())
+                    .filter(|root| bruno_files::paths::within(dir, root))
+                    .max_by_key(|root| root.components().count())
+            } else {
+                form.target
+                    .clone()
+                    .filter(|root| bruno_files::paths::within(dir, root))
+            }
+        });
+        match (root, dir) {
+            (Some(root), Some(dir)) => {
+                form.crumbs = crumbs_to(&root, &dir);
+                form.target = Some(root);
+                form.selecting = false;
+                form.name = chosen
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                self.save_request_press_save(ctx, &mut form);
+            }
+            _ => {
+                // The modal lists only the collection's own folders.
+                self.toasts
+                    .error("Choose a path inside the active collection");
+                self.fake_modal_ask(ctx);
+            }
+        }
+        if let Some(flow) = &mut self.untitled {
+            if !flow.cancelled {
+                flow.form = Some(form);
+            }
+        }
+        true
     }
 
     /// The saves ended: `completed` when every dialog answered with a
@@ -385,20 +521,8 @@ impl App {
         self.overlay.transient_summary = Some(summary);
     }
 
-    /// While a save dialog is up: the request it is for, over the page.
-    pub(super) fn untitled_modal(&self, ctx: &egui::Context) {
-        let Some(Flow {
-            asking: Some((_, name)),
-            ..
-        }) = &self.untitled
-        else {
-            return;
-        };
-        Modal::new(Id::new("untitled-save-wait")).show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(format!("Choose where to save {name}"));
-            });
-        });
+    /// While a save is asked about: the Save Request modal.
+    pub(super) fn untitled_modal(&mut self, ctx: &egui::Context) {
+        self.save_request_modal(ctx);
     }
 }

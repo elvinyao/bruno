@@ -741,8 +741,19 @@ impl Mocks {
                     }
                 }
                 SourceType::Spec => {
-                    ui.add_enabled(false, Button::new("Sync with Spec").min_size(vec2(0., 30.)))
-                        .on_disabled_hover_text("API specs are not available in this version.");
+                    let linked = self.linked_spec(host, &uid).is_some();
+                    if ui
+                        .add_enabled(
+                            linked,
+                            Button::new("Sync with Spec").min_size(vec2(0., 30.)),
+                        )
+                        .clicked()
+                    {
+                        self.dialog = Some(Dialog::SyncSpec {
+                            server: uid.clone(),
+                            syncing: false,
+                        });
+                    }
                 }
                 SourceType::Manual => {}
             }

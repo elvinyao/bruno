@@ -24,7 +24,7 @@ Rust 侧对应：集合设置页 = `app/collection.rs` + `app/collection/setting
 | ST-017 | Overview / "N collection environment(s)" 链接 | Overview/Info | 打开 environment-settings 标签页；单复数 | 已有 | B5：单复数 + 打开环境设置 |
 | ST-018 | Overview / "N global environment(s)" 链接 | Overview/Info | 打开全局环境设置标签页 | 已有 | B5：打开全局环境设置 |
 | ST-019 | Overview / "Requests" 行 "N request(s) in collection" | Overview/Info | 统计请求数 | 已有 | collection.rs（含单复数） |
-| ST-020 | Overview / 加载中 "X out of Y requests in the collection loaded" | Overview/Info | 异步加载进度 | 缺失 | B23 复查：扫描仍一次完成（扫描时整窗 spinner），没有逐个加载的进度，"X out of Y requests in the collection loaded" 不适用，不做 |
+| ST-020 | Overview / 加载中 "X out of Y requests in the collection loaded" | Overview/Info | 异步加载进度 | 部分 | B24：集合首次打开后的请求检查（D47 后台任务）运行时，Overview 的 Requests 行显示 "X out of Y requests in the collection loaded"（逐个文件计数），完成后回到 "N requests in collection"；之后的重扫不再显示；扫描本身仍一次完成（D52） |
 | ST-021 | Overview / "· N invalid" 无效文件数 | Overview/Info | 显示解析失败文件数 | 部分 | B23：Requests 行 "N requests in collection · M invalid"（M 为解析失败的请求文件数，0 时不显示）；差异同 D47③ |
 | ST-022 | Overview / "Share" 行 "Share Collection" | Overview/Info → ShareCollection | 打开分享弹窗 | 已有 | B20：Overview "Share" 行 "Share Collection" 打开分享弹窗 |
 | ST-023 | Overview / "Documentation" 行 "Generate Docs" | Overview/Info → GenerateDocumentation | 打开生成 HTML 文档弹窗 | 已有 | B20：Overview "Documentation" 行 "Generate Docs" 打开文档弹窗 |

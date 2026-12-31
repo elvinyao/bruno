@@ -10,8 +10,8 @@ Rust 现状：已有 = 行为与文案基本一致；部分 = 有对应功能但
 | GT-003 | 入口 / Git 特殊 tab（图标 + "Git"） | RequestTabs/RequestTab/SpecialTab.js；utils/tabs/git-panel.js | 每集合一个 tab（uid `${uid}-git`），可关闭 | 已有 | src/app/chrome.rs `strip`：`request_tab(ui, "", "Git", …)`，忙碌或弹窗时不可关闭 |
 | GT-004 | 入口 / Git tab 重启后恢复 | utils/snapshot/index.js（`git` 单例类型） | 重启后恢复 Git tab 且沿用同一 uid | 已有 | B21 核对：snapshot.rs 记下 Page::Git 与 Git 范围（集合或工作区），重启后重新打开 Git 页；Rust 的页没有 uid，无需沿用 |
 | GT-005 | 入口 / 开始页 "Clone a collection from Git" | StartPage/index.js (id `clone`) | 打开 Clone Git Repository 弹窗 | 已有 | B10：无集合时概览页和主菜单 "Clone a collection from Git" 打开 Clone Git Repository 弹窗（src/app/chrome.rs `clone_from_git`） |
-| GT-006 | 面板状态 / "Loading the collection…" | GitPanel/index.js + useCollectionMount | 打开 tab 时挂载集合期间显示 | 缺失 | B23 复查：仍无集合挂载步骤（打开集合时已扫描，Git 面板自己读仓库并显示 "Reading the repository…"），不适用 |
-| GT-007 | 面板状态 / 挂载失败错误条（标题 "Git"） | GitPanel/index.js | 挂载失败时显示 ErrorBanner，不循环重试 | 缺失 | B23 复查：同 GT-006，没有挂载失败；仓库读取失败显示错误与 Retry |
+| GT-006 | 面板状态 / "Loading the collection…" | GitPanel/index.js + useCollectionMount | 打开 tab 时挂载集合期间显示 | 缺失 | B24 复查：仍无集合挂载步骤（打开即已扫描），Git 面板读取仓库时显示 "Reading the repository…"，不适用 |
+| GT-007 | 面板状态 / 挂载失败错误条（标题 "Git"） | GitPanel/index.js | 挂载失败时显示 ErrorBanner，不循环重试 | 缺失 | B24 复查：同 GT-006，没有挂载失败；仓库读取失败显示错误与 Retry |
 | GT-008 | 面板状态 / 未装 Git："Git was not found on this computer. Install Git, then restart Bruno." | GitPanel/index.js | `app.gitVersion` 为空时显示 | 已有 | crates/git/src/ui.rs "missing-git" 区域，文案一致 |
 | GT-009 | 面板状态 / "How to install Git" 按钮 | GitPanel/index.js | 打开 GitNotFoundModal | 已有 | ui.rs → `Manager::Missing` |
 | GT-010 | GitNotFoundModal：标题 "Git Not Found"、说明文字、链接 "Download Git for {OS}" | Git/GitNotFoundModal、Git/GitNotFoundMessage | 按系统给出 git-scm 下载链接，在浏览器打开 | 部分 | ui/manager.rs `Manager::Missing`：说明文案不同（"Install Git and make sure the git command is available on PATH."），多一个 "Check again" 按钮 |

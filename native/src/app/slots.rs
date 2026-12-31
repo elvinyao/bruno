@@ -73,6 +73,11 @@ pub(super) struct CollectionState {
     pub(super) validity_cache: std::sync::Arc<crate::workspace::ValidityCache>,
     /// How many files the last finished check parsed.
     pub(super) validity_parsed: usize,
+    /// While the collection's first check runs: the files read so far and
+    /// how many there are (B24, ST-020).
+    pub(super) loading: Option<(std::sync::Arc<std::sync::atomic::AtomicUsize>, usize)>,
+    /// The collection's first check finished.
+    pub(super) loaded: bool,
     /// Whether the first scan expands the collection's row: Bruno expands
     /// a collection the user opens, while restored ones start collapsed.
     pub(super) expand: bool,
@@ -127,6 +132,8 @@ impl CollectionState {
             validity: None,
             validity_cache: Default::default(),
             validity_parsed: 0,
+            loading: None,
+            loaded: false,
             expand: false,
         })
     }
@@ -575,6 +582,22 @@ impl App {
             .map(|(_, open)| open.root.clone())
             .collect();
         for root in failed {
+            // A collection that took over the app's own state (opened with
+            // no collection open, as the Save Request modal's New
+            // collection does) leaves that state, and its unsaved work, as
+            // it was.
+            if let Some(i) = self.current.filter(|&i| {
+                self.collections[i].root == root
+                    && self.collections[i].parked.is_none()
+                    && self.c.root.is_none()
+                    && self.has_collection_drafts()
+            }) {
+                self.collections.remove(i);
+                self.current = None;
+                self.switches += 1;
+                self.store();
+                continue;
+            }
             // A collection that never opened gives the screen back to the
             // one shown before it.
             let back = self

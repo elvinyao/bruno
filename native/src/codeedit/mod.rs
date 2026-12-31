@@ -23,6 +23,8 @@ mod b21_qa_tests;
 #[cfg(test)]
 mod b21p2_qa_tests;
 #[cfg(test)]
+mod b24_qa_tests;
+#[cfg(test)]
 mod b7a_qa_tests;
 #[cfg(test)]
 mod b7b_qa_tests;
@@ -892,6 +894,9 @@ struct Find {
     /// After a Replace: the next matches found start at the first one at
     /// or after this byte, past the text just put in.
     resume: Option<usize>,
+    /// The text as it was before a replace this frame, for the editor's
+    /// undo (copied only when one happens).
+    before: Option<String>,
 }
 
 impl Find {
@@ -961,6 +966,7 @@ impl Find {
             self.step(true);
             return false;
         }
+        self.before = Some(text.clone());
         text.replace_range(range.clone(), &self.replace);
         self.resume = Some(range.start + self.replace.len());
         self.jump = true;
@@ -980,6 +986,7 @@ impl Find {
         if all.is_empty() {
             return false;
         }
+        self.before = Some(text.clone());
         marks::replace_ranges(text, &all, &self.replace);
         true
     }
@@ -1126,7 +1133,8 @@ impl Find {
                 if all || enter {
                     replace.request_focus();
                 }
-                let any = !self.matches.is_empty();
+                // Bruno disables both for a blank search.
+                let any = !self.matches.is_empty() && !self.query.trim().is_empty();
                 if ui
                     .add_enabled(any, Button::new(RichText::new("Replace").size(12.)))
                     .clicked()
@@ -1321,6 +1329,7 @@ fn code_editor(
     let mut changed = false;
     if find.open {
         find.refresh(text);
+        find.before = None;
         let clip = ui.clip_rect();
         let area = Area::new(find_id.with("bar"))
             .order(Order::Middle)
@@ -1332,6 +1341,19 @@ fn code_editor(
                     .show(ui, |ui| find.bar(ui, find_id, text))
                     .inner
             });
+        if let (true, Some(before)) = (area.inner, find.before.take()) {
+            // A replace is one step of the editor's undo, as CodeMirror's
+            // replace and replaceAll are.
+            let mut state = TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+            let cursor = state
+                .cursor
+                .char_range()
+                .unwrap_or_else(|| CCursorRange::one(CCursor::new(0)));
+            let mut undoer = state.undoer();
+            undoer.add_undo(&(cursor, before));
+            state.set_undoer(undoer);
+            state.store(ui.ctx(), id);
+        }
         changed |= area.inner;
     }
     find.refresh(text);

@@ -21,6 +21,7 @@ fn with_host<R>(app: &mut App, f: impl FnOnce(&mut crate::mock::ui::Mocks, &Host
         workspace: &app.workspace,
         runtime: &app.runtime,
         collections: &refs,
+        specs: &[],
     };
     f(&mut app.mocks, &host)
 }

@@ -192,7 +192,7 @@ Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `comp
 | RS-185 | Cookie 编辑弹窗 · 不可改字段提示 | Cookies/ModifyCookieModal | 编辑已有 cookie 时锁定 Key/Path/Domain，提示 "Key, Path, and Domain are immutable properties and cannot be modified for existing cookies" | 已有 | B11：编辑已有 cookie 时 Domain/Path/Key 不可改，Raw 模式旁 info 提示同 JS 文案 |
 | RS-186 | 错误弹窗 IpcErrorModal | Errors/IpcErrorModal/index.js | 标题 "Error"，`<pre>` 显示错误；只能点 X 关闭（Esc 和点外部无效） | 部分 | app.rs 底部红色错误条 + "Dismiss" |
 | RS-187 | 错误弹窗 SaveFileErrorModal | Errors/SaveFileErrorModal/index.js | 标题 "Save File Error"，其余同上 | 部分 | 错误条显示 "Save failed — {error}" |
-| RS-188 | ErrorCapture 错误捕获 | ErrorCapture/index.js | React ErrorBoundary + 劫持 console.error，写入 debug errors（展示用的 Debug tab 已注释，无可见 UI） | 缺失 | B21 跳过：JS 无可见 UI（Debug tab 已注释）；Rust 无对应 |
+| RS-188 | ErrorCapture 错误捕获 | ErrorCapture/index.js | React ErrorBoundary + 劫持 console.error，写入 debug errors（展示用的 Debug tab 已注释，无可见 UI） | 缺失 | B24 复查：仍跳过：JS 无可见 UI（Debug tab 已注释）；panic 由错误页处理（D49⑤） |
 | RS-189 | Toast 通知 | react-hot-toast（多处） | 复制/下载/示例/cookie 等操作的成功与失败提示 | 已有 | B1 起 src/toast.rs 通用 toast（成功 / 错误），复制、下载、示例、cookie 等提示都走它；各处文案见对应行 |
 | RS-190 | 请求右键 "Create Example" | Sidebar/.../CollectionItemRow/index.jsx | 打开 CreateExampleModal，从空白创建示例，创建后以编辑模式打开 | 已有 | B16：见 SH-104/SH-134 |
 | RS-191 | CreateExampleModal | ResponseExample/CreateExampleModal | 标题 "Create Response Example"（存响应时为 "Save Response as Example"）；"Name" 必填（带错误）、"Description"；"Cancel"/"Create Example" | 已有 | B16：标题 "Create Response Example" / "Save Response as Example"；"Example Name" 必填（错误 "Example name is required"，输入后清除）、"Description"；"Cancel"/"Create Example"；名称与描述保存前 trim |

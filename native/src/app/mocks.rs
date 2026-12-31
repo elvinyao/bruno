@@ -52,6 +52,7 @@ impl App {
     /// The Mock Servers section at the bottom of the sidebar.
     pub(super) fn mock_section(&mut self, ui: &mut Ui) {
         let refs = self.mock_collections();
+        let specs = self.api_specs.specs.clone();
         let Some(command) = self.mocks.sidebar(ui) else {
             return;
         };
@@ -63,6 +64,7 @@ impl App {
             workspace: &self.workspace,
             runtime: &self.runtime,
             collections: &refs,
+            specs: &specs,
         };
         self.mocks.side_command(&host, command);
         if opens_page {
@@ -75,20 +77,24 @@ impl App {
     /// The dashboard or mock response page, in the main area.
     pub(super) fn mock_page(&mut self, ui: &mut Ui) {
         let refs = self.mock_collections();
+        let specs = self.api_specs.specs.clone();
         let host = Host {
             workspace: &self.workspace,
             runtime: &self.runtime,
             collections: &refs,
+            specs: &specs,
         };
         self.mocks.page_ui(ui, &host);
     }
 
     pub(super) fn mock_dialogs(&mut self, ctx: &egui::Context) {
         let refs = self.mock_collections();
+        let specs = self.api_specs.specs.clone();
         let host = Host {
             workspace: &self.workspace,
             runtime: &self.runtime,
             collections: &refs,
+            specs: &specs,
         };
         self.mocks.dialogs(ctx, &host);
     }
@@ -97,10 +103,12 @@ impl App {
     /// the collection chosen.
     pub(super) fn create_mock_for(&mut self, root: PathBuf) {
         let refs = self.mock_collections();
+        let specs = self.api_specs.specs.clone();
         let host = Host {
             workspace: &self.workspace,
             runtime: &self.runtime,
             collections: &refs,
+            specs: &specs,
         };
         self.mocks.open_create(&host);
         if let Some(crate::mock::ui::Dialog::Server(form)) = &mut self.mocks.dialog {
@@ -109,6 +117,19 @@ impl App {
                 form.collection = Some(root);
             }
         }
+    }
+
+    /// The API spec row menu's "Create Mock Server" (B24).
+    pub(super) fn create_mock_for_spec(&mut self, spec: PathBuf) {
+        let refs = self.mock_collections();
+        let specs = self.api_specs.specs.clone();
+        let host = Host {
+            workspace: &self.workspace,
+            runtime: &self.runtime,
+            collections: &refs,
+            specs: &specs,
+        };
+        self.mocks.open_create_for_spec(&host, &spec);
     }
 
     /// The main area shows a mock page.

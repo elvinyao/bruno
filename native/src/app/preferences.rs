@@ -81,11 +81,20 @@ impl App {
     /// choice is kept at once for this collection; when it cannot be
     /// saved the old choice stays, with Bruno's error toast.
     pub(super) fn set_sandbox_mode(&mut self, modules: bool) {
+        if !self.save_sandbox_mode(modules) {
+            self.toasts
+                .push(crate::toast::Kind::Error, "Failed to update sandbox mode");
+        }
+    }
+
+    /// Keep the sandbox choice; false (the old choice kept) when it could
+    /// not be saved.
+    pub(super) fn save_sandbox_mode(&mut self, modules: bool) -> bool {
         let Some(root) = self.c.root.clone() else {
-            return;
+            return false;
         };
         if modules == self.c.selection.modules {
-            return;
+            return true;
         }
         let previous = self.prefs.selections.get(&root).cloned();
         let mut selection = self.c.selection.clone();
@@ -96,15 +105,17 @@ impl App {
             None => Err(anyhow::anyhow!("No configuration folder")),
         };
         match saved {
-            Ok(()) => self.c.selection.modules = modules,
+            Ok(()) => {
+                self.c.selection.modules = modules;
+                true
+            }
             Err(error) => {
                 eprintln!("{error:#}");
                 match previous {
                     Some(previous) => self.prefs.selections.insert(root, previous),
                     None => self.prefs.selections.remove(&root),
                 };
-                self.toasts
-                    .push(crate::toast::Kind::Error, "Failed to update sandbox mode");
+                false
             }
         }
     }

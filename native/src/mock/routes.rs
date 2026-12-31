@@ -802,6 +802,22 @@ pub fn merge(existing: &[Route], next: Vec<HttpRoute>, keep_existing_name: bool)
     routes
 }
 
+/// `appendMockResponses`: a route key already there, or added earlier in
+/// `next`, keeps its first response; the rest are added in order.
+pub fn append(existing: &[Route], next: Vec<HttpRoute>) -> Vec<Route> {
+    let mut routes: Vec<Route> = existing.to_vec();
+    let mut keys: std::collections::HashSet<String> = routes
+        .iter()
+        .filter_map(|r| r.http().map(route_key))
+        .collect();
+    for route in next {
+        if keys.insert(route_key(&route)) {
+            routes.push(Route::Http(route));
+        }
+    }
+    routes
+}
+
 /// `countMatchedRouteHits` of a request log.
 pub fn hit_counts(log: &[super::server::LogEntry]) -> HashMap<String, usize> {
     let mut hits = HashMap::new();

@@ -117,10 +117,10 @@ fn save_on_close_writes_the_chosen_file_then_closes_the_tab() {
     assert!(text.contains("name: one"), "{text}");
     assert!(f.tab(id).is_none(), "the tab closed");
     assert!(!f.app.modal_open());
-    assert!(
-        f.app.toasts.texts().is_empty(),
-        "{:?}",
-        f.app.toasts.texts()
+    assert_eq!(
+        f.app.toasts.texts(),
+        ["Request saved successfully"],
+        "Bruno's toast, and no other"
     );
 }
 
@@ -220,9 +220,11 @@ fn a_path_outside_the_collection_is_refused_and_the_tab_stays() {
     let mut f = fixture();
     let id = f.untitled("https://out.test");
     let outside = f._dir.path().join("out.bru");
-    answers(&f.ctx, vec![Some(outside.clone())], vec![]);
+    // The path is refused and the modal stays up; then Cancel.
+    let asked = answers(&f.ctx, vec![Some(outside.clone()), None], vec![]);
     f.app.save_and_close(&f.ctx, vec![id]);
     f.settle();
+    assert_eq!(asked.lock().unwrap().len(), 2);
     assert!(!outside.exists());
     assert!(f.tab(id).is_some_and(|t| t.dirty));
     let toasts = f.app.toasts.texts();

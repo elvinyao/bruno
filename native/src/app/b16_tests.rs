@@ -517,7 +517,12 @@ fn try_sends_the_example_as_a_new_request() -> Result<()> {
     assert_eq!(tab.request.url, format!("{base}/tried"));
     assert_eq!(tab.request.method, "GET");
     assert_eq!(tab.request.headers[0].name, "Accept");
-    assert!(tab.running.is_some());
+    // Sent: receive() drains the channel, so a fast local reply can land
+    // in the same call that started the send.
+    assert!(
+        tab.running.is_some() || tab.reply.is_some(),
+        "the try was sent"
+    );
     wait_for_reply(&mut app, &ctx);
     assert!(matches!(app.c.tabs[app.c.active].reply, Some(Ok(_))));
     // An example without a URL is refused.

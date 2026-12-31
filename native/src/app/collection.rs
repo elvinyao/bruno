@@ -201,6 +201,7 @@ impl App {
                 ui.vertical(|ui| {
                     ui.set_width(left);
                     let tree = &self.c.sidebar.tree;
+                    let loading = self.c.loading.clone();
                     heading(ui, Icon::Box, &tree.title);
                     info(ui, Icon::Folder, blue(), "Location", |ui| {
                         ui.weak(root.display().to_string());
@@ -248,11 +249,17 @@ impl App {
                     });
                     info(ui, Icon::Send, palette().purple, "Requests", |ui| {
                         let count = tree.rows.iter().filter(|r| !r.directory).count();
-                        // Bruno's " · N invalid" (B23); the scan is
-                        // done before the page shows, so there is no
-                        // "X out of Y … loaded" state here.
+                        // Bruno's " · N invalid" (B23); while the first
+                        // check reads the files, how far it is (B24).
                         let invalid = tree.invalid.len();
-                        let text = if invalid > 0 {
+                        // Bruno's areItemsLoading is false with nothing to load.
+                        let loading = loading.as_ref().filter(|(_, total)| *total > 0);
+                        let text = if let Some((done, total)) = loading {
+                            ui.ctx()
+                                .request_repaint_after(std::time::Duration::from_millis(100));
+                            let done = done.load(std::sync::atomic::Ordering::Relaxed).min(*total);
+                            format!("{done} out of {total} requests in the collection loaded")
+                        } else if invalid > 0 {
                             format!(
                                 "{} in collection · {invalid} invalid",
                                 plural(count, "request")

@@ -155,7 +155,21 @@ fn section_head(ui: &mut Ui, title: &str, count: usize) {
 }
 
 impl App {
+    /// Whether the collection at `root` may load collection modules
+    /// (the port's sandbox switch, standing in for Developer Mode).
+    fn modules_on(&self, root: &Path) -> bool {
+        if self.c.root.as_deref() == Some(root) {
+            self.c.selection.modules
+        } else {
+            self.prefs.selections.get(root).is_some_and(|s| s.modules)
+        }
+    }
+
     pub(super) fn package_dialog(&mut self, ctx: &egui::Context) {
+        let modules = match &self.package_report {
+            Some(dialog) => self.modules_on(&dialog.root.clone()),
+            None => return,
+        };
         let Some(dialog) = self.package_report.as_mut() else {
             return;
         };
@@ -167,6 +181,7 @@ impl App {
         let mut confirm = false;
         let mut copy = None;
         let mut cancel = false;
+        let mut switch = false;
         let installing = dialog.installing.is_some();
         let done = dialog.done();
         let modal = Modal::new(Id::new("postman-package-report")).show(ctx, |ui| {
@@ -220,6 +235,46 @@ impl App {
                         accent(),
                         format!("Installed {} into this collection.", npm::packages(count)),
                     );
+                    // B24: installed packages load through the collection's
+                    // modules switch (Bruno's Developer Mode).
+                    let installed_ok = dialog.result.as_ref().is_none_or(|r| r.success);
+                    if installed_ok && modules {
+                        ui.label(
+                            RichText::new("This collection runs in Developer Mode - your scripts can use these packages right away.")
+                                .size(12.)
+                                .color(accent()),
+                        );
+                    } else if installed_ok {
+                        ui.add_space(6.);
+                        ui.label(
+                            RichText::new("External modules require Developer Mode").font(bold(12.)),
+                        );
+                        // `installResult.installed || needsInstall`: an
+                        // empty list is still the list.
+                        let names = dialog
+                            .result
+                            .as_ref()
+                            .map(|r| r.installed.clone())
+                            .unwrap_or_else(|| report.needs_install.clone());
+                        ui.label(
+                            RichText::new(format!(
+                                "Custom npm packages (such as {}) are installed, but this collection is currently running in Safe Mode.",
+                                npm::examples(&names)
+                            ))
+                            .size(12.),
+                        );
+                        ui.label(
+                            RichText::new("Only enable Developer Mode for collections you trust.")
+                                .size(11.)
+                                .color(muted()),
+                        );
+                        if ui
+                            .add(primary_fill("Switch to Developer Mode"))
+                            .clicked()
+                        {
+                            switch = true;
+                        }
+                    }
                 }
                 ui.add_space(8.);
             }
@@ -295,6 +350,13 @@ impl App {
         if cancel {
             dialog.cancel_install();
         }
+        if switch {
+            let root = dialog.root.clone();
+            self.switch_to_developer_mode(&root);
+        }
+        let Some(dialog) = self.package_report.as_mut() else {
+            return;
+        };
         if let Some(command) = copy {
             ctx.copy_text(command);
             dialog.copied = Some(std::time::Instant::now());
@@ -308,6 +370,19 @@ impl App {
         }
         if close {
             self.package_report = None;
+        }
+    }
+
+    /// PostmanPackageReport's handleSwitchToDeveloperMode: the collection's
+    /// modules switch turned on.
+    fn switch_to_developer_mode(&mut self, root: &Path) {
+        let switched = self.in_collection(root, |app| app.save_sandbox_mode(true));
+        match switched {
+            Some(true) => self.toasts.success("Developer Mode enabled"),
+            Some(false) => self.toasts.error("Failed to switch sandbox mode"),
+            None => self
+                .toasts
+                .error("Could not locate the imported collection to switch modes."),
         }
     }
 }

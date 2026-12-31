@@ -713,11 +713,11 @@ fn spans_ui(ui: &mut Ui, spans: &[Span], size: f32, color: Color32) {
                 };
                 match &span.link {
                     Some(url) if web_url(url) => {
-                        ui.add(Hyperlink::from_label_and_url(
+                        let link = ui.add(Hyperlink::from_label_and_url(
                             rich(&piece, size).color(blue()),
                             url,
-                        ))
-                        .on_hover_text(url);
+                        ));
+                        link_card(ui, &link, url);
                     }
                     _ => {
                         ui.add(Label::new(rich(&piece, size).color(color)).wrap());
@@ -726,6 +726,107 @@ fn spans_ui(ui: &mut Ui, spans: &[Span], size: f32, color: Color32) {
             }
         }
     });
+}
+
+/// How long a hover card stays after the pointer leaves (EditorLinkPopover's
+/// 200 ms close timer).
+const CARD_GRACE: f64 = 0.2;
+
+/// The hover card of a link in the preview (EditorLinkPopover, read-only):
+/// the link's address, which opens it, and "Copy link". Edit link and
+/// Remove link belong to the rich-text editor, which the port lacks (D50).
+fn link_card(ui: &mut Ui, link: &Response, url: &str) {
+    let id = link.id.with("link-card");
+    let now = ui.input(|i| i.time);
+    let card_rect: Option<Rect> = ui.data(|d| d.get_temp(id.with("rect")));
+    let over_card = card_rect.is_some_and(|r| ui.rect_contains_pointer(r.expand(2.)));
+    let last: Option<f64> = ui.data(|d| d.get_temp(id));
+    if link.hovered() || over_card {
+        ui.data_mut(|d| d.insert_temp(id, now));
+    } else if last.is_some_and(|t| now - t > CARD_GRACE) || last.is_none() {
+        ui.data_mut(|d| {
+            d.remove::<f64>(id);
+            d.remove::<Rect>(id.with("rect"));
+        });
+        return;
+    } else {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(50));
+    }
+    let shown = Area::new(id)
+        .order(Order::Tooltip)
+        .fixed_pos(link.rect.left_bottom() + vec2(0., 4.))
+        .show(ui.ctx(), |ui| {
+            Frame::popup(ui.style()).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.;
+                    let shown = if url.chars().count() > 60 {
+                        format!("{}…", url.chars().take(60).collect::<String>())
+                    } else {
+                        url.to_owned()
+                    };
+                    let open = ui.add(
+                        Label::new(RichText::new(shown).size(12.).color(blue()))
+                            .sense(Sense::click()),
+                    );
+                    // isHttpUrl: only http(s) opens from the card.
+                    let lower = url.to_ascii_lowercase();
+                    let http = lower.starts_with("https://") || lower.starts_with("http://");
+                    if open.on_hover_text(url).clicked() && http {
+                        ui.ctx().open_url(OpenUrl::new_tab(url));
+                    }
+                    ui.separator();
+                    if glyph_button(ui, Glyph::Copy, "Copy link").clicked() {
+                        ui.ctx().copy_text(url.to_owned());
+                        crate::toast::post(
+                            ui.ctx(),
+                            crate::toast::Kind::Success,
+                            "Link copied to clipboard",
+                        );
+                        ui.data_mut(|d| d.remove::<f64>(id));
+                    }
+                });
+            });
+        });
+    ui.data_mut(|d| d.insert_temp(id.with("rect"), shown.response.rect));
+}
+
+/// The "Copy code" button of a code block (EditorCodeBlock): copies the
+/// block's text, then shows a check for a moment. Its state goes by the
+/// block's place in the document, so it stays put while the view scrolls.
+fn copy_code(ui: &mut Ui, rect: Rect, code: &str, index: usize) {
+    let id = ui.id().with(("copy-code", index));
+    let now = ui.input(|i| i.time);
+    let copied: Option<f64> = ui.data(|d| d.get_temp(id));
+    let recent = copied.is_some_and(|t| now - t < 2.);
+    let at = Rect::from_min_size(pos2(rect.right() - 30., rect.top() + 6.), vec2(24., 24.));
+    let response = ui
+        .interact(at, id, Sense::click())
+        .on_hover_text("Copy code");
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Copy code"));
+    if response.hovered() {
+        ui.painter().rect_filled(at, 4, edge());
+    }
+    let glyph = if recent {
+        Glyph::CircleCheck
+    } else {
+        Glyph::Copy
+    };
+    paint_glyph(
+        ui,
+        glyph,
+        at.center(),
+        14.,
+        if response.hovered() { ink() } else { muted() },
+    );
+    if response.clicked() {
+        ui.ctx().copy_text(code.to_owned());
+        ui.data_mut(|d| d.insert_temp(id, now));
+    }
+    if recent {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(200));
+    }
 }
 
 /// Render parsed Markdown.
@@ -771,11 +872,11 @@ fn show_blocks(ui: &mut Ui, blocks: &[Block], color: Color32) {
         if index > 0 {
             ui.add_space(8.);
         }
-        show_block(ui, block, color);
+        show_block(ui, block, color, index);
     }
 }
 
-fn show_block(ui: &mut Ui, block: &Block, color: Color32) {
+fn show_block(ui: &mut Ui, block: &Block, color: Color32, index: usize) {
     match block {
         Block::Heading(level, spans) => {
             let size = match level {
@@ -802,11 +903,16 @@ fn show_block(ui: &mut Ui, block: &Block, color: Color32) {
         }
         Block::Paragraph(spans) => spans_ui(ui, spans, 13., color),
         Block::Code(code) => {
-            Frame::new()
+            let frame = Frame::new()
                 .fill(rail())
                 .stroke(Stroke::new(1_f32, edge()))
                 .corner_radius(6)
-                .inner_margin(10)
+                .inner_margin(Margin {
+                    left: 10,
+                    right: 36,
+                    top: 10,
+                    bottom: 10,
+                })
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ScrollArea::horizontal()
@@ -817,6 +923,7 @@ fn show_block(ui: &mut Ui, block: &Block, color: Color32) {
                             );
                         });
                 });
+            copy_code(ui, frame.response.rect, code, index);
         }
         Block::List { start, items } => {
             for (number, item) in items.iter().enumerate() {

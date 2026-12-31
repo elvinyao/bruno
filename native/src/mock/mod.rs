@@ -7,9 +7,12 @@ pub mod qs;
 pub mod routes;
 pub mod rules;
 pub mod server;
+pub mod spec;
 pub mod store;
 pub mod ui;
 
+#[cfg(test)]
+mod b24_qa_tests;
 #[cfg(test)]
 mod file_tests;
 #[cfg(test)]
@@ -26,5 +29,7 @@ mod rules_tests;
 mod server_tests;
 #[cfg(test)]
 mod server_wire_tests;
+#[cfg(test)]
+mod spec_tests;
 #[cfg(test)]
 mod store_tests;

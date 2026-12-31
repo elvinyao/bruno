@@ -30,7 +30,7 @@ JS 来源路径相对于 `packages/bruno-app/src/components/`（`ui/`、`provide
 | RQ-024 | 集合头部条（CollectionHeader：集合名/工作区切换、Request/App/File view、Variables、Runner、More actions 等） | RequestTabs/CollectionHeader | 标签栏上方集合级操作 | 部分 | chrome.rs `collection_bar()`；明细属集合/工作区清单；B15：工作区自己的标签页（Overview/Environments）标题行加 "⋯" 工作区操作菜单（非默认工作区）：Workspace Overview / Rename（弹窗，JS 为行内改名）/ Reveal / Open in Terminal / Export（ZIP，保存对话框）/ Remove / Delete |
 | RQ-025 | 快捷键 Ctrl/Cmd+W 关闭标签 | providers/Hotkeys/keyMappings.js `closeTab` | 关闭当前标签 | 已有 | src/app.rs `shortcuts()` |
 | RQ-026 | 快捷键 Ctrl/Cmd+Shift+W 关闭全部 | keyMappings.js `closeAllTabs` | 关闭所有标签 | 已有 | B1： |
-| RQ-027 | 快捷键 Ctrl/Cmd+S 保存 | keyMappings.js `save` | 保存当前请求（未命名则弹保存） | 部分 | app.rs `shortcuts()`；未命名请求用系统保存对话框。R3 复核：未命名（临时）请求用系统保存对话框，JS 用 Save Request 弹窗选集合与文件夹（MS-320） |
+| RQ-027 | 快捷键 Ctrl/Cmd+S 保存 | keyMappings.js `save` | 保存当前请求（未命名则弹保存） | 部分 | app.rs `shortcuts()`；B24 起未命名请求打开 Save Request 弹窗（MS-319/320），选集合与文件夹，同 JS；R3 复核的差异已消除，其余见行内 |
 | RQ-028 | 快捷键 Ctrl/Cmd+Shift+S 保存全部标签 | keyMappings.js `saveAllTabs` | 保存所有未保存标签 | 已有 | B9：Save All Tabs |
 | RQ-029 | 快捷键 Ctrl/Cmd+Shift+T 重新打开最近关闭标签 | keyMappings.js `reopenLastClosedTab` | 恢复最近关闭的标签 | 已有 | B1： |
 | RQ-030 | 快捷键 Ctrl/Cmd+1…8 / Ctrl/Cmd+9 切换到第 N / 最后一个标签 | keyMappings.js `switchToTab*`/`switchToLastTab` | 按位置切换 | 已有 | B9：按位置切换 / 最后一个 |

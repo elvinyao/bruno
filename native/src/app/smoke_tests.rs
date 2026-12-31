@@ -652,10 +652,9 @@ fn smoke_closing_a_dirty_untitled_tab_saves_through_the_off_thread_dialog() -> R
     h.wait_for("Hold on..");
     let save = h.wait_for("Save");
     h.click_at(save.center());
-    h.wait_for("Choose where to save Untitled");
-    // The frame keeps drawing; a second click where Save was, and the
-    // shortcuts, do nothing while the dialog is up.
-    h.click_at(save.center());
+    h.wait_for("Request name");
+    // The frame keeps drawing; the shortcuts do nothing while the Save
+    // Request modal is up (the stand-in user fills it in on its thread).
     h.key(Key::S, primary());
     h.key(Key::Comma, primary());
     h.frames(3);
@@ -666,12 +665,12 @@ fn smoke_closing_a_dirty_untitled_tab_saves_through_the_off_thread_dialog() -> R
     answer.send(None).unwrap();
     h.until("the dialog to end", |h| h.app.untitled.is_none());
     h.frames(2);
-    assert!(!h.shows("Choose where to save"));
+    assert!(!h.shows("Request name"));
     assert!(h.app.c.tabs.iter().any(|t| t.id == id && t.dirty));
     // Again, with a path: the file is written and the tab closes.
     h.key(Key::W, primary());
     h.click("Save");
-    h.wait_for("Choose where to save Untitled");
+    h.wait_for("Request name");
     answer.send(Some(target.clone())).unwrap();
     h.until("the tab to close", |h| {
         h.app.untitled.is_none() && h.app.c.tabs.iter().all(|t| t.id != id)

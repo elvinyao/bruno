@@ -29,6 +29,8 @@ pub struct Host<'a> {
     pub workspace: &'a Path,
     pub runtime: &'a tokio::runtime::Runtime,
     pub collections: &'a [CollectionRef],
+    /// The workspace's API specs (B24).
+    pub specs: &'a [crate::apispec::Spec],
 }
 
 /// What the app does for the mock UI.
@@ -45,6 +47,8 @@ pub struct ServerForm {
     pub name: String,
     pub source: SourceType,
     pub collection: Option<PathBuf>,
+    /// The linked API spec's file (B24).
+    pub spec: Option<PathBuf>,
     pub port: String,
     pub delay: String,
     pub sync: bool,
@@ -117,6 +121,11 @@ pub enum Dialog {
     SyncExamples {
         server: String,
     },
+    /// Sync with API Spec (B24).
+    SyncSpec {
+        server: String,
+        syncing: bool,
+    },
     /// The mock response page closes with unsaved edits.
     CloseResponse,
 }
@@ -156,6 +165,10 @@ pub struct Mocks {
     parked: HashMap<PathBuf, super::pages::Page>,
     /// Collection examples read off the UI thread, by collection root.
     scans: HashMap<PathBuf, ExampleSlot>,
+    /// API spec files read off the UI thread, by path (B24).
+    spec_reads: HashMap<PathBuf, SpecSlot>,
+    /// The Browse dialog's answer for the API Spec field.
+    spec_browse: Option<Arc<Mutex<Option<Option<PathBuf>>>>>,
     /// The once-a-second check of the workspace's mock files, running off
     /// the UI thread.
     watch: Option<Watch>,
@@ -184,6 +197,46 @@ struct Listed {
 
 /// Where a collection's examples arrive.
 type ExampleSlot = Arc<Mutex<Option<Vec<ExampleEntry>>>>;
+
+/// A spec read and checked off the UI thread, with the mock responses
+/// generated from it there too (B24): a spec that cannot generate is still
+/// a valid source (Bruno creates the server and shows the error).
+#[derive(Debug)]
+pub struct SpecRead {
+    pub routes: Result<Vec<HttpRoute>, String>,
+}
+
+/// Where a spec file read off the UI thread arrives (B24).
+type SpecSlot = Arc<Mutex<Option<Result<Arc<SpecRead>, String>>>>;
+
+/// SpecSourceField's BROWSE_HINT.
+pub const BROWSE_HINT: &str = "OpenAPI or Swagger file (.yaml, .yml, .json).";
+
+/// The options of the API Spec select (buildSpecSelectOptions): the
+/// workspace's specs and a chosen file that is not one of them, by name.
+pub fn spec_options(
+    specs: &[crate::apispec::Spec],
+    chosen: Option<&Path>,
+) -> Vec<(String, PathBuf)> {
+    let mut options: Vec<(String, PathBuf)> = specs
+        .iter()
+        .map(|s| (s.name.clone(), s.path.clone()))
+        .collect();
+    if let Some(chosen) = chosen {
+        if !options
+            .iter()
+            .any(|(_, p)| bruno_files::paths::same(p, chosen))
+        {
+            let name = chosen
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            options.push((name, chosen.to_owned()));
+        }
+    }
+    options.sort_by(|a, b| routes::locale_cmp(&a.0, &b.0));
+    options
+}
 
 /// `getMockServerNameError`.
 pub fn server_name_error(name: &str) -> Option<String> {
@@ -459,9 +512,17 @@ impl Mocks {
         }
         let ready = match instance.source_type {
             SourceType::Manual => Ok(()),
-            SourceType::Spec => Err(
-                "Selected API spec is not available. Open it in the workspace first.".to_owned(),
-            ),
+            // Bruno serves the stored responses; the spec only has to be named.
+            SourceType::Spec => {
+                if instance.spec_path.as_deref().is_some_and(|p| !p.is_empty()) {
+                    Ok(())
+                } else {
+                    Err(
+                        "Selected API spec is not available. Open it in the workspace first."
+                            .to_owned(),
+                    )
+                }
+            }
             SourceType::Collection => {
                 let open = instance
                     .collection_path
@@ -637,6 +698,148 @@ impl Mocks {
     pub fn ensure_scan(&mut self, root: &Path) {
         if !self.scans.contains_key(root) {
             self.rescan(root);
+        }
+    }
+
+    /// The spec at `path` once read and checked off the UI thread (Bruno's
+    /// readMockServerSpec); until then `None`, with the read started.
+    pub fn spec_now(&mut self, path: &Path) -> Option<Result<Arc<SpecRead>, String>> {
+        if !self.spec_reads.contains_key(path) {
+            let slot: SpecSlot = Arc::default();
+            let (out, file, notify) = (slot.clone(), path.to_owned(), self.notify.clone());
+            let spawned = std::thread::Builder::new()
+                .name("mock-spec".into())
+                .spawn(move || {
+                    let read = super::spec::read(&file)
+                        .map(|spec| {
+                            // generateMockResponsesFromSpec: bodies from
+                            // the schemas.
+                            let routes =
+                                super::spec::generate(&spec, true).map_err(|e| format!("{e:#}"));
+                            Arc::new(SpecRead { routes })
+                        })
+                        .map_err(|e| format!("{e:#}"));
+                    *out.lock().unwrap_or_else(|e| e.into_inner()) = Some(read);
+                    if let Some(notify) = notify {
+                        notify();
+                    }
+                });
+            if spawned.is_err() {
+                return Some(Err("Could not read the API spec".into()));
+            }
+            self.spec_reads.insert(path.to_owned(), slot);
+        }
+        self.spec_reads
+            .get(path)
+            .and_then(|slot| slot.lock().unwrap_or_else(|e| e.into_inner()).clone())
+    }
+
+    /// Read the spec at `path` afresh next time.
+    pub fn forget_spec(&mut self, path: &Path) {
+        self.spec_reads.remove(path);
+    }
+
+    /// The API spec a spec server links to (resolveInstanceSpec): its
+    /// path, and its name in the workspace or else the file's name.
+    pub fn linked_spec(&self, host: &Host<'_>, server: &str) -> Option<(PathBuf, String)> {
+        let path = self.instance(server)?.spec_path.clone()?;
+        if path.is_empty() {
+            return None;
+        }
+        let path = PathBuf::from(path);
+        let name = host
+            .specs
+            .iter()
+            .find(|s| bruno_files::paths::same(&s.path, &path))
+            .map(|s| s.name.clone())
+            .unwrap_or_else(|| {
+                path.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            });
+        Some((path, name))
+    }
+
+    /// Sync with API Spec: matching responses take the spec's data (bodies
+    /// generated from schemas), new endpoints are added, the rest stay.
+    pub fn sync_spec(&mut self, host: &Host<'_>, server: &str) -> Option<bool> {
+        let (path, _) = self.linked_spec(host, server)?;
+        let spec = match self.spec_now(&path)? {
+            Ok(spec) => spec,
+            Err(e) => {
+                self.forget_spec(&path);
+                self.toast(Kind::Error, e);
+                return Some(false);
+            }
+        };
+        self.forget_spec(&path);
+        let next = match &spec.routes {
+            Ok(routes) => routes.clone(),
+            Err(e) => {
+                self.toast(Kind::Error, e.clone());
+                return Some(false);
+            }
+        };
+        let count = next.len();
+        let merged = routes::merge(self.routes_of(server), next, true);
+        Some(
+            match self.store.set_routes(host.workspace, server, merged) {
+                Ok(_) => {
+                    self.reload_routes(host, server);
+                    self.toast(
+                        Kind::Success,
+                        format!("Synced {count} mock response(s) with spec"),
+                    );
+                    true
+                }
+                Err(e) => {
+                    self.toast(Kind::Error, e.to_string());
+                    false
+                }
+            },
+        )
+    }
+
+    /// The Browse button of the API Spec field: an OpenAPI file chosen in
+    /// the system dialog, off the UI thread.
+    fn browse_spec(&mut self) {
+        if self.spec_browse.is_some() {
+            return;
+        }
+        let slot = Arc::new(Mutex::new(None));
+        let (out, notify) = (slot.clone(), self.notify.clone());
+        let spawned = std::thread::Builder::new()
+            .name("mock-spec-browse".into())
+            .spawn(move || {
+                let chosen = rfd::FileDialog::new()
+                    .add_filter("OpenAPI Spec", &["yaml", "yml", "json"])
+                    .pick_file();
+                *out.lock().unwrap_or_else(|e| e.into_inner()) = Some(chosen);
+                if let Some(notify) = notify {
+                    notify();
+                }
+            });
+        if spawned.is_ok() {
+            self.spec_browse = Some(slot);
+        }
+    }
+
+    /// The file Browse chose, once (validateApiSpec checks its extension).
+    fn browsed_spec(&mut self) -> Option<PathBuf> {
+        let answer = self
+            .spec_browse
+            .as_ref()?
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()?;
+        self.spec_browse = None;
+        let path = answer?;
+        match crate::apispec::validate(&path) {
+            Ok(()) => Some(crate::workspaces::canonical(&path)),
+            Err(e) => {
+                self.toast(Kind::Error, e.to_string());
+                None
+            }
         }
     }
 
@@ -953,10 +1156,13 @@ impl Mocks {
             .servers
             .suggest_port(suggest_local(&configured), &configured)
             .unwrap_or(DEFAULT_PORT);
-        let source = if host.collections.is_empty() {
-            SourceType::Manual
-        } else {
+        self.spec_reads.clear();
+        let source = if !host.collections.is_empty() {
             SourceType::Collection
+        } else if !host.specs.is_empty() {
+            SourceType::Spec
+        } else {
+            SourceType::Manual
         };
         self.dialog = Some(Dialog::Server(Box::new(ServerForm {
             source,
@@ -968,10 +1174,21 @@ impl Mocks {
         })));
     }
 
+    /// The API spec row menu's "Create Mock Server": the form with the
+    /// spec chosen (defaultSourceType spec, defaultApiSpecUid).
+    pub fn open_create_for_spec(&mut self, host: &Host<'_>, spec: &Path) {
+        self.open_create(host);
+        if let Some(Dialog::Server(form)) = &mut self.dialog {
+            form.source = SourceType::Spec;
+            form.spec = Some(spec.to_owned());
+        }
+    }
+
     pub fn open_settings(&mut self, uid: &str) {
         let Some(instance) = self.instance(uid).cloned() else {
             return;
         };
+        self.spec_reads.clear();
         self.dialog = Some(Dialog::Server(Box::new(ServerForm {
             name: instance.name.clone(),
             source: instance.source_type,
@@ -979,6 +1196,11 @@ impl Mocks {
                 .collection_path
                 .as_deref()
                 .map(|p| crate::workspaces::canonical(Path::new(p))),
+            spec: instance
+                .spec_path
+                .as_deref()
+                .filter(|p| !p.is_empty())
+                .map(PathBuf::from),
             port: instance.port.to_string(),
             delay: instance.global_delay.to_string(),
             sync: false,
@@ -1899,6 +2121,56 @@ impl Mocks {
                     Then::Keep
                 }
             }
+            Dialog::SyncSpec { server, syncing } => {
+                title(ui, "Sync with API Spec");
+                let name = self
+                    .linked_spec(host, server)
+                    .map_or_else(|| "this API spec".to_owned(), |(_, n)| n);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.;
+                    ui.label("Mock responses matching an endpoint in ");
+                    ui.label(RichText::new(&name).strong());
+                    ui.label(" will be overwritten with the latest spec data (bodies generated from schema), and new endpoints will be added.");
+                });
+                ui.label(
+                    RichText::new(
+                        "Custom mock responses without a matching endpoint will be kept.",
+                    )
+                    .size(12.)
+                    .color(muted()),
+                );
+                ui.add_space(8.);
+                let mut confirm = false;
+                let mut cancel = false;
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    confirm =
+                        primary_button(ui, if *syncing { "Syncing..." } else { "Sync" }, !*syncing);
+                    cancel = ui.add_enabled(!*syncing, Button::new("Cancel")).clicked();
+                });
+                if confirm {
+                    *syncing = true;
+                    if let Some((path, _)) = self.linked_spec(host, server) {
+                        // Read afresh for this sync.
+                        self.forget_spec(&path);
+                    }
+                }
+                if *syncing {
+                    let server = server.clone();
+                    return match self.sync_spec(host, &server) {
+                        None if self.linked_spec(host, &server).is_some() => Then::Keep,
+                        Some(true) | None => Then::Close,
+                        Some(false) => {
+                            *syncing = false;
+                            Then::Keep
+                        }
+                    };
+                }
+                if cancel {
+                    Then::Close
+                } else {
+                    Then::Keep
+                }
+            }
             Dialog::SyncExamples { server } => {
                 title(ui, "Sync with Collection Examples");
                 let root = self.linked_collection(host, server).map(|c| c.root);
@@ -2053,18 +2325,64 @@ impl Mocks {
                 error_line(ui, &form.collection_error);
             }
             SourceType::Spec => {
+                if let Some(path) = self.browsed_spec() {
+                    form.spec = Some(path);
+                    form.spec_error = None;
+                }
                 label(ui, "API Spec");
-                ui.add_enabled_ui(false, |ui| {
-                    ComboBox::from_id_salt("mock-server-spec")
-                        .width(ui.available_width() - 80.)
-                        .selected_text("Select an API spec")
-                        .show_ui(ui, |_| {});
-                });
-                ui.label(
-                    RichText::new("API specs are not available in this version.")
-                        .size(11.)
-                        .color(muted()),
-                );
+                let options = spec_options(host.specs, form.spec.as_deref());
+                let browsing = self.spec_browse.is_some();
+                if options.is_empty() {
+                    let pick = ui.add_enabled(
+                        !browsing,
+                        Button::new(RichText::new("Choose an API spec file…").color(muted()))
+                            .min_size(vec2(ui.available_width(), 26.)),
+                    );
+                    if pick.clicked() {
+                        self.browse_spec();
+                    }
+                    ui.label(RichText::new(BROWSE_HINT).size(11.).color(muted()));
+                } else {
+                    ui.horizontal(|ui| {
+                        let shown = form
+                            .spec
+                            .as_ref()
+                            .and_then(|p| {
+                                options.iter().find(|(_, o)| bruno_files::paths::same(o, p))
+                            })
+                            .map_or("Select an API spec".to_owned(), |(n, _)| n.clone());
+                        let combo = ComboBox::from_id_salt("mock-server-spec")
+                            .width(ui.available_width() - 84.)
+                            .selected_text(shown)
+                            .show_ui(ui, |ui| {
+                                if ui
+                                    .selectable_label(form.spec.is_none(), "Select an API spec")
+                                    .clicked()
+                                {
+                                    form.spec = None;
+                                }
+                                for (name, path) in &options {
+                                    let selected = form.spec.as_ref() == Some(path);
+                                    if ui.selectable_label(selected, name).clicked() {
+                                        form.spec = Some(path.clone());
+                                        form.spec_error = None;
+                                    }
+                                }
+                            });
+                        if let Some(path) = &form.spec {
+                            combo.response.on_hover_text(path.to_string_lossy());
+                        }
+                        let browse = ui
+                            .add_enabled(!browsing, Button::new("Browse"))
+                            .on_hover_text(BROWSE_HINT);
+                        if browse.clicked() {
+                            self.browse_spec();
+                        }
+                        if browsing {
+                            ui.spinner();
+                        }
+                    });
+                }
                 error_line(ui, &form.spec_error);
             }
             SourceType::Manual => {
@@ -2085,12 +2403,16 @@ impl Mocks {
             };
             ui.checkbox(&mut form.sync, RichText::new(text).strong());
         }
-        // Examples to sync are read off the UI thread while the form is open.
+        // Examples to sync, and the spec, are read off the UI thread while
+        // the form is open.
         let pending = match (&form.collection, form.sync && editing.is_none()) {
             (Some(root), true) if form.source == SourceType::Collection => {
                 self.ensure_scan(root);
                 self.scanned(root).is_none()
             }
+            _ => false,
+        } || match (&form.spec, form.source) {
+            (Some(path), SourceType::Spec) => self.spec_now(&path.clone()).is_none(),
             _ => false,
         };
         ui.add_space(4.);
@@ -2197,7 +2519,7 @@ impl Mocks {
         form.collection_error = (form.source == SourceType::Collection
             && form.collection.is_none())
         .then(|| "Collection is required".into());
-        form.spec_error = (form.source == SourceType::Spec)
+        form.spec_error = (form.source == SourceType::Spec && form.spec.is_none())
             .then(|| "Select an API spec or browse for one".into());
         let needs_port = form.advanced || editing.is_some();
         if needs_port {
@@ -2243,6 +2565,20 @@ impl Mocks {
             }
             _ => None,
         };
+        // A spec must read as one (loadMockResponsesFromSpec), off the UI
+        // thread first.
+        let spec = match (&form.spec, form.source) {
+            (Some(path), SourceType::Spec) => match self.spec_now(&path.clone()) {
+                None => return false,
+                Some(Err(e)) => {
+                    self.forget_spec(&path.clone());
+                    form.spec_error = Some(e);
+                    return false;
+                }
+                Some(Ok(spec)) => Some((path.clone(), spec)),
+            },
+            _ => None,
+        };
         // The examples to sync are read off the UI thread first.
         let examples = match (&collection, editing.is_none() && form.sync) {
             (Some(c), true) => match self.examples_now(&c.root) {
@@ -2259,7 +2595,9 @@ impl Mocks {
             collection_path: collection
                 .as_ref()
                 .map(|c| c.root.to_string_lossy().into_owned()),
-            spec_path: None,
+            spec_path: spec
+                .as_ref()
+                .map(|(path, _)| path.to_string_lossy().into_owned()),
             global_delay: form.delay.parse().unwrap_or(0),
         };
         let saved = match self.save_instance(host, &input) {
@@ -2270,6 +2608,22 @@ impl Mocks {
             }
         };
         let mut sync_error = None;
+        if let (Some((path, spec)), true) = (&spec, editing.is_none() && form.sync) {
+            // generateMockResponsesFromSpec, generated off the UI thread;
+            // appendMockResponses keeps the first response of a route.
+            match &spec.routes {
+                Ok(next) if !next.is_empty() => {
+                    let appended = routes::append(&[], next.clone());
+                    if let Err(e) = self.store.set_routes(host.workspace, &saved.uid, appended) {
+                        sync_error = Some(e.to_string());
+                    }
+                    self.load(host.workspace);
+                }
+                Ok(_) => {}
+                Err(e) => sync_error = Some(e.clone()),
+            }
+            self.forget_spec(path);
+        }
         if editing.is_none() && form.sync {
             if let Some(entries) = examples {
                 if !entries.is_empty() {

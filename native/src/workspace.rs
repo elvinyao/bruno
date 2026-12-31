@@ -762,13 +762,31 @@ fn check_cached(path: &Path, cache: &ValidityCache) -> (Option<InvalidFile>, boo
     (invalid, true)
 }
 
-/// [`check_request`] for every path, on a few threads at once, in order,
-/// answering unchanged files from `cache`. `None` once `cancel` is set
-/// (a newer scan superseded this one).
+/// [`check_requests_counted`] without the count (tests).
+#[cfg(test)]
 pub fn check_requests(
     paths: &[PathBuf],
     cache: &ValidityCache,
     cancel: &std::sync::atomic::AtomicBool,
+) -> Option<Validity> {
+    check_requests_counted(
+        paths,
+        cache,
+        cancel,
+        &std::sync::atomic::AtomicUsize::new(0),
+    )
+}
+
+/// [`check_request`] for every path, on a few threads at once, in order,
+/// answering unchanged files from `cache`. `None` once `cancel` is set
+/// (a newer scan superseded this one). The files read so far are counted
+/// in `done` (the Overview's "X out of Y requests in the collection
+/// loaded", B24).
+pub fn check_requests_counted(
+    paths: &[PathBuf],
+    cache: &ValidityCache,
+    cancel: &std::sync::atomic::AtomicBool,
+    done: &std::sync::atomic::AtomicUsize,
 ) -> Option<Validity> {
     use std::sync::atomic::Ordering;
     let workers = std::thread::available_parallelism()
@@ -783,6 +801,7 @@ pub fn check_requests(
                 return None;
             }
             out.push(check_cached(path, cache));
+            done.fetch_add(1, Ordering::Relaxed);
         }
         Some(out)
     };

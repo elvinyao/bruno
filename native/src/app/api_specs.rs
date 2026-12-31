@@ -23,9 +23,7 @@ impl App {
                 Outbound::GenerateCollection(path) => {
                     self.transfer.import_files(&self.runtime, ctx, vec![path]);
                 }
-                Outbound::CreateMock(_) => self
-                    .toasts
-                    .error("Mock servers from an API spec are not available in Bruno Native yet"),
+                Outbound::CreateMock(path) => self.create_mock_for_spec(path),
             }
         }
         if self.api_specs.jobs > 0 {

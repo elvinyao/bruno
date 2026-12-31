@@ -106,6 +106,12 @@ pub fn fake_save_files(
     ctx.data_mut(|d| d.insert_temp(fake_key(), FakeSave(Arc::new(answer))));
 }
 
+/// Whether [`fake_save_files`] answers for `ctx`.
+#[cfg(test)]
+pub fn has_fake_save(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp::<FakeSave>(fake_key())).is_some()
+}
+
 /// Whether a dialog opened under `id` is still up.
 #[cfg(test)]
 pub fn waiting<T: Send + 'static>(ctx: &Context, id: Id) -> bool {

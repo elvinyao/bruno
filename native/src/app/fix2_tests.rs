@@ -327,6 +327,8 @@ fn every_dialog_holds_back_the_global_shortcuts() {
                     asking: Some((1, "r".into())),
                     then: untitled_save::Then::Save,
                     saved: false,
+                    form: None,
+                    cancelled: false,
                 })
             }),
         ),
