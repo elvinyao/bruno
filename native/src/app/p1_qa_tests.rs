@@ -857,7 +857,11 @@ fn quit_save_all_with_a_new_request_asks_and_stays() -> Result<()> {
     h.frames(2);
     ask_quit(&mut h);
     click_last(&mut h, "Save All");
-    h.frames(3);
+    // The request file is written in the background first, so the
+    // Save Request modal can take a few frames on a slow runner.
+    h.until("the Save Request modal", |h| {
+        h.app.untitled.is_some() || h.app.quitting
+    });
     assert!(!h.app.quitting);
     assert!(h.app.untitled.is_some(), "the Save Request modal");
     h.until("the saves", idle);

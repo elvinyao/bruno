@@ -284,6 +284,12 @@ fn opening_a_large_collection_does_not_block_frames() -> Result<()> {
     let mut h = Harness::new()?;
     let ctx = h.ctx.clone();
     h.app.request_open(&ctx, root.clone());
+    // The scan is handed to a background job: nothing is read yet when
+    // request_open returns (a fast runner may finish it within a frame).
+    assert!(
+        h.app.c.scan.is_some() && h.app.c.root.is_none(),
+        "the scan ran on the UI thread"
+    );
     let mut slowest = std::time::Duration::ZERO;
     let mut frames = 0;
     let start = std::time::Instant::now();
@@ -299,7 +305,6 @@ fn opening_a_large_collection_does_not_block_frames() -> Result<()> {
         "B23 QA: open took {:?} over {frames} frames, slowest {slowest:?}",
         start.elapsed()
     );
-    assert!(frames > 1, "the scan ran on the UI thread");
     assert!(
         slowest
             < crate::test_time::scaled_below(
