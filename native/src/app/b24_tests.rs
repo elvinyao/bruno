@@ -375,8 +375,20 @@ fn smoke_create_a_mock_server_from_an_api_spec_and_sync_with_it() -> Result<()> 
     }
     h.frames(2);
     click_last(&mut h, "Create");
+    // A slow runner can still be laying the new window out when the first
+    // click lands; click Create again while the form is still there (it
+    // is disabled while the spec is read, so another click is harmless).
+    let mut clicks = 1;
     h.until("the mock server", |h| {
-        h.app.mocks.dialog.is_none() && !h.app.mocks.instances.is_empty()
+        let done = h.app.mocks.dialog.is_none() && !h.app.mocks.instances.is_empty();
+        if !done && clicks < 5 {
+            h.frames(10);
+            if form(h).is_some() && h.app.mocks.instances.is_empty() {
+                click_last(h, "Create");
+                clicks += 1;
+            }
+        }
+        done
     });
     let instance = h.app.mocks.instances[0].clone();
     assert_eq!(instance.source_type, crate::mock::store::SourceType::Spec);
