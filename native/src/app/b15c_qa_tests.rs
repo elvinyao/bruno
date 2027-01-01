@@ -674,9 +674,11 @@ fn qa_new_request_is_still_reachable_where_bruno_offers_it() -> Result<()> {
     // Request dialog where the active tab is: here the collection root
     // (P1, SH-221); on a focused folder, in that folder.
     assert_eq!(app.c.tabs.len(), tabs, "the newRequest shortcut");
+    // Compare canonically: on macOS the temp dir lives under /private.
+    let canon = |p: &std::path::Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     assert!(matches!(
         app.dialog,
-        Some(super::items::Dialog::NewRequest { ref dir, .. }) if *dir == root
+        Some(super::items::Dialog::NewRequest { ref dir, .. }) if canon(dir) == canon(&root)
     ));
     // The collection's own menu and a folder's still list it (their
     // labels come from the sidebar's menu builders).
