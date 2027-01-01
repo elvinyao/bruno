@@ -1319,7 +1319,11 @@ pub fn editor(
                 {
                     edited |= prettify(ui, req);
                 }
-                edited |= body_mode_menu(ui, req);
+                // A GraphQL request has no body mode menu (Bruno's
+                // GraphQLRequestPane); GraphQL is not one of its modes.
+                if req.body_type != "graphql" {
+                    edited |= body_mode_menu(ui, req);
+                }
             });
         }
         if *selected == Docs {
@@ -1480,9 +1484,6 @@ fn body_mode_menu(ui: &mut Ui, req: &mut Request) -> bool {
                         // Each raw mode shows its own stored body.
                         edited |= req.switch_body_mode(kind);
                     }
-                }
-                if group == "Raw" {
-                    edited |= graphql_choice(ui, req);
                 }
             }
         });

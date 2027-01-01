@@ -343,6 +343,9 @@ const SHOP: &str = "openapi: 3.0.0\ninfo:\n  title: Shop\n  version: 1.0.0\ncomp
 fn smoke_create_a_mock_server_from_an_api_spec_and_sync_with_it() -> Result<()> {
     let mut h = Harness::new()?;
     h.app.mocks.servers.ephemeral = true;
+    // The sidebar's API Specs and Mock Servers sections start folded.
+    h.app.api_specs.collapsed = false;
+    h.app.mocks.collapsed = false;
     let dir = LinkedDir::new()?;
     let ws = crate::workspaces::canonical(dir.path()).join("ws");
     fs::create_dir_all(&ws)?;
@@ -641,6 +644,9 @@ fn smoke_installed_packages_offer_switch_to_developer_mode() -> Result<()> {
 fn creating_from_a_spec_with_a_huge_ref_chain_shows_the_error() -> Result<()> {
     let mut h = Harness::new()?;
     h.app.mocks.servers.ephemeral = true;
+    // The sidebar's API Specs and Mock Servers sections start folded.
+    h.app.api_specs.collapsed = false;
+    h.app.mocks.collapsed = false;
     let dir = LinkedDir::new()?;
     let ws = crate::workspaces::canonical(dir.path()).join("ws");
     fs::create_dir_all(&ws)?;

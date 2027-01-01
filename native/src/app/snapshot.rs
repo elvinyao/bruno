@@ -17,7 +17,6 @@ pub(crate) struct Snapshot {
     collection: collection::Section,
     settings_section: crate::collconfig::SettingsSection,
     viewed_environment: Option<String>,
-    stacked: bool,
 }
 
 pub(super) struct Loaded {
@@ -179,16 +178,13 @@ impl App {
             collection: self.c.collection_section,
             settings_section: self.c.settings_section,
             viewed_environment: self.c.viewed_environment.clone(),
-            stacked: self.stacked,
         })
     }
 
     pub(super) fn restore_tabs(&mut self, loaded: Loaded) {
+        // The layout is the app's (Preferences > Display), not a
+        // collection's: opening one leaves it as it is.
         let view = loaded.view;
-        // The window's layout follows the collection that comes up active.
-        if !self.background {
-            self.stacked = view.stacked;
-        }
         self.c.collection_section = view.collection;
         self.c.settings_section = view.settings_section;
         self.c.viewed_environment = view.viewed_environment;

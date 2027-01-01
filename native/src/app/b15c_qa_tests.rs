@@ -670,14 +670,13 @@ fn qa_new_request_is_still_reachable_where_bruno_offers_it() -> Result<()> {
     };
     let tabs = app.c.tabs.len();
     let _ = ctx.run(input, |ctx| app.shortcuts(ctx));
-    // With no sidebar folder focused the native app opens a new request
-    // tab (as before B15c); on a focused folder, the New Request dialog.
-    assert_eq!(app.c.tabs.len(), tabs + 1, "the newRequest shortcut");
-    assert!(app.c.page == Page::Requests);
-    app.new_request_dialog(root.clone());
+    // With no sidebar folder focused Bruno's RequestTab opens the New
+    // Request dialog where the active tab is: here the collection root
+    // (P1, SH-221); on a focused folder, in that folder.
+    assert_eq!(app.c.tabs.len(), tabs, "the newRequest shortcut");
     assert!(matches!(
         app.dialog,
-        Some(super::items::Dialog::NewRequest { .. })
+        Some(super::items::Dialog::NewRequest { ref dir, .. }) if *dir == root
     ));
     // The collection's own menu and a folder's still list it (their
     // labels come from the sidebar's menu builders).

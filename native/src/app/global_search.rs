@@ -291,25 +291,23 @@ impl App {
 /// A key in the footer's hints. ↵ is drawn (the app's fonts have no
 /// glyph for it).
 fn keycap(ui: &mut Ui, text: &str) {
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.to_owned(), FontId::proportional(11.), muted());
-    let size = vec2((galley.size().x + 8.).max(18.), 18.);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    let painter = ui.painter();
-    painter.rect_stroke(rect, 4, Stroke::new(1_f32, edge()), StrokeKind::Inside);
-    if text == "\u{21b5}" {
-        let c = rect.center();
-        let stroke = Stroke::new(1.2_f32, muted());
-        let corner = c + vec2(3.5, 2.);
-        painter.line_segment([c + vec2(3.5, -4.), corner], stroke);
-        painter.line_segment([corner, c + vec2(-4., 2.)], stroke);
-        painter.line_segment([c + vec2(-4., 2.), c + vec2(-1.5, -0.5)], stroke);
-        painter.line_segment([c + vec2(-4., 2.), c + vec2(-1.5, 4.5)], stroke);
-        response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, text));
-    } else {
-        painter.galley(rect.center() - galley.size() / 2., galley, muted());
+    let style = crate::theme::KeycapStyle::HINT;
+    if text != "\u{21b5}" {
+        crate::theme::keycap(ui, text, style);
+        return;
     }
+    let size = crate::theme::keycap_size(ui, text, style);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    crate::theme::paint_keycap(ui, rect, None, style);
+    let c = rect.center();
+    let stroke = Stroke::new(1.2_f32, muted());
+    let corner = c + vec2(3.5, 2.);
+    let painter = ui.painter();
+    painter.line_segment([c + vec2(3.5, -4.), corner], stroke);
+    painter.line_segment([corner, c + vec2(-4., 2.)], stroke);
+    painter.line_segment([c + vec2(-4., 2.), c + vec2(-1.5, -0.5)], stroke);
+    painter.line_segment([c + vec2(-4., 2.), c + vec2(-1.5, 4.5)], stroke);
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, text));
 }
 
 /// One result: icon, name and second line (both with the query marked),

@@ -315,13 +315,20 @@ impl Workspace {
             .name
             .replace(['/', '\\', ':', '<', '>', '"', '|', '?', '*'], "-");
         let dialog = dialog(root).set_file_name(format!("{name}.{ext}"));
+        // Through the picker's save_file, which tests answer.
+        let save = crate::picker::save_file(ctx, dialog);
         crate::picker::open(ctx, Id::new("ws-save-request"), move || {
-            let mut path = dialog.save_file()?;
+            let mut path = save()?;
             if path.extension().is_none() {
                 path.set_extension(ext);
             }
             Some(FileAction::Save(path))
         });
+    }
+
+    /// Save as the page's Save does (Remove Collection's transient Save).
+    pub fn request_save(&mut self, ctx: &Context, root: Option<&Path>) {
+        self.save(ctx, root);
     }
 
     /// The Save and Open… dialogs' answers.

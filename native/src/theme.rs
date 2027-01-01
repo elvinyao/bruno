@@ -360,10 +360,12 @@ pub enum Icon {
     Plus = 0xeb0b,
     Dots = 0xea95,
     Folder = 0xeaad,
+    File = 0xeaa4,
     FolderPlus = 0xeaab,
     Search = 0xeb1c,
     Refresh = 0xeb13,
     ChevronRight = 0xea61,
+    ChevronLeft = 0xea60,
     X = 0xeb55,
     Run = 0xec82,
     ShieldCheck = 0xeb22,
@@ -410,6 +412,119 @@ impl Icon {
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), tip));
         response.on_hover_text(tip)
     }
+}
+
+/// The head of Bruno's unsaved-changes modals: the warning triangle
+/// (`icon` px in a box 2 px larger) and "Hold on..".
+pub fn hold_on(ui: &mut Ui, icon: f32, color: Color32) {
+    ui.horizontal(|ui| {
+        let pos = ui.allocate_space(vec2(icon + 2., icon + 2.)).1.center();
+        Icon::AlertTriangle.paint(ui, pos, icon, color);
+        ui.label(RichText::new("Hold on..").size(17.).strong());
+    });
+}
+
+/// How a keycap looks where it is shown: Bruno's `.keycap` boxes differ
+/// in size and colour between the menus, Preferences and the search
+/// footer.
+#[derive(Clone, Copy)]
+pub struct KeycapStyle {
+    pub font: f32,
+    /// Added to the label's width.
+    pub pad: f32,
+    /// The box's height, and its least width.
+    pub size: f32,
+    pub radius: u8,
+    pub fill: fn() -> Color32,
+    pub text: fn() -> Color32,
+}
+
+impl KeycapStyle {
+    /// Menus and hints (Bruno's `.keycap`).
+    pub const SMALL: Self = Self {
+        font: 10.,
+        pad: 4.,
+        size: 20.,
+        radius: 3,
+        fill: bg,
+        text: ink,
+    };
+    /// Preferences > Keybindings.
+    pub const TABLE: Self = Self {
+        font: 12.,
+        pad: 12.,
+        size: 22.,
+        radius: 4,
+        fill: rail,
+        text: ink,
+    };
+    /// The global search's footer hints.
+    pub const HINT: Self = Self {
+        font: 11.,
+        pad: 8.,
+        size: 18.,
+        radius: 4,
+        fill: transparent,
+        text: muted,
+    };
+}
+
+fn transparent() -> Color32 {
+    Color32::TRANSPARENT
+}
+
+/// One keycap's box for `label` at `rect`'s size: [`keycap_size`] gives
+/// it; `label` None leaves the box empty (the caller draws a glyph).
+pub fn paint_keycap(ui: &Ui, rect: Rect, label: Option<&str>, style: KeycapStyle) {
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        style.radius,
+        (style.fill)(),
+        Stroke::new(1_f32, edge()),
+        StrokeKind::Inside,
+    );
+    if let Some(label) = label {
+        let galley = painter.layout_no_wrap(
+            label.to_owned(),
+            FontId::proportional(style.font),
+            (style.text)(),
+        );
+        painter.galley(rect.center() - galley.size() / 2., galley, (style.text)());
+    }
+}
+
+/// The size of a keycap for `label`.
+pub fn keycap_size(ui: &Ui, label: &str, style: KeycapStyle) -> Vec2 {
+    let width = ui
+        .painter()
+        .layout_no_wrap(
+            label.to_owned(),
+            FontId::proportional(style.font),
+            (style.text)(),
+        )
+        .size()
+        .x;
+    vec2((width + style.pad).max(style.size), style.size)
+}
+
+/// One keycap laid out in `ui`.
+pub fn keycap(ui: &mut Ui, label: &str, style: KeycapStyle) -> Response {
+    let size = keycap_size(ui, label, style);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    paint_keycap(ui, rect, Some(label), style);
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, label));
+    response
+}
+
+/// Bruno's `.keycap`: each key in a small bordered box, 3 px apart.
+pub fn keycaps(ui: &mut Ui, keys: &[String]) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 3.;
+        for key in keys {
+            keycap(ui, key, KeycapStyle::SMALL);
+        }
+    });
 }
 
 pub fn flat(ui: &mut Ui, label: &str) -> Response {

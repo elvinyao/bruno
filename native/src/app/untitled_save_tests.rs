@@ -73,7 +73,7 @@ impl Fixture {
 
     /// Wait for the saves to end and the collection's scan after them.
     fn settle(&mut self) {
-        self.pump(|app| app.untitled.is_none() && app.c.scan.is_none() && !app.file_pending);
+        self.pump(|app| app.untitled.is_none() && app.c.scan.is_none() && app.files_idle());
     }
 }
 

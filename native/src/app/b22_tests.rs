@@ -144,6 +144,8 @@ fn spec_harness() -> Result<(Harness, tempfile::TempDir)> {
     fs::create_dir_all(&ws)?;
     crate::workspaces::write(&ws, &crate::workspaces::Config::new("Specs"))?;
     h.app.workspace = ws;
+    // The sidebar's API Specs section starts folded (Bruno's accordion).
+    h.app.api_specs.collapsed = false;
     h.frames(2);
     h.until("the API specs to list", |h| h.app.api_specs.jobs == 0);
     h.wait_for("API Specs");

@@ -485,12 +485,16 @@ pub fn trash_check(path: &Path) -> Result<()> {
     if !TRASH_AVAILABLE {
         bail!("Moving folders to the Recycle Bin is not available in this version");
     }
+    trash_check_at(path, &trash_location()?)
+}
+
+fn trash_check_at(path: &Path, trash: &Path) -> Result<()> {
+    if !TRASH_AVAILABLE {
+        bail!("Moving folders to the Recycle Bin is not available in this version");
+    }
     let path = std::path::absolute(path)?;
-    let Some(trash) = trash_dir()? else {
-        bail!("No trash in tests");
-    };
     #[cfg(unix)]
-    if !same_device(&path, &trash) {
+    if !same_device(&path, trash) {
         bail!("The folder is on another drive than the trash");
     }
     let _ = (path, trash);
@@ -661,10 +665,23 @@ thread_local! {
 
 /// Move a folder to the system trash (Electron's `shell.trashItem`).
 pub fn move_to_trash(path: &Path) -> Result<PathBuf> {
-    trash_check(path)?;
-    let Some(trash) = trash_dir()? else {
-        bail!("No trash in tests");
-    };
+    move_to_trash_at(path, &trash_location()?)
+}
+
+/// The trash [`move_to_trash`] uses, found on the calling thread (a
+/// test's trash is its own thread's).
+pub fn trash_location() -> Result<PathBuf> {
+    match trash_dir()? {
+        Some(trash) => Ok(trash),
+        None => bail!("No trash in tests"),
+    }
+}
+
+/// [`move_to_trash`] into `trash` (from [`trash_location`]), for another
+/// thread.
+pub fn move_to_trash_at(path: &Path, trash: &Path) -> Result<PathBuf> {
+    trash_check_at(path, trash)?;
+    let trash = trash.to_owned();
     #[cfg(all(target_os = "macos", not(test)))]
     {
         folder_trash(path, &trash)

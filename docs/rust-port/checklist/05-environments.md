@@ -153,7 +153,7 @@ JS 根目录：`packages/bruno-app/src`（下文省略）。Rust 根目录：`na
 | EV-146 | 模态 · 全局 Copy Environment | WorkspaceEnvironments/CopyEnvironment | "Copy Environment" / "Copy"；toast "Environment created!" | 已有 | B4：全局复制 toast Environment created! |
 | EV-147 | 模态 · 删除全局环境 | DeleteGlobalEnvironments → DeleteEnvironmentsModal | "...from this workspace. This cannot be undone."，激活警告用 "workspace" | 已有 | B4：from this workspace 文案，激活警告用 workspace |
 | EV-148 | 全局导入/导出模态 | ImportEnvironmentModal type=global / ExportEnvironmentModal type=global | 标题 "Import global environments"；导出分组 "Global Environments" | 已有 | B4：Import global environments；导出分组 Global Environments |
-| EV-149 | 全局设置 · 工作区 ".env Files" 区 | WorkspaceEnvironments/EnvironmentList（createWorkspaceDotEnvFile 等） | 工作区级多个 .env 文件的新建/编辑/表格·原文/删除（无 Use/In use） | 部分 | B4：工作区（含 workspace.yml）的 .env 新建/表格·原文/删除，无 Use；默认工作区不显示 .env 区；B14：.env 区跟随当前工作区（不再按集合所在目录推断）；B14b 返修：运行请求与编辑器变量读取的工作区 .env、集合环境页的 "Edit workspace .env" 也跟随当前工作区（此前仍按集合所在目录推断） |
+| EV-149 | 全局设置 · 工作区 ".env Files" 区 | WorkspaceEnvironments/EnvironmentList（createWorkspaceDotEnvFile 等） | 工作区级多个 .env 文件的新建/编辑/表格·原文/删除（无 Use/In use） | 部分 | B4：工作区（含 workspace.yml）的 .env 新建/表格·原文/删除，无 Use；B14/B14b：跟随当前工作区。P0 复核：JS 默认工作区也显示 .env Files 区，Rust 的默认工作区在自己的配置目录（D20），不显示该区、也不读那里的 .env |
 | EV-150 | 关闭全局环境 Tab 未保存确认 | ConfirmCloseEnvironment `isGlobal` | "...global environment settings." | 部分 | B4：同 EV-140，无可关闭 Tab；全局草稿计入退出确认 |
 | EV-151 | 集合标题栏 · "Variables" 按钮 | RequestTabs/CollectionHeader `variables-sidebar-toggle` | 切换变量侧栏，打开时按钮高亮 | 已有 | B20：app/variables.rs 集合头 Variables 按钮（Glyph::Variable），打开时高亮 |
 | EV-152 | 变量侧栏 · 头部 "Variables" + 关闭 X | VariablesSidebar `variables-sidebar-close` | "Close variables sidebar" | 已有 | B20：varpanel/ui.rs 头部 "Variables" + X "Close" |
@@ -183,7 +183,7 @@ JS 根目录：`packages/bruno-app/src`（下文省略）。Rust 根目录：`na
 | EV-176 | 悬停提示 · 行内编辑值 | brunoVarInfo `var-value-editor` | 点击值进入 CodeMirror 编辑，Enter 保存、Shift+Enter 换行、失焦保存，写回对应作用域 | 已有 | B20：点值进入编辑，Enter 保存、Shift+Enter 换行、Esc 取消、失焦保存，写回对应作用域 |
 | EV-177 | 悬停提示 · secret 眼睛与复制按钮 | brunoVarInfo + copyButton.js | 显隐遮罩值；"Copy" 复制解析后的值 | 部分 | B7：Copy 按钮复制插值后的值（同 JS，短暂显示勾）；无 secret 眼睛：按 D10 环境 secret 值不在文件中，无可遮罩对象 |
 | EV-178 | 悬停提示 · 未定义变量 "Add to" 作用域切换 | utils/codemirror/addToScopeSwitcher.js | 选择添加到的作用域，"Secret" 勾选，无环境时 "No X selected" + "Create One"/"Create"（行内新建环境） | 部分 | B20："Add to" 作用域切换 + "No X selected"/"Create One"/"Create" 行内新建环境同 JS；无 "Secret" 勾选（D10/D37） |
-| EV-179 | VariableScopeList / VariableScopeIcon | components/VariableScopeList, VariableScopeIcon | 作用域选择列表（图标+标签，选中态）；禁用作用域行内 "Enter environment name" 新建环境 | 部分 | B20：作用域列表（图标+标签+选中态）与 "Enter environment name" 行内新建在悬停卡片与 secret 表单中实现；SetAsVariablePopover 未做 |
+| EV-179 | VariableScopeList / VariableScopeIcon | components/VariableScopeList, VariableScopeIcon | 作用域选择列表（图标+标签，选中态）；禁用作用域行内 "Enter environment name" 新建环境 | 已有 | B20：作用域列表（图标+标签+选中态）与 "Enter environment name" 行内新建用于悬停卡片与 secret 表单；B21 起也用于 Set as variable 浮层（RQ-154），该处不能新建环境按 D39⑤ |
 | EV-180 | 敏感警告 · "Save as a secret variable" 表单 | SensitiveWarningPopover/SecretVariableForm | 标签 "Name"/"Value"/"Save to"，保存后 toast `Secret "X" created` | 部分 | B20：secret_popover.rs 表单 "Name"/"Value"/"Save to"（环境/全局），保存后 toast `Secret "X" created`；按 D37 值写入 .env、变量值为 {{process.env.NAME}} |
 
 ## Notes

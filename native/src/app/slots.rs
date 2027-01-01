@@ -65,6 +65,11 @@ pub(super) struct CollectionState {
     /// Whether the Runner tab is open.
     pub(super) runner_tab: bool,
     pub(super) scan: Option<u64>,
+    /// The scan running is the collection's first load (its root is not
+    /// read yet): only that one holds the app back (D53②). Rescans after
+    /// a save, a Refresh or a file change leave the UI live, as Bruno's
+    /// watcher does.
+    pub(super) scan_first: bool,
     /// The request validity check after the last scan, while it runs: its
     /// id and the flag that cancels it (B23). Unlike `scan` it holds
     /// nothing back.
@@ -129,6 +134,7 @@ impl CollectionState {
             runner: None,
             runner_tab: false,
             scan: None,
+            scan_first: false,
             validity: None,
             validity_cache: Default::default(),
             validity_parsed: 0,
@@ -177,9 +183,24 @@ impl CollectionState {
     pub(super) fn checking(&self, id: u64) -> bool {
         self.monitor.pending_is(id)
     }
-    /// Whether a request tab with a file has unsaved changes.
-    pub(super) fn has_saved_drafts(&self) -> bool {
-        self.tabs.iter().any(|tab| tab.dirty && tab.file.is_some())
+    /// Whether anything of the collection has unsaved changes (Bruno's
+    /// hasWorkspaceDrafts, for Save all).
+    pub(super) fn has_drafts(&self) -> bool {
+        self.manager.as_ref().is_some_and(crate::dotenv::Manager::dirty)
+            || self.settings.dirty()
+            || self.config_page.dirty()
+            || self.collection_auth.dirty()
+            || self.folder.as_ref().is_some_and(super::folder::FolderPage::dirty)
+            || self.env_editor.dirty()
+            || self.dotenv_pane.dirty()
+            || self.ws.is_dirty()
+            || self.grpc.dirty()
+            || self.tabs.iter().any(|tab| tab.dirty)
+            // Bruno's hasUnsavedItemChanges counts hasAnyExampleChanges.
+            || self
+                .examples
+                .iter()
+                .any(crate::example_page::ExamplePage::dirty)
     }
     pub(super) fn sidebar_mut(&mut self) -> &mut Sidebar {
         &mut self.sidebar
@@ -357,6 +378,9 @@ pub(super) struct Drafts {
     /// Requests with unsaved example tabs: their file names, once each
     /// (Bruno's hasAnyExampleChanges makes the request unsaved).
     pub(super) examples: Vec<String>,
+    /// The WebSocket and gRPC requests without a file among `unsaveable`:
+    /// their page and name, for Remove's transient list (SH-087).
+    pub(super) new_sockets: Vec<(Page, String)>,
 }
 
 impl Drafts {
@@ -680,9 +704,17 @@ impl App {
                         .to_string_lossy()
                         .into_owned(),
                 ),
-                (true, None) => drafts
-                    .unsaveable
-                    .push(format!("the new {kind} request \"{name}\"")),
+                (true, None) => {
+                    let page = if kind == "gRPC" {
+                        Page::Grpc
+                    } else {
+                        Page::WebSocket
+                    };
+                    drafts.new_sockets.push((page, name.to_owned()));
+                    drafts
+                        .unsaveable
+                        .push(format!("the new {kind} request \"{name}\""));
+                }
             }
         }
         if self
@@ -701,30 +733,50 @@ impl App {
     /// settings, environment and .env draft, as Bruno's saveMultipleRequests
     /// and the settings slices do. Stops at the first that fails.
     pub(super) fn save_collection_drafts(&mut self) -> bool {
+        self.save_drafts(None)
+    }
+
+    /// Save this collection's drafts. With `background` (Save all, quit's
+    /// Save All) the request files are written off the UI thread (quit and
+    /// the steps after it wait for them, a failure shows as the save's
+    /// error) and a WebSocket or gRPC request without a file is left as it
+    /// is; without (Remove, Move) every write is done when this returns
+    /// and such a request fails it.
+    pub(super) fn save_drafts(&mut self, background: Option<&egui::Context>) -> bool {
+        let strict = background.is_none();
         let ids: Vec<u64> = self.drafts().requests.iter().map(|(id, _)| *id).collect();
-        if !ids
-            .into_iter()
-            .all(|id| matches!(self.save_now(id), Ok(true)))
-        {
-            return false;
+        match background {
+            Some(ctx) => {
+                for id in ids {
+                    if let Some(index) = self.c.tabs.iter().position(|tab| tab.id == id) {
+                        self.save_at(ctx, index);
+                    }
+                }
+            }
+            None => {
+                if !ids
+                    .into_iter()
+                    .all(|id| matches!(self.save_now(id), Ok(true)))
+                {
+                    return false;
+                }
+            }
         }
         if !self.save_example_drafts() {
             return false;
         }
         if self.c.ws.is_dirty() {
-            let Some(path) = self.c.ws.doc.path.clone() else {
-                return false;
-            };
-            if self.c.ws.doc.save(&path).is_err() {
-                return false;
+            match self.c.ws.doc.path.clone() {
+                Some(path) if self.c.ws.doc.save(&path).is_err() => return false,
+                None if strict => return false,
+                _ => {}
             }
         }
         if self.c.grpc.dirty() {
-            let Some(path) = self.c.grpc.doc.path.clone() else {
-                return false;
-            };
-            if self.c.grpc.doc.save(&path).is_err() {
-                return false;
+            match self.c.grpc.doc.path.clone() {
+                Some(path) if self.c.grpc.doc.save(&path).is_err() => return false,
+                None if strict => return false,
+                _ => {}
             }
         }
         if let Some(page) = self.c.folder.as_mut().filter(|page| page.dirty()) {
@@ -1004,16 +1056,44 @@ impl App {
 
     /// Bruno's Save all: every request tab with changes and a file, in
     /// every open collection.
+    /// Bruno's saveAllWorkspaceDrafts (Save all, Save All in Workspace):
+    /// in every open collection of the workspace the request, WebSocket
+    /// and gRPC requests with a file, examples, folder and collection
+    /// settings, environment and .env drafts; "Changes saved
+    /// successfully" once all of them are written; then each unsaved new
+    /// request of the active collection asks where to go.
     pub(super) fn save_all_collections(&mut self, ctx: &egui::Context) {
+        let (mut saved, mut failed) = (false, false);
         self.each_collection(|app| {
-            let any = app.c.tabs.iter().any(|tab| tab.dirty && tab.file.is_some());
-            if any {
-                app.save_all_tabs();
-                if let Some(root) = app.c.root.clone() {
-                    app.scan(ctx, root);
-                }
+            let drafts = app.drafts();
+            let savable = drafts.count() - drafts.transient.len() - drafts.unsaveable.len();
+            if savable == 0 {
+                return;
+            }
+            if app.save_drafts(Some(ctx)) {
+                saved = true;
+            } else {
+                failed = true;
+            }
+            if let Some(root) = app.c.root.clone() {
+                app.scan(ctx, root);
             }
         });
+        if saved && !failed {
+            self.toasts.success("Changes saved successfully");
+        } else if failed {
+            self.toasts.error("Failed to save drafts!");
+        }
+        let transient: Vec<u64> = self
+            .c
+            .tabs
+            .iter()
+            .filter(|tab| tab.dirty && tab.file.is_none())
+            .map(|tab| tab.id)
+            .collect();
+        if !transient.is_empty() {
+            self.save_untitled(ctx, transient, super::untitled_save::Then::Save, false);
+        }
     }
 }
 
@@ -1027,6 +1107,8 @@ pub(super) enum RemovalChoice {
     SaveAll,
     /// Save one unsaved new request of a collection.
     SaveTransient(PathBuf, u64),
+    /// Save a collection's new WebSocket or gRPC request (on its page).
+    SaveSocket(PathBuf, Page),
 }
 
 /// Bruno's `pluralizeWord`.
@@ -1123,11 +1205,7 @@ impl App {
                 });
                 return;
             }
-            ui.horizontal(|ui| {
-                let pos = ui.allocate_space(vec2(28., 28.)).1.center();
-                Icon::AlertTriangle.paint(ui, pos, 26., accent());
-                ui.label(RichText::new("Hold on..").size(17.).strong());
-            });
+            crate::theme::hold_on(ui, 26., accent());
             ui.add_space(6.);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.;
@@ -1196,13 +1274,23 @@ impl App {
                         .map(move |(id, name)| (root.clone(), *id, name.clone()))
                 })
                 .collect();
-            if !transient.is_empty() {
+            // Bruno lists a new WebSocket or gRPC request as transient too.
+            let sockets: Vec<(PathBuf, Page, String)> = items
+                .iter()
+                .flat_map(|(root, _, d)| {
+                    d.new_sockets
+                        .iter()
+                        .map(move |(page, name)| (root.clone(), *page, name.clone()))
+                })
+                .collect();
+            let unsaved_new = transient.len() + sockets.len();
+            if unsaved_new > 0 {
                 ui.add_space(8.);
                 ui.label(
                     RichText::new(format!(
                         "Transient {} ({})",
-                        plural("Request", transient.len()),
-                        transient.len()
+                        plural("Request", unsaved_new),
+                        unsaved_new
                     ))
                     .strong(),
                 );
@@ -1220,6 +1308,16 @@ impl App {
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if ui.button("Save").clicked() {
                                     choice = Some(RemovalChoice::SaveTransient(root.clone(), *id));
+                                }
+                            });
+                        });
+                    }
+                    for (i, (root, page, name)) in sockets.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.label(name);
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui.push_id(("socket", i), |ui| ui.button("Save")).inner.clicked() {
+                                    choice = Some(RemovalChoice::SaveSocket(root.clone(), *page));
                                 }
                             });
                         });
@@ -1249,7 +1347,7 @@ impl App {
                     } else {
                         "Save and Remove"
                     };
-                    let hint = if !transient.is_empty() {
+                    let hint = if unsaved_new > 0 {
                         "Please save or discard transient requests first".to_owned()
                     } else {
                         let names: Vec<&str> = unsaveable.iter().map(|s| s.as_str()).collect();
@@ -1297,6 +1395,21 @@ impl App {
                 self.in_collection(&root, |app| {
                     app.save_untitled(ctx, vec![id], untitled_save::Then::Draft, false)
                 });
+            }
+            RemovalChoice::SaveSocket(root, page) => {
+                // Its page asks where it goes and writes it; the dialog
+                // stays and the request leaves the list once saved.
+                if let Some(i) = self.collection_index(&root) {
+                    self.activate(i);
+                }
+                if self.c.root.as_deref() == Some(root.as_path()) {
+                    self.c.page = page;
+                    if page == Page::Grpc {
+                        self.c.grpc.request_save(ctx, Some(&root));
+                    } else {
+                        self.c.ws.request_save(ctx, Some(&root));
+                    }
+                }
             }
             RemovalChoice::SaveAll => {
                 let mut transient = 0;

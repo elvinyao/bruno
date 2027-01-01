@@ -201,6 +201,10 @@ pub(super) struct WorkspaceUi {
     /// A workspace import reading and extracting its ZIP off the UI
     /// thread: the new folder, or why it failed.
     pub(super) importing: Option<std::thread::JoinHandle<Result<PathBuf>>>,
+    /// A collection's folder on its way to the trash (SH-138).
+    pub(super) deleting: Option<(PathBuf, std::thread::JoinHandle<Result<()>>)>,
+    /// That delete's outcome once it ended, until its dialog shows it.
+    pub(super) deleted: Option<(PathBuf, Result<()>)>,
     /// B15c: the Choose folder search and My computer.
     pub(super) pages: super::open_pages::Pages,
 }
@@ -1406,11 +1410,7 @@ impl App {
                 let mut discard = false;
                 let modal = Modal::new(Id::new("remove-workspace-unsaved")).show(ctx, |ui| {
                     ui.set_width(420.);
-                    ui.horizontal(|ui| {
-                        let pos = ui.allocate_space(vec2(28., 28.)).1.center();
-                        Icon::AlertTriangle.paint(ui, pos, 26., accent());
-                        ui.label(RichText::new("Hold on..").size(17.).strong());
-                    });
+                    crate::theme::hold_on(ui, 26., accent());
                     ui.add_space(6.);
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.;

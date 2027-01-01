@@ -66,7 +66,7 @@ fn open_all(app: &mut App, ctx: &egui::Context, roots: &[PathBuf]) {
 fn open_ping(app: &mut App, ctx: &egui::Context) -> u64 {
     let path = app.c.root.clone().unwrap().join("ping.bru");
     app.open(ctx, &path);
-    pump(app, ctx, |app| !app.file_pending);
+    pump(app, ctx, |app| app.files_idle());
     app.c.tabs[app.c.active].id
 }
 
@@ -640,7 +640,7 @@ fn qa_a_collection_opened_through_a_symlink_is_the_same_collection() -> Result<(
     assert_eq!(app.collections[0].root, a);
     // A request reached through the link opens in it.
     app.open(&ctx, &link.join("ping.bru"));
-    pump(&mut app, &ctx, |app| !app.file_pending);
+    pump(&mut app, &ctx, |app| app.files_idle());
     assert_eq!(
         app.c.tabs[app.c.active].path(),
         Some(a.join("ping.bru").as_path())
@@ -684,7 +684,7 @@ fn qa_a_collection_inside_another_ones_folder_owns_its_requests() -> Result<()> 
     // The inner request opened from the outer collection opens in inner.
     app.activate(0);
     app.open(&ctx, &inner.join("ping.bru"));
-    pump(&mut app, &ctx, |app| !app.file_pending);
+    pump(&mut app, &ctx, |app| app.files_idle());
     assert_eq!(app.current, Some(1));
     assert_eq!(app.c.root.as_ref(), Some(&inner));
     assert_eq!(
@@ -1130,7 +1130,7 @@ fn qa_a_websocket_request_stays_with_its_collection() -> Result<()> {
     open_all(&mut app, &ctx, &roots);
     app.activate(0);
     app.open(&ctx, &chat);
-    pump(&mut app, &ctx, |app| !app.file_pending);
+    pump(&mut app, &ctx, |app| app.files_idle());
     assert!(app.c.page == Page::WebSocket);
     assert_eq!(app.c.ws.doc.path.as_ref(), Some(&chat));
     app.activate(1);

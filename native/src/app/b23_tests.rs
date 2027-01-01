@@ -158,7 +158,7 @@ fn invalid_files_badge_and_not_loaded_card_in_the_frame() -> Result<()> {
     // Opening it fails as any unreadable request does: the error names it.
     let broken = root.join("broken.bru");
     h.until("the open to fail", |h| {
-        !h.app.file_pending
+        h.app.files_idle()
             && h.app
                 .error
                 .as_deref()

@@ -99,13 +99,13 @@ Rust 现状只取三个值：已有 / 部分 / 缺失。JS 路径相对于 `comp
 | RS-092 | Timeline · "Body" 折叠块 | Timeline/TimelineItem/Common/Body | 内嵌 QueryResponse（响应侧带格式选择器），空时显示 "No Body" | 已有 | B6：Body 折叠块，响应侧带格式选择器，最多 384px 高；条目最多保留 2 MiB 正文，超出注明 "Showing the first …"；空时 "No Body" |
 | RS-093 | Timeline · 响应元信息 | Timeline/TimelineItem/Response | 带颜色的状态码 + 状态文本、"{n}ms"、大小 | 已有 | B6：彩色状态码 + 状态文本、"{n}ms"、大小 |
 | RS-094 | Timeline · 网络日志 | Timeline/TimelineItem/Network | request/response/tls/info/timing/error 分色日志，带分隔线 | 部分 | B6：bruno_http 记录每跳 Preparing/Current time/请求行/请求体/Proxy mode（不含凭据）/请求头（含默认 accept 与 Cookie）/响应行与头/耗时/重定向（相对地址解析、改 GET、D9 跨源剥离的头名）/错误；reqwest 不暴露 DNS/TCP/TLS 阶段与证书，无 tls 行；Host/Content-Length/Accept-Encoding 等由 hyper 自动加的头不列出；B6b：代理关闭时写 "Proxy mode: off (Collection-level / App-level proxy is disabled)"，URL 在 bypass 列表时与 JS 一样仍写 "Proxy mode: on | …"；请求体日志行最多 64 KiB 并注明总字节数 |
-| RS-095 | WS 响应 tab "Messages"/"Headers"/"Timeline" | WsResponsePane/index.js | WebSocket 消息、握手响应头、时间线 | 部分 | ws/mod.rs 只有 "EVENTS" 列表，无握手头与时间线 tab |
-| RS-096 | WS 消息行 | WSMessagesList/index.js | 类型图标、内容、ISO 时间戳、展开箭头；新消息高亮 2.5 秒 | 部分 | ws/mod.rs：相对秒数 + RECV/SENT/INFO/ERROR，点击打开 "Event preview" 窗口（含 "Copy preview"） |
+| RS-095 | WS 响应 tab "Messages"/"Headers"/"Timeline" | WsResponsePane/index.js | WebSocket 消息、握手响应头、时间线 | 已有 | P0 复核：WS 响应 `Messages` / `Headers`（握手响应头，No headers received）/ `Timeline` 页签，同 PR-191~193 |
+| RS-096 | WS 消息行 | WSMessagesList/index.js | 类型图标、内容、ISO 时间戳、展开箭头；新消息高亮 2.5 秒 | 已有 | P0：类型图标（↙ 收、↗ 发、ⓘ、!）、内容、ISO 时间戳、展开箭头，新消息高亮 2.5 秒（messages.rs NEW_FOR），点击行内展开；同 PR-194~198 |
 | RS-097 | WS 消息展开 · "hexdump"/数据类型切换 | WSMessagesList/index.js | 在 hexdump 与 JSON/text 视图间切换 | 部分 | 与 PR-197 重复：B13 已做 hexdump 与 json / raw 切换，差异见 PR-197 |
 | RS-098 | WS/gRPC · 清除响应、布局切换、Clear Timeline | WsResponsePane、GrpcResponsePane | 右上角 ResponseClear、ResponseLayoutToggle、ClearTimeline | 部分 | WS 事件区有 "Clear"；gRPC 无清除 |
-| RS-099 | gRPC 响应 tab "Response"/"Metadata"/"Trailers"/"Timeline"/"Tests" | GrpcResponsePane/index.js | 分 tab 显示消息、元数据、Trailers、时间线、测试 | 部分 | grpc/mod.rs 合在一个文本日志里（含 Trailers 段），测试只显示一行汇总，有 "Copy" |
+| RS-099 | gRPC 响应 tab "Response"/"Metadata"/"Trailers"/"Timeline"/"Tests" | GrpcResponsePane/index.js | 分 tab 显示消息、元数据、Trailers、时间线、测试 | 已有 | P0 复核：gRPC 响应 `Response` / `Metadata` / `Trailers` / `Tests` / `Timeline` 页签（grpc/response.rs），测试分组见 PR-147；Rust 另有 Copy（PR-152） |
 | RS-100 | gRPC 消息列表 "Latest" 徽章 / 错误横幅关闭 | GrpcQueryResult、GrpcError | 消息可展开，最新一条带 "Latest"；错误横幅可关闭 | 部分 | 状态行红/绿显示；无徽章与关闭 |
-| RS-101 | gRPC 状态码徽标 | GrpcStatusCode/index.js | 显示 gRPC 码 + 短语 | 部分 | 显示 "{code} {Code:?}    {ms} ms" |
+| RS-101 | gRPC 状态码徽标 | GrpcStatusCode/index.js | 显示 gRPC 码 + 短语 | 已有 | P0 复核：`0 OK`、`3 Invalid Argument` 等（grpcStatusCodePhraseMap），PENDING/STREAMING 着色，同 PR-148 |
 | RS-102 | 运行器入口 / 页面形态 | RequestTabPanel → RunnerResults/index.jsx | 运行器作为集合的一个 tab 页打开 | 已有 | B6：Page::Runner 集合 tab "Runner"（可关闭，Cmd+W）；集合 "Run"/工具栏图标打开；文件夹 "Run" 打开 RS-142 弹窗；runner/page.rs |
 | RS-103 | 运行器 · 标题与请求统计 | RunnerResults/index.jsx | "Runner" + "You have {n} request(s) in this collection."；加载中显示 "(Loading...)" 和 "Requests in this collection are still loading." | 已有 | B6：Run 图标 + "Runner"，"You have {n} request(s) in this collection."；扫描中显示 "(Loading...)" 与红字提示 |
 | RS-104 | 运行器 · "Delay between requests (ms)" | RunnerResults/index.jsx | "Timings" 段，数字输入，占位符 "e.g. 5"；会保存到运行配置 | 已有 | B6："Timings" + "Delay between requests (ms)"，占位 "e.g. 5"；按集合保存在会话内存（同 JS redux） |

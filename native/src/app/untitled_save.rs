@@ -236,11 +236,13 @@ impl App {
             let Some(id) = flow.queue.pop_front() else {
                 return self.untitled_done(ctx, true);
             };
-            // The tab as it is now; one closed or saved meanwhile is skipped.
+            // The tab as it is now; one closed or saved meanwhile is skipped
+            // (one without edits is still asked for: Bruno saves a transient
+            // request on Cmd/Ctrl+S as it is).
             let job = self
                 .in_flow_collection(root.as_deref(), |app| {
                     let tab = app.c.tabs.iter().find(|tab| tab.id == id)?;
-                    let untitled = tab.dirty && tab.file.is_none();
+                    let untitled = tab.file.is_none();
                     untitled.then(|| (tab.request.name.clone(), Self::prepared(tab)))
                 })
                 .flatten();
@@ -379,6 +381,10 @@ impl App {
         let Some(flow) = self.untitled.take() else {
             return;
         };
+        // A Save Request cancelled ends quit's Save All steps.
+        if !completed {
+            self.quit_steps.clear();
+        }
         self.in_flow_collection(flow.root.as_deref(), |app| {
             if let (true, Then::Close(ids)) = (completed, &flow.then) {
                 app.close_now(ids, true);

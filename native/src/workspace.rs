@@ -876,7 +876,6 @@ pub struct Row {
     pub title: String,
     pub method: String,
     pub depth: usize,
-    pub search: String,
     /// Request or folder tags (`meta.tags` / `info.tags`).
     pub tags: Vec<String>,
     /// The names of an HTTP request's response examples (B16).
@@ -1217,7 +1216,6 @@ pub(crate) fn item_order(path: &Path, directory: bool) -> (String, Option<usize>
 
 impl Row {
     fn scan(
-        root: &Path,
         path: PathBuf,
         name: String,
         directory: bool,
@@ -1240,8 +1238,6 @@ impl Row {
         } else {
             label.method()
         };
-        let search =
-            format!("{}\n{title}\n{method}", path.strip_prefix(root)?.display()).to_lowercase();
         // Bruno lists examples under HTTP requests only.
         let examples = if directory || matches!(method.as_str(), "WS" | "GRPC" | "GQL") {
             vec![]
@@ -1260,7 +1256,6 @@ impl Row {
             title,
             method,
             depth,
-            search,
             tags: label.info.tags.0,
             examples,
             url,
@@ -1454,7 +1449,7 @@ impl Tree {
                 continue;
             }
             if kind.is_dir() || (kind.is_file() && is_request(&path)) {
-                let (seq, row) = Row::scan(root, path, name, kind.is_dir(), depth)?;
+                let (seq, row) = Row::scan(path, name, kind.is_dir(), depth)?;
                 if row.directory {
                     folders.push((seq.unwrap_or_default(), row));
                 } else {
@@ -1487,15 +1482,12 @@ impl Tree {
 
     pub fn visible(&self, query: &str, closed: &HashSet<PathBuf>) -> Vec<usize> {
         let query = query.to_lowercase();
+        if !query.is_empty() {
+            return self.search(&query);
+        }
         let mut hidden = None;
         let mut rows = Vec::new();
         for (i, row) in self.rows.iter().enumerate() {
-            if !query.is_empty() {
-                if !row.directory && row.search.contains(&query) {
-                    rows.push(i)
-                }
-                continue;
-            }
             if hidden.is_some_and(|depth| row.depth > depth) {
                 continue;
             }
@@ -1503,6 +1495,57 @@ impl Tree {
             rows.push(i);
         }
         rows
+    }
+
+    /// Bruno's doesRequestMatchSearchText for a request row, and the
+    /// folder-name half of doesFolderHaveItemsMatchSearchText for a
+    /// folder row: `needle` (lower case) in the name or a request's URL.
+    fn own_match(row: &Row, needle: &str) -> bool {
+        row.title.to_lowercase().contains(needle)
+            || !row.directory && row.url.to_lowercase().contains(needle)
+    }
+
+    /// Bruno's flattenSidebarTree while searching: the tree keeps its
+    /// levels, every folder is open, a folder shows when its name or
+    /// anything under it matches, and a request when it matches itself.
+    fn search(&self, needle: &str) -> Vec<usize> {
+        let mut shown = vec![false; self.rows.len()];
+        let mut open: Vec<usize> = Vec::new();
+        for (i, row) in self.rows.iter().enumerate() {
+            while open
+                .last()
+                .is_some_and(|&f| self.rows[f].depth >= row.depth)
+            {
+                open.pop();
+            }
+            if Self::own_match(row, needle) {
+                shown[i] = true;
+                // Its folders show too; once one is, those above it are.
+                for &folder in open.iter().rev() {
+                    if std::mem::replace(&mut shown[folder], true) {
+                        break;
+                    }
+                }
+            }
+            if row.directory {
+                open.push(i);
+            }
+        }
+        (0..self.rows.len()).filter(|&i| shown[i]).collect()
+    }
+
+    /// Bruno's search match count (search_index_count_requests_in_collection):
+    /// the requests whose name or URL holds `query`, and the folders
+    /// whose name does, in the whole collection.
+    pub fn match_count(&self, query: &str) -> usize {
+        let needle = query.trim().to_lowercase();
+        if needle.is_empty() {
+            return 0;
+        }
+        self.rows
+            .iter()
+            .filter(|row| Self::own_match(row, &needle))
+            .count()
     }
 }
 
@@ -1715,7 +1758,12 @@ mod tests {
         assert_eq!(tree.dotenv, [".env.alice"]);
         let closed = HashSet::from([root.join("api")]);
         assert_eq!(tree.visible("", &closed), [0]);
-        assert_eq!(tree.visible("EXAMPLE", &closed), [1]);
+        // Bruno's search keeps the tree: the request under its (open) folder.
+        assert_eq!(tree.visible("EXAMPLE", &closed), [0, 1]);
+        assert_eq!(tree.match_count("EXAMPLE"), 1);
+        // The folder's own name matches it alone.
+        assert_eq!(tree.visible("ap", &closed), [0]);
+        assert_eq!(tree.match_count(" AP "), 1);
         Ok(())
     }
 
@@ -1798,8 +1846,11 @@ mod tests {
         );
         assert_eq!(tree.rows[0].path, root.join("z.bru"));
         assert_eq!(tree.visible("CREATE", &HashSet::new()), [0]);
-        assert_eq!(tree.visible("patch", &HashSet::new()), [2]);
-        assert_eq!(tree.visible("z.bru", &HashSet::new()), [0]);
+        // Bruno matches the name and the URL, not the method or file name.
+        assert!(tree.visible("patch", &HashSet::new()).is_empty());
+        assert!(tree.visible("z.bru", &HashSet::new()).is_empty());
+        // b.bru has no URL.
+        assert_eq!(tree.visible("EXAMPLE.com", &HashSet::new()), [0, 2]);
         Ok(())
     }
 

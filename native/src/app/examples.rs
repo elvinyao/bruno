@@ -140,7 +140,7 @@ impl App {
     /// refused while a request or example save is in flight.
     fn example_job(&mut self, ctx: &egui::Context, path: PathBuf, job: ExampleJob, work: Work) {
         if job.writes() {
-            if self.file_pending {
+            if self.file_pending || self.saves > 0 {
                 self.toasts
                     .error("Wait for the file being saved, then try again");
                 return;

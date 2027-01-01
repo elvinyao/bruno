@@ -49,6 +49,8 @@ fn app_in(ctx: &egui::Context, workspace: &Path) -> App {
     let mut app = App::new(ctx).unwrap();
     app.workspace = workspace.to_owned();
     app.mocks.servers.ephemeral = true;
+    // The sidebar's Mock Servers section starts folded (Bruno's accordion).
+    app.mocks.collapsed = false;
     app
 }
 

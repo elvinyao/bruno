@@ -56,7 +56,7 @@ impl App {
     pub(super) fn shortcuts_held(&self) -> bool {
         self.modal_open()
             || self.file_pending
-            || self.c.scan.is_some()
+            || self.first_load()
             || self.mock_page_shown()
             || self.api_specs.page_shown()
             || (self.c.page == Page::Preferences && self.preferences.recording())

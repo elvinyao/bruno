@@ -95,7 +95,12 @@ mod mocks;
 mod modal;
 mod open_pages;
 mod openapi;
+#[cfg(test)]
+mod p1_qa_tests;
+#[cfg(test)]
+mod p1_tests;
 mod preferences;
+mod quit_dialog;
 mod save_request;
 mod secrets;
 mod side_layout;
@@ -173,6 +178,16 @@ struct Tab {
     missing: bool,
     /// File Mode's text of the file while it differs from the file.
     raw: Option<String>,
+    /// While a save of this tab is written off the UI thread: the request
+    /// (and File Mode text) it writes. Edits made meanwhile keep the tab
+    /// unsaved once it lands.
+    saving: Option<(Request, Option<String>)>,
+    /// Save asked for again while one was in flight: it runs once that
+    /// one lands, with the tab as it is then.
+    resave: bool,
+    /// The blank tab left when the last tab closes (or a collection has
+    /// none): not a request yet, so Cmd/Ctrl+S has nothing to save.
+    placeholder: bool,
 }
 
 /// Which pane of a request tab is collapsed (RQ-038).
@@ -272,6 +287,9 @@ impl Tab {
             edited_at: None,
             missing: false,
             raw: None,
+            saving: None,
+            resave: false,
+            placeholder: true,
         }
     }
     /// Put back the response a send cleared before it stopped to ask for
@@ -372,7 +390,7 @@ enum ReplyAction {
     Viewer(crate::response::Action),
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Page {
     #[default]
     Overview,
@@ -511,6 +529,13 @@ pub struct App {
     /// the error page (B23).
     overlay: app_menu::Overlays,
     stacked: bool,
+    /// The tab the last single close (the tab's ×, Close, Close Tab) was
+    /// for: its confirmation is Bruno's ConfirmRequestClose (RQ-005).
+    close_one: Option<u64>,
+    /// The quit question's list while it is up (SH-030).
+    quit_list: Option<Vec<quit_dialog::QuitItem>>,
+    /// The tab strip's overflow and scroll (RQ-009).
+    strip: chrome::StripState,
     /// The active collection's state; the other open collections' are
     /// parked in `collections` and swapped in whole (B14).
     c: Box<slots::CollectionState>,
@@ -531,6 +556,10 @@ pub struct App {
     /// Bruno's "Clone Git Repository" dialog, while open.
     git_clone: Option<bruno_git::CloneDialog>,
     file_pending: bool,
+    /// Request saves being written off the UI thread. Unlike
+    /// `file_pending` they hold nothing back: Bruno keeps the editor live
+    /// while it saves. Quit and other writes of the file wait for them.
+    saves: usize,
     error: Option<String>,
     confirm: Option<Confirm>,
     /// Untitled requests being saved, each asked where in the system's
@@ -549,6 +578,9 @@ pub struct App {
     /// A quit answered while work held the window open: it closes once
     /// that work is done.
     quit_when_idle: bool,
+    /// Quit's Save All steps still to run, and the one running.
+    quit_steps: std::collections::VecDeque<quit_dialog::QuitStep>,
+    quit_step: Option<quit_dialog::QuitStep>,
     /// Tests: validity checks wait while this is set.
     #[cfg(test)]
     validity_hold: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -673,6 +705,9 @@ impl App {
             package_report: None,
             overlay: app_menu::Overlays::new(),
             stacked: false,
+            close_one: None,
+            quit_list: None,
+            strip: Default::default(),
             c: Box::new(slots::CollectionState::new(1)?),
             env_space: Default::default(),
             global: Default::default(),
@@ -686,6 +721,7 @@ impl App {
             network: None,
             git_clone: None,
             file_pending: false,
+            saves: 0,
             error: None,
             confirm: None,
             untitled: None,
@@ -696,6 +732,8 @@ impl App {
             curl: Default::default(),
             quitting: false,
             quit_when_idle: false,
+            quit_steps: Default::default(),
+            quit_step: None,
             #[cfg(test)]
             validity_hold: Default::default(),
             toasts: Default::default(),
@@ -761,6 +799,9 @@ impl App {
                 .map(|path| crate::workspaces::canonical(&path));
             app.start_with(ctx, argument);
         }
+        // Bruno's SidebarAccordionProvider opens only Collections.
+        app.api_specs.collapsed = true;
+        app.mocks.collapsed = true;
         Ok(app)
     }
 
@@ -846,6 +887,7 @@ impl App {
     ) {
         let id = self.next();
         self.c.scan = Some(id);
+        self.c.scan_first = self.c.root.as_deref() != Some(path.as_path());
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         self.runtime.spawn_blocking(move || {
@@ -1151,28 +1193,18 @@ impl App {
                         Some(bruno_files::Error::Stale)
                     ) =>
                 {
-                    self.file_pending = false;
+                    self.saves = self.saves.saturating_sub(1);
+                    if let Some(tab) = self.c.tabs.iter_mut().find(|tab| tab.id == id) {
+                        tab.saving = None;
+                        tab.resave = false;
+                    }
                     self.save_was_stale(id);
                 }
                 Event::TabsRefreshed(found) => self.tabs_refreshed(found),
                 Event::StaleResolved(id, overwrite, result) => {
                     self.stale_resolved(ctx, id, overwrite, result)
                 }
-                Event::Saved(id, result) => {
-                    let saved = result.map(|doc| {
-                        if let Some(tab) = self.c.tabs.iter_mut().find(|tab| tab.id == id) {
-                            // A File Mode save: the request is what the text reads as.
-                            if tab.raw.take().is_some() {
-                                tab.request = doc.request.clone();
-                                crate::query::on_open(&mut tab.request);
-                            }
-                            tab.request.name.clone_from(&doc.request.name);
-                            tab.file = Some((doc.path().to_owned(), *doc));
-                            tab.dirty = false;
-                        }
-                    });
-                    self.after_save(ctx, saved);
-                }
+                Event::Saved(id, result) => self.request_saved(ctx, id, result),
                 Event::Example(done) => self.example_done(ctx, *done),
                 Event::VarDisk(key, disk) => self.vars.received(key, *disk),
                 Event::VarJob(done) => self.var_job_done(ctx, *done),
@@ -1237,6 +1269,11 @@ impl App {
     }
     fn after_save(&mut self, ctx: &egui::Context, saved: Result<()>) {
         self.file_pending = false;
+        self.saved_rescan(ctx, saved);
+    }
+
+    /// After a save: its error, or the collection read again.
+    fn saved_rescan(&mut self, ctx: &egui::Context, saved: Result<()>) {
         if let Err(error) = saved {
             self.error = Some(format!("Save failed — {error:#}"));
             return;
@@ -1281,29 +1318,7 @@ impl App {
     /// Unsaved work of the collection in `c`, the global environments
     /// left out.
     fn has_collection_drafts(&self) -> bool {
-        self.c
-            .manager
-            .as_ref()
-            .is_some_and(crate::dotenv::Manager::dirty)
-            || self.c.settings.dirty()
-            || self.c.config_page.dirty()
-            || self.c.collection_auth.dirty()
-            || self
-                .c
-                .folder
-                .as_ref()
-                .is_some_and(folder::FolderPage::dirty)
-            || self.c.env_editor.dirty()
-            || self.c.dotenv_pane.dirty()
-            || self.c.ws.is_dirty()
-            || self.c.grpc.dirty()
-            || self.c.tabs.iter().any(|tab| tab.dirty)
-            // Bruno's hasUnsavedItemChanges counts hasAnyExampleChanges.
-            || self
-                .c
-                .examples
-                .iter()
-                .any(crate::example_page::ExamplePage::dirty)
+        self.c.has_drafts()
     }
 
     fn clear_tabs(&mut self) {
@@ -1351,7 +1366,7 @@ impl App {
         if !self.background {
             self.dialog = None;
         }
-        self.new_tab();
+        self.placeholder_tab();
     }
 
     // A different dotenv may identify another account on the same host.
@@ -1380,6 +1395,11 @@ impl App {
         Ok(())
     }
     fn new_tab(&mut self) {
+        self.placeholder_tab();
+        self.c.tabs[self.c.active].placeholder = false;
+    }
+    /// The blank tab shown where no request tab is left.
+    fn placeholder_tab(&mut self) {
         let id = self.next();
         self.c.tabs.push(Tab::new(id));
         self.c.active = self.c.tabs.len() - 1;
@@ -1389,6 +1409,7 @@ impl App {
     fn new_tab_with(&mut self, request: Request) {
         let id = self.next();
         let mut tab = Tab::new(id);
+        tab.placeholder = false;
         tab.section = if request.body_type == "graphql" {
             Section::Body
         } else {
@@ -1455,6 +1476,7 @@ impl App {
         } else if replaceable(&self.c.tabs[last]) {
             let id = self.next();
             self.c.tabs[last] = Tab::new(id);
+            self.c.tabs[last].placeholder = false;
             self.c.active = last;
             self.c.page = Page::Requests;
         } else {
@@ -1469,6 +1491,7 @@ impl App {
             tab.section = Section::Body;
         }
         tab.file = Some((path, doc));
+        tab.placeholder = false;
     }
     /// The tab's request as it is written to disk.
     fn prepared(tab: &Tab) -> Request {
@@ -1496,12 +1519,27 @@ impl App {
     }
 
     fn save(&mut self, ctx: &egui::Context) -> Result<()> {
-        let tab = &self.c.tabs[self.c.active];
+        self.save_at(ctx, self.c.active);
+        Ok(())
+    }
+
+    /// Save the tab at `index`: its file is written off the UI thread
+    /// (one save of a tab at a time; a second waits for the first), an
+    /// untitled one asks where first.
+    fn save_at(&mut self, ctx: &egui::Context, index: usize) {
+        let Some(tab) = self.c.tabs.get_mut(index) else {
+            return;
+        };
         let id = tab.id;
+        if tab.saving.is_some() {
+            tab.resave = true;
+            return;
+        }
         // File Mode writes the file's text as typed (Bruno's saveFile).
         if let (Some(raw), Some((_, doc))) = (&tab.raw, &tab.file) {
             let (raw, mut doc) = (raw.clone(), doc.clone());
-            self.file_pending = true;
+            tab.saving = Some((Self::prepared(tab), Some(raw.clone())));
+            self.saves += 1;
             let tx = self.tx.clone();
             let ctx = ctx.clone();
             self.runtime.spawn_blocking(move || {
@@ -1509,21 +1547,21 @@ impl App {
                 let _ = tx.send(Event::Saved(id, result.map(Box::new)));
                 ctx.request_repaint();
             });
-            return Ok(());
+            return;
         }
         let request = Self::prepared(tab);
         let Some((path, doc)) = &tab.file else {
             // Where to save it is asked off the UI thread.
             self.save_untitled(ctx, vec![id], untitled_save::Then::Save, false);
-            return Ok(());
+            return;
         };
         let (path, existing) = (path.clone(), Some(doc.clone()));
         self.spawn_save(ctx, id, path, request, existing);
-        Ok(())
     }
 
     /// Write a request tab's request off the UI thread: over `existing`,
-    /// or to a new file at `path`.
+    /// or to a new file at `path`. While a save of the tab is in flight
+    /// this one waits and then writes the tab as it is by then.
     fn spawn_save(
         &mut self,
         ctx: &egui::Context,
@@ -1532,7 +1570,14 @@ impl App {
         request: Request,
         existing: Option<Document>,
     ) {
-        self.file_pending = true;
+        if let Some(tab) = self.c.tabs.iter_mut().find(|tab| tab.id == id) {
+            if tab.saving.is_some() {
+                tab.resave = true;
+                return;
+            }
+            tab.saving = Some((request.clone(), None));
+        }
+        self.saves += 1;
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         self.runtime.spawn_blocking(move || {
@@ -1545,6 +1590,47 @@ impl App {
             let _ = tx.send(Event::Saved(id, result.map(Box::new)));
             ctx.request_repaint();
         });
+    }
+
+    /// A request save landed: the tab is saved unless it was edited while
+    /// the file was written; a save asked for meanwhile runs now.
+    fn request_saved(&mut self, ctx: &egui::Context, id: u64, result: Result<Box<Document>>) {
+        self.saves = self.saves.saturating_sub(1);
+        let mut again = None;
+        let saved = result.map(|doc| {
+            if let Some(index) = self.c.tabs.iter().position(|tab| tab.id == id) {
+                let tab = &mut self.c.tabs[index];
+                let sent = tab.saving.take();
+                let edited = match &sent {
+                    Some((_, Some(raw))) => tab.raw.as_ref() != Some(raw),
+                    Some((request, None)) => tab.raw.is_some() || Self::prepared(tab) != *request,
+                    None => false,
+                };
+                if !edited {
+                    // A File Mode save: the request is what the text reads as.
+                    if tab.raw.take().is_some() {
+                        tab.request = doc.request.clone();
+                        crate::query::on_open(&mut tab.request);
+                    }
+                    tab.request.name.clone_from(&doc.request.name);
+                    tab.dirty = false;
+                }
+                tab.file = Some((doc.path().to_owned(), *doc));
+                if std::mem::take(&mut tab.resave) && tab.dirty {
+                    again = Some(index);
+                }
+            }
+        });
+        if saved.is_err() {
+            if let Some(tab) = self.c.tabs.iter_mut().find(|tab| tab.id == id) {
+                tab.saving = None;
+                tab.resave = false;
+            }
+        }
+        self.saved_rescan(ctx, saved);
+        if let Some(index) = again {
+            self.save_at(ctx, index);
+        }
     }
     fn send(&mut self, ctx: &egui::Context, resend: bool, introspect: bool) {
         let job = self.next();
@@ -1670,9 +1756,17 @@ impl App {
     }
     /// Close request tabs, asking first when any has unsaved changes.
     fn close_tabs(&mut self, ctx: &egui::Context, ids: Vec<u64>) {
+        self.close_one = None;
         if !ids.is_empty() {
             self.confirm(ctx, Confirm::CloseTabs(ids));
         }
+    }
+
+    /// Close one request tab (its ×, Close, Close Tab): with unsaved
+    /// changes Bruno asks with ConfirmRequestClose.
+    fn close_tab(&mut self, ctx: &egui::Context, id: u64) {
+        self.close_tabs(ctx, vec![id]);
+        self.close_one = Some(id);
     }
 
     /// Close request tabs without asking. If the active tab closes, the last
@@ -1697,7 +1791,7 @@ impl App {
         self.c.tabs.retain(|tab| !ids.contains(&tab.id));
         match active {
             Some(active) => self.c.active = active,
-            None => self.new_tab(),
+            None => self.placeholder_tab(),
         }
     }
 
@@ -1772,6 +1866,7 @@ impl App {
             self.request_open(ctx, path);
         }
         self.untitled_step(ctx);
+        self.run_quit_steps(ctx);
         if let Some(path) = answer::<PathBuf>(ctx, Self::open_workspace_id()) {
             self.workspace_chosen(ctx, &path);
         }
@@ -1786,36 +1881,57 @@ impl App {
     }
     fn side(&mut self, ui: &mut Ui) {
         self.adopt_current();
-        TopBottomPanel::bottom("mock-servers-section")
-            .resizable(true)
-            .default_height(160.)
-            .height_range(30.0..=(ui.available_height() * 0.7).max(30.))
-            .frame(
+        // Bruno's SidebarContent: the sections share the height equally
+        // among those open; a closed one is its header, and a closed one
+        // below an open one sits at the bottom (it follows in order).
+        let area = ui.available_rect_before_wrap();
+        let open = [
+            !self.shell.section_collapsed,
+            !self.api_specs.collapsed,
+            !self.mocks.collapsed,
+        ];
+        let heights = crate::sidebar::section_heights(area.height(), open);
+        let mut top = area.top();
+        let mut rects = [Rect::NOTHING; 3];
+        for (rect, height) in rects.iter_mut().zip(heights) {
+            *rect = Rect::from_min_size(pos2(area.left(), top), vec2(area.width(), height));
+            top += height;
+        }
+        ui.allocate_rect(area, Sense::hover());
+        for (i, rect) in rects.into_iter().enumerate().skip(1) {
+            ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                ui.set_clip_rect(rect.intersect(ui.clip_rect()));
+                ui.painter()
+                    .hline(rect.x_range(), rect.top(), Stroke::new(1_f32, edge()));
                 Frame::new()
-                    .fill(rail())
-                    .inner_margin(Margin::symmetric(4, 4)),
-            )
-            .show_inside(ui, |ui| {
-                ScrollArea::vertical()
-                    .id_salt("mock-servers-scroll")
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| self.mock_section(ui));
+                    .inner_margin(Margin::symmetric(4, 4))
+                    .show(ui, |ui| {
+                        ui.set_width(rect.width() - 8.);
+                        if i == 1 {
+                            ScrollArea::vertical()
+                                .id_salt("api-specs-scroll")
+                                .auto_shrink([false, true])
+                                .max_height(rect.height() - 8.)
+                                .show(ui, |ui| self.spec_section(ui));
+                        } else {
+                            ScrollArea::vertical()
+                                .id_salt("mock-servers-scroll")
+                                .auto_shrink([false, true])
+                                .max_height(rect.height() - 8.)
+                                .show(ui, |ui| self.mock_section(ui));
+                        }
+                    });
             });
-        TopBottomPanel::bottom("api-specs-section")
-            .resizable(true)
-            .default_height(120.)
-            .height_range(30.0..=(ui.available_height() * 0.5).max(30.))
-            .frame(
-                Frame::new()
-                    .fill(rail())
-                    .inner_margin(Margin::symmetric(4, 4)),
-            )
-            .show_inside(ui, |ui| {
-                ScrollArea::vertical()
-                    .id_salt("api-specs-scroll")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| self.spec_section(ui));
-            });
+        }
+        let collections = rects[0];
+        ui.scope_builder(egui::UiBuilder::new().max_rect(collections), |ui| {
+            ui.set_clip_rect(collections.intersect(ui.clip_rect()));
+            self.collections_section(ui);
+        });
+    }
+
+    /// The Collections section (Bruno's CollectionsSection).
+    fn collections_section(&mut self, ui: &mut Ui) {
         let current: Option<PathBuf> = match self.c.page {
             Page::WebSocket => self.c.ws.doc.path.clone(),
             Page::Grpc => self.c.grpc.doc.path.clone(),
@@ -1831,15 +1947,11 @@ impl App {
             .then(|| self.c.examples.get(self.c.active_example).map(|p| p.index))
             .flatten();
         self.shell.can_paste = self.clipboard.is_some();
-        self.shell.has_drafts = self
-            .c
-            .tabs
-            .iter()
-            .any(|tab| tab.dirty && tab.file.is_some())
+        self.shell.has_drafts = self.c.has_drafts()
             || self.collections.iter().any(|open| {
                 open.parked
                     .as_deref()
-                    .is_some_and(slots::CollectionState::has_saved_drafts)
+                    .is_some_and(slots::CollectionState::has_drafts)
             });
         let order = self.sidebar_order();
         let fallbacks: Vec<String> = self
@@ -1872,26 +1984,31 @@ impl App {
             .collect();
         let action = {
             let mut own = Some(&mut self.c.sidebar);
-            let mut views: Vec<Option<(&Path, &mut Sidebar, bool)>> = self
+            let scanning = self.c.scan.is_some() && self.c.scan_first;
+            let mut views: Vec<Option<(&Path, &mut Sidebar, bool, bool)>> = self
                 .collections
                 .iter_mut()
                 .map(|open| {
                     let root = open.root.as_path();
                     match open.parked.as_deref_mut() {
-                        Some(slot) => Some((root, slot.sidebar_mut(), false)),
-                        None => own.take().map(|view| (root, view, true)),
+                        Some(slot) => {
+                            let loading = slot.scan.is_some() && slot.scan_first;
+                            Some((root, slot.sidebar_mut(), false, loading))
+                        }
+                        None => own.take().map(|view| (root, view, true, scanning)),
                     }
                 })
                 .collect();
             let mut entries: Vec<crate::sidebar::Entry> = order
                 .iter()
                 .filter_map(|&index| {
-                    let (root, view, active) = views[index].take()?;
+                    let (root, view, active, loading) = views[index].take()?;
                     Some(crate::sidebar::Entry {
                         index,
                         root,
                         view,
                         active,
+                        loading,
                         current: current.as_deref(),
                         fallback: &fallbacks[index],
                         external: external[index],
@@ -1971,8 +2088,6 @@ impl App {
                     self.scan(&ctx, root.clone());
                 }
             }
-            Some(Action::Choose) => self.choose(&ctx),
-            Some(Action::Import) => self.open_collection_import(),
             Some(Action::Sort) => self.collection_sort = self.collection_sort.next(),
             Some(Action::CloseAll) => {
                 let roots = order
@@ -2001,9 +2116,17 @@ impl App {
                     self.ghost_command(&ctx, &member, command);
                 }
             }
-            Some(Action::Move(from, to)) => {
-                if let Some(from) = self.collection_index(&from) {
-                    self.move_collection(from, to);
+            Some(Action::Move(roots, to)) => {
+                // Bruno's moveCollectionAndPersist for each dragged
+                // collection in order: each goes just before the target.
+                if let Some(target) = self.collections.get(to).map(|open| open.root.clone()) {
+                    for root in roots {
+                        if let (Some(from), Some(to)) =
+                            (self.collection_index(&root), self.collection_index(&target))
+                        {
+                            self.move_collection(from, to);
+                        }
+                    }
                 }
             }
             Some(Action::AddRequest(i, dir, kind)) => {
@@ -2215,7 +2338,9 @@ impl App {
                 let height = ui.available_height();
                 let width = ui.available_width();
                 let area = ui.available_rect_before_wrap();
-                let vertical = stacked || width < 730.;
+                // Bruno keeps the orientation the preference names, however
+                // narrow the window (RQ-037).
+                let vertical = stacked;
                 // RQ-038: a pane dragged to the edge collapses to an
                 // indicator; clicking (or dragging) the indicator expands it.
                 let collapsed_id = egui::Id::new(("pane-collapsed", tab.id));
@@ -2262,10 +2387,18 @@ impl App {
                         .frame(Frame::new().fill(bg()).inner_margin(6))
                         .show_inside(ui, |ui| reply_action = tab.render_reply(ui, stacked));
                 } else {
+                    // Bruno's clamp: the request pane keeps
+                    // MIN_LEFT_PANE_WIDTH however narrow the window, and
+                    // the response MIN_RIGHT_PANE_WIDTH while there is
+                    // room for it; else the response takes what is left
+                    // (RQ-037).
+                    const MIN_LEFT_PANE_WIDTH: f32 = 350.;
+                    const MIN_RIGHT_PANE_WIDTH: f32 = 490.;
+                    let most = (width - MIN_LEFT_PANE_WIDTH).max(0.);
                     SidePanel::right("response-side")
                         .resizable(true)
-                        .default_width(width * 0.54)
-                        .width_range(320.0..=(width - 335.))
+                        .default_width((width * 0.54).clamp(MIN_RIGHT_PANE_WIDTH.min(most), most))
+                        .width_range(MIN_RIGHT_PANE_WIDTH.min(most)..=most)
                         .frame(Frame::new().fill(bg()).inner_margin(Margin {
                             left: 16,
                             ..Default::default()
@@ -2273,6 +2406,30 @@ impl App {
                         .show_inside(ui, |ui| reply_action = tab.render_reply(ui, stacked));
                 }
                 if collapsed.is_none() {
+                    // Bruno's handleDragbarMouseDown: a double click on the
+                    // divider puts the panes back to their default sizes.
+                    let panel = if vertical {
+                        "response-panel"
+                    } else {
+                        "response-side"
+                    };
+                    let bar = ui
+                        .ctx()
+                        .read_response(egui::Id::new(panel).with("__resize"))
+                        .map(|r| r.rect);
+                    // Bruno's `e.detail > 1`: a double or a triple click.
+                    let double = ui.input(|i| {
+                        let button = egui::PointerButton::Primary;
+                        (i.pointer.button_double_clicked(button)
+                            || i.pointer.button_triple_clicked(button))
+                        .then(|| i.pointer.interact_pos())
+                        .flatten()
+                    });
+                    if let (Some(bar), Some(at)) = (bar, double) {
+                        if bar.contains(at) {
+                            reset_split(ui.ctx(), panel);
+                        }
+                    }
                     // Bruno's COLLAPSE_EDGE_THRESHOLD: the divider dragged
                     // within 80 px of an edge collapses that side's pane.
                     let panel = if vertical {
@@ -2661,8 +2818,10 @@ impl App {
                 self.c.collection_section = collection::Section::Environments;
             }
         } else if fired("newRequest") {
-            // On a focused sidebar folder, Bruno creates the request there.
+            // On a focused sidebar folder, Bruno creates the request there;
+            // a focused request row keeps the keys (SH-221, RQ-034).
             match self.shell.focused(ctx) {
+                Some((_, false)) => {}
                 Some((path, true)) => {
                     // The focused row may be in another open collection.
                     if let Some(i) = self.owner_of_path(&path) {
@@ -2674,7 +2833,12 @@ impl App {
                         self.new_tab()
                     }
                 }
-                _ => self.new_tab(),
+                // Bruno's RequestTab: the New Request dialog where the
+                // active tab is (resolveNewRequestTarget).
+                _ => match self.new_request_target() {
+                    Some(dir) => self.new_request_dialog(dir),
+                    None => self.new_tab(),
+                },
             }
         } else if fired("saveAllTabs") {
             self.save_all_tabs();
@@ -2708,14 +2872,21 @@ impl App {
                 self.stacked = !self.stacked;
             }
         } else if self.c.page == Page::Requests {
-            if fired("save") && self.c.tabs[self.c.active].dirty {
-                if let Err(e) = self.save(ctx) {
-                    self.error = Some(format!("{e:#}"));
+            // Bruno saves a request with changes, and a transient one
+            // (never saved) even without any.
+            let tab = &self.c.tabs[self.c.active];
+            let savable =
+                tab.dirty || (tab.file.is_none() && tab.raw.is_none() && !tab.placeholder);
+            if fired("save") {
+                if savable {
+                    if let Err(e) = self.save(ctx) {
+                        self.error = Some(format!("{e:#}"));
+                    }
                 }
             } else if fired("sendRequest") {
                 self.send(ctx, self.c.tabs[self.c.active].stream.started(), false);
             } else if fired("closeTab") {
-                self.close_tabs(ctx, vec![self.c.tabs[self.c.active].id]);
+                self.close_tab(ctx, self.c.tabs[self.c.active].id);
             } else if fired("changeLayout") {
                 self.stacked = !self.stacked;
             } else if fired("moveTabLeft") {
@@ -2724,6 +2895,33 @@ impl App {
                 self.move_tab(1);
             }
         }
+    }
+
+    /// Bruno's resolveNewRequestTarget: the folder of the active request
+    /// (the collection root for one without a file), the folder of the
+    /// Folder Settings tab, otherwise the collection root; none without
+    /// a collection.
+    fn new_request_target(&self) -> Option<PathBuf> {
+        let root = self.c.root.clone()?;
+        let inside = |path: Option<&Path>| {
+            path.and_then(Path::parent)
+                .filter(|dir| dir.starts_with(&root))
+                .map(Path::to_owned)
+        };
+        let dir = match self.c.page {
+            Page::Requests => inside(self.c.tabs[self.c.active].path()),
+            Page::WebSocket => inside(self.c.ws.doc.path.as_deref()),
+            Page::Grpc => inside(self.c.grpc.doc.path.as_deref()),
+            Page::Example => inside(
+                self.c
+                    .examples
+                    .get(self.c.active_example)
+                    .map(|page| page.path.as_path()),
+            ),
+            Page::Folder => self.c.folder.as_ref().map(|page| page.dir.clone()),
+            _ => None,
+        };
+        Some(dir.unwrap_or(root))
     }
 
     /// Bruno's Switch to Tab at Position: the n-th request tab.
@@ -2786,6 +2984,12 @@ impl App {
     }
 }
 
+/// Forget a request/response divider's dragged position, so the panel
+/// takes its default size again (Bruno's resetPaneBoundaries).
+fn reset_split(ctx: &egui::Context, panel: &str) {
+    ctx.data_mut(|d| d.remove::<egui::containers::panel::PanelState>(egui::Id::new(panel)));
+}
+
 /// Hand a gRPC/WebSocket pane the collection's engine (its OAuth 2.0
 /// tokens) when it has none or another one, not every frame.
 fn share_engine(slot: &mut Option<Engine>, has_root: bool, engine: &Engine) {
@@ -2825,6 +3029,7 @@ impl eframe::App for App {
             // app's own frame.
             let kept = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 self.receive(ctx);
+                self.poll_delete_collection(ctx);
                 self.close_requests(ctx);
             }));
             if let Err(payload) = kept {
@@ -2858,6 +3063,65 @@ impl eframe::App for App {
 
 impl App {
     fn frame(&mut self, ctx: &egui::Context) {
+        self.frame_body(ctx);
+        self.scan_overlay(ctx);
+    }
+
+    /// No file work is on its way: neither one that holds the app back
+    /// nor a request save.
+    #[cfg(test)]
+    pub(super) fn files_idle(&self) -> bool {
+        !self.file_pending && self.saves == 0
+    }
+
+    /// Whether the active collection is loading for the first time.
+    pub(super) fn first_load(&self) -> bool {
+        self.c.scan.is_some() && self.c.scan_first
+    }
+
+    /// Whether the active collection's first load holds the app back.
+    fn scan_holds(&self) -> bool {
+        self.first_load() && !self.file_pending && self.confirm.is_none()
+    }
+
+    /// While the first load holds the app back, the keys typed go nowhere:
+    /// no global shortcut and no page's own (a gRPC Save or Send, a .env
+    /// save, an example save, Prettify) fires on the tree being replaced.
+    fn hold_keys(&self, ctx: &egui::Context) {
+        if self.scan_holds() {
+            ctx.input_mut(|i| {
+                i.events.retain(|e| {
+                    !matches!(
+                        e,
+                        egui::Event::Key { .. }
+                            | egui::Event::Text(_)
+                            | egui::Event::Paste(_)
+                            | egui::Event::Copy
+                            | egui::Event::Cut
+                            | egui::Event::Ime(_)
+                    )
+                });
+            });
+        }
+    }
+
+    /// While a scan holds the app back, a layer over it takes every
+    /// click, drag and scroll (the full-screen spinner did before).
+    fn scan_overlay(&mut self, ctx: &egui::Context) {
+        if !self.scan_holds() {
+            return;
+        }
+        let screen = ctx.screen_rect();
+        egui::Area::new(Id::new("scan-hold"))
+            .fixed_pos(screen.min)
+            .order(egui::Order::Tooltip)
+            .show(ctx, |ui| {
+                ui.allocate_response(screen.size(), Sense::click_and_drag())
+                    .on_hover_cursor(egui::CursorIcon::Progress);
+            });
+    }
+
+    fn frame_body(&mut self, ctx: &egui::Context) {
         #[cfg(test)]
         if std::mem::take(&mut self.overlay.panic_next_frame) {
             panic!("a test panic");
@@ -2888,9 +3152,11 @@ impl App {
             }
         }
         self.sync_global(ctx);
+        self.poll_delete_collection(ctx);
         self.toasts.show(ctx);
         let switching = self.c.git.as_ref().is_some_and(GitPanel::switching);
         self.close_requests(ctx);
+        self.hold_keys(ctx);
         self.global_shortcuts(ctx);
         self.window_shortcuts(ctx);
         self.hand_card_context(ctx);
@@ -2906,13 +3172,24 @@ impl App {
                 self.with_parked(i, |app| app.auto_save(ctx));
             }
         }
-        if (self.file_pending || self.c.scan.is_some()) && self.confirm.is_none() {
+        if self.file_pending && self.confirm.is_none() {
             CentralPanel::default().show(ctx, |ui| {
                 ui.centered_and_justified(|ui| {
                     ui.spinner();
                 });
             });
             return;
+        }
+        // A first load holds the app back as before, but shows it, with
+        // Bruno's spinner on the loading collection's row (SH-068): nothing
+        // takes the keyboard, and `scan_overlay` takes the pointer. A
+        // rescan holds nothing back.
+        if self.scan_holds() {
+            ctx.memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id);
+                }
+            });
         }
         TopBottomPanel::bottom("status")
             .frame(Frame::new().fill(rail()))
@@ -3070,7 +3347,7 @@ impl App {
         self.transient_summary_dialog(ctx);
         self.card_actions(ctx);
         self.secret_actions(ctx);
-        if self.c.scan.is_none() && !self.file_pending {
+        if self.c.scan.is_none() && !self.file_pending && self.saves == 0 {
             self.remember_tabs();
         }
         self.remember_sidebar();
@@ -3089,9 +3366,11 @@ impl App {
     /// B22).
     fn close_busy(&self) -> bool {
         self.file_pending
+            || self.saves > 0
             || self.c.git.as_ref().is_some_and(GitPanel::switching)
             || self.untitled.is_some()
             || self.side_state.jobs > 0
+            || self.workspace_ui.deleting.is_some()
             || self.migration_running()
     }
 
@@ -3125,6 +3404,7 @@ impl App {
         if requested && !self.quitting && !busy && self.any_drafts() {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.confirm = Some(Confirm::Quit);
+            self.quit_list = None;
         }
     }
 
@@ -3133,6 +3413,11 @@ impl App {
     fn discard_dialog(&mut self, ctx: &egui::Context) {
         if self.confirm.is_none() || matches!(self.confirm, Some(Confirm::CloseTabs(_))) {
             return;
+        }
+        // The error page keeps the plain question: the list's Inspect and
+        // Save All reach into the app that just failed.
+        if matches!(self.confirm, Some(Confirm::Quit)) && self.overlay.crash.is_none() {
+            return self.quit_dialog(ctx);
         }
         let dialog = Modal::new(Id::new("discard")).show(ctx, |ui| {
             ui.heading("Discard unsaved changes?");

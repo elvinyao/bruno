@@ -890,8 +890,8 @@ fn quitting_with_an_untitled_edit_asks_first() -> Result<()> {
     let id = untitled(&mut h, "https://quit-ask.test/");
     let commands = h.request_close();
     assert!(commands.contains(&egui::ViewportCommand::CancelClose));
-    h.wait_for("Discard unsaved changes?");
-    click_last(&mut h, "Keep editing");
+    h.wait_for("Hold on..");
+    click_last(&mut h, "Cancel");
     h.frames(2);
     assert!(tab(&h, id).is_some_and(|t| t.dirty && t.file.is_none()));
     assert_eq!(requests_in(&root), ["ping.bru".to_owned()]);
@@ -903,6 +903,9 @@ const SHOP_SPEC: &str = "openapi: 3.0.0\ninfo:\n  title: Shop\n  version: 1.0.0\
 /// A spec mock server in a fresh workspace, made through Create.
 fn spec_server(h: &mut Harness, dir: &Path) -> Result<(PathBuf, String)> {
     h.app.mocks.servers.ephemeral = true;
+    // The sidebar's API Specs and Mock Servers sections start folded.
+    h.app.api_specs.collapsed = false;
+    h.app.mocks.collapsed = false;
     let ws = crate::workspaces::canonical(dir).join("ws");
     fs::create_dir_all(&ws)?;
     crate::workspaces::write(&ws, &crate::workspaces::Config::new("Specs"))?;

@@ -79,7 +79,7 @@ impl Fixture {
 
     fn save(&mut self) {
         self.app.save(&self.ctx).unwrap();
-        pump(&mut self.app, &self.ctx, |app| !app.file_pending);
+        pump(&mut self.app, &self.ctx, |app| app.files_idle());
     }
 }
 
@@ -149,7 +149,7 @@ fn a_stale_save_asks_and_overwrite_or_reload_settle_it() {
     f.save();
     assert_eq!(f.app.stale_save, Some(id));
     f.app.resolve_stale(&f.ctx, true);
-    pump(&mut f.app, &f.ctx, |app| !app.file_pending);
+    pump(&mut f.app, &f.ctx, |app| app.files_idle());
     let text = fs::read_to_string(&b).unwrap();
     assert!(text.contains("https://mine.test"), "{text}");
     assert!(!f.app.c.tabs[f.app.c.active].dirty);
@@ -160,7 +160,7 @@ fn a_stale_save_asks_and_overwrite_or_reload_settle_it() {
     f.save();
     assert_eq!(f.app.stale_save, Some(id));
     f.app.resolve_stale(&f.ctx, false);
-    pump(&mut f.app, &f.ctx, |app| !app.file_pending);
+    pump(&mut f.app, &f.ctx, |app| app.files_idle());
     assert_eq!(
         f.app.c.tabs[f.app.c.active].request.url,
         "https://theirs-again.test"

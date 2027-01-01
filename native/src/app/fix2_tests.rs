@@ -76,7 +76,7 @@ impl Fixture {
         let path = self.root.join(name);
         self.app.open(&self.ctx, &path);
         pump(&mut self.app, &self.ctx, |app| {
-            !app.file_pending && app.c.page == page
+            app.files_idle() && app.c.page == page
         });
         path
     }
@@ -105,7 +105,7 @@ impl Fixture {
     fn save(&mut self, path: &Path) {
         self.app
             .protocol_file(&self.ctx, FileAction::Save(path.to_owned()));
-        pump(&mut self.app, &self.ctx, |app| !app.file_pending);
+        pump(&mut self.app, &self.ctx, |app| app.files_idle());
     }
 
     fn rescan_and_refresh(&mut self) {
@@ -187,7 +187,7 @@ fn stale_save_asks(kind: Kind) {
     assert!(fs::read_to_string(&path).unwrap().contains("theirs.test"));
     // Overwrite: the page's request goes over the file as it is now.
     f.app.resolve_stale_protocol(&f.ctx, true);
-    pump(&mut f.app, &f.ctx, |app| !app.file_pending);
+    pump(&mut f.app, &f.ctx, |app| app.files_idle());
     assert!(f.app.error.is_none(), "{:?}", f.app.error);
     assert!(fs::read_to_string(&path).unwrap().contains("mine.test"));
     assert!(!f.dirty(kind));
@@ -200,7 +200,7 @@ fn stale_save_asks(kind: Kind) {
     f.save(&path);
     assert_eq!(f.app.stale_protocol, Some(which));
     f.app.resolve_stale_protocol(&f.ctx, false);
-    pump(&mut f.app, &f.ctx, |app| !app.file_pending);
+    pump(&mut f.app, &f.ctx, |app| app.files_idle());
     assert!(f.url(kind).contains("theirs-again.test"), "{}", f.url(kind));
     assert!(!f.dirty(kind));
     assert!(f.app.stale_protocol.is_none());

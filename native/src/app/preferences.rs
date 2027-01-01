@@ -228,7 +228,7 @@ impl App {
     /// once they have been left alone for the delay.
     pub(super) fn auto_save(&mut self, ctx: &egui::Context) {
         let settings = &self.prefs.app.auto_save;
-        if !settings.enabled || self.file_pending {
+        if !settings.enabled || self.file_pending || self.saves > 0 {
             for tab in &mut self.c.tabs {
                 tab.edited_at = None;
             }

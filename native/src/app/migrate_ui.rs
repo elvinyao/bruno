@@ -110,6 +110,7 @@ impl App {
     fn migrate_blocked(&self) -> Option<&'static str> {
         let switching = self.c.git.as_ref().is_some_and(GitPanel::switching);
         (self.file_pending
+            || self.saves > 0
             || self.side_state.jobs > 0
             || self.untitled.is_some()
             || switching
@@ -497,11 +498,7 @@ impl App {
             ui.set_width(460.);
             ui.label(RichText::new("Unsaved changes").size(15.).strong());
             ui.add_space(8.);
-            ui.horizontal(|ui| {
-                let pos = ui.allocate_space(vec2(28., 28.)).1.center();
-                Icon::AlertTriangle.paint(ui, pos, 26., accent());
-                ui.label(RichText::new("Hold on..").size(17.).strong());
-            });
+            crate::theme::hold_on(ui, 26., accent());
             ui.add_space(6.);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.;

@@ -252,8 +252,10 @@ impl Workspace {
             let suffix = if yaml { "yml" } else { "bru" };
             let dialog =
                 request_dialog(root).set_file_name(format!("{}.{suffix}", self.doc.request.name));
+            // Through the picker's save_file, which tests answer.
+            let save = crate::picker::save_file(ctx, dialog);
             crate::picker::open(ctx, Id::new("grpc-save-request"), move || {
-                let mut path = dialog.save_file()?;
+                let mut path = save()?;
                 if path.extension().is_none() {
                     path.set_extension(suffix);
                 }
@@ -264,6 +266,13 @@ impl Workspace {
         self.file_action = Some(FileAction::Save(path.clone()));
         self.error.clear();
         Ok(())
+    }
+
+    /// Save as the page's Save does (Remove Collection's transient Save).
+    pub fn request_save(&mut self, ctx: &egui::Context, root: Option<&Path>) {
+        if let Err(error) = self.save(ctx, root) {
+            self.error = format!("{error:#}");
+        }
     }
 
     /// The Save and Open… dialogs' answers.

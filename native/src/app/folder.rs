@@ -262,11 +262,7 @@ impl App {
         let mut choice = None;
         Modal::new(Id::new("unsaved-folder-settings")).show(ctx, |ui| {
             ui.set_width(440.);
-            ui.horizontal(|ui| {
-                let pos = ui.allocate_space(vec2(28., 28.)).1.center();
-                Icon::AlertTriangle.paint(ui, pos, 26., accent());
-                ui.label(RichText::new("Hold on..").size(17.).strong());
-            });
+            crate::theme::hold_on(ui, 26., accent());
             ui.add_space(6.);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.;

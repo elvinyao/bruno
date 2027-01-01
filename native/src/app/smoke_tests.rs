@@ -180,6 +180,14 @@ impl Harness {
         at.unwrap()
     }
 
+    /// Wait while a collection scan holds the app back (D53②): a user
+    /// sees the loading spinner and waits before clicking or typing.
+    pub(super) fn settle_scan(&mut self) {
+        if self.app.scan_holds() {
+            self.until("the scan to finish", |h| !h.app.scan_holds());
+        }
+    }
+
     pub(super) fn hover(&mut self, pos: Pos2) {
         self.step(vec![Event::PointerMoved(pos)]);
     }
@@ -207,6 +215,7 @@ impl Harness {
     }
 
     pub(super) fn click_with(&mut self, pos: Pos2, button: PointerButton) {
+        self.settle_scan();
         self.hover(pos);
         let press = |pressed| Event::PointerButton {
             pos,
@@ -225,6 +234,7 @@ impl Harness {
 
     /// A primary click at `pos` with `modifiers` held.
     pub(super) fn click_held(&mut self, pos: Pos2, modifiers: Modifiers) {
+        self.settle_scan();
         self.held = modifiers;
         self.hover(pos);
         let press = |pressed| Event::PointerButton {
@@ -241,6 +251,7 @@ impl Harness {
 
     /// Press at `from`, move to `to` in small steps and let go there.
     pub(super) fn drag(&mut self, from: Pos2, to: Pos2) {
+        self.settle_scan();
         let button = |pos, pressed| Event::PointerButton {
             pos,
             button: PointerButton::Primary,
@@ -265,6 +276,7 @@ impl Harness {
     }
 
     pub(super) fn key(&mut self, key: Key, modifiers: Modifiers) {
+        self.settle_scan();
         let event = |pressed| Event::Key {
             key,
             physical_key: None,
@@ -277,6 +289,7 @@ impl Harness {
     }
 
     pub(super) fn type_text(&mut self, text: &str) {
+        self.settle_scan();
         self.step(vec![Event::Text(text.into())]);
     }
 

@@ -483,6 +483,11 @@ pub fn keycaps(keys: &[String], os: DisplayOs) -> Vec<String> {
         .collect()
 }
 
+/// The keys of `action`, one label each (Bruno's getKeybindingDisplayKeys).
+pub fn display_keys(action: &str, user: &UserBindings, os: DisplayOs) -> Vec<String> {
+    keycaps(&split(&current(action, user, os.os())), os)
+}
+
 /// The keys of `action` as text, like "⌘ + S" or "Ctrl + Shift + T".
 pub fn display_text(action: &str, user: &UserBindings, os: DisplayOs) -> String {
     keycaps(&split(&current(action, user, os.os())), os).join(" + ")
@@ -811,6 +816,10 @@ impl Keymap {
     pub fn display(&self, action: &str) -> String {
         display_text(action, &self.user, DisplayOs::current())
     }
+
+    pub fn keys(&self, action: &str) -> Vec<String> {
+        display_keys(action, &self.user, DisplayOs::current())
+    }
 }
 
 /// Bruno's `defaultComboYieldsToUserCombo`: a default binding that a user
@@ -855,4 +864,9 @@ pub fn consume(input: &mut InputState, action: &str) -> bool {
 /// `action`'s keys under the active keymap, as menus and hints show them.
 pub fn shortcut_text(action: &str) -> String {
     ACTIVE.with(|active| active.borrow().display(action))
+}
+
+/// The active keymap's keys for `action`, one label each.
+pub fn shortcut_keys(action: &str) -> Vec<String> {
+    ACTIVE.with(|active| active.borrow().keys(action))
 }

@@ -1230,20 +1230,10 @@ fn toggle(ui: &mut Ui, on: bool, tip: &str) -> Response {
 
 /// One keycap; returns its width.
 fn keycap(ui: &Ui, left_center: Pos2, label: &str) -> f32 {
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.into(), FontId::proportional(12.), ink());
-    let size = vec2((galley.size().x + 12.).max(22.), 22.);
+    let style = crate::theme::KeycapStyle::TABLE;
+    let size = crate::theme::keycap_size(ui, label, style);
     let rect = Rect::from_min_size(left_center - vec2(0., size.y / 2.), size);
-    ui.painter().rect(
-        rect,
-        4,
-        rail(),
-        Stroke::new(1_f32, edge()),
-        StrokeKind::Inside,
-    );
-    ui.painter()
-        .galley(rect.center() - galley.size() / 2., galley, ink());
+    crate::theme::paint_keycap(ui, rect, Some(label), style);
     size.x
 }
 

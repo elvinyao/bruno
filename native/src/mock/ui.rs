@@ -1528,6 +1528,8 @@ impl Mocks {
         plus.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Create mock server"));
         let plus = plus.on_hover_text("Create mock server");
         if plus.clicked() {
+            // Bruno's section actions open a folded section.
+            self.collapsed = false;
             command = Some(SideCommand::Create);
         } else if toggle.clicked() {
             self.collapsed = !self.collapsed;

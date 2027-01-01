@@ -92,7 +92,10 @@ fn the_error_page_asks_before_closing() -> Result<()> {
     let commands = h.request_close();
     assert!(commands.contains(&egui::ViewportCommand::CancelClose));
     assert!(matches!(h.app.confirm, Some(Confirm::Quit)));
+    // The error page keeps the plain question (no Inspect or Save All
+    // into the app that failed): Discard quits.
     h.wait_for("Discard unsaved changes?");
+    assert!(!h.shows("Hold on.."));
     h.click("Discard");
     let commands = h.step_commands();
     assert!(h.app.quitting);

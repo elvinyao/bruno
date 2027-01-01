@@ -408,7 +408,6 @@ fn sh108_item_menus_follow_bruno_order() {
         title: "x".into(),
         method: method.into(),
         depth: 0,
-        search: String::new(),
         tags: vec![],
         examples: vec![],
         url: String::new(),
@@ -743,7 +742,7 @@ fn sh113_selection_clicks_ranges_escape_and_background() -> Result<()> {
     h.click_at(a);
     h.until("the tab", |h| {
         h.app.c.tabs[h.app.c.active].path() == Some(root.join("a.bru").as_path())
-            && !h.app.file_pending
+            && h.app.files_idle()
     });
     h.frames(2);
     let c = row(&h, "c");
@@ -884,7 +883,7 @@ fn sh119_the_focused_row_takes_the_item_shortcuts() -> Result<()> {
     h.click_at(a);
     let path = root.join("a.bru");
     h.until("the tab", |h| {
-        !h.app.file_pending && h.app.c.tabs[h.app.c.active].path() == Some(path.as_path())
+        h.app.files_idle() && h.app.c.tabs[h.app.c.active].path() == Some(path.as_path())
     });
     // Rename on the focused row (clicked again: the new tab's editor
     // takes the keyboard when it opens).

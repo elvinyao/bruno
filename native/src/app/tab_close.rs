@@ -6,11 +6,10 @@ use std::path::{Path, PathBuf};
 /// Bruno keeps the 50 most recently closed tabs for reopening.
 pub(super) const CLOSED_HISTORY: usize = 50;
 
-/// The tabs a close command in the tab menu acts on.
+/// The tabs a close command in the tab menu acts on (Close itself is
+/// `App::close_tab`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum CloseScope {
-    /// The tab itself.
-    This,
     /// Every tab but this one.
     Others,
     /// The tabs before this one.
@@ -28,7 +27,6 @@ pub(super) enum CloseScope {
 pub(super) fn tabs_to_close(scope: CloseScope, index: usize, dirty: &[bool]) -> Vec<usize> {
     (0..dirty.len())
         .filter(|&i| match scope {
-            CloseScope::This => i == index,
             CloseScope::Others => i != index,
             CloseScope::Left => i < index,
             CloseScope::Right => i > index,
@@ -77,7 +75,6 @@ mod tests {
     #[test]
     fn close_scopes_select_the_right_tabs() {
         let dirty = [false, true, false, true, false];
-        assert_eq!(tabs_to_close(CloseScope::This, 2, &dirty), [2]);
         assert_eq!(tabs_to_close(CloseScope::Others, 2, &dirty), [0, 1, 3, 4]);
         assert_eq!(tabs_to_close(CloseScope::Left, 2, &dirty), [0, 1]);
         assert_eq!(tabs_to_close(CloseScope::Right, 2, &dirty), [3, 4]);

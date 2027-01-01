@@ -102,10 +102,10 @@ impl App {
                         ui.label(RichText::new("Show sidebar").strong());
                         ui.label(RichText::new("Drag to resize").color(muted()).size(11.));
                     });
-                    let keys = crate::prefs::keymap::shortcut_text("collapseSidebar");
+                    let keys = crate::prefs::keymap::shortcut_keys("collapseSidebar");
                     if !keys.is_empty() {
                         ui.add_space(12.);
-                        ui.label(RichText::new(keys).monospace().size(11.));
+                        crate::theme::keycaps(ui, &keys);
                     }
                 });
             })

@@ -293,24 +293,26 @@ impl App {
                 bold(13.),
                 ink(),
             );
+            // Bruno's titlebar actions: sidebar, devtools, response layout.
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(7.);
+                // Bruno's ResponseLayoutToggle: one button that flips the
+                // orientation (kept in the preferences).
+                let (icon, tip) = if self.stacked {
+                    (Icon::LayoutColumns, "Switch to horizontal layout")
+                } else {
+                    (Icon::LayoutRows, "Switch to vertical layout")
+                };
+                if icon.button(ui, tip).clicked() {
+                    self.stacked = !self.stacked;
+                }
                 self.devtools_toggle(ui);
-                if Icon::LayoutColumns.button(ui, "Side by side").clicked() {
-                    self.stacked = false;
-                }
-                if Icon::LayoutRows
-                    .button(ui, "Stack request and response")
-                    .clicked()
-                {
-                    self.stacked = true;
-                }
                 let label = if self.hide_sidebar {
                     "Show sidebar"
                 } else {
                     "Hide sidebar"
                 };
-                if Icon::LayoutSidebar.button(ui, label).clicked() {
+                if sidebar_toggle(ui, label, self.hide_sidebar).clicked() {
                     self.hide_sidebar = !self.hide_sidebar;
                 }
             });
@@ -525,7 +527,7 @@ impl App {
                 return;
             }
             TabCommand::Revert => return self.revert(index),
-            TabCommand::Close => CloseScope::This,
+            TabCommand::Close => return self.close_tab(ctx, self.c.tabs[index].id),
             TabCommand::CloseOthers => CloseScope::Others,
             TabCommand::CloseLeft => CloseScope::Left,
             TabCommand::CloseRight => CloseScope::Right,
@@ -553,15 +555,78 @@ impl App {
             .filter(|tab| tab.dirty && ids.contains(&tab.id))
             .map(|tab| (tab.id, tab.request.method.clone(), tab.request.name.clone()))
             .collect();
-        let count = unsaved.len();
         let mut choice = None;
+        // Bruno's ConfirmRequestClose for one tab's own close.
+        let single = match (&unsaved[..], self.close_one) {
+            ([(id, _, name)], Some(one)) if ids == [one] && *id == one => Some(name.clone()),
+            _ => None,
+        };
+        if let Some(name) = single {
+            Modal::new(Id::new("unsaved-tab")).show(ctx, |ui| {
+                ui.set_width(440.);
+                ui.label(RichText::new("Unsaved changes").size(15.).strong());
+                ui.add_space(8.);
+                crate::theme::hold_on(ui, 30., accent());
+                ui.add_space(8.);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.;
+                    ui.label("You have unsaved changes in request ");
+                    ui.label(RichText::new(&name).strong());
+                    ui.label(".");
+                });
+                ui.add_space(14.);
+                ui.horizontal(|ui| {
+                    let dont = Button::new(RichText::new("Don't Save").color(on_accent()).strong())
+                        .fill(red())
+                        .stroke(Stroke::NONE)
+                        .corner_radius(4);
+                    if ui.add(dont).clicked() {
+                        choice = Some(Unsaved::DontSave);
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let save = Button::new(RichText::new("Save").color(bg()).strong())
+                            .fill(accent())
+                            .stroke(Stroke::NONE)
+                            .corner_radius(4);
+                        if ui.add(save).clicked() {
+                            choice = Some(Unsaved::Save);
+                        }
+                        if ui.button("Cancel").clicked() {
+                            choice = Some(Unsaved::Cancel);
+                        }
+                    });
+                });
+            });
+        } else {
+            self.unsaved_list(ctx, &unsaved, &mut choice);
+        }
+        let Some(choice) = choice else { return };
+        self.confirm = None;
+        self.close_one = None;
+        match choice {
+            Unsaved::Cancel => {}
+            Unsaved::DontSave => self.close_now(&ids, true),
+            Unsaved::Inspect(id) => {
+                if let Some(i) = self.c.tabs.iter().position(|tab| tab.id == id) {
+                    self.c.active = i;
+                    self.c.page = Page::Requests;
+                }
+            }
+            Unsaved::Save => self.save_and_close(ctx, ids),
+        }
+    }
+
+    /// Bruno's SaveRequestsModal: the unsaved tabs among those closing.
+    fn unsaved_list(
+        &mut self,
+        ctx: &egui::Context,
+        unsaved: &[(u64, String, String)],
+        choice: &mut Option<Unsaved>,
+    ) {
+        let count = unsaved.len();
         Modal::new(Id::new("unsaved-tabs")).show(ctx, |ui| {
             ui.set_width(440.);
-            ui.horizontal(|ui| {
-                let pos = ui.allocate_space(vec2(28., 28.)).1.center();
-                Icon::AlertTriangle.paint(ui, pos, 26., accent());
-                ui.label(RichText::new("Hold on..").size(17.).strong());
-            });
+            crate::theme::hold_on(ui, 26., accent());
             ui.add_space(6.);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.;
@@ -571,7 +636,7 @@ impl App {
             });
             ui.add_space(6.);
             ScrollArea::vertical().max_height(180.).show(ui, |ui| {
-                for (id, method, name) in &unsaved {
+                for (id, method, name) in unsaved {
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(method.as_str())
@@ -581,7 +646,7 @@ impl App {
                         ui.label(format!("Request: {name}"));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if Icon::ChevronsRight.button(ui, "Inspect tab").clicked() {
-                                choice = Some(Unsaved::Inspect(*id));
+                                *choice = Some(Unsaved::Inspect(*id));
                             }
                         });
                     });
@@ -598,7 +663,7 @@ impl App {
                     )
                     .clicked()
                 {
-                    choice = Some(Unsaved::DontSave);
+                    *choice = Some(Unsaved::DontSave);
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let label = if count > 1 { "Save All" } else { "Save" };
@@ -611,27 +676,25 @@ impl App {
                         )
                         .clicked()
                     {
-                        choice = Some(Unsaved::Save);
+                        *choice = Some(Unsaved::Save);
                     }
                     if ui.button("Cancel").clicked() {
-                        choice = Some(Unsaved::Cancel);
+                        *choice = Some(Unsaved::Cancel);
                     }
                 });
             });
         });
-        let Some(choice) = choice else { return };
-        self.confirm = None;
-        match choice {
-            Unsaved::Cancel => {}
-            Unsaved::DontSave => self.close_now(&ids, true),
-            Unsaved::Inspect(id) => {
-                if let Some(i) = self.c.tabs.iter().position(|tab| tab.id == id) {
-                    self.c.active = i;
-                    self.c.page = Page::Requests;
-                }
-            }
-            Unsaved::Save => self.save_and_close(ctx, ids),
+    }
+
+    /// Bruno's revealTabInSidebar: open the collection and the folders
+    /// above `path` (an example's request shows its examples too) and
+    /// scroll its row into view.
+    pub(super) fn reveal_in_sidebar(&mut self, path: &Path) {
+        self.c.sidebar.reveal(path);
+        if self.c.page == Page::Example {
+            self.c.sidebar.show_examples(path);
         }
+        self.shell.reveal = Some(path.to_owned());
     }
 
     /// A new unsaved request of `kind` (the "+" menu's labels): HTTP and
@@ -694,14 +757,50 @@ impl App {
         let mut close = None;
         let mut menu = None;
         let mut drag_to: Option<(u64, usize)> = None;
-        let strip = ScrollArea::horizontal()
-            .id_salt("strip")
-            .scroll_bar_visibility(scroll_area::ScrollBarVisibility::AlwaysHidden)
-            .show(ui, |ui| {
+        let mut reveal = None;
+        // Bruno scrolls the active tab into view when it changes.
+        let shown = (
+            self.c.page,
+            if self.c.page == Page::Requests {
+                self.c.tabs[self.c.active].id
+            } else {
+                self.c.active_example as u64
+            },
+        );
+        let follow = self.strip.shown != Some(shown);
+        self.strip.shown = Some(shown);
+        let overflow = self.strip.overflow;
+        let mut slide = std::mem::take(&mut self.strip.slide);
+        let scroll_to = self.strip.scroll_to.take();
+        // The active chip's span in the strip's content, when it changed.
+        let mut active_span: Option<(f32, f32)> = None;
+        let bar = ui.horizontal(|ui| {
+            ui.set_height(36.);
+            ui.spacing_mut().item_spacing.x = 4.;
+            ui.add_space(12.);
+            // Bruno's scroll chevrons, only while the tabs overflow.
+            if overflow && Icon::ChevronLeft.button(ui, "Left Chevron").clicked() {
+                slide -= 120.;
+            }
+            let reserve = 34. + if overflow { 26. } else { 0. };
+            let mut area = ScrollArea::horizontal()
+                .id_salt("strip")
+                .max_width((ui.available_width() - reserve).max(40.))
+                .scroll_bar_visibility(scroll_area::ScrollBarVisibility::AlwaysHidden);
+            if slide != 0. {
+                area = area.horizontal_scroll_offset((self.strip.offset + slide).max(0.));
+            } else if let Some(x) = scroll_to {
+                area = area.horizontal_scroll_offset(x);
+            }
+            let strip = area.show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.set_height(36.);
                     ui.spacing_mut().item_spacing.x = 4.;
-                    ui.add_space(12.);
+                    let content_left = ui.cursor().min.x;
+                    let mut follow_chip = |rect: Rect| {
+                        active_span =
+                            Some((rect.left() - content_left, rect.right() - content_left));
+                    };
                     if self.c.root.is_some()
                         && request_tab(ui, "", "Collection", self.c.page == Page::Overview, false).0
                     {
@@ -740,7 +839,16 @@ impl App {
                         if let Some(command) = command {
                             menu = Some((i, command));
                         }
+                        let active = self.c.page == Page::Requests && self.c.active == i;
+                        if active && follow {
+                            follow_chip(response.rect);
+                        }
                         if clicked {
+                            // Bruno's handleClick: a click on the active tab
+                            // reveals its request in the sidebar.
+                            if active {
+                                reveal = self.c.tabs[i].path().map(Path::to_owned);
+                            }
                             self.c.active = i;
                             self.c.page = Page::Requests;
                         }
@@ -752,11 +860,17 @@ impl App {
                     for i in 0..self.c.examples.len() {
                         let page = &self.c.examples[i];
                         let active = self.c.page == Page::Example && self.c.active_example == i;
-                        let (clicked, closed, _) =
+                        let (clicked, closed, response) =
                             example_tab(ui, page.title(), active, page.dirty());
+                        if active && follow {
+                            follow_chip(response.rect);
+                        }
                         if closed {
                             close_example = Some(i);
                         } else if clicked {
+                            if active {
+                                reveal = Some(page.path.clone());
+                            }
                             self.c.active_example = i;
                             self.c.page = Page::Example;
                         }
@@ -784,10 +898,16 @@ impl App {
                         let active = self.c.page == Page::Folder;
                         let (clicked, closed, response) =
                             request_tab(ui, "", &title, active, folder.dirty());
+                        if active && follow {
+                            follow_chip(response.rect);
+                        }
                         response.on_hover_text(format!("{title} Settings"));
                         if closed {
                             self.close_folder_settings();
                         } else if clicked {
+                            if active {
+                                reveal = Some(folder.dir.clone());
+                            }
                             self.c.page = Page::Folder;
                         }
                     }
@@ -845,41 +965,96 @@ impl App {
                             self.show_git();
                         }
                     }
-                    ui.add_space(8.);
-                    // Bruno's CreateTransientRequest (B23): a click makes the
-                    // collection's preset type, a right click offers all.
-                    let plus = Icon::Plus.button(ui, "New Transient Request");
-                    if plus.clicked() {
-                        let graphql = self.c.root.clone().is_some_and(|root| {
-                            self.c
-                                .config_page
-                                .config(&root)
-                                .is_some_and(|c| c.presets.request_type == "graphql")
-                        });
-                        self.new_transient(if graphql { "GraphQL" } else { "HTTP" });
-                    }
-                    plus.context_menu(|ui| {
-                        for kind in ["HTTP", "GraphQL", "gRPC", "WebSocket"] {
-                            if ui.button(kind).clicked() {
-                                self.new_transient(kind);
-                                ui.close();
-                            }
-                        }
-                    });
                 });
             });
-        rule(ui, strip.inner_rect);
+            self.strip.overflow = strip.content_size.x > strip.inner_rect.width() + 1.;
+            self.strip.offset = strip.state.offset.x;
+            // Bruno's scrollIntoView({ inline: 'nearest' }) on the next frame.
+            if let Some((left, right)) = active_span {
+                let (offset, width) = (self.strip.offset, strip.inner_rect.width());
+                let target = if left < offset {
+                    left
+                } else if right > offset + width {
+                    right - width
+                } else {
+                    offset
+                };
+                if (target - offset).abs() > 0.5 {
+                    self.strip.scroll_to = Some(target.max(0.));
+                    ui.ctx().request_repaint();
+                }
+            }
+            ui.add_space(4.);
+            // Bruno's CreateTransientRequest (B23): a click makes the
+            // collection's preset type, a right click offers all.
+            let plus = Icon::Plus.button(ui, "New Transient Request");
+            if plus.clicked() {
+                let graphql = self.c.root.clone().is_some_and(|root| {
+                    self.c
+                        .config_page
+                        .config(&root)
+                        .is_some_and(|c| c.presets.request_type == "graphql")
+                });
+                self.new_transient(if graphql { "GraphQL" } else { "HTTP" });
+            }
+            plus.context_menu(|ui| {
+                for kind in ["HTTP", "GraphQL", "gRPC", "WebSocket"] {
+                    if ui.button(kind).clicked() {
+                        self.new_transient(kind);
+                        ui.close();
+                    }
+                }
+            });
+            if overflow && Icon::ChevronRight.button(ui, "Right Chevron").clicked() {
+                self.strip.slide = 120.;
+            }
+        });
+        rule(ui, bar.response.rect);
+        if let Some(path) = reveal {
+            self.reveal_in_sidebar(&path);
+        }
         if let Some((dragged, to)) = drag_to {
             self.move_tab_to(dragged, to);
             ui.ctx().request_repaint();
         }
         if let Some(i) = close {
-            self.close_tabs(ui.ctx(), vec![self.c.tabs[i].id]);
+            self.close_tab(ui.ctx(), self.c.tabs[i].id);
         }
         if let Some((i, command)) = menu {
             self.tab_command(ui.ctx(), i, command);
         }
     }
+}
+
+/// Bruno's IconSidebarToggle: the sidebar outline, its left panel filled
+/// while the sidebar shows.
+pub(super) fn sidebar_toggle(ui: &mut Ui, tip: &str, collapsed: bool) -> Response {
+    let response = Icon::LayoutSidebar.button(ui, tip);
+    if !collapsed {
+        // The glyph's 24-unit box at 16 px: the rect x 4.6–9.4, y 4.6–19.4.
+        let unit = 16. / 24.;
+        let origin = response.rect.center() - vec2(8., 8.);
+        let fill = Rect::from_min_max(
+            origin + vec2(4.6, 4.6) * unit,
+            origin + vec2(9.4, 19.4) * unit,
+        );
+        let color = if response.hovered() { ink() } else { muted() };
+        ui.painter().rect_filled(fill, 0.8 * unit, color);
+    }
+    response
+}
+
+/// The tab strip between frames (RQ-009): whether its tabs overflowed,
+/// its scroll offset, a chevron's pending scroll and the active tab it
+/// last scrolled to.
+#[derive(Default)]
+pub(super) struct StripState {
+    pub(super) overflow: bool,
+    pub(super) offset: f32,
+    slide: f32,
+    shown: Option<(Page, u64)>,
+    /// Where the strip scrolls to next frame (the active tab in view).
+    scroll_to: Option<f32>,
 }
 
 #[derive(Clone, Copy)]

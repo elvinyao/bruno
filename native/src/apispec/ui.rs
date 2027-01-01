@@ -464,6 +464,28 @@ impl ApiSpecs {
         self.files.values().any(Loaded::dirty)
     }
 
+    /// The names of the specs with unsaved edits, in the list's order
+    /// (then any no longer listed, by file name).
+    pub fn dirty_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .specs
+            .iter()
+            .filter(|spec| self.files.get(&spec.path).is_some_and(Loaded::dirty))
+            .map(|spec| spec.name.clone())
+            .collect();
+        for (path, loaded) in &self.files {
+            if loaded.dirty() && !self.specs.iter().any(|spec| &spec.path == path) {
+                names.push(
+                    path.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+            }
+        }
+        names
+    }
+
     pub fn modal_open(&self) -> bool {
         self.dialog.is_some()
     }
@@ -605,7 +627,10 @@ impl ApiSpecs {
             Some(false) => self.open_dialog(&ctx),
             None => {}
         }
-        if toggle.clicked() && !plus.clicked() {
+        if plus.clicked() {
+            // Bruno's section actions open a folded section.
+            self.collapsed = false;
+        } else if toggle.clicked() {
             self.collapsed = !self.collapsed;
         }
         if let Some(path) = crate::picker::answer::<PathBuf>(&ctx, picker_id("open")) {
@@ -1479,11 +1504,7 @@ impl ApiSpecs {
             ui.set_width(440.);
             ui.label(RichText::new("Unsaved changes").size(15.).strong());
             ui.add_space(8.);
-            ui.horizontal(|ui| {
-                let pos = ui.allocate_space(vec2(28., 28.)).1.center();
-                Icon::AlertTriangle.paint(ui, pos, 26., warning());
-                ui.label(RichText::new("Hold on..").size(17.).strong());
-            });
+            crate::theme::hold_on(ui, 26., warning());
             ui.add_space(6.);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.;

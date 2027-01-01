@@ -227,7 +227,7 @@ fn rebound_shortcuts_reach_new_request_close_tab_and_save() -> Result<()> {
     // The write runs on a worker; wait for its reply.
     let deadline =
         std::time::Instant::now() + crate::test_time::scaled(std::time::Duration::from_secs(10));
-    while app.file_pending || app.c.tabs[app.c.active].dirty {
+    while !app.files_idle() || app.c.tabs[app.c.active].dirty {
         anyhow::ensure!(std::time::Instant::now() < deadline, "the save did not end");
         std::thread::sleep(std::time::Duration::from_millis(10));
         app.receive(&ctx);

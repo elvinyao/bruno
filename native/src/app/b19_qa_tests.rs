@@ -98,7 +98,7 @@ fn open_row(h: &mut Harness, name: &str, path: &Path) {
     let at = row(h, name);
     h.click_at(at);
     h.until("the tab", |h| {
-        !h.app.file_pending && h.app.c.tabs[h.app.c.active].path() == Some(path)
+        h.app.files_idle() && h.app.c.tabs[h.app.c.active].path() == Some(path)
     });
     h.frames(5);
 }
@@ -383,7 +383,7 @@ fn qa_moving_a_folder_keeps_the_edited_tab_inside_it() -> Result<()> {
     let ctx = h.ctx.clone();
     h.app.open(&ctx, &inner);
     h.until("the tab", |h| {
-        !h.app.file_pending && h.app.c.tabs[h.app.c.active].path() == Some(inner.as_path())
+        h.app.files_idle() && h.app.c.tabs[h.app.c.active].path() == Some(inner.as_path())
     });
     edit_active(&mut h, "http://example.test/edited");
     let drag_to = row(&h, "dst");
@@ -777,7 +777,7 @@ fn qa_ignore_refuses_a_folder_with_unsaved_edits() -> Result<()> {
     let ctx = h.ctx.clone();
     h.app.open(&ctx, &inner);
     h.until("the tab", |h| {
-        !h.app.file_pending && h.app.c.tabs[h.app.c.active].path() == Some(inner.as_path())
+        h.app.files_idle() && h.app.c.tabs[h.app.c.active].path() == Some(inner.as_path())
     });
     edit_active(&mut h, "http://example.test/draft");
     h.app
@@ -839,7 +839,7 @@ fn qa_preview_tabs_survive_a_restart_and_are_replaced_after_it() -> Result<()> {
     h.app.request_open(&ctx, root.clone());
     h.until("the tabs", |h| {
         h.app.c.scan.is_none()
-            && !h.app.file_pending
+            && h.app.files_idle()
             && h.app.c.tabs.iter().filter(|t| t.path().is_some()).count() == 2
     });
     h.frames(5);

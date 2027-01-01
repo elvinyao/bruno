@@ -63,7 +63,7 @@ fn three(ctx: &egui::Context) -> Result<(tempfile::TempDir, App, [PathBuf; 3])> 
 fn open_ping(app: &mut App, ctx: &egui::Context) -> u64 {
     let path = app.c.root.clone().unwrap().join("ping.bru");
     app.open(ctx, &path);
-    pump(app, ctx, |app| !app.file_pending);
+    pump(app, ctx, |app| app.files_idle());
     app.c.tabs[app.c.active].id
 }
 
@@ -549,6 +549,8 @@ fn save_all_writes_requests_of_every_open_collection() -> Result<()> {
     draw(&mut app, &ctx);
     assert!(app.shell.has_drafts);
     app.save_all_collections(&ctx);
+    // The request files are written off the UI thread.
+    pump(&mut app, &ctx, |app| app.files_idle());
     assert!(fs::read_to_string(roots[0].join("ping.bru"))?.contains("/saved0"));
     assert!(fs::read_to_string(roots[2].join("ping.bru"))?.contains("/saved2"));
     assert!(!app.any_drafts());

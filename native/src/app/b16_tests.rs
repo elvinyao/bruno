@@ -125,7 +125,6 @@ fn only_http_requests_take_examples() {
         title: "x".into(),
         method: method.into(),
         depth: 0,
-        search: String::new(),
         tags: vec![],
         examples: vec![],
         url: String::new(),
@@ -698,7 +697,7 @@ fn example_writes_run_off_the_ui_thread_and_wait_for_saves() -> Result<()> {
         .toasts
         .contains("Wait for the file being saved, then try again"));
     app.wait_examples(&ctx);
-    assert!(!app.file_pending);
+    assert!(app.files_idle());
     assert_eq!(bruno_files::read_examples(&path)?[0].description, "first");
     // The tab took what the file holds; the later edit stays unsaved.
     assert_eq!(app.c.examples[tab].saved.description, "first");

@@ -112,6 +112,12 @@ pub fn has_fake_save(ctx: &Context) -> bool {
     ctx.data(|d| d.get_temp::<FakeSave>(fake_key())).is_some()
 }
 
+/// Whether a dialog opened under `id` is still up or its answer not yet
+/// taken.
+pub fn is_open<T: Send + 'static>(ctx: &Context, id: Id) -> bool {
+    ctx.data(|d| d.get_temp::<Slot<T>>(key::<T>(id))).is_some()
+}
+
 /// Whether a dialog opened under `id` is still up.
 #[cfg(test)]
 pub fn waiting<T: Send + 'static>(ctx: &Context, id: Id) -> bool {

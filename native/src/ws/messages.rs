@@ -186,9 +186,6 @@ pub fn event_row(ui: &mut Ui, event: &Event, state: &mut ListState) {
                             .color(muted()),
                     )
                     .on_hover_text(format!("+{:.2}s", event.elapsed.as_secs_f32()));
-                    if !event.label.is_empty() {
-                        ui.label(RichText::new(&event.label).size(11.).color(muted()));
-                    }
                     let line: String = event
                         .text
                         .chars()

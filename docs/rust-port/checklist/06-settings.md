@@ -33,7 +33,7 @@ Rust 侧对应：集合设置页 = `app/collection.rs` + `app/collection/setting
 | ST-026 | Overview / "Following requests were not loaded" 卡片（Pathname / Size 表） | Overview/RequestsNotLoaded | 列出过大/失败未加载的请求 | 部分 | B23："Following requests were not loaded" 卡片（警告图标、Pathname（相对集合、/ 分隔）/ Size（KB/MB/GB 两位小数，同 getSizeAndUnit）表），只在有无效文件时显示；差异：只列解析失败的文件，2.5 MB 以上的大文件 Rust 打开时整份读取，不列为未加载（D47①） |
 | ST-027 | Overview / 未加载请求行点击 | Overview/RequestsNotLoaded | 打开或聚焦对应请求标签 | 部分 | B23：点击行打开该文件（已打开则切过去）；差异：解析失败的文件打不开，错误条显示原因（JS 打开显示 File Info 的标签，D47④） |
 | ST-028 | Docs / "Documentation" 标题 | CollectionSettings/Docs | 右栏标题 | 已有 | heading(Icon::Terminal,"Documentation") |
-| ST-029 | Docs / 预览渲染 Markdown | Documentation/DocsEditor (tiptap) | 富文本渲染（表格、代码、链接…） | 部分 | B5：沿用 markdown.rs 渲染（标题/列表/代码/链接），表格等有限 |
+| ST-029 | Docs / 预览渲染 Markdown | Documentation/DocsEditor (tiptap) | 富文本渲染（表格、代码、链接…） | 部分 | P0 复核：markdown.rs 渲染标题、段落、粗斜删、行内代码、代码块（Copy code）、有序/无序/任务列表、链接（悬浮卡）、引用、分隔线、表格（对齐）；JS 的 tiptap 另渲染原始 HTML 与图片，Rust 不渲染（无网页内核，同 D3） |
 | ST-030 | Docs / 空文档占位欢迎内容 | CollectionSettings/Docs documentationPlaceholder | 空时显示示例文档 | 已有 | B5：空文档显示 JS 示例欢迎内容 |
 | ST-031 | Docs / 点击预览进入编辑 | DocsEditor onRequestEdit | 在预览区点击进入编辑 | 已有 | B5：双击预览进入编辑 |
 | ST-032 | Docs / 编辑态 "Cancel" | CollectionSettings/Docs | 丢弃回到已保存内容并退出编辑 | 已有 | B5：Cancel 恢复已保存内容并退出 |
@@ -192,7 +192,7 @@ Rust 侧对应：集合设置页 = `app/collection.rs` + `app/collection/setting
 | ST-185 | General / "Enable Auto Save" | General | 自动保存开关 | 部分 | B9：自动保存有文件的请求标签；集合/文件夹设置、环境草稿未自动保存 |
 | ST-186 | General / "Auto Save Delay (ms)"（≥500 校验，未启用时禁用） | General | 自动保存间隔 | 已有 | B9：≥500 校验、未启用时禁用，停止编辑满延迟后保存 |
 | ST-187 | General / "Max Preview Size (in MB)" + InfoTip "Higher limits may impact performance and memory usage." | General | 响应预览上限 | 已有 | B9：InfoTip 同 JS，上限 500 MB，留空保持原值 |
-| ST-188 | General / "Default Location" 输入（placeholder "Click to browse for default location"）+ "Browse" | General | 新工作区/集合默认路径 | 部分 | B9：只读输入 + "Browse"；Rust 无新建工作区/集合，用作打开集合目录对话框的起始目录；B14：也是 Create Workspace 的默认 Location |
+| ST-188 | General / "Default Location" 输入（placeholder "Click to browse for default location"）+ "Browse" | General | 新工作区/集合默认路径 | 已有 | B9：只读输入（placeholder "Click to browse for default location"，点击或 Browse 选目录）；B14/B15c 起是 Create Workspace、新建集合、克隆等的默认位置，同 JS |
 | ST-189 | General / 首选项自动保存（防抖 + Yup 校验错误） | General formik + debounce | 无保存按钮，改动即存 | 已有 | B9：改动即存（无防抖）；任一字段无效时整表不保存（含 Enable Auto Save 与 Default Location），离开字段后显示错误 |
 | ST-190 | Themes / 标题 "Appearance" + 模式按钮 Light / Dark / System | Preferences/Themes | 切换明暗/跟随系统 | 已有 | B9：Light / Dark / System（跟随系统明暗） |
 | ST-191 | Themes / "Light Theme" 变体卡片（light, light-monochrome, light-pastel, catppuccin-latte, gruvbox-light-soft/medium/hard, vscode-light, cyberdream-light） | Themes + themes/index.js | 选择浅色主题 | 已有 | B9：9 套浅色主题卡片（预览按主题配色绘制），调色板由 JS 主题对象生成（palettes.rs） |
@@ -224,8 +224,8 @@ Rust 侧对应：集合设置页 = `app/collection.rs` + `app/collection/setting
 | ST-217 | Keybindings / 行编辑 "Customize keys"：录制组合键（最多 3 键）、Backspace/Delete 清空、错误 "Shortcut can't be empty." 与冲突提示、成功闪烁 | Keybindings | 自定义快捷键 | 已有 | B9：录制最多 3 键、Backspace/Delete 清空、同 JS 校验（保留键、冲突、修饰键规则）、成功闪烁；Esc 取消；错误显示在输入框右侧而非浮层；另保留文本编辑键（⌘/Ctrl+A、方向键、Home/End、PageUp/Down、Backspace 组合） |
 | ST-218 | Keybindings / 行 "Reset to default" | Keybindings | 单项恢复 | 已有 | B9：删除覆盖项恢复默认 |
 | ST-219 | Keybindings / 只读 "Reserved shortcut"（锁图标）+ 空态 "No key bindings available" | Keybindings |  | 已有 | B9：只读行悬停显示锁；本 OS 无可列行时显示空态 "No key bindings available"（存空值的行不列出，同 JS） |
-| ST-220 | 快捷键/Tabs：Close Tab ⌘W, Close All Tabs ⌘⇧W, Save ⌘S, Save All Tabs ⌘⇧S, Save All in Workspace ⌥⇧S, Reopen Last Closed Tab ⌘⇧T, Switch to Tab at Position ⌘1–⌘8, Switch to Last Tab ⌘9, Previous/Next Tab ⌘⇧[ / ⌘⇧], Move Tab Left/Right ⌘[ / ⌘] | providers/Hotkeys/keyMappings.js | 默认绑定 | 部分 | B9：除 Save All in Workspace（无工作区）外全部按键位表生效 |
-| ST-221 | 快捷键/Sidebar：Search Sidebar ⌘F, Copy Item ⌘C, Paste Item ⌘V, Clone Item ⌘D, Rename Item ⌘R, Collapse Sidebar ⌘\ | keyMappings.js |  | 部分 | B9：Copy/Paste（系统剪贴板事件）、Clone/Rename、Collapse Sidebar 生效；Search Sidebar 未接（与编辑器查找冲突） |
+| ST-220 | 快捷键/Tabs：Close Tab ⌘W, Close All Tabs ⌘⇧W, Save ⌘S, Save All Tabs ⌘⇧S, Save All in Workspace ⌥⇧S, Reopen Last Closed Tab ⌘⇧T, Switch to Tab at Position ⌘1–⌘8, Switch to Last Tab ⌘9, Previous/Next Tab ⌘⇧[ / ⌘⇧], Move Tab Left/Right ⌘[ / ⌘] | providers/Hotkeys/keyMappings.js | 默认绑定 | 已有 | B9/B14：Close Tab、Close All Tabs、Save、Save All Tabs、Save All in Workspace（Alt+Shift+S，B14）、Reopen Last Closed Tab、Switch to Tab 1–8/Last、Previous/Next Tab、Move Tab Left/Right 全部按键位表生效 |
+| ST-221 | 快捷键/Sidebar：Search Sidebar ⌘F, Copy Item ⌘C, Paste Item ⌘V, Clone Item ⌘D, Rename Item ⌘R, Collapse Sidebar ⌘\ | keyMappings.js |  | 部分 | B9/B23：Search Sidebar ⌘F（B23）、Copy/Paste、Clone、Rename、Collapse Sidebar 全部生效；差异：焦点在任何文字输入框时 ⌘F 不触发（D48③） |
 | ST-222 | 快捷键/Requests：Send Request ⌘↵, Change Orientation ⌘J, Prettify ⌥⇧F | keyMappings.js |  | 已有 | B15：Prettify 快捷键已生效（见 RQ-077）；Send Request、Change Orientation 同 B9 |
 | ST-223 | 快捷键/Editor：Trigger Autocomplete ⌥Space | keyMappings.js |  | 部分 | B9：补全仍为 B7 的固定 Ctrl/Alt+Space，不读键位表 |
 | ST-224 | 快捷键/Collections & Environment：Import Collection ⌘O, Open Collection Folder ⌘⇧O, Edit Environment ⌘E, New Request ⌘N | keyMappings.js |  | 部分 | B9：Edit Environment、New Request、Open Collection Folder 生效；Import Collection 暂同打开目录（B12） |
@@ -256,9 +256,9 @@ Rust 侧对应：集合设置页 = `app/collection.rs` + `app/collection/setting
 | ST-249 | SettingsInput / "Max Redirects" + 说明 | components/SettingsInput | 数字输入 | 已有 | "Maximum redirects" DragValue |
 | ST-250 | ToggleSwitch（证书、Keybindings、AI、Cache 使用） | components/ToggleSwitch | 开关控件 | 部分 | Rust 用 checkbox 代替，视觉不同 |
 | ST-251 | CheckboxSetting / SettingsGroup / SettingsField / FormField / SegmentedControl / SettingsHeader 布局 | Preferences/SettingsLayout 等 | 统一表单样式（标签、描述、错误） | 已有 | B9：偏好设置页的分组/字段/提示/错误布局 |
-| ST-252 | RadioButton（设置区未使用；用于 GenerateDocumentation / ResponseExample） | components/RadioButton | 单选 | 部分 | egui 原生 radio 可替代；消费方不在本区 |
-| ST-253 | Accordion（设置区未使用；用于 Cookies） | components/Accordion | 折叠面板 | 部分 | egui CollapsingHeader 可替代；消费方不在本区 |
-| ST-254 | SensitiveFieldWarning（Auth/Proxy/证书密钥字段） | components/SensitiveFieldWarning | 明文密钥警告并可一键替换为 secret 变量 | 部分 | B15：Auth/Proxy/证书密钥字段的警告图标与文案已有（RQ-116）；一键替换为 secret 变量未做（D10，见 RQ-117） |
+| ST-252 | RadioButton（设置区未使用；用于 GenerateDocumentation / ResponseExample） | components/RadioButton | 单选 | 已有 | P0 复核：设置区不用；消费方（GenerateDocumentation、ResponseExample）用 egui 原生单选，行为相同 |
+| ST-253 | Accordion（设置区未使用；用于 Cookies） | components/Accordion | 折叠面板 | 已有 | P0 复核：设置区不用；消费方（Cookies）用 egui CollapsingHeader，行为相同 |
+| ST-254 | SensitiveFieldWarning（Auth/Proxy/证书密钥字段） | components/SensitiveFieldWarning | 明文密钥警告并可一键替换为 secret 变量 | 部分 | B15/B20：Auth/Proxy/证书密钥字段的警告图标与文案（RQ-116），浮层 "Mark as secret" 一键改为 secret 变量（B20）；差异：值移入 .env（D37①） |
 
 ## Notes
 

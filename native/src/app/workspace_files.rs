@@ -569,7 +569,22 @@ impl App {
     /// goes to the trash (Bruno deletes it for good). Refused while it has
     /// unsaved work in any workspace or cannot go to the trash; when the
     /// move to the trash still fails the collection opens again.
+    /// Delete a collection and wait for its folder to reach the trash.
+    #[cfg(test)]
     pub(super) fn delete_collection(&mut self, ctx: &egui::Context, root: &Path) -> Result<()> {
+        let job = self.start_delete_collection(root)?;
+        let result = job
+            .join()
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("The delete stopped unexpectedly")));
+        self.finish_delete_collection(ctx, root, result)
+    }
+
+    /// The checks, the closing in every workspace, then the move to the
+    /// trash off the UI thread (Bruno's "Deleting...", SH-138).
+    pub(super) fn start_delete_collection(
+        &mut self,
+        root: &Path,
+    ) -> Result<std::thread::JoinHandle<Result<()>>> {
         let home = directories::BaseDirs::new().map(|d| d.home_dir().to_owned());
         wsops::collection_delete_check(
             root,
@@ -585,9 +600,23 @@ impl App {
         self.refuse_unsaved(&open, "The collection")?;
         wsops::trash_check(root)
             .context("The collection's folder couldn't be moved to the trash")?;
+        let trash = wsops::trash_location()?;
         self.close_everywhere(open);
-        match wsops::move_to_trash(root) {
-            Ok(_) => {
+        let folder = root.to_owned();
+        Ok(std::thread::spawn(move || {
+            wsops::move_to_trash_at(&folder, &trash).map(|_| ())
+        }))
+    }
+
+    /// After the move: forget it, or open it again where it was.
+    pub(super) fn finish_delete_collection(
+        &mut self,
+        ctx: &egui::Context,
+        root: &Path,
+        result: Result<()>,
+    ) -> Result<()> {
+        match result {
+            Ok(()) => {
                 if wsm::forget(&mut self.prefs.recent_collections, &[root.to_owned()]) {
                     let _ = self.prefs.save();
                 }
@@ -598,6 +627,40 @@ impl App {
                 self.open_collection(ctx, root.to_owned(), None);
                 Err(error.context("The collection's folder couldn't be moved to the trash"))
             }
+        }
+    }
+
+    /// Finish a collection's delete once its job ended, every frame (the
+    /// error page's too), whether or not its dialog is drawn: quit and
+    /// other work wait for it. The outcome waits for the dialog, or shows
+    /// as a toast when the dialog is gone.
+    pub(super) fn poll_delete_collection(&mut self, ctx: &egui::Context) {
+        let done = self
+            .workspace_ui
+            .deleting
+            .as_ref()
+            .is_some_and(|(_, job)| job.is_finished());
+        if !done {
+            if self.workspace_ui.deleting.is_some() {
+                ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            }
+            return;
+        }
+        let Some((root, job)) = self.workspace_ui.deleting.take() else {
+            return;
+        };
+        let result = job
+            .join()
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("The delete stopped unexpectedly")));
+        let result = self.finish_delete_collection(ctx, &root, result);
+        let shown = matches!(
+            &self.workspace_ui.dialog,
+            Some(WsDialog::DeleteCollection { root: r, .. }) if *r == root
+        );
+        if shown {
+            self.workspace_ui.deleted = Some((root, result));
+        } else if let Err(error) = result {
+            self.toasts.error(format!("{error:#}"));
         }
     }
 
@@ -926,18 +989,9 @@ impl App {
             }
             WsDialog::DeleteCollection { root, name, typed } => {
                 let (root, name) = (root.clone(), name.clone());
-                match type_to_confirm(
-                    ctx,
-                    "delete-collection-modal",
-                    "Delete Collection",
-                    &name,
-                    &root.display().to_string(),
-                    DELETE_COLLECTION_WARNING,
-                    typed,
-                ) {
-                    None => false,
-                    Some(false) => true,
-                    Some(true) => match self.delete_collection(ctx, &root) {
+                self.poll_delete_collection(ctx);
+                if let Some((_, result)) = self.workspace_ui.deleted.take() {
+                    return match result {
                         Ok(()) => {
                             self.toasts
                                 .success(format!("Deleted \"{name}\" collection"));
@@ -947,7 +1001,28 @@ impl App {
                             self.toasts.error(format!("{error:#}"));
                             false
                         }
-                    },
+                    };
+                }
+                let busy = self.workspace_ui.deleting.is_some();
+                match type_to_confirm_busy(
+                    ctx,
+                    "delete-collection-modal",
+                    "Delete Collection",
+                    &name,
+                    &root.display().to_string(),
+                    DELETE_COLLECTION_WARNING,
+                    typed,
+                    busy,
+                ) {
+                    None => false,
+                    Some(false) => true,
+                    Some(true) => {
+                        match self.start_delete_collection(&root) {
+                            Ok(job) => self.workspace_ui.deleting = Some((root, job)),
+                            Err(error) => self.toasts.error(format!("{error:#}")),
+                        }
+                        false
+                    }
                 }
             }
             WsDialog::Move { root, name } => {
@@ -1171,11 +1246,7 @@ impl App {
                 });
                 return;
             }
-            ui.horizontal(|ui| {
-                let pos = ui.allocate_space(vec2(28., 28.)).1.center();
-                Icon::AlertTriangle.paint(ui, pos, 26., accent());
-                ui.label(RichText::new("Hold on..").size(17.).strong());
-            });
+            crate::theme::hold_on(ui, 26., accent());
             ui.add_space(6.);
             let saved: Vec<String> = drafts
                 .requests
@@ -1358,6 +1429,23 @@ pub(super) fn type_to_confirm(
     warning: &str,
     typed: &mut String,
 ) -> Option<bool> {
+    type_to_confirm_busy(ctx, id, title, name, path, warning, typed, false)
+}
+
+/// [`type_to_confirm`] whose delete may be running: then its button reads
+/// "Deleting..." and neither button nor Escape answers (Bruno's
+/// TypeToConfirmDeleteModal `isDeleting`).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn type_to_confirm_busy(
+    ctx: &egui::Context,
+    id: &str,
+    title: &str,
+    name: &str,
+    path: &str,
+    warning: &str,
+    typed: &mut String,
+    busy: bool,
+) -> Option<bool> {
     let mut answer = None;
     let modal = Modal::new(Id::new(id)).show(ctx, |ui| {
         ui.set_width(420.);
@@ -1392,11 +1480,12 @@ pub(super) fn type_to_confirm(
         let enter = input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
         ui.add_space(12.);
         ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-            let ok = confirmed(typed);
+            let ok = confirmed(typed) && !busy;
+            let label = if busy { "Deleting..." } else { "Delete" };
             if ui
                 .add_enabled(
                     ok,
-                    Button::new(RichText::new("Delete").color(on_accent()).strong())
+                    Button::new(RichText::new(label).color(on_accent()).strong())
                         .fill(red())
                         .stroke(Stroke::NONE)
                         .corner_radius(4),
@@ -1406,12 +1495,12 @@ pub(super) fn type_to_confirm(
             {
                 answer = Some(true);
             }
-            if ui.button("Cancel").clicked() {
+            if ui.add_enabled(!busy, Button::new("Cancel")).clicked() {
                 answer = Some(false);
             }
         });
     });
-    if answer.is_none() && modal.should_close() {
+    if answer.is_none() && modal.should_close() && !busy {
         answer = Some(false);
     }
     answer
